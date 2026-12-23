@@ -416,63 +416,124 @@ try {
     await button('Leave', dialog).click();
     await page.getByRole('link', { name: 'New article' }).waitFor();
   });
-  await step('the mouse marks the words under it in a long article, and neither it nor a dialog moves the page', async () => {
-    const paragraphs = Array.from({ length: 9 }, (_, p) => Array.from({ length: 55 }, (_, w) => `p${p + 1}w${w + 1}`).join(' '));
-    const { id } = await apiCall('entries.create', { type: 'article', title: 'Long story', status: 'draft', fields: { body: paragraphs.map((p) => `<p>${p}</p>`).join('') } });
+  await step('the mouse marks the words under it in a long article, wherever the focus was before, and the page stays where it is', async () => {
+    const body = Array.from({ length: 9 }, (_, p) => `<p>${Array.from({ length: 55 }, (_, w) => `p${p + 1}w${w + 1}`).join(' ')}</p>`).join('');
+    const { id } = await apiCall('entries.create', { type: 'article', title: 'Long story', status: 'draft', fields: { body } });
+    const category = await apiCall('entries.create', { type: 'category', title: 'Stories' });
     /** The page and the HTML view, once everything that a press or a dialog started is on the screen. */
     const scrolled = () => page.evaluate(() => new Promise((r) => { setTimeout(() => requestAnimationFrame(() => r(`${scrollY} ${document.querySelector('.cm-host')?.scrollTop ?? ''}`)), 50); }));
     for (const view of ['Text', 'HTML']) {
       const editor = page.locator(view === 'HTML' ? '.cm-content' : '.ProseMirror');
-      /** Opens the article anew, scrolls down to `words` and says where they begin and end. */
-      const show = async (words, first) => {
-        await page.goto(`${base}/admin/#/s/demo/blog/edit/${id}`);
+      const shown = async () => {
         await page.locator('.ProseMirror p').nth(8).waitFor();
         if (view === 'HTML') await button('HTML').click();
         await editor.waitFor();
-        await first?.();
-        const at = await editor.evaluate((el, w) => {
-          const range = document.createRange();
-          const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          for (let n; (n = texts.nextNode());) {
-            const i = n.nodeValue.indexOf(w);
-            if (i >= 0) { range.setStart(n, i); range.setEnd(n, i + w.length); break; }
-          }
-          document.querySelector('.cm-host')?.scrollTo(0, 1e6);
-          window.scrollTo(0, 1e6);
-          window.scrollBy(0, Math.min(0, range.getBoundingClientRect().top - innerHeight / 2));
-          const box = range.getBoundingClientRect();
-          return { left: box.left, right: box.right, y: box.top + box.height / 2, start: el.getBoundingClientRect().top };
-        }, words);
-        check(at.start < 0, `${view}: the beginning is still in sight (${at.start})`);
+      };
+      const place = (words) => editor.evaluate((el, w) => {
+        const range = document.createRange();
+        const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n; (n = texts.nextNode());) {
+          const i = `${n.nodeValue} `.indexOf(`${w} `);
+          if (i >= 0) { range.setStart(n, i); range.setEnd(n, i + w.length); break; }
+        }
+        const [first, last] = [range.getClientRects()[0], [...range.getClientRects()].at(-1)];
+        return { x: first.left + 1, y: first.top + first.height / 2, endX: last.right - 1, endY: last.top + last.height / 2, top: el.getBoundingClientRect().top };
+      }, words);
+      /**
+       * Scrolls to `words`, from the end or the beginning of the page, and says where they begin and end. The HTML view measures its
+       * lines after it opened and after a jump, and the words move once more: so again, until they are where they were the last time.
+       */
+      const find = async (words, fromEnd) => {
+        let at, y;
+        do {
+          y = at?.y;
+          await page.evaluate((to) => { document.querySelector('.cm-host')?.scrollTo(0, to); window.scrollTo(0, to); }, fromEnd ? 1e6 : 0);
+          await scrolled();
+          await page.evaluate(([to, end]) => { const off = to - innerHeight / 2; window.scrollBy(0, end ? Math.min(0, off) : Math.max(0, off)); }, [(await place(words)).y, fromEnd]);
+          await scrolled();
+          at = await place(words);
+        } while (at.y !== y);
         return at;
+      };
+      const drag = async (at, still = async () => undefined) => {
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.down();
+        await still();
+        await page.mouse.move(at.endX, at.endY, { steps: 4 });
+        await page.mouse.up();
+      };
+      let row = 0;
+      /**
+       * The cursor goes into paragraph `from`, or marks a word there; `leave` takes the focus out of the text and leaves that behind;
+       * then `press` is made in paragraph `to`, and what is typed replaces exactly what it marks.
+       */
+      const press = async (kind, way, leave, { from = 2, to = 8, marked = false } = {}) => {
+        const name = `${view}, ${kind} after ${way}`;
+        const n = 3 * ++row; // other words in each row
+        const old = from && await find(`p${from}w${n}`, from > 5);
+        if (old) {
+          await page.mouse.click(old.endX, old.endY);
+          await page.keyboard.type(' Z');
+          if (marked) await drag(await find(`p${from}w${n}`, from > 5));
+        }
+        await leave();
+        const words = kind === 'a drag' ? `p${to}w${n} p${to}w${n + 1}` : `p${to}w${n}`;
+        const at = await find(words, to > 5);
+        if (to > 5) check(at.top < 0, `${name}: the beginning is still in sight (${at.top})`);
+        const before = await scrolled(), text = await editor.innerText();
+        const still = async () => { const now = await scrolled(); check(now === before, `${name}: the page went from ${before} to ${now}`); };
+        let want = text.replace(`${words} `, 'X ');
+        if (kind === 'a drag') await drag(at, still);
+        if (kind === 'a double click') await page.mouse.dblclick(at.x + 8, at.y);
+        if (kind === 'Shift and a click') {
+          want = text.slice(0, text.indexOf('Z') + 1) + 'X' + text.slice(text.indexOf(`${words} `));
+          await page.keyboard.down('Shift');
+          await page.mouse.click(at.x, at.y);
+          await page.keyboard.up('Shift');
+        }
+        await still();
+        await page.keyboard.type('X');
+        const now = await editor.innerText();
+        check(now === want, `${name}: the text is now ${now}`);
+      };
+      const save = async () => { await button('Save draft').click(); await saved(); };
+      const other = view === 'HTML' ? 'Text' : 'HTML';
+      const open = async () => {
+        await apiCall('entries.update', { id, fields: { body } });
+        await page.goto(`${base}/admin/#/s/demo/blog/edit/${id}`);
+        await shown();
       };
       const leaveIt = async () => {
         await toMenu('Blog')();
         await button('Leave', dialog).click();
         await page.getByRole('link', { name: 'New article' }).waitFor();
       };
-      for (const [how, words, press] of [
-        ['dragging', 'p8w20 p8w21', async (at, still) => {
-          await page.mouse.move(at.left + 1, at.y);
-          await page.mouse.down();
-          await still();
-          await page.mouse.move(at.right - 1, at.y, { steps: 4 });
-          await page.mouse.up();
-        }],
-        ['a double click', 'p8w20', (at) => page.mouse.dblclick((at.left + at.right) / 2, at.y)],
-      ]) {
-        const at = await show(words);
-        const before = await scrolled(), text = await editor.innerText();
-        const still = async () => { const now = await scrolled(); check(now === before, `${view}, ${how}: the page went from ${before} to ${now}`); };
-        await press(at, still);
-        await still();
-        await page.keyboard.type('X');
-        const now = await editor.innerText();
-        check(now === text.replace(words, 'X'), `${view}, ${how}: the text is now ${now}`);
-        await leaveIt();
-      }
-      // A dialog over the text, while the cursor is at the beginning.
-      await show('p8w20', () => editor.click({ position: { x: 60, y: 24 } }));
+
+      await open();
+      await press('a drag', 'opening the article', async () => undefined, { from: 0 });
+      await press('a double click', 'Save draft', save);
+      await press('a drag', 'Save draft, back to the beginning', save, { from: 8, to: 2 });
+      await press('a drag', 'Save draft, with a word marked', save, { marked: true });
+      for (const [way, leave] of [
+        ['Save draft', save],
+        ['Publish and Cancel', async () => { await button('Publish').click(); await button('Cancel', dialog).click(); }],
+        ['a category', () => page.getByRole('checkbox', { name: 'Stories' }).click()],
+        ['the status', async () => { await page.getByLabel('Status').focus(); await page.getByLabel('Status').selectOption('published'); }],
+        ['a field at the side', async () => { await page.getByLabel('Title for search engines').click(); await page.keyboard.type('S'); }],
+        ...(view === 'HTML' ? [] : [['the link dialog and Cancel', async () => { await button('Link').click(); await button('Cancel', dialog).click(); }]]),
+        ['the command palette and Esc', async () => { await page.locator('.search-btn').click(); await dialog.waitFor(); await page.keyboard.press('Escape'); }],
+        ['the side menu and Cancel', async () => { await toMenu('Media')(); await button('Cancel', dialog).click(); }],
+        [`the view ${other} and back`, async () => { await button(other).click(); await editor.waitFor({ state: 'detached' }); await button(view).click(); await editor.waitFor(); }],
+        ['another screen and back', async () => { await toMenu('Media')(); await button('Leave', dialog).click(); await page.getByRole('heading', { name: 'Media', exact: true }).waitFor(); await page.goBack(); await shown(); }],
+      ]) await press('a drag', way, leave);
+      await leaveIt();
+      await open();
+      // Everything from the old cursor on.
+      await press('Shift and a click', 'Save draft', save);
+      // A dialog over the text, while the cursor is out of sight.
+      const cursor = await find('p1w3', false);
+      await page.mouse.click(cursor.x, cursor.y);
+      await find('p9w20', true);
       const before = await scrolled();
       await page.keyboard.press('Control+K');
       await dialog.waitFor();
@@ -480,16 +541,16 @@ try {
       await dialog.waitFor({ state: 'detached' });
       const now = await scrolled();
       check(now === before, `${view}: closing a dialog moved the page from ${before} to ${now}`);
-      await toMenu('Blog')();
-      await page.getByRole('link', { name: 'New article' }).waitFor();
+      await leaveIt();
     }
-    await apiCall('entries.delete', { id });
+    for (const x of [id, category.id]) await apiCall('entries.delete', { id: x });
     await page.reload();
   });
   const picture = (name) => ({ name, mimeType: 'image/png', buffer: testPng(640, 400) });
   /** Waits until a picture is there, with the width when it is given. */
   const loaded = async (img, width) => {
-    await img.scrollIntoViewIfNeeded(); // some load lazily
+    // Some load lazily. Not scrollIntoViewIfNeeded: that waits for two frames, and WebKit hardly draws a preview that is out of sight.
+    await img.evaluate((x) => x.scrollIntoView({ block: 'center' }));
     for (let i = 0, w; !(w = await img.evaluate((x) => (x.complete ? x.naturalWidth : 0))) || (width && w !== width); i++) {
       check(i < 50, `${await img.getAttribute('src')} is not shown (width ${w})`);
       await page.waitForTimeout(100);

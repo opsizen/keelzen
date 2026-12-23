@@ -5,6 +5,7 @@ import { clashes, mergeTyped, same, type Entry } from '../screens/shared';
 import { useT } from '../i18n';
 import { useConfirm } from '../ui/kit';
 import { ApiError } from './api';
+import { focused, inPlace } from './focus';
 import { setGuard } from './router';
 
 interface Saving<Now, Saved> {
@@ -89,16 +90,20 @@ export function useTyped<T extends object>(stored: T) {
 }
 
 /**
- * Puts the cursor of the editor in `box` back in the same step as the focus: a dialog closes, or somebody comes with Tab. The editors
- * themselves wait a moment for it, and a key pressed until then is lost. Not when a press of the mouse or a finger brings the focus:
- * that sets a cursor of its own, and WebKit would scroll to the old one first, so that the rest of the movement marks other text.
- * Returns how to stop it.
+ * What happens to the cursor of the editor in `box` when its `text` gets the focus. Returns how to stop it.
+ * - A dialog closes, or somebody comes with Tab: the cursor is back in the same step. The editors themselves wait a moment for it,
+ *   and a key pressed until then is lost.
+ * - A press of the mouse or a finger: that sets a cursor of its own, and the page stays where it is. WebKit would scroll to the old
+ *   cursor first, which stays in the text while a button, a field or another screen has the focus, and the rest of the movement
+ *   would mark other text. So the text has the focus before the editor hears of the press.
  */
-export function returnCursor(box: HTMLElement, focus: () => void): () => void {
+export function returnCursor(box: HTMLElement, text: HTMLElement, focus: () => void): () => void {
   let pressed = false;
   const stop = new AbortController();
-  const on = (event: string, fn: () => void) => box.addEventListener(event, fn, { capture: true, signal: stop.signal });
+  const on = (event: string, fn: (e: Event) => void) => box.addEventListener(event, fn, { capture: true, signal: stop.signal });
   on('pointerdown', () => { pressed = true; });
+  // Not at pointerdown: with a finger that is also the beginning of scrolling.
+  on('mousedown', (e) => { if (text.contains(e.target as Node) && focused() !== text) inPlace(text, () => text.focus({ preventScroll: true })); });
   on('blur', () => { pressed = false; });
   on('focus', () => { if (!pressed) focus(); });
   return () => stop.abort();

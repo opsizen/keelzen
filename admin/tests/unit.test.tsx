@@ -198,13 +198,13 @@ describe('article editor', () => {
     const { container } = render(<><div data-testid="box"><textarea aria-label="in" /></div><input aria-label="out" /></>);
     const [text, other] = [screen.getByLabelText('in'), screen.getByLabelText('out')];
     let n = 0;
-    const stop = returnCursor(container.querySelector<HTMLElement>('[data-testid=box]')!, () => { n++; });
+    const stop = returnCursor(container.querySelector<HTMLElement>('[data-testid=box]')!, text, () => { n++; });
     text.focus();
     expect(n).toBe(1);
     other.focus();
     fireEvent.pointerDown(text);
-    text.focus();
-    expect(n).toBe(1);
+    fireEvent.mouseDown(text);
+    expect([n, document.activeElement === text]).toEqual([1, true]);
     // The next time it comes back without the mouse.
     other.focus();
     text.focus();
@@ -213,6 +213,27 @@ describe('article editor', () => {
     other.focus();
     text.focus();
     expect(n).toBe(2);
+  });
+  it('leaves the page where it is when a press gives the focus to a text whose old cursor is out of sight', () => {
+    const { container } = render(<><div data-testid="box"><textarea aria-label="in" /></div><input aria-label="out" /></>);
+    const [text, other] = [screen.getByLabelText('in'), screen.getByLabelText('out')];
+    const page = document.documentElement;
+    const stop = returnCursor(container.querySelector<HTMLElement>('[data-testid=box]')!, text, () => {});
+    // What WebKit does: the old cursor is at the top, and the text scrolls to it.
+    let had = false;
+    text.addEventListener('focus', () => { page.scrollTop = 0; });
+    // The editor asks for the focus when it hears of the press.
+    text.addEventListener('mousedown', () => { had = document.activeElement === text; text.focus(); });
+    other.focus();
+    page.scrollTop = 1200;
+    fireEvent.pointerDown(text);
+    fireEvent.mouseDown(text);
+    expect([had, page.scrollTop]).toEqual([true, 1200]);
+    // A button around the text does not take the focus into it.
+    other.focus();
+    fireEvent.mouseDown(container.querySelector('[data-testid=box]')!);
+    expect(document.activeElement).toBe(other);
+    stop();
   });
   it('sends only what changed, so an untouched text keeps its kz- tags and the date its time', () => {
     const base = articleForm(type, entry, 'America/Chicago');

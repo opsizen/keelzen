@@ -70,7 +70,7 @@ function RichText({ value, onChange, label, locale, readOnly }: { value: string;
     });
     untouched = editorHtml(editor);
     setEd(editor);
-    const stop = returnCursor(host.current!, () => editor.view.focus());
+    const stop = returnCursor(host.current!, editor.view.dom, () => editor.view.focus());
     return () => { stop(); editor.destroy(); setEd(null); };
   }, [label, locale, readOnly, slug]);
   /**

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can go on in another part of a long article in Safari after you saved it: when you click **Save draft** or **Publish**, choose a category, use a field at the side or close a dialog, and then scroll and drag over some words, the page stays where it is and exactly these words are marked. Before, whole paragraphs could be marked, and the next key replaced them.
+
 ## 1.0.1 — 2026-12-24
 
 - You can give the items of the main menu sub-items: on computers they open below their item with the mouse and the keyboard, without JavaScript, stay inside the window and mark the current page. Before, only the menu on phones showed them. An item that is only the heading of its sub-items needs no link.

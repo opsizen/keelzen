@@ -51,7 +51,7 @@ export default function CodeEditor({ value, onChange, label, readOnly }: { value
     shadow.appendChild(mount);
     const v = new EditorView({ state, parent: mount, root: shadow });
     view.current = v;
-    const stop = returnCursor(mount, () => v.focus());
+    const stop = returnCursor(mount, v.contentDOM, () => v.focus());
     return () => { stop(); v.destroy(); view.current = null; };
   }, [label, readOnly]);
   // A value that did not come from typing (revert, a newer version) replaces the text.
