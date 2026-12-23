@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 — 2026-12-24
 
 - You can build a new website without anybody seeing its starter page: until the first publish visitors get a plain page that says "This website is not published yet", which search engines do not keep, and there is no sitemap. The preview shows the draft as before. The setup page, `site.create` and `keelzen init` no longer publish. A site that was published stays public after the upgrade.
 - You no longer state a currency that nobody chose: a site names USD in its data for search engines only when you set a currency or a price is on the site. `site.update {"patch":{"currency":"EUR"}}` or the **Settings** screen sets it, `null` or an empty field takes it out. After the upgrade a USD that nobody chose is gone, without a publish.
