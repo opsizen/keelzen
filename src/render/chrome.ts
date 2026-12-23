@@ -1,4 +1,4 @@
-// Page chrome from site settings + menus: announcement bar, sticky header (no-JS <details> menu on phones), footer,
+// Page chrome from site settings + menus: announcement bar, sticky header (submenus and the <details> menu of phones work without JS), footer,
 // and the fixed bottom dock on phones (call + main action, ≥ 44 px targets).
 import { escAttr, escHtml } from '../core/util.js';
 import { icon, socialIcon } from '../core/icons.js';
@@ -6,7 +6,13 @@ import { pick, t } from '../i18n/index.js';
 import type { MenuItem } from '../core/schema.js';
 import { addressLine, hoursHtml, imgHtml, languagesHtml, telHref, type RenderCtx } from './expand.js';
 
-const cur = (ctx: RenderCtx, href: string) => (ctx.route && href === ctx.route.path ? ' aria-current="page"' : '');
+/** A menu item as a link, marked when it leads to the page `here`. A heading is an <a> without href, with the attributes `heading`. */
+const itemLink = (it: MenuItem, here?: string, heading = '') => `<a${it.href ? ` href="${escAttr(it.href)}"${it.href === here ? ' aria-current="page"' : ''}` : heading}>${escHtml(it.label)}</a>`;
+
+/** Menu items as <li>, each with its sub-items in a list of its own; `sub`: class of the items that have some. */
+const itemList = (items: MenuItem[], here?: string, sub = ''): string => items.map((it) => (it.children?.length
+  ? `<li${sub && ` class="${sub}"`}>${itemLink(it, here)}<ul>${itemList(it.children, here)}</ul></li>`
+  : `<li>${itemLink(it, here)}</li>`)).join('');
 
 export function menuFor(ctx: RenderCtx, name: string): MenuItem[] {
   return ctx.data.menus.get(`${name}:${ctx.locale}`) ?? ctx.data.menus.get(`${name}:${ctx.data.settings.defaultLocale}`) ?? [];
@@ -38,14 +44,21 @@ function brand(ctx: RenderCtx): string {
 export function headerHtml(ctx: RenderCtx): string {
   const s = ctx.data.settings;
   const L = ctx.locale;
+  const here = ctx.route?.path;
   const items = menuFor(ctx, s.header.menu);
-  const nav = items.length ? `<nav aria-label="${escAttr(t(L, 'main_menu'))}"><ul class="kzh-nav">${items.map((it) => `<li><a href="${escAttr(it.href)}"${cur(ctx, it.href)}>${escHtml(it.label)}</a></li>`).join('')}</ul></nav>` : '';
   const cta = s.header.cta ? `<a class="kz-btn primary${s.header.ctaOnMobile === false ? ' hide-m' : ''}" href="${escAttr(s.header.cta.href)}">${s.header.cta.icon ? icon(s.header.cta.icon) : ''}${escHtml(pick(s.header.cta.label, L, s.defaultLocale))}</a>` : '';
   const phone = s.business.phone ? `<a class="kz-btn ghost hide-t" href="${telHref(s.business.phone)}">${icon('phone')}${escHtml(s.business.phoneDisplay ?? s.business.phone)}</a>` : '';
   const langs = languagesHtml(ctx, 'kzh-nav');
-  const flatten = (list: MenuItem[]): MenuItem[] => list.flatMap((x) => [x, ...flatten(x.children ?? [])]);
+  // A submenu opens while its item is hovered or has the focus, so a heading must be able to get the focus. The menu stands at the right
+  // of the header: where fewer than three things follow an item, its submenu could be wider than the space there and grows to the left
+  // (kzh-end). A phone number is as wide as two.
+  const after = (langs ? 1 : 0) + (phone ? 2 : 0) + (cta ? 1 : 0);
+  const navItems = items.map((it, i) => (it.children?.length
+    ? `<li class="kzh-sub${items.length - 1 - i + after < 3 ? ' kzh-end' : ''}">${itemLink(it, here, ' role="button" tabindex="0"')}<ul>${itemList(it.children, here)}</ul></li>`
+    : `<li>${itemLink(it, here)}</li>`)).join('');
+  const nav = items.length ? `<nav aria-label="${escAttr(t(L, 'main_menu'))}"><ul class="kzh-nav">${navItems}</ul></nav>` : '';
   const mobile = items.length
-    ? `<details class="kzh-menu"><summary aria-label="${escAttr(t(L, 'menu'))}">${icon('menu')}</summary><nav aria-label="${escAttr(t(L, 'menu'))}"><ul>${flatten(items).map((it) => `<li><a href="${escAttr(it.href)}"${cur(ctx, it.href)}>${escHtml(it.label)}</a></li>`).join('')}</ul></nav></details>`
+    ? `<details class="kzh-menu"><summary aria-label="${escAttr(t(L, 'menu'))}">${icon('menu')}</summary><nav aria-label="${escAttr(t(L, 'menu'))}"><ul>${itemList(items, here, 'kzh-sub')}</ul></nav></details>`
     : '';
   return `<header class="kzh${s.header.sticky ? ' sticky' : ''}"><div class="kz-container kzh-in">${brand(ctx)}${nav}<div class="kzh-cta">${langs}${phone}${cta}${mobile}</div></div></header>`;
 }
@@ -54,7 +67,9 @@ export function footerHtml(ctx: RenderCtx): string {
   const s = ctx.data.settings;
   const L = ctx.locale;
   const b = s.business;
-  const items = menuFor(ctx, s.footer.menu);
+  const menu = menuFor(ctx, s.footer.menu);
+  const groups = menu.filter((it) => it.children?.length);
+  const items = menu.filter((it) => !it.children?.length);
   const about = pick(s.footer.text, L, s.defaultLocale) || pick(s.description, L, s.defaultLocale);
   const social = (b.sameAs ?? []).map((u) => {
     const si = socialIcon(u);
@@ -68,10 +83,11 @@ export function footerHtml(ctx: RenderCtx): string {
   const hours = hoursHtml(ctx);
   const cols = [
     `<div><h2>${escHtml(s.name)}</h2>${about ? `<p>${escHtml(about)}</p>` : ''}${social ? `<div class="kzf-social" aria-label="${escAttr(t(L, 'follow_us'))}">${social}</div>` : ''}</div>`,
-    contact.length || items.length ? `<div><h2>${escHtml(t(L, 'contact'))}</h2><ul>${contact.join('')}${items.map((it) => `<li><a href="${escAttr(it.href)}">${escHtml(it.label)}</a></li>`).join('')}</ul></div>` : '',
+    ...groups.map((it) => `<div><h2>${it.href ? itemLink(it) : escHtml(it.label)}</h2><ul>${itemList(it.children!)}</ul></div>`),
+    contact.length || items.length ? `<div>${contact.length ? `<h2>${escHtml(t(L, 'contact'))}</h2>` : ''}<ul>${contact.join('')}${itemList(items)}</ul></div>` : '',
     hours ? `<div><h2>${escHtml(t(L, 'hours'))}</h2>${hours}</div>` : '',
   ].filter(Boolean);
-  return `<footer class="kzf"><div class="kz-container"><div class="kzf-grid">${cols.join('')}</div><div class="kzf-bottom"><span>${escHtml(t(L, 'rights', { year: ctx.now.getUTCFullYear(), name: s.name }))}</span>${languagesHtml(ctx, 'kz-chips')}</div></div></footer>`;
+  return `<footer class="kzf"><div class="kz-container"><div class="kzf-grid${groups.length ? ' kzf-cols' : ''}">${cols.join('')}</div><div class="kzf-bottom"><span>${escHtml(t(L, 'rights', { year: ctx.now.getUTCFullYear(), name: s.name }))}</span>${languagesHtml(ctx, 'kz-chips')}</div></div></footer>`;
 }
 
 export function dockHtml(ctx: RenderCtx): string {

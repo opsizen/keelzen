@@ -56,7 +56,7 @@ export default function Menus() {
   const row = (it: MenuItem, path: number[], siblings: number) => (
     <div className={'menu-row' + (path.length === 2 ? ' child' : '')}>
       <input className="inp sm" value={it.label} aria-label={t('menus.label')} placeholder={t('menus.label')} onChange={(e) => update(path, { label: e.target.value })} readOnly={!canEdit} />
-      <input className={'inp sm mono' + (errs[`items.${path.join('.children.')}.href`] ? ' bad' : '')} value={it.href} aria-label={t('menus.href')} placeholder="/page" onChange={(e) => update(path, { href: e.target.value })} readOnly={!canEdit} />
+      <input className={'inp sm mono' + (errs[`items.${path.join('.children.')}.href`] ? ' bad' : '')} value={it.href ?? ''} aria-label={t('menus.href')} placeholder={it.children ? t('menus.noHref') : '/page'} onChange={(e) => update(path, { href: e.target.value || undefined })} readOnly={!canEdit} />
       {canEdit && <>
         <button type="button" className="icon-btn" disabled={path[path.length - 1] === 0} aria-label={t('common.moveUp')} onClick={() => move(path, -1)}><Icon name="up" size={15} /></button>
         <button type="button" className="icon-btn" disabled={path[path.length - 1] === siblings - 1} aria-label={t('common.moveDown')} onClick={() => move(path, 1)}><Icon name="down" size={15} /></button>
@@ -75,6 +75,7 @@ export default function Menus() {
         {names.map((n) => <button key={n} type="button" role="tab" aria-selected={n === name} className={n === name ? 'on' : ''} onClick={() => setName(n)}>{n}{!menus.some((m) => m.name === n) && <> <Tag>{t('menus.notSet')}</Tag></>}</button>)}
       </div>
       <Card actions={canEdit && current && s.can('menus.delete') ? <Btn small kind="ghost" icon="trash" onClick={del}>{t('common.delete')}</Btn> : undefined} title={name}>
+        <p className="hint">{t('menus.subHint')}</p>
         {Object.keys(errs).length > 0 && <p className="err">{Object.values(errs)[0]}</p>}
         {items.length === 0 ? <Empty icon="menu" title={t('menus.empty')}>{t('menus.emptyHint')}</Empty> : (
           <div className="menu-edit">

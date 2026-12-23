@@ -295,9 +295,9 @@ define({
 
 define({
   name: 'menus.set', title: 'Replace a menu', scope: 'content', write: true,
-  description: 'Items: {label, href, children?}. href: a site path, https URL, tel: or mailto:. One menu per locale.',
+  description: 'Items: {label, href, children?}. href: a site path, https URL, tel: or mailto:. children: sub-items of the same form. In the header they open as a submenu; in the footer an item with children is a column of links headed by its label, and items without children are listed with the contact details. An item with children may leave out href when it is only a heading. One menu per locale.',
   input: o({ name: idStr, locale: localeStr.optional(), items: z.array(MenuItemSchema).max(30) }),
-  example: { name: 'main', items: [{ label: 'Services', href: '/services' }, { label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }] },
+  example: { name: 'main', items: [{ label: 'Services', href: '/services', children: [{ label: 'Brakes', href: '/services/brakes' }, { label: 'Tires', href: '/services/tires' }] }, { label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }] },
   run(ctx, input) {
     const L = siteLocale(ctx, input.locale);
     ctx.site.putMenu(ctx.actor.name, input.name, L, input.items);

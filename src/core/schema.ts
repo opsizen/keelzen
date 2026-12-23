@@ -199,12 +199,13 @@ export const SeoSchema = z.looseObject({
 });
 export type Seo = z.infer<typeof SeoSchema>;
 
-export interface MenuItem { label: string; href: string; children?: MenuItem[] }
+/** Only an item with children can be without `href`: it is the heading of its sub-items. */
+export interface MenuItem { label: string; href?: string; children?: MenuItem[] }
 export const MenuItemSchema: z.ZodType<MenuItem> = z.object({
   label: z.string().min(1).max(80),
-  href: safeHref,
-  children: z.lazy(() => z.array(MenuItemSchema).max(30)).optional(),
-});
+  href: safeHref.optional().describe('Required, except for an item with children that is only their heading.'),
+  children: z.lazy(() => z.array(MenuItemSchema).max(30)).optional().describe('Sub-items: a submenu in the header, a column under the label in the footer.'),
+}).refine((it) => it.href || it.children?.length, { path: ['href'], message: 'An item without sub-items needs a link' });
 
 export const FIELD_TYPES = ['text', 'richtext', 'number', 'money', 'bool', 'date', 'select', 'image', 'url', 'ref'] as const;
 export const ITEM_KINDS = ['article', 'category', 'author'] as const;

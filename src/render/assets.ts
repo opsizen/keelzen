@@ -54,7 +54,7 @@ say('err',(j.error&&j.error.message)||(msg&&msg.dataset.err));if(first)first.foc
 if(btn)btn.disabled=false;f.removeAttribute('aria-busy');
 });
 }
-document.addEventListener('click',(e)=>{const a=e.target.closest&&e.target.closest('.kzh-menu a');if(a){const d=a.closest('details');if(d)d.open=false}});
+document.addEventListener('click',(e)=>{const a=e.target.closest&&e.target.closest('.kzh-menu a[href]');if(a){const d=a.closest('details');if(d)d.open=false}});
 const tabs=[...document.querySelectorAll('[data-kz-tabs]')];
 const syncTabs=()=>{const h=decodeURIComponent(location.hash.slice(1));for(const t of tabs){const chips=[...t.querySelectorAll('.kz-tab')];let on=chips.find(a=>a.getAttribute('href')==='#'+h);if(!on)on=chips.find(a=>a.dataset.kzTab===(t.dataset.kzDefault==='all'?'all':'1'));for(const a of chips){if(a===on)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')}}};
 for(const t of tabs)t.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('.kz-tab');if(!a)return;e.preventDefault();const x=scrollX,y=scrollY;location.replace(a.getAttribute('href'));scrollTo(x,y);syncTabs()});

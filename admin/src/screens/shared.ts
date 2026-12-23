@@ -6,7 +6,7 @@ export interface PageSummary { id: string; locale: string; slug: string; title: 
 /** Address of a file of a site as the draft has it; the plain address shows the live one of the site that this host serves. */
 export const draftSrc = (m: MediaItem, site: string) => siteMedia(`${m.src}?v=${m.sha.slice(0, 16)}`, site);
 export interface MediaItem { path: string; mime: string; size: number; width?: number; height?: number; alt?: string; alts?: Record<string, string>; sha: string; createdAt: string; src: string }
-export interface MenuItem { label: string; href: string; children?: MenuItem[] }
+export interface MenuItem { label: string; href?: string; children?: MenuItem[] }
 export type Localized = string | Record<string, string>;
 
 /** Journal actors are written as "name (tok_id)"; show the name. */

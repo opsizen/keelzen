@@ -112,7 +112,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   for (const [key, items] of d.menus) {
     const walk = (list: typeof items) => {
       for (const it of list) {
-        if (it.href.startsWith('/') && !linkResolves(d, table, it.href)) errors.push({ code: 'broken_link', message: `Menu "${key}" links to ${it.href}, which does not exist.`, fix: 'Point the item at an existing page path, or create the page.', where: 'menu:' + key });
+        if (it.href?.startsWith('/') && !linkResolves(d, table, it.href)) errors.push({ code: 'broken_link', message: `Menu "${key}" links to ${it.href}, which does not exist.`, fix: 'Point the item at an existing page path, or create the page.', where: 'menu:' + key });
         if (it.children) walk(it.children);
       }
     };

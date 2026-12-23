@@ -37,6 +37,7 @@ const BUILD = {
   contact: call('sections_create', { id: 'contact-main', page: 'contact', html: `<section class='kz-section'><div class='kz-container kz-split top'><div class='kz-stack'><h1>Tell us what the car does</h1><p>We answer on the same working day.</p><kz-slot name='contact'></kz-slot><kz-slot name='hours'></kz-slot><kz-slot name='map' mode='link'></kz-slot></div><kz-form name='contact' title='Write to us'></kz-form></div></section>` }),
   notify: call('notifications_set', { provider: 'resend', from: `${SHOP} <service@example.com>`, to: ['owner@example.com'], secret: 're_your_key' }),
   menu: call('menus_set', { name: 'main', items: [{ label: 'Services', href: '/services' }, { label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }] }),
+  footer: call('menus_set', { name: 'footer', items: [{ label: 'Workshop', children: [{ label: 'Services', href: '/services' }, { label: 'About', href: '/about' }] }] }),
   seo: call('seo_set', { page: 'home', patch: { title: `Car repair in ${TOWN} | ${SHOP}`, description: 'Brakes, tires, oil and inspections with a written price before we start.' } }),
   patch: call('sections_patch', { id: 'home-hero', ops: [{ op: 'setText', path: '0.0.1', text: 'Your car back by tonight' }] }),
   languages: call('site_update', { patch: { locales: ['en', 'vi'] } }),
@@ -134,8 +135,11 @@ ${BUILD.contactPage}
 ${BUILD.contact}
 ${BUILD.notify}
 \`\`\`
-8. **Menu**, at most six items; \`footer\` is a menu of its own:
-   \`${BUILD.menu}\`
+8. **Menu**, at most six items; further pages go into the \`children\` of one (§4). \`footer\` is a menu of its own:
+\`\`\`
+${BUILD.menu}
+${BUILD.footer}
+\`\`\`
 9. **SEO.** Each page has its own title (under 60 characters: what and where) and description (under 160):
    \`${BUILD.seo}\`
 10. **Check.** \`validate\`, then look at every page. With a browser, open
@@ -195,7 +199,9 @@ media_update {"path":"home/workshop.svg","alt":{"vi":"Hai chiếc xe trên cầu
 - **Components**: reusable fragments: \`<kz-component name="…"></kz-component>\`; also entry cards and entry page templates.
 - **Item types + entries**: structured content (services, team, gallery). Fields: text, richtext, number, money, bool, date, select,
   image, url, ref (\`"to":"<type id>"\`, \`"many":true\` for a list: links to other entries). Optional \`url\` pattern gives each entry a page.
-- **Menus** per locale (\`main\` for the header, \`footer\` for the footer). **Forms** store leads (\`leads_list\`, see §7).
+- **Menus** per locale (\`main\` for the header, \`footer\` for the footer). \`children\` of an item are a submenu in the header and a
+  column of links headed by its label in the footer; such an item needs no \`href\`. Footer items without children stand with the
+  phone, email and address. **Forms** store leads (\`leads_list\`, see §7).
 - **Media**: \`media_upload\` (public URL or base64; one request may carry ${bodyMB} MB of JSON, enough for a ${fileMB} MB file) →
   \`<img src="/media/<path>" alt="…">\`. Width/height, AVIF/WebP srcset, lazy loading and high priority for the first image are
   added for you. A new file is public from the next \`publish\` on; before that its address answers 404, except in the draft preview

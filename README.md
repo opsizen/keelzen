@@ -159,6 +159,22 @@ marked. New pictures wait for the publish as well:
 until then only the admin and the preview show them. With several sites on one server you can edit all of them in the admin of one
 address: each site shows its own pictures there.
 
+### Menus
+
+The **Menus** screen has a menu `main` for the header and a menu `footer` for the footer, per language. The plus on an item adds a
+sub-item:
+
+- In the header the sub-items open below their item, with the mouse and with the Tab key; on phones the menu button lists them all.
+- In the footer an item with sub-items becomes a column of links with its label as heading. Items without sub-items stand with your phone
+  number, email and address.
+
+An item with sub-items can do without a link; it is then only a heading. Agents send the same with `menus.set`, with the sub-items as
+`children`:
+
+```json
+{"name":"footer","items":[{"label":"Workshop","children":[{"label":"Services","href":"/services"},{"label":"About","href":"/about"}]}]}
+```
+
 ### Take a change back
 
 The **Publish** screen lists every change of the draft. **Undo** on a line shows the text before and after, and puts that one record back;
