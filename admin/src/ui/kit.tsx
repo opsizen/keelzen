@@ -245,12 +245,12 @@ export function Field({ label, hint, error, children, wide }: { label: ReactNode
 }
 
 /** Like Field, for content that is more than one control: a <label> would press the first button in it. */
-export function FieldGroup({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+export function FieldGroup({ label, hint, error, children }: { label: string; hint?: ReactNode; error?: string; children: ReactNode }) {
   return (
     <div className={'field' + (error ? ' has-err' : '')} role="group" aria-label={label}>
       <span className="lbl">{label}</span>
       {children}
-      {error && <span className="err">{error}</span>}
+      {error ? <span className="err">{error}</span> : hint ? <span className="hint">{hint}</span> : null}
     </div>
   );
 }

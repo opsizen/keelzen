@@ -181,7 +181,7 @@ export const SettingsSchema = z.looseObject({
   }).optional(),
   seo: z.looseObject({
     titleTemplate: z.string().default('%s | %site'),
-    image: z.string().optional(),
+    image: z.string().optional().describe('Share picture of every page without its own (seo.image, or the cover of an article): /media/… or https, PNG, JPEG, WebP or GIF, best 1200×630 pixels.'),
     noindex: z.boolean().default(false),
   }).default({ titleTemplate: '%s | %site', noindex: false }),
   css: z.string().max(200_000).default('').describe('Site stylesheet (theme.setCss).'),
@@ -192,7 +192,7 @@ export type Settings = z.infer<typeof SettingsSchema>;
 export const SeoSchema = z.looseObject({
   title: z.string().max(200).optional(),
   description: z.string().max(400).optional(),
-  image: z.string().optional(),
+  image: z.string().optional().describe('Share picture: /media/… or https, PNG, JPEG, WebP or GIF, best 1200×630 pixels, no SVG. Without it: the cover of an article, seo.image of the settings, the first picture of the page at least 600 pixels wide.'),
   noindex: z.boolean().optional(),
   canonical: z.string().optional(),
   schema: z.array(z.record(z.string(), z.unknown())).max(10).optional().describe('Extra schema.org JSON-LD objects for this page (each needs "@type").'),

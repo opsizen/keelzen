@@ -125,7 +125,8 @@ token which site you mean when the address does not.
 
 Then ask your agent to read the site guide and build your website, for example: *"Read the site guide, ask me what you need to know about my
 business, then build and publish the website."* The guide leads it from the empty site to the finished one: questions, pages, design, pictures,
-contact form, search engines, checks, publishing and later changes. Before it goes live, `validate` reports sample text that is still on a page.
+contact form, search engines, checks, publishing and later changes. Before it goes live, `validate` reports sample text that is still on a page,
+and pages without a picture for shared links.
 The guide is the tool `site_guide`, and also a page:
 `http://localhost:8080/_kz/agent/SKILL.md`. The same commands are there without MCP: over HTTP (`POST /api/cmd/<name>`, list at
 `GET /api/commands`) and in the shell:
@@ -148,6 +149,10 @@ manage every site; site tokens manage one site, and actions the token's scopes d
 dashboard, pages per language with a section editor and live draft preview, blog, design tokens and presets, media, menus, redirects,
 SEO, item types and entries, forms and leads, publish/rollback/restore, agents and tokens, and settings. The admin speaks English and
 Vietnamese; each browser picks its own language. Ctrl+K jumps to any page or section.
+
+When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the **SEO**
+screen (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), and another one in the form of any page. An article uses
+its cover. Without any of these a page shows its first picture that is at least 600 pixels wide.
 
 You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the preview,
 and what you do not touch stays as it is. The second tab has the HTML. On the **Blog** screen you set up a blog, write articles with

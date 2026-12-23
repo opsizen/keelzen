@@ -4,6 +4,8 @@
 
 - You can give the items of the main menu sub-items: on computers they open below their item with the mouse and the keyboard, without JavaScript, stay inside the window and mark the current page. Before, only the menu on phones showed them. An item that is only the heading of its sub-items needs no link.
 - You can group the links of the footer: an item of the menu `footer` with sub-items is a column with its label as heading. When the site has no phone number, email or address, the links in the footer no longer stand under the heading "Contact".
+- You get a picture with every link that somebody shares: a page without its own shows the share image of the site, which you choose once on the **SEO** screen or with `site.update {"patch":{"seo":{"image":"/media/share.jpg"}}}`, and without that its first picture that is at least 600 pixels wide. Its size and description are sent along, an SVG is no longer used because apps do not show it, and `validate` names the pages that still have no picture and a chosen one that cannot be shown.
+- You can use `$$`, `$&` or `%site` in the title of a page or article and in the name of the site: the browser tab, search results and shared links show it as you wrote it.
 
 ## 1.0.0 — 2026-12-23
 

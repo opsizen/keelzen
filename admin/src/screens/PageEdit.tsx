@@ -9,6 +9,7 @@ import { Btn, Card, Empty, ErrorBox, Field, FieldGroup, Icon, Loading, PageHead,
 import { PictureInput } from '../ui/Pictures';
 import { Preview } from '../ui/Preview';
 import { moveItem } from './shared';
+import { SHARE_TYPES } from '../../../src/core/media';
 import { newSection } from '../../../src/core/starter';
 
 interface PageFull {
@@ -126,7 +127,7 @@ export default function PageEdit({ id }: { id: string }) {
                 <h3 className="h3">{t('nav.seo')}</h3>
                 <Field label={t('seo.title')} hint={t('seo.titleHint')} error={errs['seo.title']}><input className="inp" maxLength={200} value={f.seoTitle} onChange={(e) => setF({ ...f, seoTitle: e.target.value })} /></Field>
                 <Field label={t('seo.description')} hint={`${f.description.length}/160 · ${t('seo.descriptionHint')}`} error={errs['seo.description']}><textarea className="inp" rows={3} maxLength={400} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-                <FieldGroup label={t('seo.image')} error={errs['seo.image']}><PictureInput url label={t('seo.image')} readOnly={!canEdit} value={f.image} onChange={(image) => setF((x) => ({ ...x, image }))} /></FieldGroup>
+                <FieldGroup label={t('seo.image')} hint={t('seo.imageHint')} error={errs['seo.image']}><PictureInput url types={SHARE_TYPES} label={t('seo.image')} readOnly={!canEdit} value={f.image} onChange={(image) => setF((x) => ({ ...x, image }))} /></FieldGroup>
                 <label className="check"><input type="checkbox" checked={f.noindex} onChange={(e) => setF({ ...f, noindex: e.target.checked })} />{t('seo.noindex')}</label>
                 <div className="row"><Btn kind="pri" type="submit" busy={busy}>{t('common.save')}</Btn></div>
               </fieldset>

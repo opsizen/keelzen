@@ -13,6 +13,7 @@ import type { SiteData } from '../core/site.js';
 import { buildUrlTable, normPath, type UrlTable } from '../core/urls.js';
 import { KZ_TAGS, textOf } from './expand.js';
 import { pagedRoute, renderRoute } from './page.js';
+import { shareProblem } from './share.js';
 import { iconMediaPath } from '../core/site-icon.js';
 
 export interface Issue { code: string; message: string; fix: string; where: string }
@@ -30,6 +31,7 @@ const FIX: Record<string, string> = {
   field_unknown: 'Add the field to the item type (types.set) or fix the name.',
 };
 
+const SHARE_FORMAT = 'PNG, JPEG, WebP or GIF, best 1200×630 pixels, no SVG';
 const SAMPLE_FIX = 'Write the real text of the business (sections.patch, sections.update), or delete the section (sections.delete).';
 const CONTENT_TAGS = new Set(['img', 'svg', 'video', 'audio', 'iframe', 'form']);
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -154,12 +156,14 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     const title = /<title>([^<]*)<\/title>/.exec(res.html)?.[1] ?? '';
     if (title.length > 65) warnings.push({ code: 'title_long', message: `Title is ${title.length} characters.`, fix: 'Keep titles under 60 characters (seo.set {title}).', where });
     if (!/<meta name="description"/.test(res.html)) warnings.push({ code: 'description_missing', message: 'Page has no meta description.', fix: 'Set one with seo.set {description} or site.update {description}.', where });
+    const owner = (route.kind === 'page' ? d.pages : d.entries).find((x) => x.id === route.id)!;
+    checkShareImage(d, owner.seo.image, where, `seo.set {"${route.kind}":"${route.id}","patch":{"image":"/media/<path>"}}`, warnings);
+    if (!/<meta property="og:image"/.test(res.html)) warnings.push({ code: 'share_image_missing', message: `The page ${route.path} has no share picture: apps and social networks show its link without one.`, fix: `Set one for the whole site with site.update {"patch":{"seo":{"image":"/media/<path>"}}}, or for this page with seo.set {image}: ${SHARE_FORMAT}.`, where });
     if (!hasContent(mainEl)) warnings.push({ code: 'sample_text', message: `The page ${route.path} has no content.`, fix: 'Add sections (sections.create {page, html}), or keep the page a draft until it has some (pages.update {"status":"draft"}).', where });
     // Each text once, at the narrowest place: its section, the settings for header and footer, else the page.
     const around = samplesIn(bodyEl, mainEl);
     for (const x of around) warnings.push({ code: 'sample_text', message: `The header or footer still shows the sample text "${x}".`, fix: 'Change it in the settings (site.update: name, tagline, description, footer) or in the menus (menus.set).', where: 'settings' });
-    const sections = (route.kind === 'page' ? d.pages : d.entries).find((x) => x.id === route.id)!.sections;
-    const known = new Set([...around, ...sections.flatMap((id) => [...(samples.get(id) ?? [])])]);
+    const known = new Set([...around, ...owner.sections.flatMap((id) => [...(samples.get(id) ?? [])])]);
     const description = /<meta name="description" content="([^"]*)"/.exec(res.html)?.[1] ?? '';
     for (const x of new Set([...samplesIn(mainEl), ...sampleTexts(title), ...sampleTexts(description)])) if (!known.has(x)) warnings.push({ code: 'sample_text', message: `The page still has the sample text "${x}" in its title, description, a component or an entry.`, fix: 'Write the real text of the business (seo.set, pages.update, entries.update, components.set).', where });
   }
@@ -167,6 +171,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   for (const c of checkContrast(d.tokens)) warnings.push({ code: 'low_contrast', message: `Contrast ${c.pair} is ${c.ratio}:1 (needs ${c.min}:1).`, fix: c.fix, where: 'tokens' });
   for (const r of d.redirects) if (r.to.startsWith('/') && !linkResolves(d, table, r.to)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from });
 
+  checkShareImage(d, s.seo.image, 'settings.seo.image', 'site.update {"patch":{"seo":{"image":"/media/<path>"}}}', warnings);
   const icon = iconMediaPath(d);
   if (!icon) warnings.push({ code: 'icon_not_set', message: 'The site has no icon: browsers request /favicon.ico and get a 404.', fix: 'Upload a square PNG (512×512) or SVG with media.upload, then site.update {"patch":{"icon":"/media/<path>"}}.', where: 'settings.icon' });
   else if (!d.media.has(icon)) errors.push({ code: 'icon_missing', message: `settings.icon points to /media/${icon}, which does not exist.`, fix: 'Upload the file with media.upload or fix settings.icon.', where: 'settings.icon' });
@@ -175,6 +180,12 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   const uniq = (list: Issue[]) => [...new Map(list.map((i) => [`${i.code}|${i.message}|${i.where}`, i])).values()];
   const errs = uniq(errors);
   return { ok: errs.length === 0, errors: errs, warnings: uniq(warnings).slice(0, 300), checked: { routes: table.byPath.size, sections: used.size } };
+}
+
+/** A chosen share picture that nobody would see: the page takes the next one (share.ts). */
+function checkShareImage(d: SiteData, src: string | undefined, where: string, call: string, warnings: Issue[]) {
+  const why = src && shareProblem(d, src);
+  if (why) warnings.push({ code: 'share_image_ignored', message: `The share picture ${src} is not used: ${why}.`, fix: `Choose another one with ${call}: ${SHARE_FORMAT}.`, where });
 }
 
 function checkFragmentRefs(d: SiteData, html: string, where: string, classes: Set<string>, errors: Issue[], warnings: Issue[]) {

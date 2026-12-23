@@ -11,8 +11,8 @@ import { EXAMPLES, EXAMPLE_AUTHOR } from '../core/starter.js';
 
 /** A tool call as the guide shows it. */
 const call = (tool: string, input: unknown) => `${tool} ${JSON.stringify(input)}`;
-/** A small stand-in picture, so that the upload in the guide runs as it is. */
-const PICTURE = btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><path fill="#ccd" d="M0 0h4v3H0z"/></svg>');
+/** A stand-in picture (one color, 1200×630), so that the calls with it run as they are. */
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAABLAAAAJ2AQMAAAB1jukfAAAAA1BMVEXMzN2g4mTVAAAAc0lEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXg1zqQAB6RqMPAAAAABJRU5ErkJggg==';
 const SHOP = EXAMPLES.repair.name;
 const TOWN = EXAMPLES.bakery.word;
 
@@ -24,8 +24,8 @@ const BUILD = {
     header: { cta: { label: 'Get a quote', href: '/contact' } }, dock: { enabled: true },
   } }),
   colors: call('tokens_update', { patch: { colors: { primary: '#1e4e79', accent: '#8a5a2b' }, fonts: { heading: { family: 'montserrat', weight: 700 }, body: { family: 'open-sans', weight: 400 } } } }),
-  picture: call('media_upload', { path: 'home/workshop.svg', data: PICTURE, alt: 'Two cars on lifts in the workshop' }),
-  home: call('sections_update', { id: 'home-hero', html: `<section class='kz-section kz-hero'><div class='kz-container kz-split'><div class='kz-stack'><span class='kz-eyebrow'>Car repair in ${TOWN}</span><h1>Your car fixed right, at the price we quoted</h1><p class='kz-lead'>Brakes, tires, oil and inspections. You get a written price before we start.</p><div class='kz-cluster'><a class='kz-btn primary lg' href='/contact'>Get a quote</a><a class='kz-btn ghost lg' href='/services'>Services and prices</a></div></div><div class='kz-media ratio-4x3'><img src='/media/home/workshop.svg' alt='Two cars on lifts in the workshop'></div></div></section>` }),
+  picture: call('media_upload', { path: 'home/workshop.png', data: PICTURE, alt: 'Two cars on lifts in the workshop' }),
+  home: call('sections_update', { id: 'home-hero', html: `<section class='kz-section kz-hero'><div class='kz-container kz-split'><div class='kz-stack'><span class='kz-eyebrow'>Car repair in ${TOWN}</span><h1>Your car fixed right, at the price we quoted</h1><p class='kz-lead'>Brakes, tires, oil and inspections. You get a written price before we start.</p><div class='kz-cluster'><a class='kz-btn primary lg' href='/contact'>Get a quote</a><a class='kz-btn ghost lg' href='/services'>Services and prices</a></div></div><div class='kz-media ratio-4x3'><img src='/media/home/workshop.png' alt='Two cars on lifts in the workshop'></div></div></section>` }),
   aboutPage: call('pages_create', { slug: 'about', title: 'About us', seo: { description: `Who works at ${SHOP}, and how a repair goes from the first look to the bill.` } }),
   about: call('sections_create', { id: 'about-story', page: 'about', html: `<section class='kz-section'><div class='kz-container narrow kz-stack'><h1>Two mechanics who show you the worn part</h1><p class='kz-lead'>${SHOP} is a workshop with two lifts. The person who answers the phone also works on your car.</p><h2>How we work</h2><ul class='kz-list-check'><li>We look first and call you with a price</li><li>Nothing is replaced without your yes</li><li>You get the old parts back if you want them</li></ul></div></section>` }),
   type: call('types_set', { id: 'service', def: { name: 'Service', fields: [{ name: 'note', label: 'Note', type: 'text' }, { name: 'price', label: 'Price', type: 'money' }] } }),
@@ -39,12 +39,13 @@ const BUILD = {
   menu: call('menus_set', { name: 'main', items: [{ label: 'Services', href: '/services' }, { label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }] }),
   footer: call('menus_set', { name: 'footer', items: [{ label: 'Workshop', children: [{ label: 'Services', href: '/services' }, { label: 'About', href: '/about' }] }] }),
   seo: call('seo_set', { page: 'home', patch: { title: `Car repair in ${TOWN} | ${SHOP}`, description: 'Brakes, tires, oil and inspections with a written price before we start.' } }),
+  share: call('site_update', { patch: { seo: { image: '/media/home/workshop.png' } } }),
   patch: call('sections_patch', { id: 'home-hero', ops: [{ op: 'setText', path: '0.0.1', text: 'Your car back by tonight' }] }),
   languages: call('site_update', { patch: { locales: ['en', 'vi'] } }),
   translate: call('pages_translate', { id: 'about', locale: 'vi', slug: 'gioi-thieu', title: 'Giới thiệu' }),
   quote: call('forms_create', { id: 'quote', kind: 'custom', fields: [{ name: 'phone', type: 'tel', label: 'Phone', required: true }, { name: 'job', type: 'select', label: 'What is it about?', options: ['Brakes', 'Tires'] }] }),
   blog: call('blog_setup', { categories: ['News'], authors: [EXAMPLE_AUTHOR] }),
-  article: call('entries_create', { type: 'article', title: 'When to change your tires', fields: { summary: 'One or two sentences.', cover: '/media/home/workshop.svg', body: '<p>…</p><h2>…</h2>', categories: ['news'], author: 'robin-example' } }),
+  article: call('entries_create', { type: 'article', title: 'When to change your tires', fields: { summary: 'One or two sentences.', cover: '/media/home/workshop.png', body: '<p>…</p><h2>…</h2>', categories: ['news'], author: 'robin-example' } }),
 };
 
 /** `maxApiBody`: the body cap of this installation (platform.maxApiBody). */
@@ -142,6 +143,9 @@ ${BUILD.footer}
 \`\`\`
 9. **SEO.** Each page has its own title (under 60 characters: what and where) and description (under 160):
    \`${BUILD.seo}\`
+   Then the picture that apps show with a shared link: PNG, JPEG, WebP or GIF, best 1200×630, no SVG. One for the site, and \`image\` in
+   \`seo_set\` for a page that deserves its own:
+   \`${BUILD.share}\`
 10. **Check.** \`validate\`, then look at every page. With a browser, open
     \`${origin}/_kz/preview-entry?token=<TOKEN>&site=${slug}&path=/\` once (it signs in for two hours and drops the token from the address),
     then \`${origin}/_kz/preview/services?site=${slug}\` and so on, at 390 px (phone) and 1440 px (computer) width: nothing scrolls sideways or is cut
@@ -171,7 +175,7 @@ without English set \`locales\` and \`defaultLocale\` first, create its home pag
 \`\`\`
 ${BUILD.languages}
 ${BUILD.translate}
-media_update {"path":"home/workshop.svg","alt":{"vi":"Hai chiếc xe trên cầu nâng trong xưởng"}}
+media_update {"path":"home/workshop.png","alt":{"vi":"Hai chiếc xe trên cầu nâng trong xưởng"}}
 \`\`\`
 
 ## 4. How a site is organized
@@ -291,7 +295,7 @@ Color presets: ${PRESETS.map((p) => `\`${p.id}\``).join(', ')}. Fonts: ${fontCat
    \`date\` is \`YYYY-MM-DD\` or a full time with offset; without it the article gets today's date. A date in the future does not delay
    anything: keep the article \`"status":"draft"\` until it may go out.
 3. Addresses: \`/blog/<slug>\`, \`/blog/category/<slug>\`, \`/blog/author/<slug>\`, further pages \`/blog/page/2\`, feed \`/blog/feed.xml\`; other
-   languages with their prefix (\`/vi/blog/…\`). Feed, BlogPosting data, share picture (the cover), breadcrumbs and sitemap are automatic.
+   languages with their prefix (\`/vi/blog/…\`). Feed, BlogPosting data, share picture (the cover, unless it is an SVG), breadcrumbs and sitemap are automatic.
 4. Another language: \`entries_create\` with \`locale\` and \`translationOf\`, for categories and authors too; an article shows only those
    that exist in its language.
 5. Lists anywhere, for example on Home: \`<kz-slot name="list" of="article" limit="3"></kz-slot>\`.

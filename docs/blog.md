@@ -92,6 +92,8 @@ the admin names it.
 
 - `summary` is shown on cards and in the feed, and is the description for search engines unless you set one with `seo.set`.
 - `cover` is on the card, on top of the article, in the feed, and the picture that is shown when somebody shares the link.
+  Apps show no SVG or AVIF there: such an article is shared with the share image of the site, which is set on the **SEO** screen or with
+  `site.update {"patch":{"seo":{"image":"/media/share.jpg"}}}`.
 - `body` is HTML. Pictures in it get their size and smaller AVIF/WebP versions like everywhere else; a missing file blocks publishing.
 - `categories` and `author` take the slug or id of the entries.
 - `date` is a day (`2027-01-31`) or a full time with its offset (`2027-01-31T08:00:00-06:00`). Without it the article gets today's date in

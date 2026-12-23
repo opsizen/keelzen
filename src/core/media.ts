@@ -27,6 +27,9 @@ export const originalKey = (slug: string, sha: string) => originalsPrefix(slug) 
 export const mediaUrl = (item: { path: string; sha: string; replaced?: boolean }, draft: boolean) => `/media/${item.path}${item.replaced || draft ? `?v=${item.sha.slice(0, 16)}` : ''}`;
 
 type MediaView = { media: Map<string, MediaItem>; snapshotId: number | null };
+/** The media item of an address as it is written in settings, fields and pages. */
+export const mediaItem = (d: Pick<MediaView, 'media'>, src: string): MediaItem | undefined =>
+  d.media.get(tryDecode(/^\/media\/(?!_v\/)([^?#]+)/.exec(src)?.[1] ?? '') ?? '');
 /** mediaUrl for an address as it is written in settings, fields and CSS ("/media/a.jpg"). Any other address stays as it is. */
 export function mediaSrc(d: MediaView, src: string): string {
   const m = /^\/media\/(?!_v\/)([^?#]+)(?:\?v=[0-9a-f]+)?(#.*)?$/.exec(src);
@@ -114,6 +117,12 @@ export function probeHeader(b: Uint8Array): ImageInfo | null {
 }
 
 export const isRaster = (mime: string) => /^image\/(png|jpeg|webp|avif)$/.test(mime);
+
+/** Pictures that apps and social networks show with a shared link. They show no SVG, and most of them no AVIF. */
+export const SHARE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+export const isShareable = (mime: string) => SHARE_TYPES.includes(mime);
+/** A picture of the page itself is shared from this width on. A smaller one is an icon or a portrait, and is shown small. */
+export const MIN_SHARE_WIDTH = 600;
 
 /** Widths to generate for an original of width `w`. */
 export function variantWidths(w: number | undefined): number[] {

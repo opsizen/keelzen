@@ -348,7 +348,7 @@ define({
 // ---- SEO ----
 define({
   name: 'seo.set', title: 'Set SEO of a page or entry', scope: 'content', write: true, atomic: true,
-  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (/media/… or https), noindex, canonical, schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
+  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (share picture, /media/… or https: PNG, JPEG, WebP or GIF, no SVG), noindex, canonical, schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
   input: o({ page: idStr.optional(), entry: idStr.optional(), patch: z.record(z.string(), z.unknown()) }),
   example: { page: 'services', patch: { title: `Check-ups, fillings and crowns | ${EXAMPLES.dental.name}`, description: 'Dental care for adults and children: check-ups, cleanings, fillings and crowns.' } },
   run(ctx, input) {

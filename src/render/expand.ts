@@ -6,7 +6,7 @@ import { dangerousUrl } from '../core/html/safe.js';
 import { MAX_TABS } from '../core/css.js';
 import { icon } from '../core/icons.js';
 import { formatDate, formatMoney, formatTime, pick, t } from '../i18n/index.js';
-import { isRaster, mediaUrl, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
+import { isRaster, isShareable, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import type { Entry, ItemType, MediaItem } from '../core/schema.js';
 import { weekHours } from '../core/hours.js';
 import { formHtml } from './form.js';
@@ -28,6 +28,8 @@ export interface RenderCtx {
   canTransform: boolean;
   crumbs: Crumb[];
   imgSeen: number;
+  /** Set while rendering: the first picture that is big enough to be the share picture (share.ts). */
+  picture?: { src: string; alt?: string };
   formSeen: number;
   /** <kz-tabs> rendered on this page (unique ids). */
   tabSeen: number;
@@ -80,6 +82,7 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
   ctx.imgSeen++;
   const metaAlt = meta ? mediaAlt(meta, ctx.locale) : undefined;
   if (!a.has('alt') && metaAlt) a.set('alt', metaAlt);
+  if (meta && isShareable(meta.mime) && (meta.width ?? 0) >= MIN_SHARE_WIDTH) ctx.picture ??= { src, alt: a.get('alt') };
   if (meta?.width && meta.height && (!a.has('width') || !a.has('height'))) {
     a.set('width', String(meta.width));
     a.set('height', String(meta.height));

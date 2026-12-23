@@ -21,6 +21,7 @@ import Items from '../src/screens/Items';
 import Media from '../src/screens/Media';
 import Palette from '../src/screens/Palette';
 import Publish from '../src/screens/Publish';
+import Seo from '../src/screens/Seo';
 import { actorName, changedText, coerceField, contrastRatio, dayIn, loc, mcpConfigs, moveItem, translationMatrix, type Entry, type ItemType, type MediaItem, type PageSummary } from '../src/screens/shared';
 import BodyEditor from '../src/ui/BodyEditor';
 import { PictureInput } from '../src/ui/Pictures';
@@ -620,6 +621,22 @@ describe('components', () => {
       expect((await screen.findByText(/Still on/)).textContent).toContain('VI');
       expect(screen.getByText(/cannot stay under the page team/).closest('li')!.textContent).toContain('Giới thiệu');
     });
+  });
+
+  it('SEO sets the share image of the site from the pictures that apps can show', async () => {
+    const settings = { name: 'Salon', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' };
+    const saved: unknown[] = [];
+    const media = ['a.svg', 'b.jpg', 'c.avif'].map((path) => ({ path, src: `/media/${path}`, mime: { svg: 'image/svg+xml', jpg: 'image/jpeg', avif: 'image/avif' }[path.split('.')[1]!], size: 1, sha: 'x' }));
+    const call = async (name: string, input: unknown): Promise<any> => { if (name === 'site.update') saved.push(input); return { pages: [], media }; };
+    const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call };
+    const session = makeSession({ id: 't', name: 'n', scopes: ['design'], site: 'salon' }, [{ name: 'site.update', title: '', scope: 'design', write: true }], () => {});
+    render(<ToastProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Seo /></SiteCtx.Provider></SessionCtx.Provider></ToastProvider>);
+    await screen.findByText(/every page without its own picture/);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose picture: Share image' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'b.jpg' }));
+    expect(screen.queryByRole('button', { name: /svg|avif/ })).toBe(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved).toEqual([{ patch: { seo: { titleTemplate: '%s | %site', image: '/media/b.jpg', noindex: false } } }]));
   });
 
   describe('Agents shows an MCP address that works', () => {

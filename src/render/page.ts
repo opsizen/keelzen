@@ -14,6 +14,7 @@ import { buildUrlTable, normPath, pagedPath, parsePaged, type Route, type UrlTab
 import { articleMeta, articleOf, blogPostingLd, feedOf, feedTitle, feedXml, summaryOf } from './blog.js';
 import { announcementHtml, dockHtml, footerHtml, headerHtml } from './chrome.js';
 import { addressLine, breadcrumbHtml, expandHtml, type Crumb, type RenderCtx, type Warning } from './expand.js';
+import { sharePicture, shareTags, type SharePicture } from './share.js';
 import { SITE_JS_PATH } from './assets.js';
 
 export interface RenderOpts {
@@ -137,7 +138,7 @@ function entryMain(ctx: RenderCtx, e: Entry): string {
   return head + sectionsHtml(ctx, e.sections);
 }
 
-export function documentHtml(ctx: RenderCtx, o: { title: string; description: string; canonical: string; noindex: boolean; main: string; image?: string; jsonld: unknown[]; origin: string; article?: [string, string][]; feed?: { href: string; title: string } }): string {
+export function documentHtml(ctx: RenderCtx, o: { title: string; description: string; canonical: string; noindex: boolean; main: string; picture?: SharePicture; jsonld: unknown[]; origin: string; article?: [string, string][]; feed?: { href: string; title: string } }): string {
   const d = ctx.data;
   const s = d.settings;
   const L = ctx.locale;
@@ -169,7 +170,7 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
     `<meta property="og:url" content="${escAttr(o.canonical)}">`,
     `<meta property="og:site_name" content="${escAttr(s.name)}">`,
     `<meta property="og:locale" content="${escAttr(L.replace('-', '_'))}">`,
-    o.image ? `<meta property="og:image" content="${escAttr(o.image)}"><meta name="twitter:card" content="summary_large_image">` : '',
+    ...shareTags(o.picture),
     `<meta name="theme-color" content="${escAttr(d.tokens.colors.surface)}">`,
     ...iconLinks(d),
     ...css.preload.map((f) => `<link rel="preload" href="/_kz/fonts/${f}" as="font" type="font/woff2" crossorigin>`),
@@ -179,6 +180,9 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
   ].filter(Boolean);
   return `<!doctype html>\n<html lang="${escAttr(L)}">\n<head>\n${head.join('\n')}\n</head>\n<body${dock ? ' class="has-dock"' : ''}>\n${body}\n</body>\n</html>\n`;
 }
+
+/** <title> of a page without one of its own. One pass with a function: the texts may hold "%site", "$$" or "$&" themselves. */
+const titleFrom = (template: string, title: string, site: string) => template.replace(/%site|%s/g, (m) => (m === '%site' ? site : title));
 
 function newCtx(d: SiteData, table: UrlTable, route: Route | null, locale: string, opts: RenderOpts, pagePath: string, page = 1): RenderCtx {
   return { data: d, table, route, locale, page, canTransform: opts.canTransform, crumbs: route ? crumbsFor(d, table, route) : [], imgSeen: 0, formSeen: 0, tabSeen: 0, faqs: [], warnings: [], pagePath, now: opts.now, sent: opts.sent };
@@ -228,20 +232,25 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
   if (!counts) pageCounts.set(table, (counts = new Map()));
   counts.set(route.path, pages);
   const isHome = route.path === '/' || route.path === `/${route.locale}`;
-  const fullTitle = seo.title ?? (isHome && route.kind === 'page' ? (title === s.name ? s.name : `${s.name} | ${title}`) : s.seo.titleTemplate.replace('%s', title).replace('%site', s.name));
-  const image = absUrl(opts.origin, mediaSrc(d, seo.image ?? article?.parts.cover ?? s.seo.image ?? ''));
+  const fullTitle = seo.title ?? (isHome && route.kind === 'page' ? (title === s.name ? s.name : `${s.name} | ${title}`) : titleFrom(s.seo.titleTemplate, title, s.name));
+  // Before the header is rendered: its logo is no picture of the page.
+  const picture = sharePicture(ctx, opts.origin, [seo.image, article?.parts.cover, s.seo.image]);
   const description = seo.description ?? summary ?? pick(s.description, route.locale, s.defaultLocale);
   const jsonld: unknown[] = [businessLd(d, opts.origin, route.locale)];
   if (isHome) jsonld.push({ '@context': 'https://schema.org', '@type': 'WebSite', name: s.name, url: opts.origin + route.path, inLanguage: route.locale });
   if (ctx.crumbs.length >= 2) jsonld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: ctx.crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: opts.origin + c.path })) });
   if (ctx.faqs.length) jsonld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: ctx.faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
-  if (article) jsonld.push(blogPostingLd(d, table, article.entry, article.parts, { origin: opts.origin, url: opts.origin + route.path, image, description }));
+  if (article) {
+    // Search engines read an SVG too, so an article keeps its own cover here.
+    const image = absUrl(opts.origin, mediaSrc(d, seo.image ?? article.parts.cover ?? '')) ?? picture?.url;
+    jsonld.push(blogPostingLd(d, table, article.entry, article.parts, { origin: opts.origin, url: opts.origin + route.path, image, description }));
+  }
   for (const block of seo.schema ?? []) jsonld.push({ '@context': 'https://schema.org', ...block });
   const feed = feedOf(d, table, route);
   const html = documentHtml(ctx, {
     title: page === 1 ? fullTitle : `${fullTitle} – ${t(route.locale, 'page_n', { n: page })}`, description,
     canonical: seo.canonical && page === 1 ? absUrl(opts.origin, seo.canonical)! : opts.origin + path,
-    noindex: !!(opts.preview || seo.noindex || s.seo.noindex), main, image, jsonld, origin: opts.origin,
+    noindex: !!(opts.preview || seo.noindex || s.seo.noindex), main, picture, jsonld, origin: opts.origin,
     article: article && articleMeta(d, table, article.parts, opts.origin),
     feed: feed && { href: opts.origin + feed.path, title: feedTitle(d, feed) },
   });

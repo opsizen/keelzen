@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import { Btn, Card, ErrorBox, Field, FieldGroup, Loading, PageHead, Tag, useAction, useLoad } from '../ui/kit';
 import { PictureInput } from '../ui/Pictures';
 import type { PageSummary } from './shared';
+import { SHARE_TYPES } from '../../../src/core/media';
 
 interface PageSeo extends PageSummary { seo: { title?: string; description?: string; noindex?: boolean } }
 
@@ -34,7 +35,7 @@ export default function Seo() {
           <fieldset disabled={!s.can('site.update')}>
             <div className="grid g2">
               <Field label={t('seo.titleTemplate')} hint={t('seo.titleTemplateHint')}><input className="inp mono" value={d.titleTemplate} onChange={(e) => setD({ ...d, titleTemplate: e.target.value })} /></Field>
-              <FieldGroup label={t('seo.image')}><PictureInput url label={t('seo.image')} readOnly={!s.can('site.update')} value={d.image} onChange={(image) => setD((x) => ({ ...x, image }))} /></FieldGroup>
+              <FieldGroup label={t('seo.image')} hint={t('seo.siteImageHint')}><PictureInput url types={SHARE_TYPES} label={t('seo.image')} readOnly={!s.can('site.update')} value={d.image} onChange={(image) => setD((x) => ({ ...x, image }))} /></FieldGroup>
             </div>
             <label className="check"><input type="checkbox" checked={d.noindex} onChange={(e) => setD({ ...d, noindex: e.target.checked })} />{t('seo.siteNoindex')}</label>
             <div className="row"><Btn kind="pri" type="submit">{t('common.save')}</Btn></div>
