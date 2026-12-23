@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- You can work in the admin on a slow or busy computer without a key or click going to the wrong place: a dialog and the command palette are open from the moment they are on the page, where the page behind could still take them before. `npm run test:admin` no longer fails by chance on such a machine.
-
 ## 1.0.0 — 2026-12-23
 
 - You can run the whole of Keelzen (site, admin, MCP, publishing and forms) on Cloudflare Workers: try it with `npm run start:workers`, no Cloudflare account needed; see `docs/workers.md`.
@@ -43,3 +39,4 @@
 - You can change one deploy setting for Cloudflare, like the sender, with `deploy.cloudflare.set`: the domains, the analytics setting and everything else you leave out stay as they are.
 - You see every file that publishing an article would make public: a new file whose name is only similar to a picture of the article, like `cover.svg` next to `cover.svg.png`, is listed in the question before you publish.
 - You can open both a restored page and your draft article in the preview after you restore an older version, also when they had the same address: the draft gets a new one, and the answer names it. **Undo** does not take the address of a page or article away either: it is refused and says which one is in the way.
+- You can work in the admin on a slow or busy computer without a key or click going to the wrong place: a dialog and the command palette are open from the moment they are on the page, where the page behind could still take them before. `npm run test:admin` no longer fails by chance on such a machine.
