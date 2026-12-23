@@ -4,7 +4,7 @@ import { api, setUnauthorizedHandler, tokenStore, type Me } from './lib/api';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSession, useSite, type Session } from './lib/session';
 import { go, href, mayLeave, siteHref, useRoute } from './lib/router';
 import { I18nCtx, LANGS, initialLang, loadDict, makeFmt, saveLang, translate, useI18n, useT, type I18n } from './i18n';
-import { ConfirmProvider, ErrorBox, Icon, Loading, ToastProvider, useLoad } from './ui/kit';
+import { ConfirmProvider, ErrorBox, Foot, Icon, Loading, Logo, ToastProvider, useLoad } from './ui/kit';
 import { Login } from './screens/Login';
 import { Dashboard } from './screens/Dashboard';
 import { navItems } from './lib/nav';
@@ -156,7 +156,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
       <a className="skip" href="#main">{t('common.skip')}</a>
       <header className="top">
         <button type="button" className="burger" aria-label={t('nav.menu')} aria-expanded={menuOpen} onClick={() => setMenuOpen((x) => !x)}><Icon name="menu" /></button>
-        <a className="brand" href={site ? siteHref(site) : href('sites')}><span className="logo" aria-hidden="true">K</span><span className="hide-sm">Keelzen</span></a>
+        <a className="brand" aria-label="Keelzen" href={site ? siteHref(site) : href('sites')}><Logo /><span className="hide-sm">Keelzen</span></a>
         {site && <SiteSwitch site={site} instanceAdmin={instanceAdmin} />}
         {site && <ContentLocale />}
         <div className="grow" />
@@ -198,7 +198,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
         </div>
         <main id="main" className="main" tabIndex={-1}>
           <div className="content">{children}</div>
-          <footer className="foot">Keelzen · built with <a href="https://opsizen.ai" target="_blank" rel="noopener noreferrer">Opsizen</a></footer>
+          <Foot />
         </main>
       </div>
       {palette && <Suspense fallback={null}><Palette site={site} types={types} onClose={() => setPalette(false)} /></Suspense>}

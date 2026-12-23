@@ -1,0 +1,33 @@
+// Pages of the platform itself, which no site styles: the first-run setup, and /admin on a server without the built admin.
+// They wear the icon and the colours of the admin (admin/src/styles.css) and need no other file: the CSP allows them none.
+import { escHtml } from '../core/util.js';
+
+/** The icon of Keelzen, the same as admin/public/icon.svg. */
+export const PLATFORM_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-label="Keelzen"><path fill="#0B1E2D" d="M0 32V12A12 12 0 0 1 12 0H52A12 12 0 0 1 64 12V32Z"/><path fill="#D9482B" d="M0 32H64V52A12 12 0 0 1 52 64H12A12 12 0 0 1 0 52Z"/><path fill="#F7F4EE" d="M12 8H24V18A41.92 41.92 0 0 0 40 8H53A36.08 36.08 0 0 1 20 29.5H12ZM12 56H24V46A41.92 41.92 0 0 1 40 56H53A36.08 36.08 0 0 0 20 34.5H12Z"/></svg>';
+const ICON_URL = `data:image/svg+xml,${encodeURIComponent(PLATFORM_ICON)}`;
+
+const CSS = `*{box-sizing:border-box}
+body{margin:0;padding:2.5rem 1rem;background:#f6f7f9;color:#0b1e2d;font:16px/1.6 system-ui,sans-serif}
+main{max-width:38rem;margin:0 auto;padding:1.75rem;background:#fff;border:1px solid #e5e7eb;border-radius:10px;overflow-wrap:anywhere}
+.brand{display:flex;align-items:center;gap:.6rem;font-size:1.25rem;font-weight:700}
+h1{margin:1.25rem 0 .5rem;font-size:1.5rem;line-height:1.25}
+a{color:#1d4ed8}
+label{display:grid;gap:.3rem;margin:1rem 0;font-weight:600}
+small{color:#5b6474;font-weight:400}
+input{width:100%;font:inherit;font-weight:400;color:inherit;padding:.55rem .7rem;border:1px solid #b6bdc6;border-radius:7px}
+button{font:inherit;font-weight:600;padding:.6rem 1.2rem;border:0;border-radius:7px;background:#c23c20;color:#f7f4ee;cursor:pointer}
+button:hover{background:#a33119}
+:focus-visible{outline:2px solid #0b1e2d;outline-offset:2px}
+.err{padding:.6rem .8rem;border-radius:7px;background:#fdecea;color:#b42318}
+code,pre{background:#f7f4ee;border-radius:6px}
+code{padding:.1rem .35rem}
+pre{margin:.5rem 0 1rem;padding:.8rem 1rem;white-space:pre-wrap}`;
+
+/** `body` is HTML; the caller escapes what comes from outside. */
+export function platformPage(title: string, body: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title>
+<link rel="icon" href="${ICON_URL}" type="image/svg+xml">
+<style>${CSS}</style></head>
+<body><main><div class="brand"><img src="${ICON_URL}" alt="" width="36" height="36">Keelzen</div>
+${body}</main></body></html>`;
+}

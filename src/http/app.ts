@@ -30,6 +30,7 @@ import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-i
 import type { MediaItem } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
+import { platformPage } from './platform-page.js';
 import type { Site } from '../core/site.js';
 
 export interface AppOptions {
@@ -281,7 +282,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   });
 
   // ---- admin UI (static build; hash routing, so only files and index.html are served) ----
-  const adminPlaceholder = (c: Context) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Keelzen admin</title><body style="font:16px/1.6 system-ui;max-width:40rem;margin:4rem auto;padding:0 1rem"><h1>Keelzen admin</h1><p>The admin UI is not built on this server (run <code>npm run build:admin</code>). Sites are built and run by AI agents through MCP: read <a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a>.</p></body></html>`, 200, { 'content-security-policy': STRICT_CSP, 'x-robots-tag': 'noindex' });
+  const adminPlaceholder = (c: Context) => c.html(platformPage('Keelzen admin', `<h1>Keelzen admin</h1><p>The admin UI is not built on this server (run <code>npm run build:admin</code>). Sites are built and run by AI agents through MCP: read <a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a>.</p>`), 200, { 'content-security-policy': STRICT_CSP, 'x-robots-tag': 'noindex' });
   const adminIndex = async (c: Context) => {
     const body = await platform.ports.assets.admin?.('index.html');
     if (!body) return adminPlaceholder(c);
@@ -468,30 +469,24 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
 }
 
 function setupRefusedPage(why: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up Keelzen</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}</style></head>
-<body><h1>A setup key is needed first</h1><p>${escHtml(why)}</p></body></html>`;
+  return platformPage('Set up Keelzen', `<h1>A setup key is needed first</h1><p>${escHtml(why)}</p>`);
 }
 
 function setupPage({ oneSite, key, error }: { oneSite: boolean; key?: string; error?: string }): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up Keelzen</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#14100b}label{display:grid;gap:.3rem;margin:.9rem 0;font-weight:600}input{font:inherit;padding:.6rem .7rem;border:1px solid #bbb;border-radius:8px}button{font:inherit;font-weight:700;padding:.7rem 1.2rem;border:0;border-radius:999px;background:#14100b;color:#fff;cursor:pointer}.err{color:#b91c1c}small{color:#555;font-weight:400}</style></head>
-<body><h1>Set up Keelzen</h1><p>${oneSite ? 'Create your site and an admin token. You can add domains later through MCP.' : 'Create your first site and an admin token. You can add more sites and domains later through MCP.'}</p>${error ? `<p class="err">${escHtml(error)}</p>` : ''}
+  return platformPage('Set up Keelzen', `<h1>Set up Keelzen</h1><p>${oneSite ? 'Create your site and an admin token. You can add domains later through MCP.' : 'Create your first site and an admin token. You can add more sites and domains later through MCP.'}</p>${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}
 <form method="post" action="/_kz/setup">
 <label>Site name<input name="name" required maxlength="120" placeholder="${EXAMPLES.bakery.name}"></label>
 <label>Site id <small>(lowercase letters, digits, hyphens)</small><input name="slug" required pattern="[a-z0-9][a-z0-9-]{0,47}" placeholder="${EXAMPLES.bakery.slug}"></label>
 <label>Domain <small>(optional, e.g. example.com)</small><input name="domain" placeholder="example.com"></label>
 <label>Setup key <small>(in the address the server printed at start, or the KEELZEN_SETUP_KEY you set)</small><input name="key" type="password" required${key ? ` value="${escAttr(key)}"` : ''}></label>
-<button type="submit">Create site</button></form></body></html>`;
+<button type="submit">Create site</button></form>`);
 }
 
 function setupDone(origin: string, site: Site, token: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Keelzen is ready</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}code,pre{background:#f4f1ea;padding:.15rem .35rem;border-radius:6px}pre{padding:1rem;overflow:auto}</style></head>
-<body><h1>Site "${escHtml(site.settings().name)}" is ready</h1>
+  return platformPage('Keelzen is ready', `<h1>Site "${escHtml(site.settings().name)}" is ready</h1>
 <p><strong>Admin token (shown once — store it now):</strong></p><pre>${escHtml(token)}</pre>
 <p><strong>MCP address for AI agents:</strong></p><pre>${escHtml(origin)}/mcp</pre>
 <p>Agents send the token as the header <code>Authorization: Bearer &lt;token&gt;</code>. For Claude Code:</p><pre>claude mcp add --transport http ${escAttr(site.slug)} ${escHtml(origin)}/mcp --header "Authorization: Bearer ${escHtml(token)}"</pre>
 <p>Then ask it to read <a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a> and build the site.</p>
-<p><strong>Admin:</strong> <a href="/admin/">${escHtml(origin)}/admin/</a> (sign in with the token)<br><strong>Your site:</strong> <a href="/">${escHtml(origin)}/</a></p></body></html>`;
+<p><strong>Admin:</strong> <a href="/admin/">${escHtml(origin)}/admin/</a> (sign in with the token)<br><strong>Your site:</strong> <a href="/">${escHtml(origin)}/</a></p>`);
 }

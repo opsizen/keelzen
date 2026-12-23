@@ -129,6 +129,7 @@
  "common.back": "Quay lại",
  "common.cancel": "Huỷ",
  "common.confirm": "Xác nhận",
+ "common.confirmDanger": "{action}?",
  "common.confirmLeave": "Rời đi mà không lưu? Các thay đổi sẽ mất.",
  "common.contentLanguage": "Nội dung",
  "common.copied": "Đã chép",

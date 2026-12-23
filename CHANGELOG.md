@@ -19,6 +19,7 @@
 - You see the language links of the footer side by side instead of below each other.
 - You can see the visits of a site on Cloudflare Workers in Cloudflare Web Analytics, without errors in the browser console: public pages allow its counter, the admin does not. `KEELZEN_ANALYTICS=none` switches it off; on Node and Docker behind Cloudflare `KEELZEN_ANALYTICS=cloudflare` switches it on. See `docs/workers.md`.
 - You are warned when a rule in the site's stylesheet also changes parts of the platform: `theme.setCss` names a selector like `.top`, which also hits every `kz-split top`, and says what to write instead.
+- You see the Keelzen brand in the admin, on its sign-in page and on the setup pages: the new icon, also in the browser tab, and red main buttons. A question before something is deleted or lost says so in its title, and its button has an outline and a warning sign, so you can tell it from an ordinary question without seeing colours.
 
 ## 1.0.0 — 2026-12-23
 

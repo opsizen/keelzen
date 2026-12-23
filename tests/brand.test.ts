@@ -1,0 +1,65 @@
+// The brand on the pages that the server writes itself, in the README, and the one address of the maker.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PLATFORM_ICON } from '../src/http/platform-page.js';
+import { makeEnv, type Env } from './helpers.js';
+
+const root = path.resolve(import.meta.dirname, '..');
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+describe('the setup pages', () => {
+  let env: Env;
+  beforeEach(async () => { env = await makeEnv({ site: false }); });
+  afterEach(() => env.close());
+  const post = (form: Record<string, string>) => env.app.request('/_kz/setup', { method: 'POST', headers: { host: 'demo.test' }, body: new URLSearchParams(form) });
+
+  it('all wear the icon and the colours of the admin, and so does /admin when it is not built', async () => {
+    env.platform.ports.assets.admin = async () => null;
+    const pages: [string, number, Response][] = [['Keelzen admin</h1>', 200, await env.get('/admin/')], ['A setup key is needed first', 403, await env.get('/_kz/setup')]];
+    env.platform.opts.setupKey = 'secret';
+    pages.push(
+      ['Create site</button>', 200, await env.get('/_kz/setup?key=secret')],
+      ['The setup key is wrong.', 403, await post({ name: 'Demo', slug: 'demo', key: 'guess' })],
+      ['Site "Demo" is ready', 200, await post({ name: 'Demo', slug: 'demo', key: 'secret' })],
+    );
+    const icon = `data:image/svg+xml,${encodeURIComponent(PLATFORM_ICON)}`;
+    const brand = /--brand:(#[0-9a-f]{6});.*--brand-ink:(#[0-9a-f]{6});/.exec(read('admin/src/styles.css'))!;
+    for (const [text, status, res] of pages) {
+      const html = await res.text();
+      expect(res.status, text).toBe(status);
+      expect(html).toContain(text);
+      expect(html).toContain(`<link rel="icon" href="${icon}" type="image/svg+xml">`);
+      expect(html).toContain(`<img src="${icon}" alt=""`);
+      expect(html).toContain(`background:${brand[1]};color:${brand[2]};`);
+      // The pages load nothing, so the CSP has to allow a picture that is part of the page.
+      expect(res.headers.get('content-security-policy')).toMatch(/img-src [^;]*data:/);
+    }
+  });
+
+  it('a site without an icon of its own does not get that of the platform', async () => {
+    env.platform.opts.setupKey = 'secret';
+    await post({ name: 'Demo', slug: 'demo', key: 'secret', domain: 'demo.test' });
+    expect((await env.get('/favicon.ico')).status).toBe(404);
+    expect(await (await env.get('/')).text()).not.toContain('rel="icon"');
+  });
+});
+
+it('there is one icon: that of the admin, of the setup pages and of the README on a dark page', () => {
+  for (const file of ['admin/public/icon.svg', 'docs/logo-dark.svg']) expect(read(file).trim(), file).toBe(PLATFORM_ICON);
+});
+
+it('the README starts with the logo, for a light and a dark page', () => {
+  const top = read('README.md').split('\n# Keelzen\n')[0]!;
+  const files = [...top.matchAll(/(?:src|srcset)="([^"]+)"/g)].map((m) => m[1]!);
+  expect(files).toEqual(['docs/logo-dark.svg', 'docs/logo.svg']);
+  for (const file of files) expect(read(file)).toMatch(/^<svg [^>]*aria-label="Keelzen">/);
+});
+
+it('no link leads to an address that is not the website of the maker', () => {
+  const files = (rel: string): string[] => (fs.statSync(path.join(root, rel)).isDirectory()
+    ? fs.readdirSync(path.join(root, rel)).filter((name) => !['node_modules', 'dist'].includes(name)).flatMap((name) => files(`${rel}/${name}`)) : [rel]);
+  const wrong = ['src', 'admin', 'docs', 'scripts', '.github', 'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE', 'package.json', 'Dockerfile', 'wrangler.jsonc']
+    .flatMap(files).filter((rel) => /opsizen\.(?!com\b)[a-z]{2,}/i.test(read(rel)));
+  expect(wrong).toEqual([]);
+});

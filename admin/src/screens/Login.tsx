@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { errText } from '../lib/api';
 import { LANGS, useI18n } from '../i18n';
-import { Btn, Icon } from '../ui/kit';
+import { Btn, Foot, Icon, Logo } from '../ui/kit';
 
 export function Login({ onLogin, initialError }: { onLogin: (token: string, remember: boolean) => Promise<void>; initialError?: unknown }) {
   const { t, lang, setLang } = useI18n();
@@ -20,7 +20,7 @@ export function Login({ onLogin, initialError }: { onLogin: (token: string, reme
   return (
     <div className="login">
       <form className="login-card card" onSubmit={submit}>
-        <div className="brand big"><span className="logo" aria-hidden="true">K</span>Keelzen</div>
+        <div className="brand big"><Logo />Keelzen</div>
         <h1>{t('auth.title')}</h1>
         <p className="sub">{t('auth.intro')}</p>
         <label className="field">
@@ -38,7 +38,7 @@ export function Login({ onLogin, initialError }: { onLogin: (token: string, reme
           </select>
         </div>
       </form>
-      <footer className="foot">Keelzen · built with <a href="https://opsizen.ai" target="_blank" rel="noopener noreferrer">Opsizen</a></footer>
+      <Foot />
     </div>
   );
 }

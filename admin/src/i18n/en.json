@@ -129,6 +129,7 @@
  "common.back": "Back",
  "common.cancel": "Cancel",
  "common.confirm": "Please confirm",
+ "common.confirmDanger": "{action}?",
  "common.confirmLeave": "Leave without saving? Your changes will be lost.",
  "common.contentLanguage": "Content",
  "common.copied": "Copied",

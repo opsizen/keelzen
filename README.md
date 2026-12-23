@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo.svg" alt="Keelzen" width="72" height="72">
+</picture>
+
 # Keelzen
 
 [![Test](https://github.com/opsizen/keelzen/actions/workflows/test.yml/badge.svg)](https://github.com/opsizen/keelzen/actions/workflows/test.yml)

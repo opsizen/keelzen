@@ -56,8 +56,14 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
+/** The icon of Keelzen, the same file as the favicon. The name stands next to it or in the label of the link around it. */
+export const Logo = () => <img className="logo" src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width={28} height={28} />;
+
+export const Foot = () => <footer className="foot">Keelzen · made by <a href="https://opsizen.com" target="_blank" rel="noopener noreferrer">Opsizen</a></footer>;
+
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'pri' | 'ghost' | 'bad' | 'default'; icon?: string; small?: boolean; busy?: boolean };
-export function Btn({ kind = 'default', icon, small, busy, children, className, ...rest }: BtnProps) {
+/** `bad` takes something away. Its red is close to that of the main button `pri`, so it also has an outline and always an icon. */
+export function Btn({ kind = 'default', icon = kind === 'bad' ? 'warn' : undefined, small, busy, children, className, ...rest }: BtnProps) {
   return (
     <button type="button" {...rest} disabled={rest.disabled || busy} className={['btn', kind !== 'default' ? kind : '', small ? 'sm' : '', className ?? ''].filter(Boolean).join(' ')}>
       {busy ? <span className="spin" aria-hidden="true" /> : icon ? <Icon name={icon} size={small ? 15 : 17} /> : null}
@@ -232,6 +238,7 @@ export function Modal({ title, onClose, children, footer, wide }: { title: React
   );
 }
 
+/** `danger`: something gets lost. The title then names it, so the question reads differently from an ordinary one. */
 interface ConfirmReq { text: string; danger?: boolean; ok?: string; resolve: (v: boolean) => void }
 const ConfirmCtx = createContext<(text: string, o?: { danger?: boolean; ok?: string }) => Promise<boolean>>(async () => false);
 export function ConfirmProvider({ children }: { children: ReactNode }) {
@@ -243,7 +250,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     <ConfirmCtx.Provider value={ask}>
       {children}
       {req && (
-        <Modal title={t('common.confirm')} onClose={() => close(false)} footer={<><Btn onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
+        <Modal title={req.danger ? t('common.confirmDanger', { action: req.ok ?? t('common.ok') }) : t('common.confirm')} onClose={() => close(false)} footer={<><Btn onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
           <p>{req.text}</p>
         </Modal>
       )}
