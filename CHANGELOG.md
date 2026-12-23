@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- You can replace words in a long article in Safari: the page stays where it is when you click, double-click or drag in the text, exactly the words under the mouse are marked, and closing the command palette or a dialog no longer scrolls away from what you were reading.
-
 ## 1.0.1 — 2026-12-24
 
 - You can give the items of the main menu sub-items: on computers they open below their item with the mouse and the keyboard, without JavaScript, stay inside the window and mark the current page. Before, only the menu on phones showed them. An item that is only the heading of its sub-items needs no link.
@@ -25,6 +21,7 @@
 - You are warned when a rule in the site's stylesheet also changes parts of the platform: `theme.setCss` names a selector like `.top`, which also hits every `kz-split top`, and says what to write instead.
 - You see the Keelzen brand in the admin, on its sign-in page and on the setup pages: the new icon, also in the browser tab, and red main buttons. A question before something is deleted or lost says so in its title, and its button has an outline and a warning sign, so you can tell it from an ordinary question without seeing colours.
 - You can type on right after a dialog of the admin closes: the cursor is back where it was, in every field, in the article editor and in the HTML view. Before, text typed after **Cancel**, Esc or the command palette was lost, and on a slow computer also the first letters after a link or a button of the toolbar.
+- You can replace words in a long article in Safari: the page stays where it is when you click, double-click or drag in the text, exactly the words under the mouse are marked, and closing the command palette or a dialog no longer scrolls away from what you were reading.
 
 ## 1.0.0 — 2026-12-23
 
