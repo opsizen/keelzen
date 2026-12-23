@@ -5,6 +5,7 @@ import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } f
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { html } from '@codemirror/lang-html';
 import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { returnCursor } from '../lib/editing';
 
 const THEME = EditorView.theme({
   '&': { fontSize: '13px', minHeight: '420px', backgroundColor: 'var(--surface)', color: 'var(--ink)' },
@@ -38,8 +39,6 @@ export default function CodeEditor({ value, onChange, label, readOnly }: { value
           change.current(doc === came.current.doc ? came.current.value : doc);
         }),
         EditorView.contentAttributes.of({ 'aria-label': label }),
-        // The cursor comes back together with the focus. CodeMirror waits a moment for it, and a key pressed until then is lost.
-        EditorView.domEventHandlers({ focus: (_, v) => { v.focus(); return false; } }),
         THEME,
       ],
     });
@@ -52,7 +51,8 @@ export default function CodeEditor({ value, onChange, label, readOnly }: { value
     shadow.appendChild(mount);
     const v = new EditorView({ state, parent: mount, root: shadow });
     view.current = v;
-    return () => { v.destroy(); view.current = null; };
+    const stop = returnCursor(mount, () => v.focus());
+    return () => { stop(); v.destroy(); view.current = null; };
   }, [label, readOnly]);
   // A value that did not come from typing (revert, a newer version) replaces the text.
   useEffect(() => {

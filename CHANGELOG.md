@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can replace words in a long article in Safari: the page stays where it is when you click, double-click or drag in the text, exactly the words under the mouse are marked, and closing the command palette or a dialog no longer scrolls away from what you were reading.
+
 ## 1.0.1 — 2026-12-24
 
 - You can give the items of the main menu sub-items: on computers they open below their item with the mouse and the keyboard, without JavaScript, stay inside the window and mark the current page. Before, only the menu on phones showed them. An item that is only the heading of its sub-items needs no link.

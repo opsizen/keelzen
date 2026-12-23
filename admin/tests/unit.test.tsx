@@ -7,6 +7,7 @@ import en from '../src/i18n/en.json';
 import vi from '../src/i18n/vi.json';
 import { loadDict, makeFmt, translate } from '../src/i18n';
 import { ApiError, hasScope, openPreview, previewUrl, tokenStore, unwrap } from '../src/lib/api';
+import { returnCursor } from '../src/lib/editing';
 import { parseHash, siteHref } from '../src/lib/router';
 import { PART_BYTES, uploadFile, uploadNew } from '../src/lib/upload';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
@@ -192,6 +193,26 @@ describe('article editor', () => {
     fireEvent.submit(document.getElementById('link-form')!);
     expect([document.querySelector('dialog'), document.activeElement === text]).toEqual([null, true]);
     expect(got).toContain('<a href="/about">Us</a>');
+  });
+  it('puts the cursor back with the focus of a dialog or of Tab, but never with that of a press', () => {
+    const { container } = render(<><div data-testid="box"><textarea aria-label="in" /></div><input aria-label="out" /></>);
+    const [text, other] = [screen.getByLabelText('in'), screen.getByLabelText('out')];
+    let n = 0;
+    const stop = returnCursor(container.querySelector<HTMLElement>('[data-testid=box]')!, () => { n++; });
+    text.focus();
+    expect(n).toBe(1);
+    other.focus();
+    fireEvent.pointerDown(text);
+    text.focus();
+    expect(n).toBe(1);
+    // The next time it comes back without the mouse.
+    other.focus();
+    text.focus();
+    expect(n).toBe(2);
+    stop();
+    other.focus();
+    text.focus();
+    expect(n).toBe(2);
   });
   it('sends only what changed, so an untouched text keeps its kz- tags and the date its time', () => {
     const base = articleForm(type, entry, 'America/Chicago');

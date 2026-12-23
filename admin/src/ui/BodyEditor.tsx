@@ -3,7 +3,7 @@
 import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Editor, type ChainedCommands } from '@tiptap/core';
-import { useTyped } from '../lib/editing';
+import { returnCursor, useTyped } from '../lib/editing';
 import { cleanHref } from '../lib/sectionText';
 import { cleanPaste, editorExtensions, editorHtml, survives } from '../lib/richText';
 import { useSite } from '../lib/session';
@@ -63,19 +63,15 @@ function RichText({ value, onChange, label, locale, readOnly }: { value: string;
       extensions: editorExtensions(slug),
       content: start.current,
       editable: !readOnly,
-      editorProps: {
-        transformPastedHTML: cleanPaste,
-        attributes: { 'aria-label': label, 'aria-multiline': 'true', lang: locale },
-        // The cursor comes back together with the focus. ProseMirror waits a moment for it, and a key pressed until then is lost.
-        handleDOMEvents: { focus: (view) => { view.focus(); return false; } },
-      },
+      editorProps: { transformPastedHTML: cleanPaste, attributes: { 'aria-label': label, 'aria-multiline': 'true', lang: locale } },
       // An untouched text goes back exactly as it came.
       onUpdate: ({ editor: e }) => { const now = editorHtml(e); change.current(now === untouched ? start.current : now); },
       onTransaction: redraw,
     });
     untouched = editorHtml(editor);
     setEd(editor);
-    return () => { editor.destroy(); setEd(null); };
+    const stop = returnCursor(host.current!, () => editor.view.focus());
+    return () => { stop(); editor.destroy(); setEd(null); };
   }, [label, locale, readOnly, slug]);
   /**
    * Every change by a button or a dialog goes through here. The dialog is closed and the text has the focus before the next key

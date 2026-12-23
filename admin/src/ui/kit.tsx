@@ -196,6 +196,13 @@ export function useAction() {
 }
 
 // ---- dialogs ----
+/** The element that has the focus, also inside a shadow root like that of the HTML editor. */
+function focused(): Element | null {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
 /**
  * Opens a <dialog> in the same step that puts it on the page. In a plain effect a busy machine leaves it there closed for a while:
  * nobody sees it, and keys and clicks still go to the page behind it. Esc calls `onClose`; only the owner takes the dialog away.
@@ -212,6 +219,7 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
     const cancel = (e: Event) => { if (e.target === d && e.cancelable) { e.preventDefault(); close.current(); } };
     // A browser may close a dialog without asking when Esc comes twice. It comes back, and the owner decides here too.
     const closed = (e: Event) => { if (e.target === d) { show(); close.current(); } };
+    const before = focused();
     show();
     setOpen(true);
     d.addEventListener('cancel', cancel);
@@ -219,12 +227,15 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
     return () => {
       d.removeEventListener('cancel', cancel);
       d.removeEventListener('close', closed);
+      const scrolled: [Element, number][] = [];
+      for (let el: Element | null | undefined = before; el; el = el.parentElement ?? (el.getRootNode() as Partial<ShadowRoot>).host) scrolled.push([el, el.scrollTop]);
       d.close(); // gives the focus back to where it was before
       // But not the cursor: that stays in the dialog and is gone with it, and with it all that somebody types next. A text field
       // puts its cursor back when it gets the focus anew.
-      let at = document.activeElement;
-      while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+      const at = focused();
       if (at instanceof HTMLElement && at !== document.body) { at.blur(); at.focus({ preventScroll: true }); }
+      // WebKit scrolls to a cursor that comes back, but closing a dialog does not move the page.
+      for (const [el, top] of scrolled) el.scrollTop = top;
     };
   }, [ref]);
   return open;

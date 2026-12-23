@@ -338,7 +338,8 @@ npm run test:admin
 `npm run smoke -- http://localhost:8080 --setup-key <key>` goes from setup to rollback on a new installation, on any host; `--wait 60` gives
 the server up to 60 seconds to start. `npm run e2e:admin -- <outDir>` drives the admin of the last `npm run build` in a browser and takes
 screenshots. Both use the Chromium of Playwright, or the Chrome whose path is in `CHROME_PATH`; without a browser the smoke test only
-sends the requests of the admin.
+sends the requests of the admin. `npm run e2e:admin -- <outDir> webkit` drives the article editor in WebKit, the engine of Safari
+(`npx playwright-core install webkit`).
 
 Every push of a branch or a version tag runs all of this and tries each way to install on a clean Linux machine
 (`.github/workflows/test.yml`).

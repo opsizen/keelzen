@@ -62,6 +62,15 @@ describe('the test workflow', () => {
     expect(jobs.get('workers')).toContain('npm run deploy:workers -- --name my-site --dry-run');
   });
 
+  it('drives the admin in Chrome, and its article editor in WebKit, which is not on the machine of the git host', () => {
+    const runs = [...jobs.get('admin')!.matchAll(/^ {8}run: (.*(?:e2e:admin|playwright).*)$/gm)].map((m) => m[1]);
+    expect(runs).toEqual([
+      'CHROME_PATH="$(command -v google-chrome)" npm run e2e:admin -- "$RUNNER_TEMP/screenshots"',
+      'npx playwright-core install --with-deps webkit',
+      'npm run e2e:admin -- "$RUNNER_TEMP/screenshots/webkit" webkit',
+    ]);
+  });
+
   it('needs no secret and no account, pins its actions, and ends every job with a look at git status', () => {
     expect(text).not.toMatch(/secrets\.|github\.token|CLOUDFLARE_|opsizen|\bsleep\b|continue-on-error/i);
     expect(/^permissions:\n([\s\S]*?)\n\n/m.exec(text)![1]).toBe('  contents: read');

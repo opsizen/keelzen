@@ -18,7 +18,9 @@ machine. To run the same yourself:
 
 - **Checks:** `npm install`, `npm test`, `npm run typecheck`, `npm run test:admin`.
 - **Admin in a browser:** `npm run build`, then `npm run e2e:admin -- <full path of a folder for the screenshots>`. It takes the Chromium
-  of Playwright; for another Chrome set `CHROME_PATH` to its program.
+  of Playwright; for another Chrome set `CHROME_PATH` to its program. After a change to a text editor or a dialog, run the steps of the
+  article editor in WebKit too, the engine of Safari: `npx playwright-core install webkit` once, then
+  `npm run e2e:admin -- <full path of another folder> webkit`.
 - **Each way to install:** start a Keelzen that has no data yet. In a second terminal run
   `npm run smoke -- http://localhost:8080 --setup-key <key>` with the key from the address that the start prints. It signs in to the
   admin with the same browser as above; without one it only sends the requests of the admin, which does not show a broken screen.

@@ -1,6 +1,6 @@
 // What every text editor of the admin does: warn before unsaved text is lost, save with Ctrl+S, and never save over somebody else's
 // version unasked.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clashes, mergeTyped, same, type Entry } from '../screens/shared';
 import { useT } from '../i18n';
 import { useConfirm } from '../ui/kit';
@@ -52,7 +52,8 @@ export function useUnsaved(dirty: boolean): () => Promise<boolean> {
   const t = useT();
   const confirm = useConfirm();
   const ask = useCallback(() => confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') }), [confirm, t]);
-  useEffect(() => {
+  // In the same step as the screen: once it says that everything is saved, nothing asks any more, also on a slow computer.
+  useLayoutEffect(() => {
     if (!dirty) return;
     const off = setGuard(() => ask()); // a function of its own for each form
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -85,6 +86,22 @@ export function useTyped<T extends object>(stored: T) {
     /** The server took `sent`; what was typed since is still unsaved. */
     saved: (sent: T) => setNow((x) => ({ ...x, base: sent, clash: false })),
   };
+}
+
+/**
+ * Puts the cursor of the editor in `box` back in the same step as the focus: a dialog closes, or somebody comes with Tab. The editors
+ * themselves wait a moment for it, and a key pressed until then is lost. Not when a press of the mouse or a finger brings the focus:
+ * that sets a cursor of its own, and WebKit would scroll to the old one first, so that the rest of the movement marks other text.
+ * Returns how to stop it.
+ */
+export function returnCursor(box: HTMLElement, focus: () => void): () => void {
+  let pressed = false;
+  const stop = new AbortController();
+  const on = (event: string, fn: () => void) => box.addEventListener(event, fn, { capture: true, signal: stop.signal });
+  on('pointerdown', () => { pressed = true; });
+  on('blur', () => { pressed = false; });
+  on('focus', () => { if (!pressed) focus(); });
+  return () => stop.abort();
 }
 
 export function useSaveKey(save: () => void) {
