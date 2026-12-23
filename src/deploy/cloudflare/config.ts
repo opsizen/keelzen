@@ -66,12 +66,12 @@ export const senderOf = (cfg: CfConfig): string | undefined => cfg.email.from ??
 
 /**
  * KZ_NOTIFY for the Worker and the addresses that will receive mail: email.to from the deploy settings when set (it
- * replaces every form's notify.to), else the forms' own recipients.
+ * replaces every form's notify.to), else the forms' own recipients. `origin`: of the links in the mails (trustedOrigin).
  */
-export function notifyFor(file: FormsFile, cfg: CfConfig, origin: string): { notify: NotifyVar; recipients: string[] } {
+export function notifyFor(file: FormsFile, cfg: CfConfig, origin?: string): { notify: NotifyVar; recipients: string[] } {
   const from = senderOf(cfg);
   const recipients = cfg.email.to.length ? [...cfg.email.to] : [...new Set(file.forms.flatMap((f: FormDef) => f.notify?.to ?? []))];
-  return { notify: { provider: cfg.email.provider, ...(from ? { from } : {}), to: cfg.email.to, origin }, recipients: recipients.sort() };
+  return { notify: { provider: cfg.email.provider, ...(from ? { from } : {}), to: cfg.email.to, ...(origin ? { origin } : {}) }, recipients: recipients.sort() };
 }
 
 export interface WranglerInput {

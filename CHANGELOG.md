@@ -38,6 +38,7 @@
 - You get to answer every question of the admin: a second one, like that of the browser's Back button, opens over the first instead of replacing it.
 - You can go on typing at once when a dialog or the **Business** screen refuses something: on a slow computer the first keys went to the field before, not to the one with the mistake.
 - You are told at once when `seo.set` gets a `canonical` that is no path and no web address.
+- You can trust the link in the email about a request: it goes only to a domain that an admin mapped to the site (**Sites** or `site.domains.add`), also when somebody who may change the settings enters another `primaryDomain`. Without a mapped domain the email names only the path of the page.
 
 ## 1.0.1 — 2026-12-24
 

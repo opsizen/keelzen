@@ -271,6 +271,18 @@ describe('keelzen deploy cloudflare (node)', () => {
     t.close();
   });
 
+  it('the links in the emails go to a domain of the deploy settings, the canonical links to primaryDomain', async () => {
+    const originOf = async (primaryDomain: string) => {
+      await t.ok('site.update', { patch: { primaryDomain } });
+      await t.ok('publish', { force: true });
+      const r = await t.ok('deploy.cloudflare.publish', { dryRun: true, domains: ['www.salon.example', 'salon.example'], outDir: out, skipWranglerCheck: true });
+      const cfg = JSON.parse(fs.readFileSync(path.join(out, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/, ''));
+      return [r.origin, JSON.parse(cfg.vars.KZ_NOTIFY).origin];
+    };
+    expect(await originOf('evil.example')).toEqual(['https://evil.example', 'https://www.salon.example']);
+    expect(await originOf('salon.example')).toEqual(['https://salon.example', 'https://salon.example']);
+  });
+
   it('dry run writes wrangler.jsonc, a small Worker bundle, schema.sql and public assets without credentials', async () => {
     await t.ok('deploy.cloudflare.set', { email: { from: 'booking@demo.test', to: ['owner@example.net'] } });
     const r = await t.ok('deploy.cloudflare.publish', { dryRun: true, domains: ['demo.test'], outDir: out, skipWranglerCheck: true });

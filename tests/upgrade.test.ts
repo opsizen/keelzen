@@ -31,7 +31,8 @@ async function releaseFolder(version: string, worker = program(version)) {
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
   const edit = (name: string, fn: (text: string) => string) => fs.writeFileSync(path.join(dir, name), fn(fs.readFileSync(path.join(dir, name), 'utf8')));
   edit('package.json', (t) => t.replace(`"version": "${own}"`, `"version": "${version}"`));
-  edit('CHANGELOG.md', (t) => t.replace('## Unreleased', `## Unreleased\n\n- You wait for this.\n\n## ${version} — 2027-02-01\n\n- You can do more in ${version}: with a long explanation.`));
+  // Whether the lines of the source are still under "Unreleased" or have their version already: they are older than this release.
+  edit('CHANGELOG.md', (t) => t.replace('## Unreleased', `## ${own} — 2027-01-01`).replace(/^## /m, `## Unreleased\n\n- You wait for this.\n\n## ${version} — 2027-02-01\n\n- You can do more in ${version}: with a long explanation.\n\n## `));
   const git = async (...args: string[]) => { const r = await run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', ...args], dir); expect(r.status, r.out).toBe(0); };
   await git('init', '-q');
   await git('add', 'src', 'scripts', 'wrangler.jsonc', 'package.json', 'CHANGELOG.md', '.gitignore');

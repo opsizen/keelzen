@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { exportSite } from '../../export/static.js';
+import { mappedDomains, trustedOrigin } from '../../core/origin.js';
 import { loadPublished } from '../../core/publish.js';
 import { fail, KzError } from '../../core/errors.js';
 import type { RunCtx } from '../../commands/registry.js';
@@ -139,7 +140,7 @@ export async function prepare(ctx: RunCtx, cfg: CfConfig, o: { outDir?: string; 
   if (!fs.existsSync(formsPath)) fail('forms_missing', 'The export has no _kz/forms.json.', 'Update Keelzen; the static export writes it.');
   const file = JSON.parse(fs.readFileSync(formsPath, 'utf8')) as FormsFile;
   for (const p of PRIVATE_ASSETS) fs.rmSync(path.join(pub, ...p.split('/')), { force: true });
-  const { notify, recipients } = notifyFor(file, cfg, res.origin);
+  const { notify, recipients } = notifyFor(file, cfg, trustedOrigin(cfg.domains.length ? cfg.domains : mappedDomains(ctx.platform, ctx.site.slug), { primaryDomain: primary }));
 
   const code = await workerBundle();
   const bundleBytes = Buffer.byteLength(code);

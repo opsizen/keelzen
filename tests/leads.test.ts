@@ -193,6 +193,25 @@ describe('notifications', () => {
     expect(JSON.stringify(revs)).not.toContain(SECRET);
   });
 
+  it('the link in the email goes to a domain that an admin mapped, whatever primaryDomain says', async () => {
+    const s = await salon();
+    const { env: at } = s;
+    env = at;
+    await at.ok('notifications.set', { provider: 'resend', from: 'Demo Salon <bookings@salon.test>', secret: SECRET });
+    const mails: string[] = [];
+    at.platform.notifier.fetchImpl = (async (_url: string, init: RequestInit) => { mails.push(JSON.parse(String(init.body)).text); return new Response('{}', { status: 200 }); }) as unknown as typeof fetch;
+    const link = async () => { await at.ok('notifications.test', {}); return /^Page: (.*)$/m.exec(mails.at(-1)!)![1]; };
+    const designer = { id: 'd', name: 'designer', scopes: ['design' as const], site: 'demo', via: 'http' as const };
+    await at.ok('site.update', { patch: { primaryDomain: 'evil.example' } }, designer);
+    expect(await link()).toBe('https://demo.test/');
+    await at.ok('site.domains.add', { domain: 'www.salon.example' });
+    await at.ok('site.update', { patch: { primaryDomain: 'www.salon.example' } }, designer);
+    expect(await link()).toBe('https://www.salon.example/');
+    // Without a mapped domain the email names only the path.
+    for (const domain of ['demo.test', 'www.salon.example']) await at.ok('site.domains.remove', { domain });
+    expect(await link()).toBe('/');
+  });
+
   it.each([
     ['204', 204, {}], ['205', 205, {}],
     ['204 that names an encoding', 204, { 'content-encoding': 'gzip' }],

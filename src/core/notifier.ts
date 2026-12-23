@@ -12,7 +12,7 @@ import type { Platform } from './platform.js';
 import type { Site } from './site.js';
 import type { NotificationSettings } from './schema.js';
 import type { LeadRow } from './leads.js';
-import { canonicalOrigin } from './origin.js';
+import { mappedDomains, trustedOrigin } from './origin.js';
 
 /** Delay before attempt n+1 after attempt n failed (ms). Attempts beyond the list give up. */
 export const RETRY_BACKOFF_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3600_000, 6 * 3600_000];
@@ -295,6 +295,6 @@ export class Notifier {
   private originOf(slug: string): string | undefined {
     let settings;
     try { settings = this.platform.site(slug).settings(); } catch { settings = undefined; }
-    return canonicalOrigin(this.platform, slug, settings);
+    return trustedOrigin(mappedDomains(this.platform, slug), settings);
   }
 }
