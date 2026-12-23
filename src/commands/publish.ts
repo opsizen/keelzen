@@ -1,0 +1,176 @@
+// Validate, preview, publish, rollback, history. Drafts are the default; nothing goes live until publish.
+import { z } from 'zod';
+import { define, o, type RunCtx } from './registry.js';
+import { changeOf, decode, isUndone, laterThan, revertRevision, revision, sameStep, scopeFor, undo, type RevisionRow } from '../core/undo.js';
+import { hasOriginal } from '../core/originals.js';
+import { fail } from '../core/errors.js';
+import { formRecipientWarnings, leadEmailWarnings } from '../core/form-data.js';
+import { checkReview, pending, publish, publishedId, restoreDraft, rollback, snapshots } from '../core/publish.js';
+import { validate } from '../render/validate.js';
+import { renderPath } from '../render/page.js';
+import { canonicalOrigin } from '../core/origin.js';
+
+/** Canonical origin of a site: settings.primaryDomain, else the first mapped domain (https), else the request origin, else localhost. */
+export function siteOrigin(ctx: RunCtx): string {
+  return canonicalOrigin(ctx.platform, ctx.site.slug, ctx.site.settings()) ?? ctx.origin ?? 'http://localhost:8080';
+}
+
+define({
+  name: 'validate', title: 'Validate the draft', scope: 'read',
+  description: 'Checks what would go live: section roots, unsafe HTML, missing sections/components/forms/icons/media, broken internal links, menus, headings, alt text, SEO basics, translations, contrast, and sample text or empty pages that are still there (sample_text). Errors block publish. Run before reporting work as done.',
+  input: o({}),
+  run(ctx) {
+    return validate(ctx.site.loadDraft(), { origin: siteOrigin(ctx), now: ctx.platform.now(), canTransform: ctx.platform.ports.images.canTransform });
+  },
+});
+
+define({
+  name: 'preview.render', title: 'Render a draft page', scope: 'read',
+  description: 'Renders a path from the DRAFT (drafts included). Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
+  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false) }),
+  example: { path: '/services' },
+  run(ctx, input) {
+    const res = renderPath(ctx.site.loadDraft(), input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
+    if (res.type === 'redirect') return { status: res.status, location: res.location };
+    if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };
+    const html = input.full ? res.html : (/<main id="main">([\s\S]*)<\/main>/.exec(res.html)?.[1] ?? '');
+    return { status: res.status, warnings: res.warnings, bytes: res.html.length, html: html.length > 60_000 ? html.slice(0, 60_000) + '\n<!-- truncated -->' : html };
+  },
+});
+
+const reviewStr = z.string().regex(/^\d+-[0-9a-f]{16}$/, 'Send the review of a publish.pending answer');
+
+define({
+  name: 'publish.pending', title: 'List what a publish would change', scope: 'read',
+  description: 'Compares the draft with the live site: the records that publishing now would add, change or remove (kind, id, title, locale; type for entries), with the automatic redirects of moved pages. A publish always takes the whole draft live, so show this to the site owner first. Pages and entries with status draft are left out. review stands for exactly this list: send it with publish, so that nothing goes live that was saved later. Called with the review of an earlier answer, it is refused (draft_changed) when that answer is out of date. Changes nothing.',
+  input: o({ review: reviewStr.optional() }),
+  run(ctx, input) {
+    if (!input.review) return pending(ctx.site);
+    const seen = checkReview(ctx.site, input.review);
+    if (ctx.batch) ctx.batch.seen = seen;
+    return seen;
+  },
+});
+
+define({
+  name: 'publish', title: 'Publish the draft', scope: 'publish', write: true,
+  description: 'Validates, then stores an immutable snapshot and makes it live. Paths that changed get automatic 301s. Validation errors block publishing (force:true needs admin). With the review of publish.pending it is refused (draft_changed) when anything was saved after that list was made; the error holds the fresh list. To save something yourself in between, send a batch: publish.pending with the review, your changes, publish; it is refused the same way when somebody else saved anything meanwhile. Only publish when the site owner asked for it.',
+  input: o({ message: z.string().max(300).default(''), force: z.boolean().default(false), review: reviewStr.optional() }),
+  example: { message: 'Launch home, services and contact pages' },
+  run(ctx, input) {
+    const { batch } = ctx;
+    const opts = { origin: siteOrigin(ctx), now: ctx.platform.now(), canTransform: ctx.platform.ports.images.canTransform };
+    let warnings = 0, errorsForced = 0;
+    const r = publish(ctx.site, ctx.actor.name, input.message, {
+      review: input.review,
+      reviewed: batch?.seen && { seen: batch.seen, steps: batch.steps },
+      check(draft) {
+        const report = validate(draft, opts);
+        warnings = report.warnings.length;
+        errorsForced = report.errors.length;
+        if (report.ok) return;
+        if (!input.force) fail('publish_blocked', `Validation found ${report.errors.length} error(s); nothing was published.`, 'Fix the errors (see data.errors) and publish again.', undefined, { errors: report.errors.slice(0, 30) });
+        if (!ctx.actor.scopes.includes('admin')) fail('forbidden', 'force:true needs scope "admin".', 'Fix the validation errors instead.', 'force');
+      },
+    });
+    if (batch) delete batch.seen; // a review stands for one publish
+    ctx.platform.purge(ctx.site.slug);
+    return { snapshot: r.snapshot, redirectsAdded: r.redirectsAdded, warnings, errorsForced };
+  },
+});
+
+define({
+  name: 'rollback', title: 'Make an older snapshot live', scope: 'publish', write: true,
+  description: 'Points the live site at another snapshot (history.list), pictures included. The draft is unchanged and still holds the newer state, so the next publish brings that back: take the mistake out of the draft with undo or revisions.revert, or bring the whole draft back with history.restore.',
+  input: o({ snapshot: z.number().int().positive() }),
+  example: { snapshot: 3 },
+  run(ctx, input) {
+    const from = publishedId(ctx.site);
+    rollback(ctx.site, input.snapshot);
+    ctx.platform.purge(ctx.site.slug);
+    return { live: input.snapshot, previous: from, next: `The draft still holds the newer state, and the next publish makes it live again. To bring the draft back too: history.restore {"snapshot":${input.snapshot}}.` };
+  },
+});
+
+define({
+  name: 'history.list', title: 'List published snapshots', scope: 'read',
+  input: o({ limit: z.number().int().min(1).max(200).default(30) }),
+  run: (ctx, input) => ({ live: publishedId(ctx.site), snapshots: snapshots(ctx.site, input.limit) }),
+});
+
+define({
+  name: 'history.restore', title: 'Restore the draft from a snapshot', scope: 'publish', write: true, destructive: true,
+  description: 'Replaces the draft with the content of a snapshot, undoing every edit since. Pages and entries with status draft are kept with their text, also those that the snapshot has as published; one whose address a restored page or entry needs, also a page and an article at the same address, gets a new slug (slug in the answer), and a section it shares with a restored page is copied under a new id. Entries that a ref field still needs, like the category of a draft article, are kept with their status when the snapshot does not have them. A locale that such a draft is written in stays enabled when the snapshot does not have it (locales in the answer), and a draft page whose parent is gone, or is below it in the snapshot, becomes a top-level page (parent in the answer). The notification settings (notifications.set) and who gets the leads, of the site and of each form, stay as they are. Answers with what it kept and removed. One undo takes the whole restore back. Publish afterwards to make it live.',
+  input: o({ snapshot: z.number().int().positive() }),
+  async run(ctx, input) {
+    const r = restoreDraft(ctx.site, ctx.actor.name, input.snapshot);
+    return { restoredFrom: input.snapshot, ...r, ...(await afterReverting(ctx)) };
+  },
+});
+
+/** What a change of the draft tables does not reach: the name of the site in the instance, who gets the leads, and the files behind media records. */
+async function afterReverting(ctx: RunCtx): Promise<{ warnings?: string[] }> {
+  const name = ctx.site.settings().name;
+  if (ctx.platform.instance.sites().find((s) => s.slug === ctx.site.slug)?.name !== name) ctx.platform.instance.renameSite(ctx.site.slug, name);
+  const settings = ctx.site.db.get("SELECT id FROM revisions WHERE entity='settings' AND step=? LIMIT 1", ctx.site.step!.id);
+  const forms = ctx.site.db.all<{ entity_id: string }>("SELECT DISTINCT entity_id FROM revisions WHERE entity='form' AND step=?", ctx.site.step!.id);
+  const warnings = [...(settings ? leadEmailWarnings(ctx.site) : []), ...formRecipientWarnings(ctx.site, forms.map((r) => r.entity_id))];
+  for (const r of ctx.site.db.all<{ entity_id: string }>("SELECT DISTINCT entity_id FROM revisions WHERE entity='media' AND step=?", ctx.site.step!.id)) {
+    const m = ctx.site.media(r.entity_id);
+    if (m && !(await hasOriginal(ctx.platform, ctx.site.slug, m))) warnings.push(`The file of "${m.path}" from that time is gone: it was replaced before Keelzen kept replaced files. The newer picture still shows; upload the old one again with overwrite:true.`);
+  }
+  return warnings.length ? { warnings } : {};
+}
+
+define({
+  name: 'undo', title: 'Undo your last changes', scope: 'content', write: true,
+  description: 'Takes back your own latest draft changes (those of this token), newest first. One step is one command with everything it wrote; the commands of a batch count one by one. All steps or none. Called again, it goes further back. It leaves the changes of others alone and refuses when one of them changed the same record later, or when a page or entry would lose its address to one that comes back (address_taken). To take an undo back: revisions.revert with the revision ids in the answer. The live site changes at the next publish.',
+  input: o({ steps: z.number().int().min(1).max(50).default(1) }),
+  example: { steps: 1 },
+  async run(ctx, input) {
+    const undone = undo(ctx.site, ctx.actor, input.steps);
+    return { undone, ...(await afterReverting(ctx)) };
+  },
+});
+
+/** One line of revisions.list. `needs`: the scope to take it back. */
+const revisionView = (r: RevisionRow) => ({
+  id: r.id, at: r.at, actor: r.actor, entity: r.entity, entityId: r.entity_id, change: changeOf(r), ...(r.step ? { step: r.step } : {}),
+  needs: scopeFor(r.entity, decode(r.entity, r.before), decode(r.entity, r.after)),
+});
+
+define({
+  name: 'revisions.revert', title: 'Take back one revision', scope: 'content', write: true,
+  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry would lose its address to the record (address_taken): give that one another slug first. Other records of the same command are named in the answer and stay as they are. The live site changes at the next publish.',
+  input: o({ id: z.number().int().positive(), force: z.boolean().default(false) }),
+  example: { id: 42 },
+  async run(ctx, input) {
+    const [done] = revertRevision(ctx.site, ctx.actor, input.id, input.force);
+    const r = revision(ctx.site, input.id);
+    const also = sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView);
+    if (!done) return { reverted: null, note: `${r.entity} "${r.entity_id}" is already as it was before revision ${r.id}.` };
+    return { reverted: input.id, ...done, ...(also.length ? { sameCommand: also } : {}), ...(await afterReverting(ctx)) };
+  },
+});
+
+define({
+  name: 'revisions.get', title: 'Read a revision', scope: 'read',
+  description: 'One draft change with the record before and after it (null: it was not there), whether it is undone already, the later changes of the record that revisions.revert would refuse to lose, and the other revisions of the same command.',
+  input: o({ id: z.number().int().positive() }),
+  run(ctx, input) {
+    const r = revision(ctx.site, input.id);
+    return { ...revisionView(r), before: r.before, after: r.after, undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(revisionView), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView) };
+  },
+});
+
+define({
+  name: 'revisions.list', title: 'List draft revisions', scope: 'read',
+  description: 'Every draft change (newest first), with the record before and after it when withBodies is true. Filter by entity (page, section, entry, menu, tokens, settings…) and id. Revisions with the same step belong to one command. Take one back with revisions.revert.',
+  input: o({ entity: z.string().optional(), id: z.string().optional(), limit: z.number().int().min(1).max(200).default(30), withBodies: z.boolean().default(false) }),
+  run(ctx, input) {
+    const rows = ctx.site.db.all<RevisionRow>(
+      'SELECT * FROM revisions WHERE (? IS NULL OR entity=?) AND (? IS NULL OR entity_id=?) ORDER BY id DESC LIMIT ?',
+      input.entity ?? null, input.entity ?? null, input.id ?? null, input.id ?? null, input.limit);
+    return { revisions: rows.map((r) => ({ ...revisionView(r), ...(input.withBodies ? { before: r.before, after: r.after } : {}) })) };
+  },
+});

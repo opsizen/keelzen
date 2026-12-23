@@ -1,0 +1,277 @@
+// zod schemas for every record of a site. Form types live in forms.ts (portable, no zod).
+export type { FormDef } from './forms.js';
+// Settings and tokens use looseObject so later versions can add keys without losing data.
+import { z } from 'zod';
+import { EXAMPLES } from './starter.js';
+
+export const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color must be a 6-digit hex code, for example "#8a6624".');
+export const idStr = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/, 'Lowercase letters, digits and hyphens, starting with a letter or digit.');
+export const slugStr = z.string().regex(/^([a-z0-9][a-z0-9-]{0,79})?$/, 'Slug: lowercase letters, digits and hyphens ("" = locale home page).');
+export const localeStr = z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/, 'Locale: a BCP 47 language tag like "en", "vi" or "es-MX".');
+/** Links written by configuration: http(s), tel:, mailto:, a site path or #anchor — never javascript: or data:. */
+export const safeHref = z.string().max(2000).regex(/^(?:https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/, 'A link must start with https://, http://, tel:, mailto:, / or #.');
+
+export const COLOR_ROLES = [
+  'primary', 'primary-ink', 'accent', 'accent-ink', 'ink', 'ink-soft', 'muted',
+  'surface', 'surface-alt', 'surface-dark', 'border', 'success', 'warning', 'danger',
+] as const;
+export type ColorRole = (typeof COLOR_ROLES)[number];
+export const FONT_SIZES = ['xs', 's', 'm', 'l', 'xl', '2xl', '3xl', '4xl'] as const;
+export const SPACES = ['3xs', '2xs', 'xs', 's', 'm', 'l', 'xl', '2xl', '3xl'] as const;
+export const RADII = ['none', 's', 'm', 'l', 'pill'] as const;
+
+const colors = z.object(Object.fromEntries(COLOR_ROLES.map((r) => [r, hex])) as Record<ColorRole, typeof hex>);
+const fontRef = z.looseObject({
+  family: idStr.describe('Font id from fonts.list, for example "playfair-display".'),
+  weight: z.number().int().min(100).max(900).optional(),
+  weights: z.array(z.number().int().min(100).max(900)).max(4).optional().describe('Extra weights to load for this family.'),
+});
+const pair = z.tuple([z.number(), z.number()]);
+
+export const TokensSchema = z.strictObject({
+  preset: z.string().optional(),
+  colors,
+  fonts: z.looseObject({
+    heading: fontRef, body: fontRef, accent: fontRef.optional().describe('Decorative font (script slogans). Used by the ff-accent class.'),
+    numerals: z.enum(['auto', 'lining', 'tabular', 'oldstyle']).optional().describe('Digit style of the whole site: "lining" (all digits cap height — prices read better in serif fonts like Playfair Display, whose default digits are old-style), "tabular" (lining, equal width), "oldstyle", "auto" (font default). Prices, stats and hours always use lining tabular digits.'),
+  }),
+  /** Font sizes: [px at 390 wide, px at 1440 wide] → clamp(). */
+  fontSize: z.object(Object.fromEntries(FONT_SIZES.map((k) => [k, pair])) as Record<(typeof FONT_SIZES)[number], typeof pair>),
+  space: z.object(Object.fromEntries(SPACES.map((k) => [k, z.number()])) as Record<(typeof SPACES)[number], z.ZodNumber>),
+  radius: z.object({ none: z.number(), s: z.number(), m: z.number(), l: z.number(), pill: z.number() }),
+  shape: z.looseObject({ card: z.enum(RADII), button: z.enum(RADII), input: z.enum(RADII) }),
+  shadow: z.object({ s: z.string(), m: z.string(), l: z.string() }),
+  layout: z.looseObject({ container: z.number(), gutter: z.number() }),
+});
+export type Tokens = z.infer<typeof TokensSchema>;
+
+/** Text that may differ per locale: a plain string (all locales) or a map locale → text. */
+export const localized = z.union([z.string(), z.record(localeStr, z.string())]);
+export type Localized = z.infer<typeof localized>;
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time as "HH:MM" (24-hour), for example "09:30".');
+export const emailStr = z.string().max(254).regex(/^[^\s@<>()",;]+@[^\s@<>()",;]+\.[^\s@<>()",;]{2,}$/, 'An email address like "owner@example.com".');
+const fieldName = z.string().regex(/^[a-z][a-z0-9_]{0,40}$/, 'Field name: lowercase letters, digits and _, starting with a letter.');
+
+export const FORM_FIELD_TYPES = ['text', 'email', 'tel', 'textarea', 'select', 'radio', 'checkbox', 'date', 'time', 'datetime', 'number', 'hidden'] as const;
+export const FormOptionSchema = z.union([
+  z.string().min(1).max(200),
+  z.object({ value: z.string().min(1).max(200), label: localized, group: localized.optional() }),
+]).transform((o) => (typeof o === 'string' ? { value: o, label: o } : o));
+
+export const FormFieldSchema = z.object({
+  name: fieldName,
+  type: z.enum(FORM_FIELD_TYPES).default('text'),
+  label: localized,
+  required: z.boolean().optional(),
+  placeholder: localized.optional().describe('Hint inside the input; for type "hidden" it is the submitted value.'),
+  options: z.array(FormOptionSchema).max(200).optional().describe('select / radio / checkbox (multi). Strings or {value,label}.'),
+  optionsFrom: z.object({
+    type: idStr.describe('Item type id, for example "services".'),
+    valueField: z.string().max(40).optional().describe('Default "title" (default-locale title).'),
+    labelField: z.string().max(40).optional().describe('Default "title" (localized per entry translation).'),
+    groupField: z.string().max(40).optional().describe('Field that groups options (<optgroup>), for example "category".'),
+  }).optional().describe('Fill options from published entries of an item type at render time.'),
+  min: z.union([z.string().max(20), z.number()]).optional().describe('number: a number; date: "YYYY-MM-DD" or days from today; time: "HH:MM".'),
+  max: z.union([z.string().max(20), z.number()]).optional(),
+  step: z.number().positive().optional(),
+  maxLength: z.number().int().min(1).max(10_000).optional(),
+  pattern: z.string().max(300).optional().describe('Regular expression the whole value must match.'),
+  width: z.enum(['full', 'half']).optional().describe('half = two fields per row on wide screens.'),
+});
+
+export const BookingSchema = z.object({
+  timezone: z.string().min(1).max(64).describe('IANA time zone, for example "America/Chicago". Defaults to the site time zone.'),
+  openHours: z.array(z.object({ day: z.number().int().min(0).max(6).describe('0 = Sunday … 6 = Saturday'), open: hhmm, close: hhmm })).max(28).optional(),
+  slotMinutes: z.number().int().min(5).max(480).optional().describe('Time grid of the time select (default 30).'),
+  leadTimeMinutes: z.number().int().min(0).max(43_200).optional().describe('Earliest booking = now + this.'),
+  maxDaysAhead: z.number().int().min(1).max(730).optional(),
+  closedMessage: localized.optional().describe('Visitor message when the chosen date has no openHours row (default "We are closed on this day…"). Use it when those days are not known, e.g. "Please call us to book on weekends."'),
+});
+
+export const NotifySchema = z.object({
+  to: z.array(emailStr).min(1).max(10),
+  subject: localized.optional().describe('Placeholders: {site}, {form}, {<field name>}.'),
+  replyToField: fieldName.optional().describe('Email field whose value becomes Reply-To.'),
+  autoReply: z.object({ field: fieldName, subject: localized, body: localized }).optional().describe('Confirmation email to the visitor (field = their email field).'),
+});
+
+export const FORM_KINDS = ['contact', 'booking', 'giftcard', 'custom'] as const;
+export const FormDefSchema = z.object({
+  id: idStr,
+  fields: z.array(FormFieldSchema).min(1).max(40),
+  submitLabel: localized.optional(),
+  success: localized.optional(),
+  kind: z.enum(FORM_KINDS).optional(),
+  booking: BookingSchema.optional(),
+  notify: NotifySchema.optional(),
+});
+
+export const NotificationsSchema = z.looseObject({
+  provider: z.enum(['none', 'resend', 'webhook', 'log']).default('none'),
+  from: z.string().max(200).optional().describe(`Sender, for example "${EXAMPLES.bakery.name} <orders@example.com>" (Resend: a verified domain).`),
+  to: z.array(emailStr).max(10).optional().describe('Default recipients when a form has no notify.to.'),
+});
+export type NotificationSettings = z.infer<typeof NotificationsSchema>;
+
+export const DAY_CODES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
+const hoursRow = z.object({
+  days: z.array(z.enum(DAY_CODES)).min(1),
+  opens: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  closes: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  closed: z.boolean().optional().describe('true = closed on these days (no opens/closes).'),
+}).refine((r) => (r.closed ? !r.opens && !r.closes : !!r.opens && !!r.closes), { message: 'An hours row needs opens and closes ("HH:MM"), or closed: true without times.' });
+export type HoursRow = z.infer<typeof hoursRow>;
+
+export const BusinessSchema = z.looseObject({
+  type: z.string().default('LocalBusiness').describe('schema.org type, for example "Bakery", "AutoRepair", "Dentist"; "LocalBusiness" when none fits.'),
+  legalName: z.string().optional(),
+  phone: z.string().optional().describe('Main phone in E.164 or local format, used for tel: links.'),
+  phoneDisplay: z.string().optional(),
+  email: z.string().optional(),
+  address: z.looseObject({
+    street: z.string().optional(), locality: z.string().optional(), region: z.string().optional(),
+    postalCode: z.string().optional(), country: z.string().optional(),
+  }).optional(),
+  geo: z.object({ lat: z.number(), lng: z.number() }).optional(),
+  hours: z.array(hoursRow).optional().describe('Opening hours; rendered by <kz-slot name="hours">, the footer and schema.org. Several rows may name the same day (split shifts). A row {days, closed:true} marks closed days.'),
+  hoursUnlisted: z.enum(['closed', 'unknown']).optional().describe('Days that no hours row names: "closed" (default) shows them as Closed; "unknown" leaves them out everywhere (hours table, footer, schema.org, booking) so no closing day is invented.'),
+  priceRange: z.string().optional(),
+  mapEmbed: z.string().regex(/^https:\/\//).optional().describe('https URL for an <iframe> map (Google Maps embed URL).'),
+  directionsUrl: safeHref.optional(),
+  sameAs: z.array(z.string().url()).optional().describe('Social profile URLs.'),
+});
+
+const ctaRef = z.object({ label: localized, href: safeHref, icon: z.string().optional() });
+const hostStr = z.string().max(253).regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/, 'A host name like "example.com" or "www.example.com" (no https://, no path).');
+
+export const SettingsSchema = z.looseObject({
+  name: z.string().min(1).max(120),
+  tagline: localized.optional(),
+  description: localized.optional(),
+  locales: z.array(localeStr).min(1).default(['en']),
+  defaultLocale: localeStr.default('en'),
+  currency: z.string().regex(/^[A-Z]{3}$/).default('USD'),
+  timezone: z.string().default('UTC').describe('IANA time zone of the business, for example "America/Chicago".'),
+  home: z.string().optional().describe('Page translation group shown at "/" (defaults to the page with slug "").'),
+  primaryDomain: hostStr.optional().describe('The one public host name (for example "example.com"): canonical URLs, og:url, JSON-LD, sitemap, robots, llms.txt and the static export use https://<primaryDomain>. Default: the first mapped domain.'),
+  redirectToPrimary: z.boolean().default(false).describe('Node server: 301-redirect page requests on other mapped domains (www, old domains) to primaryDomain. Never applies to localhost, IP addresses, /mcp, /api or /_kz.'),
+  icon: z.string().regex(/^\/media\/[^\s"<>?#]+\.(png|svg)$/, 'icon must be a /media/… path to a PNG or SVG file (media.upload).').optional().describe('Site icon: a square PNG (at least 512×512) or SVG from media.upload. Serves /favicon.ico, /apple-touch-icon.png, /_kz/icon-192.png, /_kz/icon-512.png and /site.webmanifest, and adds the <link> tags.'),
+  logo: z.looseObject({ src: z.string().optional(), alt: z.string().optional(), text: z.string().optional() }).default({}),
+  business: BusinessSchema.default({ type: 'LocalBusiness' }),
+  header: z.looseObject({
+    menu: z.string().default('main'),
+    sticky: z.boolean().default(true),
+    cta: ctaRef.optional(),
+    ctaOnMobile: z.boolean().default(true).describe('Show the header CTA on phones (compact). false = hide it below 768 px (the dock can carry it).'),
+  }).default({ menu: 'main', sticky: true, ctaOnMobile: true }),
+  footer: z.looseObject({
+    menu: z.string().default('footer'),
+    text: localized.optional(),
+  }).default({ menu: 'footer' }),
+  dock: z.looseObject({
+    enabled: z.boolean().default(false),
+    call: z.boolean().default(true),
+    cta: ctaRef.optional(),
+  }).default({ enabled: false, call: true }).describe('Fixed bottom bar on phones (call button + main action).'),
+  announcement: z.looseObject({
+    text: localized,
+    href: safeHref.optional(),
+    until: z.string().datetime({ offset: true }).optional().describe('ISO time with offset; the bar hides itself after this.'),
+  }).optional(),
+  seo: z.looseObject({
+    titleTemplate: z.string().default('%s | %site'),
+    image: z.string().optional(),
+    noindex: z.boolean().default(false),
+  }).default({ titleTemplate: '%s | %site', noindex: false }),
+  css: z.string().max(200_000).default('').describe('Site stylesheet (theme.setCss).'),
+  notifications: NotificationsSchema.optional().describe('Lead notifications (notifications.set). The provider secret is stored apart and never shown.'),
+});
+export type Settings = z.infer<typeof SettingsSchema>;
+
+export const SeoSchema = z.looseObject({
+  title: z.string().max(200).optional(),
+  description: z.string().max(400).optional(),
+  image: z.string().optional(),
+  noindex: z.boolean().optional(),
+  canonical: z.string().optional(),
+  schema: z.array(z.record(z.string(), z.unknown())).max(10).optional().describe('Extra schema.org JSON-LD objects for this page (each needs "@type").'),
+});
+export type Seo = z.infer<typeof SeoSchema>;
+
+export interface MenuItem { label: string; href: string; children?: MenuItem[] }
+export const MenuItemSchema: z.ZodType<MenuItem> = z.object({
+  label: z.string().min(1).max(80),
+  href: safeHref,
+  children: z.lazy(() => z.array(MenuItemSchema).max(30)).optional(),
+});
+
+export const FIELD_TYPES = ['text', 'richtext', 'number', 'money', 'bool', 'date', 'select', 'image', 'url', 'ref'] as const;
+export const ITEM_KINDS = ['article', 'category', 'author'] as const;
+export const ItemTypeSchema = z.object({
+  name: z.string().min(1),
+  kind: z.enum(ITEM_KINDS).optional().describe('What the entries are in a blog: "article" gets a feed, BlogPosting data and newest-first lists; "category" and "author" are what articles refer to. blog.setup creates all three. Omit for services, team, prices.'),
+  fields: z.array(z.object({
+    name: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/),
+    label: z.string().min(1),
+    type: z.enum(FIELD_TYPES),
+    required: z.boolean().default(false),
+    options: z.array(z.object({ slug: idStr, name: localized })).optional(),
+    to: idStr.optional().describe('ref: id of the item type it links to.'),
+    many: z.boolean().optional().describe('ref: true = a list of entries, else one.'),
+  })).max(60),
+  url: z.string().regex(/^\/[a-z0-9{}/-]*$/).optional().describe('URL pattern for entry pages, for example "/services/{slug}". Omit: entries have no pages (list only).'),
+  template: z.string().optional().describe('Component rendered for each entry page; <kz-field name="…"> prints fields.'),
+  card: z.string().optional().describe('Component rendered for each entry in <kz-slot name="list">.'),
+  sort: z.string().optional().describe('Default order: "order", "title", "-date", or a field name (prefix "-" = descending). Without it: "order", and "-date" for articles.'),
+});
+export type ItemType = z.infer<typeof ItemTypeSchema>;
+
+export interface Page {
+  id: string;
+  locale: string;
+  slug: string;
+  title: string;
+  parent?: string;
+  group: string;
+  status: 'draft' | 'published';
+  sections: string[];
+  seo: Seo;
+  navTitle?: string;
+  order: number;
+  updatedAt: string;
+}
+
+export interface Entry {
+  id: string;
+  type: string;
+  locale: string;
+  slug: string;
+  title: string;
+  group: string;
+  status: 'draft' | 'published';
+  fields: Record<string, unknown>;
+  sections: string[];
+  seo: Seo;
+  date?: string;
+  order: number;
+  updatedAt: string;
+}
+
+export interface MediaItem {
+  path: string;
+  mime: string;
+  size: number;
+  width?: number;
+  height?: number;
+  /** Alt text in the default locale; the fallback for locales without their own. */
+  alt?: string;
+  /** Alt text per other locale ({vi: "…"}). */
+  alts?: Record<string, string>;
+  sha: string;
+  /** Another file had this path before: pages then name the hash in the address, so no cache shows the wrong one. */
+  replaced?: boolean;
+  createdAt: string;
+}
+
+export interface Redirect { from: string; to: string; code: number; auto: boolean }

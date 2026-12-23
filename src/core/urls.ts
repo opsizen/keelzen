@@ -1,0 +1,191 @@
+// URL table of a site view: path ↔ route, locale prefixes, translation alternates, redirects and automatic 301s.
+// Rules: the default locale has no prefix ("/about"); other locales are prefixed ("/vi/about", locale home "/vi").
+// No trailing slash except "/". Routes always win over redirects.
+import type { Entry, ItemType, Page, Redirect } from './schema.js';
+import type { SiteData } from './site.js';
+
+export type RouteKind = 'page' | 'entry';
+export interface Route { kind: RouteKind; id: string; locale: string; path: string; group: string; title: string }
+
+export const localePrefix = (locale: string, def: string) => (locale === def ? '' : '/' + locale);
+
+/** Normalize a request path: decode-safe, collapse slashes, drop the trailing slash (except "/"). */
+export function normPath(p: string): string {
+  let s = p.split('?')[0]!.split('#')[0]!.replace(/\/{2,}/g, '/');
+  if (!s.startsWith('/')) s = '/' + s;
+  if (s.length > 1) s = s.replace(/\/+$/, '');
+  return s || '/';
+}
+
+/** A path is safe to route and to export as a file. */
+export const safePath = (p: string) => /^\/[\p{L}\p{N}._~\-/]*$/u.test(p) && !p.split('/').some((seg) => seg === '.' || seg === '..');
+
+export function entryPath(t: ItemType, e: Pick<Entry, 'slug' | 'id' | 'locale'>, def: string): string | undefined {
+  if (!t.url) return undefined;
+  const p = t.url.replace(/\{slug\}/g, e.slug).replace(/\{id\}/g, e.id);
+  return normPath(localePrefix(e.locale, def) + p);
+}
+
+const under = (base: string, rest: string) => (base === '/' ? '' : base) + rest;
+
+/** Address of page `n` of a list on the page `base`: "/blog", "/blog/page/2". Paths, because the page cache and the static export go by path. */
+export const pagedPath = (base: string, n: number) => (n === 1 ? base : under(base, `/page/${n}`));
+export function parsePaged(path: string): { base: string; n: number } | undefined {
+  const m = /^(.*)\/page\/([1-9]\d{0,6})$/.exec(path);
+  return m && m[2] !== '1' ? { base: m[1] || '/', n: Number(m[2]) } : undefined;
+}
+
+/** RSS feed of the articles of one type in one language. `page`: the blog page. */
+export interface Feed { type: string; locale: string; path: string; page?: Route }
+
+/** The path that the entry pages of a type are under: "/blog/{slug}" → "/blog". */
+const pathAbove = (t: ItemType, locale: string, def: string) => (t.url ? normPath(localePrefix(locale, def) + t.url.split('{')[0]!.replace(/[^/]*$/, '')) : undefined);
+
+/** The page that shows the blog in a language: the one at the blog path, or the translation of the one in the default language. */
+export function blogRoute(table: UrlTable, t: ItemType, locale: string): Route | undefined {
+  const at = (L: string) => {
+    const r = table.byPath.get(pathAbove(t, L, table.defaultLocale) ?? '');
+    return r?.kind === 'page' ? r : undefined;
+  };
+  const main = at(table.defaultLocale);
+  return at(locale) ?? (main && table.alternates(main).find((r) => r.locale === locale));
+}
+
+export class UrlTable {
+  readonly byPath = new Map<string, Route>();
+  /** Feeds by path ("/blog/feed.xml"). */
+  readonly feeds = new Map<string, Feed>();
+  readonly byKey = new Map<string, string>();
+  readonly redirects = new Map<string, Redirect>();
+  readonly byGroup = new Map<string, Route[]>();
+  readonly defaultLocale: string;
+
+  constructor(defaultLocale: string) {
+    this.defaultLocale = defaultLocale;
+  }
+  add(r: Route): void {
+    if (this.byPath.has(r.path)) return; // first wins; validate reports duplicates
+    this.byPath.set(r.path, r);
+    this.byKey.set(`${r.kind}:${r.id}`, r.path);
+    const g = this.byGroup.get(`${r.kind}:${r.group}`) ?? [];
+    g.push(r);
+    this.byGroup.set(`${r.kind}:${r.group}`, g);
+  }
+  pathOf(kind: RouteKind, id: string): string | undefined {
+    return this.byKey.get(`${kind}:${id}`);
+  }
+  route(path: string): Route | undefined {
+    return this.byPath.get(normPath(path));
+  }
+  /** Translations of a route (including itself), default locale first. */
+  alternates(r: Route): Route[] {
+    return [...(this.byGroup.get(`${r.kind}:${r.group}`) ?? [r])].sort((a, b) => (a.locale === this.defaultLocale ? -1 : b.locale === this.defaultLocale ? 1 : a.locale.localeCompare(b.locale)));
+  }
+  /** Where a non-route path redirects to, if anywhere. */
+  redirectOf(path: string): Redirect | undefined {
+    const p = normPath(path);
+    if (this.byPath.has(p)) return undefined;
+    return this.redirects.get(p);
+  }
+  routes(): Route[] {
+    return [...this.byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+}
+
+/** Whether the parents of a page lead back to it. Such pages have no address. */
+export function inLoop(id: string, parentOf: (id: string) => string | undefined): boolean {
+  const seen = new Set<string>();
+  for (let at = parentOf(id); at !== undefined && !seen.has(at); at = parentOf(at)) {
+    if (at === id) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
+function pagePath(p: Page, all: Map<string, Page>, def: string): string | undefined {
+  const parts: string[] = [];
+  let cur: Page | undefined = p;
+  for (let depth = 0; cur; depth++) {
+    if (depth > 8) return undefined; // cycle or too deep
+    if (cur.slug) parts.unshift(cur.slug);
+    cur = cur.parent ? all.get(cur.parent) : undefined;
+  }
+  return normPath(localePrefix(p.locale, def) + '/' + parts.join('/'));
+}
+
+/** What the addresses of a site depend on. */
+export type Addressed = Pick<SiteData, 'settings' | 'pages' | 'entries' | 'types'>;
+
+/** The route of every page and entry, first the one that gets the address when several have the same. */
+export function routesOf(data: Addressed, opts: { drafts?: boolean } = {}): Route[] {
+  const def = data.settings.defaultLocale;
+  const locales = new Set(data.settings.locales);
+  const out: Route[] = [];
+  const live = (s: string) => opts.drafts || s === 'published';
+  const pages = data.pages.filter((p) => live(p.status) && locales.has(p.locale));
+  const byId = new Map(pages.map((p) => [p.id, p]));
+  // Home pages first so "/" and "/vi" are stable.
+  const homeRank = (p: Page) => (!p.slug && !p.parent ? 0 : 1);
+  const ordered = [...pages].sort((a, b) => homeRank(a) - homeRank(b) || a.order - b.order || a.id.localeCompare(b.id));
+  for (const p of ordered) {
+    const path = pagePath(p, byId, def);
+    if (path && safePath(path)) out.push({ kind: 'page', id: p.id, locale: p.locale, path, group: p.group, title: p.title });
+  }
+  for (const e of data.entries) {
+    if (!live(e.status) || !locales.has(e.locale)) continue;
+    const t = data.types.get(e.type);
+    const path = t ? entryPath(t, e, def) : undefined;
+    if (path && safePath(path)) out.push({ kind: 'entry', id: e.id, locale: e.locale, path, group: e.group, title: e.title });
+  }
+  return out;
+}
+
+/** Pages and entries, drafts too, that cannot be opened because another one (`by`) has the same address. */
+export function hiddenRoutes(data: Addressed): { route: Route; by: Route }[] {
+  const first = new Map<string, Route>();
+  return routesOf(data, { drafts: true }).flatMap((route) => {
+    const by = first.get(route.path);
+    if (!by) first.set(route.path, route);
+    return by ? [{ route, by }] : [];
+  });
+}
+
+/** Build the URL table. `drafts`: include draft-status pages and entries (preview). */
+export function buildUrlTable(data: SiteData, opts: { drafts?: boolean } = {}): UrlTable {
+  const def = data.settings.defaultLocale;
+  const locales = new Set(data.settings.locales);
+  const table = new UrlTable(def);
+  for (const r of routesOf(data, opts)) table.add(r);
+  for (const [type, t] of data.types) {
+    if (t.kind !== 'article' || !t.url) continue;
+    for (const locale of locales) {
+      const page = blogRoute(table, t, locale);
+      const path = under(pathAbove(t, locale, def)!, '/feed.xml');
+      const any = page ?? data.entries.find((e) => e.type === type && e.locale === locale && table.pathOf('entry', e.id));
+      if (any && !table.feeds.has(path)) table.feeds.set(path, { type, locale, path, ...(page ? { page } : {}) });
+    }
+  }
+  for (const r of data.redirects) table.redirects.set(normPath(r.from), r);
+  return table;
+}
+
+/**
+ * Automatic 301s for a publish: every route whose path changed between the previous published table and the next one
+ * gets old → new, unless the old path is still a route. Existing redirects pointing at an old path are repointed (no chains).
+ */
+export function autoRedirects(prev: UrlTable | undefined, next: UrlTable, existing: Redirect[]): Redirect[] {
+  if (!prev) return [];
+  const out = new Map<string, Redirect>();
+  const moved = new Map<string, string>();
+  for (const [key, oldPath] of prev.byKey) {
+    const newPath = next.byKey.get(key);
+    if (!newPath || newPath === oldPath || next.byPath.has(oldPath)) continue;
+    moved.set(oldPath, newPath);
+    out.set(oldPath, { from: oldPath, to: newPath, code: 301, auto: true });
+  }
+  for (const r of existing) {
+    const to = moved.get(normPath(r.to));
+    if (to && to !== normPath(r.from)) out.set(r.from, { ...r, to });
+  }
+  return [...out.values()];
+}

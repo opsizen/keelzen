@@ -1,0 +1,167 @@
+// Command registry: ONE definition per operation. HTTP (/api/cmd), MCP (/mcp) and the CLI all call execute().
+// Every write runs under the site's write lock and lands in the action journal (who, via, command, args summary, result).
+import { z } from 'zod';
+import { KzError, type Result } from '../core/errors.js';
+import { hasScope, type Actor, type Scope } from '../core/instance.js';
+import type { Platform } from '../core/platform.js';
+import type { Pending } from '../core/publish.js';
+import { newStep, type Site } from '../core/site.js';
+
+export interface Ctx {
+  platform: Platform;
+  actor: Actor;
+  /** Slug of the site the request targets (host, header or CLI flag). */
+  siteSlug?: string;
+  /** Request origin ("https://example.com") for absolute URLs in answers. */
+  origin?: string;
+  /** Set for the commands of a batch: the steps of all of them so far, and the list whose review publish.pending found up to date. */
+  batch?: { steps: string[]; seen?: Pending };
+}
+export interface RunCtx extends Ctx {
+  /** Present for site commands. */
+  site: Site;
+}
+
+export interface Command<S extends z.ZodType = z.ZodType> {
+  name: string;
+  title: string;
+  /** Text for agents; a function when it names a limit of the runtime. */
+  description?: string | ((platform: Platform) => string);
+  example?: unknown;
+  input: S;
+  scope: Scope;
+  /** Writes: serialized per site and journaled. */
+  write?: boolean;
+  /**
+   * run() has no awaits and is one transaction: nobody writes between what it reads and what it stores, also not another process
+   * (the CLI beside a server), and an error stores nothing.
+   */
+  atomic?: boolean;
+  /** Instance commands do not need a site (site.create, site.list, tokens.*). */
+  instance?: boolean;
+  /** Destructive (MCP annotation). */
+  destructive?: boolean;
+  /** False hides the command from every list (HTTP, MCP, admin, guide) on a runtime that cannot run it. */
+  available?: () => boolean;
+  run(ctx: RunCtx, input: z.infer<S>): unknown | Promise<unknown>;
+}
+
+const registry = new Map<string, Command>();
+const toolNames = new Map<string, string>();
+
+export function define<S extends z.ZodType>(cmd: Command<S>): Command<S> {
+  if (registry.has(cmd.name)) throw new Error('Duplicate command name: ' + cmd.name);
+  registry.set(cmd.name, cmd as unknown as Command);
+  toolNames.set(toolName(cmd.name), cmd.name);
+  return cmd;
+}
+export const listCommands = () => [...registry.values()].filter((c) => c.available?.() ?? true);
+export const getCommand = (name: string) => registry.get(name) ?? registry.get(toolNames.get(name) ?? '');
+export const describe = (cmd: Command, platform: Platform) => (typeof cmd.description === 'function' ? cmd.description(platform) : cmd.description);
+/** MCP tool names cannot contain dots: pages.create → pages_create. */
+export const toolName = (cmdName: string) => cmdName.replace(/\./g, '_');
+export const o = z.strictObject;
+
+function inputError(e: z.ZodError, cmd: Command): KzError {
+  const i = e.issues[0]!;
+  const field = i.path.join('.');
+  const unknown = i.code === 'unrecognized_keys' ? ` Unknown keys: ${(i as { keys?: string[] }).keys?.join(', ')}.` : '';
+  return new KzError('invalid_input', `Invalid input for ${cmd.name}${field ? ` at "${field}"` : ''}: ${i.message}.${unknown}`,
+    `Send input matching the command schema${cmd.example ? '. Example: ' + JSON.stringify(cmd.example) : ''}.`, field || undefined,
+    e.issues.slice(0, 8).map((x) => ({ field: x.path.join('.'), message: x.message })));
+}
+
+/** Short, secret-free summary of command input for the journal. */
+export function summarize(v: unknown, depth = 0): unknown {
+  if (typeof v === 'string') return v.length > 200 ? v.slice(0, 200) + `…(${v.length} chars)` : v;
+  if (Array.isArray(v)) return depth > 3 ? `[${v.length} items]` : v.slice(0, 20).map((x) => summarize(x, depth + 1));
+  if (v && typeof v === 'object') {
+    if (depth > 3) return '{…}';
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[k] = /token|secret|password|base64|data/i.test(k) && typeof x === 'string' ? `[${x.length} chars]` : summarize(x, depth + 1);
+    return out;
+  }
+  return v;
+}
+
+export async function execute(ctx: Ctx, name: string, rawInput: unknown): Promise<Result> {
+  return executeInternal(ctx, name, rawInput, false);
+}
+
+async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked: boolean): Promise<Result> {
+  const cmd = getCommand(name);
+  const failed = (e: KzError): Result => ({ ok: false, error: e.toJSON() });
+  if (!cmd) return failed(new KzError('unknown_command', `Unknown command "${name}".`, 'List commands with GET /api/commands, MCP tools/list, or `keelzen help`.'));
+  if (!hasScope(ctx.actor.scopes, cmd.scope))
+    return failed(new KzError('forbidden', `${cmd.name} needs scope "${cmd.scope}"; ${ctx.actor.name} has [${ctx.actor.scopes.join(', ')}].`, `Ask an admin for a token with scope "${cmd.scope}" (auth.tokens.create).`));
+  let site: Site | undefined;
+  if (!cmd.instance) {
+    const slug = ctx.siteSlug ?? ctx.actor.site ?? undefined;
+    if (!slug) return failed(new KzError('site_required', `${cmd.name} needs a target site.`, 'Call it on the site host, send header "X-Keelzen-Site: <slug>", or pass --site <slug> on the CLI.'));
+    if (ctx.actor.site && ctx.actor.site !== slug) return failed(new KzError('forbidden', `This token belongs to site "${ctx.actor.site}", not "${slug}".`, 'Use a token issued for this site.'));
+    try {
+      site = ctx.platform.site(slug);
+    } catch (e) {
+      if (e instanceof KzError) return failed(e);
+      throw e;
+    }
+  }
+  const parsed = cmd.input.safeParse(rawInput ?? {});
+  if (!parsed.success) return failed(inputError(parsed.error, cmd));
+  const run = async (): Promise<Result> => {
+    let res: Result;
+    const outer = site?.step;
+    if (cmd.write && site) {
+      site.step = newStep(ctx.actor.id);
+      ctx.batch?.steps.push(site.step.id);
+    }
+    try {
+      const go = () => cmd.run({ ...ctx, site: site! }, parsed.data);
+      res = { ok: true, data: await (cmd.atomic && site ? site.db.transaction(go) : go()) };
+    } catch (e: any) {
+      if (e instanceof KzError) res = failed(e);
+      else if (e instanceof z.ZodError) res = failed(inputError(e, cmd));
+      else {
+        ctx.platform.log('error', `command ${cmd.name} crashed`, { error: String(e?.stack ?? e) });
+        res = failed(new KzError('internal', `Internal error in ${cmd.name}: ${String(e?.message ?? e).slice(0, 300)}`, 'Try again; if it persists, report it with this message.'));
+      }
+    } finally {
+      if (cmd.write && site) site.step = outer;
+    }
+    if (cmd.write) {
+      try {
+        const args = cmd.name === 'batch' ? JSON.stringify({ ops: (parsed.data as { ops: { cmd: string }[] }).ops.map((op) => op.cmd) }) : JSON.stringify(summarize(parsed.data)).slice(0, 4000);
+        const who = `${ctx.actor.name} (${ctx.actor.id})`;
+        if (site) site.journal(who, ctx.actor.via, cmd.name, args, res.ok, res.ok ? undefined : res.error.code);
+        else ctx.platform.instance.journal(who, ctx.actor.via, cmd.name, args, res.ok, res.ok ? undefined : res.error.code);
+      } catch { /* the journal must never break a command */ }
+    }
+    return res;
+  };
+  return cmd.write && site && !locked ? ctx.platform.withLock(site.slug, run) : run();
+}
+
+define({
+  name: 'batch', title: 'Run several commands in order', scope: 'read', write: true,
+  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes.',
+  input: o({
+    ops: z.array(o({ cmd: z.string().min(1), input: z.unknown().optional() })).min(1).max(200),
+    stopOnError: z.boolean().default(true),
+  }),
+  example: { ops: [{ cmd: 'site.get', input: {} }, { cmd: 'pages.list', input: {} }] },
+  async run(ctx, input) {
+    for (const op of input.ops) {
+      const child = getCommand(op.cmd);
+      if (child?.name === 'batch') throw new KzError('batch_nested', 'Batches cannot be nested.', 'Put all commands in one ops array.', 'ops');
+      if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
+    }
+    const results: ({ cmd: string } & Result)[] = [];
+    const batch = { steps: [] };
+    for (const op of input.ops) {
+      const r = await executeInternal({ ...ctx, siteSlug: ctx.site.slug, batch }, op.cmd, op.input, true);
+      results.push({ cmd: op.cmd, ...r });
+      if (!r.ok && input.stopOnError) break;
+    }
+    return { results };
+  },
+});

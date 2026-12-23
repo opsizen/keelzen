@@ -1,0 +1,69 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createNodePlatform } from '../src/adapters/node/platform.js';
+import { createApp } from '../src/http/app.js';
+import { execute } from '../src/commands/index.js';
+import { createSite } from '../src/commands/site.js';
+import type { Actor, Scope } from '../src/core/instance.js';
+import type { Platform } from '../src/core/platform.js';
+
+/** A port that no program uses. */
+export const freePort = () => new Promise<number>((resolve) => {
+  const s = net.createServer().listen(0, () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); });
+});
+
+/** Runs a program to its end. Not spawnSync: Vitest gives up on a test process that does not answer for a minute. */
+export const run = (cmd: string, args: readonly string[], cwd: string, env = process.env) => new Promise<{ status: number | null; stdout: string; stderr: string; out: string }>((resolve, reject) => {
+  const child = spawn(cmd, args, { cwd, env, shell: cmd === 'npm' && process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = { stdout: '', stderr: '', out: '' };
+  for (const name of ['stdout', 'stderr'] as const) child[name].setEncoding('utf8').on('data', (d) => { r[name] += d; r.out += d; });
+  child.once('error', reject);
+  child.once('close', (status) => resolve({ status, ...r }));
+});
+
+export const ADMIN: Actor = { id: 'test', name: 'test', scopes: ['admin'], site: null, via: 'cli' };
+
+export interface Env {
+  dir: string;
+  platform: Platform;
+  app: ReturnType<typeof createApp>;
+  run: (cmd: string, input?: unknown, actor?: Actor) => Promise<any>;
+  ok: (cmd: string, input?: unknown, actor?: Actor) => Promise<any>;
+  token: (scopes: Scope[], site?: string | null) => string;
+  get: (path: string, host?: string, headers?: Record<string, string>) => Promise<Response>;
+  close: () => void;
+}
+
+/** A fresh instance in a temp dir with one site "demo" (en default). */
+export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]; now?: () => Date; site?: boolean; resolve?: (h: string) => Promise<{ address: string; family: number }[]> } = {}): Promise<Env> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-test-'));
+  const { platform, runner } = await createNodePlatform({ dataDir: dir, images: o.images ?? 'none', quiet: true, now: o.now, resolve: o.resolve });
+  if (o.site !== false) createSite(platform, 'test', { slug: 'demo', name: 'Demo Salon', locales: o.locales ?? ['en'], domains: ['demo.test'] });
+  const app = createApp(platform, { clientIp: (c) => c.req.header('x-test-ip') ?? '203.0.113.9' });
+  const run = (cmd: string, input: unknown = {}, actor: Actor = ADMIN) => execute({ platform, actor, siteSlug: 'demo', origin: 'https://demo.test' }, cmd, input);
+  const ok = async (cmd: string, input: unknown = {}, actor: Actor = ADMIN) => {
+    const r = await run(cmd, input, actor);
+    if (!r.ok) throw new Error(`${cmd} failed: ${JSON.stringify(r.error)}`);
+    return r.data;
+  };
+  return {
+    dir, platform, app, run, ok,
+    token: (scopes, site = 'demo') => platform.instance.createToken('agent', scopes, site).token,
+    get: async (p, host = 'demo.test', headers = {}) => app.request(p, { headers: { host, ...headers } }),
+    close: () => {
+      runner.stopAll();
+      platform.closeAll();
+      platform.ports.instanceDb.close();
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows may hold files briefly */ }
+    },
+  };
+}
+
+/** Takes the additions of schema v4 out of a database, for tests that open one of an older version. */
+export const UNDO_V4 = `DROP INDEX revisions_step; DROP INDEX revisions_undoes; ALTER TABLE revisions DROP COLUMN step; ALTER TABLE revisions DROP COLUMN step_actor;
+  ALTER TABLE revisions DROP COLUMN undoes; ALTER TABLE media DROP COLUMN replaced; UPDATE meta SET value='3' WHERE key='schema_version';`;
+
+export const hero = (id: string, h1: string, extra = '') => `<section data-kz-section="${id}" class="kz-section kz-hero">\n  <div class="kz-container kz-stack">\n    <h1>${h1}</h1>${extra}\n  </div>\n</section>\n`;

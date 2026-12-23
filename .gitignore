@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-image/
+dist-package/
+assets/fonts/
+src/generated/
+.data/
+coverage/
+*.log
+.env
+.env.*
+.dev.vars
+.wrangler/
+# folders that the examples in the documents write to
+/out/
+/cf-build/

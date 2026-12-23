@@ -1,0 +1,208 @@
+# Runs on every push of a branch or a version tag and on every pull request, on a clean checkout: the checks of the repository, the
+# admin in a browser, and one job for each way to install that the README names, because each can break alone. An install job does
+# what the README says, starts Keelzen and goes through scripts/smoke.mjs. No job needs a secret or an account. CONTRIBUTING.md says
+# how to run the same at home. The tags are those of release.yml: with branches alone, a push of only a tag would run nothing here.
+name: Test
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            admin/package-lock.json
+      - run: npm install
+      - run: npm test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - run: npm run typecheck
+      - run: npm run test:admin
+      - name: The checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  admin:
+    name: Admin in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            admin/package-lock.json
+      - run: npm install
+      - run: npm run build
+      - name: Drive the admin in the Chrome of this machine
+        run: CHROME_PATH="$(command -v google-chrome)" npm run e2e:admin -- "$RUNNER_TEMP/screenshots"
+      - name: Keep the screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: admin-screenshots
+          path: ${{ runner.temp }}/screenshots
+      - name: The checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  source:
+    name: Install from source, Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest one that the README allows, the one in the Docker image, and the current LTS.
+        node: ['23.4.0', '24', 'lts/*']
+    env:
+      KEELZEN_SETUP_KEY: only-for-this-test
+      # The smoke test signs in to the admin with the Chrome of this machine.
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            admin/package-lock.json
+      - run: npm install
+      - name: npm start
+        run: npm start > "$RUNNER_TEMP/server.log" 2>&1 &
+      - run: npm run smoke -- http://localhost:8080 --setup-key "$KEELZEN_SETUP_KEY" --wait 240
+      - name: Output of npm start
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log"
+      - name: The checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  workers:
+    name: Cloudflare Workers, in the simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEELZEN_SETUP_KEY: only-for-this-test
+      # The smoke test signs in to the admin with the Chrome of this machine.
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            admin/package-lock.json
+      - run: npm install
+      - name: npm run start:workers
+        run: |
+          echo "KEELZEN_SETUP_KEY=$KEELZEN_SETUP_KEY" > .dev.vars
+          npm run start:workers > "$RUNNER_TEMP/server.log" 2>&1 &
+      - run: npm run smoke -- http://localhost:8787 --setup-key "$KEELZEN_SETUP_KEY" --wait 240
+      - name: Output of npm run start:workers
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log"
+      - run: npm run deploy:workers -- --name my-site --dry-run
+      - name: The checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  package:
+    name: Package for small hosts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEELZEN_SETUP_KEY: only-for-this-test
+      # The smoke test signs in to the admin with the Chrome of this machine.
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            admin/package-lock.json
+      - run: npm install
+      - run: npm run package
+      - name: Unpack it in an empty folder and install it without build tools
+        run: |
+          mkdir "$RUNNER_TEMP/keelzen"
+          unzip -q dist-package/keelzen-*.zip -d "$RUNNER_TEMP/keelzen"
+          cd "$RUNNER_TEMP/keelzen"
+          npm install --omit=dev
+      - name: npm start in that folder
+        run: |
+          cd "$RUNNER_TEMP/keelzen"
+          KEELZEN_DATA=../keelzen-data npm start > "$RUNNER_TEMP/server.log" 2>&1 &
+      - run: npm run smoke -- http://localhost:8080 --setup-key "$KEELZEN_SETUP_KEY" --wait 60
+      - name: Output of npm start
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log"
+      - name: The checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEELZEN_SETUP_KEY: only-for-this-test
+      # The smoke test signs in to the admin with the Chrome of this machine.
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          # The image installs the packages of the admin itself, so the download cache of this job has the others only.
+          cache-dependency-path: package-lock.json
+      - run: npm run docker:build
+      - name: docker run
+        run: docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data -e KEELZEN_SETUP_KEY keelzen
+      - name: Packages of the smoke test
+        run: npm install
+      - run: npm run smoke -- http://localhost:8080 --setup-key "$KEELZEN_SETUP_KEY" --wait 60
+      - name: Replace the container and find the data again
+        run: |
+          docker rm -f keelzen
+          docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data -e KEELZEN_SETUP_KEY keelzen
+          curl -fsS --retry 60 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/smoke-page > "$RUNNER_TEMP/page.html"
+          grep -q "First version" "$RUNNER_TEMP/page.html" || { echo "The page from before is gone."; cat "$RUNNER_TEMP/page.html"; exit 1; }
+      - name: Output of the container
+        if: failure()
+        run: docker logs keelzen
+      - name: The checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"

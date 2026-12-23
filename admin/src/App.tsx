@@ -1,0 +1,236 @@
+// App shell: login gate, header (site, content language, UI language, who am I), side navigation, routes, command palette.
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { api, setUnauthorizedHandler, tokenStore, type Me } from './lib/api';
+import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSession, useSite, type Session } from './lib/session';
+import { go, href, mayLeave, siteHref, useRoute } from './lib/router';
+import { I18nCtx, LANGS, initialLang, loadDict, makeFmt, saveLang, translate, useI18n, useT, type I18n } from './i18n';
+import { ConfirmProvider, ErrorBox, Icon, Loading, ToastProvider, useLoad } from './ui/kit';
+import { Login } from './screens/Login';
+import { Dashboard } from './screens/Dashboard';
+import { navItems } from './lib/nav';
+
+const Sites = lazy(() => import('./screens/Sites'));
+const Pages = lazy(() => import('./screens/Pages'));
+const PageEdit = lazy(() => import('./screens/PageEdit'));
+const SectionEditor = lazy(() => import('./screens/SectionEditor'));
+const Blog = lazy(() => import('./screens/Blog'));
+const ArticleEditor = lazy(() => import('./screens/ArticleEditor'));
+const Design = lazy(() => import('./screens/Design'));
+const Media = lazy(() => import('./screens/Media'));
+const Menus = lazy(() => import('./screens/Menus'));
+const Redirects = lazy(() => import('./screens/Redirects'));
+const Seo = lazy(() => import('./screens/Seo'));
+const Items = lazy(() => import('./screens/Items'));
+const Leads = lazy(() => import('./screens/Leads'));
+const Publish = lazy(() => import('./screens/Publish'));
+const Agents = lazy(() => import('./screens/Agents'));
+const Settings = lazy(() => import('./screens/Settings'));
+const Palette = lazy(() => import('./screens/Palette'));
+
+
+export function App() {
+  // `lang` switches only after its table has loaded, so the UI never flashes untranslated keys.
+  const [lang, setLangState] = useState('en');
+  const choose = useCallback((id: string) => { void loadDict(id).then(() => setLangState(id)); }, []);
+  useEffect(() => { const first = initialLang(); if (first !== 'en') choose(first); }, [choose]);
+  const i18n = useMemo<I18n>(() => ({
+    lang,
+    setLang: (id) => { saveLang(id); choose(id); },
+    t: (k, v) => translate(lang, k, v),
+    fmt: makeFmt(lang),
+  }), [lang, choose]);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  return (
+    <I18nCtx.Provider value={i18n}>
+      <ToastProvider>
+        <ConfirmProvider>
+          <Gate />
+        </ConfirmProvider>
+      </ToastProvider>
+    </I18nCtx.Provider>
+  );
+}
+
+function Gate() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [state, setState] = useState<'checking' | 'login' | 'ready'>(() => (tokenStore.get() ? 'checking' : 'login'));
+  const [error, setError] = useState<unknown>();
+  const logout = useCallback(() => { tokenStore.clear(); setSession(null); setState('login'); }, []);
+  const start = useCallback(async (token: string, remember?: boolean) => {
+    const [me, cmds] = await Promise.all([api.whoami(token), api.commands(token)]);
+    if (remember !== undefined) tokenStore.set(token, remember);
+    setSession(makeSession(me as Me, cmds.commands, logout));
+    setState('ready');
+  }, [logout]);
+  useEffect(() => {
+    setUnauthorizedHandler(() => { tokenStore.clear(); setSession(null); setState('login'); });
+    const tok = tokenStore.get();
+    if (tok) start(tok).catch((e) => { setError(e); tokenStore.clear(); setState('login'); });
+  }, [start]);
+  if (state === 'checking') return <Loading />;
+  if (state === 'login' || !session) return <Login initialError={error} onLogin={start} />;
+  return (
+    <SessionCtx.Provider value={session}>
+      <Shell />
+    </SessionCtx.Provider>
+  );
+}
+
+function Shell() {
+  const s = useSession();
+  const route = useRoute();
+  const t = useT();
+  const instanceAdmin = !s.me.site && s.can('site.list');
+  // Default route: a site-bound token goes to its site, an instance admin to the site list.
+  useEffect(() => {
+    if (route.parts.length === 0) go(s.me.site ? siteHref(s.me.site) : href('sites'));
+  }, [route.parts.length, s.me.site]);
+  const site = route.parts[0] === 's' ? route.parts[1] : undefined;
+  if (route.parts[0] === 'sites' || !site) {
+    return (
+      <Frame site={undefined} instanceAdmin={instanceAdmin}>
+        <Suspense fallback={<Loading />}>{instanceAdmin ? <Sites /> : <ErrorBox error={new Error(t('sites.noAccess'))} />}</Suspense>
+      </Frame>
+    );
+  }
+  if (s.me.site && s.me.site !== site) {
+    go(siteHref(s.me.site));
+    return null;
+  }
+  return (
+    <SiteProvider key={site} slug={site}>
+      <Frame site={site} instanceAdmin={instanceAdmin}>
+        <SiteRoutes parts={route.parts.slice(2)} query={route.query} />
+      </Frame>
+    </SiteProvider>
+  );
+}
+
+function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams }) {
+  const site = useSite();
+  if (site.error) return <ErrorBox error={site.error} onRetry={site.reload} />;
+  if (!site.info) return <Loading />;
+  const [screen = '', a, b, c] = parts;
+  let el: ReactNode;
+  switch (screen) {
+    case '': el = <Dashboard />; break;
+    case 'pages':
+      el = !a ? <Pages /> : b === 'sections' && c ? <SectionEditor pageId={a} sectionId={c} /> : <PageEdit id={a} />;
+      break;
+    case 'blog':
+      el = a === 'new' || (a === 'edit' && b) ? <ArticleEditor id={a === 'edit' ? b : undefined} type={query.get('type') ?? undefined} /> : <Blog type={query.get('type') ?? undefined} />;
+      break;
+    case 'design': el = <Design />; break;
+    case 'media': el = <Media />; break;
+    case 'menus': el = <Menus />; break;
+    case 'redirects': el = <Redirects />; break;
+    case 'seo': el = <Seo />; break;
+    case 'items': el = <Items type={a} />; break;
+    case 'leads': el = <Leads form={query.get('form') ?? undefined} />; break;
+    case 'publish': el = <Publish />; break;
+    case 'agents': el = <Agents />; break;
+    case 'settings': el = <Settings />; break;
+    default: el = <ErrorBox error={new Error('Not found')} />;
+  }
+  return <Suspense fallback={<Loading />}>{el}</Suspense>;
+}
+
+function Frame({ site, instanceAdmin, children }: { site: string | undefined; instanceAdmin: boolean; children: ReactNode }) {
+  const s = useSession();
+  const { t, lang, setLang } = useI18n();
+  const route = useRoute();
+  const types = useContext(SiteCtx)?.types;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [palette, setPalette] = useState(false);
+  useEffect(() => setMenuOpen(false), [route]);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((x) => !x); }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, []);
+  const screen = site ? route.parts[2] ?? '' : 'sites';
+  return (
+    <div className="app">
+      <a className="skip" href="#main">{t('common.skip')}</a>
+      <header className="top">
+        <button type="button" className="burger" aria-label={t('nav.menu')} aria-expanded={menuOpen} onClick={() => setMenuOpen((x) => !x)}><Icon name="menu" /></button>
+        <a className="brand" href={site ? siteHref(site) : href('sites')}><span className="logo" aria-hidden="true">K</span><span className="hide-sm">Keelzen</span></a>
+        {site && <SiteSwitch site={site} instanceAdmin={instanceAdmin} />}
+        {site && <ContentLocale />}
+        <div className="grow" />
+        <button type="button" className="search-btn" onClick={() => setPalette(true)} aria-label={t('palette.open')}>
+          <Icon name="search" size={16} /><span className="hide-sm">{t('palette.open')}</span><kbd className="hide-sm">Ctrl K</kbd>
+        </button>
+        <label className="lang hide-sm" title={t('common.uiLanguage')}>
+          <Icon name="globe" size={16} />
+          <select aria-label={t('common.uiLanguage')} value={lang} onChange={(e) => setLang(e.target.value)}>
+            {LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </label>
+        <div className="who" title={`${s.me.name} · ${s.me.scopes.join(', ')}`}>
+          <span className="avatar" aria-hidden="true">{s.me.name.slice(0, 1).toUpperCase()}</span>
+          <span className="hide-sm"><b>{s.me.name}</b><small>{s.me.scopes.join(', ')}{s.me.site ? ` · ${s.me.site}` : ''}</small></span>
+          <button type="button" className="icon-btn" onClick={async () => { if (await mayLeave()) s.logout(); }} aria-label={t('auth.logout')} title={t('auth.logout')}><Icon name="logout" size={17} /></button>
+        </div>
+      </header>
+      <div className="body">
+        {/* side-col paints the sidebar column down the whole page; the nav inside stays in view (sticky, own scroll). */}
+        <div className="side-col">
+          <nav className={'side' + (menuOpen ? ' open' : '')} aria-label={t('nav.label')}>
+            {instanceAdmin && <a className={'nav' + (screen === 'sites' ? ' on' : '')} href={href('sites')}><Icon name="sites" />{t('nav.sites')}</a>}
+            {site && navItems(s.can, types).map((n) => (
+              <a key={n.id} className={'nav' + (screen === n.id ? ' on' : '')} href={siteHref(site, n.id)} aria-current={screen === n.id ? 'page' : undefined}>
+                <Icon name={n.icon} />{t('nav.' + (n.id || 'dashboard'))}
+              </a>
+            ))}
+            <div className="side-foot">
+              <label className="lang side-lang">
+                <Icon name="globe" size={16} />
+                <select aria-label={t('common.uiLanguage')} value={lang} onChange={(e) => setLang(e.target.value)}>
+                  {LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </select>
+              </label>
+              Keelzen {s.me.version ?? ''}
+            </div>
+          </nav>
+        </div>
+        <main id="main" className="main" tabIndex={-1}>
+          <div className="content">{children}</div>
+          <footer className="foot">Keelzen · built with <a href="https://opsizen.ai" target="_blank" rel="noopener noreferrer">Opsizen</a></footer>
+        </main>
+      </div>
+      {palette && <Suspense fallback={null}><Palette site={site} types={types} onClose={() => setPalette(false)} /></Suspense>}
+    </div>
+  );
+}
+
+function SiteSwitch({ site, instanceAdmin }: { site: string; instanceAdmin: boolean }) {
+  const t = useT();
+  const s = useSite();
+  const sites = useLoad(() => (instanceAdmin ? api.call<{ sites: { slug: string; name: string }[] }>('site.list') : Promise.resolve({ sites: [] })), [instanceAdmin]);
+  const list = sites.data?.sites ?? [];
+  if (list.length < 2) return <span className="site-name" title={site}>{s.info?.settings.name ?? site}</span>;
+  return (
+    <select className="site-sel" aria-label={t('nav.site')} value={site} onChange={(e) => go(siteHref(e.target.value))}>
+      {list.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}
+    </select>
+  );
+}
+
+function ContentLocale() {
+  const t = useT();
+  const s = useSite();
+  const locales = s.info?.settings.locales ?? [];
+  if (locales.length < 2) return null;
+  return (
+    <label className="cl" title={t('common.contentLanguage')}>
+      <span className="hide-sm">{t('common.contentLanguage')}</span>
+      <select aria-label={t('common.contentLanguage')} value={s.locale} onChange={(e) => s.setLocale(e.target.value)}>
+        {locales.map((l) => <option key={l} value={l}>{l.toUpperCase()}</option>)}
+      </select>
+    </label>
+  );
+}
+

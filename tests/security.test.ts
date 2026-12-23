@@ -1,0 +1,190 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { dangerousUrl, vectorsInDocument, vectorsInFragment } from '../src/core/html/safe.js';
+import { isPrivateAddress, assertPublicHttpUrl } from '../src/core/net.js';
+import { hasScope } from '../src/core/instance.js';
+import { NodeFetcher } from '../src/adapters/node/fetch.js';
+import { makeEnv, hero, type Env } from './helpers.js';
+
+let env: Env | undefined;
+afterEach(() => { env?.close(); env = undefined; });
+
+const codes = (html: string) => vectorsInFragment(html).map((v) => v.code).sort();
+
+describe('sanitizer: script vectors', () => {
+  it('finds scripts, handlers, style, unsafe URLs, srcdoc, unsafe tags, meta refresh and SMIL', () => {
+    expect(codes('<script>alert(1)</script>')).toEqual(['script_tag']);
+    expect(codes('<img src="/a.jpg" onerror="x()">')).toEqual(['inline_handler']);
+    expect(codes('<p style="color:red">x</p>')).toEqual(['inline_style']);
+    expect(codes('<style>p{}</style>')).toEqual(['style_tag']);
+    expect(codes('<a href="java\tscript:alert(1)">x</a>')).toEqual(['unsafe_url']);
+    expect(codes('<a href="data:text/html,<b>x</b>">x</a>')).toEqual(['unsafe_url']);
+    expect(codes('<iframe srcdoc="<script>1</script>"></iframe>')).toContain('iframe_srcdoc');
+    for (const t of ['<object data="/x"></object>', '<embed src="/x">', '<base href="/">', '<link rel="stylesheet" href="/x.css">']) expect(codes(t)).toContain('unsafe_tag');
+    expect(vectorsInDocument('<html><head><meta http-equiv="refresh" content="0;url=/x"></head><body></body></html>').map((v) => v.code)).toContain('meta_refresh');
+    expect(codes('<svg><a><animate attributeName="href" values="javascript:alert(1)"/></a></svg>').length).toBeGreaterThan(0);
+    expect(codes('<form action="javascript:x()"><button formaction="javascript:y()">x</button></form>')).toEqual(['unsafe_url', 'unsafe_url']);
+  });
+
+  it('allows normal markup, platform JSON-LD and bitmap data images', () => {
+    expect(codes('<a href="/contact" class="kz-btn">Contact</a><img src="data:image/png;base64,iVBORw0KGgo=" alt="">')).toEqual([]);
+    // JSON-LD is a platform script: allowed in rendered pages, but content sections still may not carry it (seo.set schema does).
+    expect(vectorsInDocument('<html><head></head><body><script type="application/ld+json">{"@type":"Thing"}</script></body></html>', { platform: true })).toEqual([]);
+    expect(codes('<script type="application/ld+json">{}</script>')).toEqual(['script_tag']);
+    expect(dangerousUrl('https://example.com/?q=javascript:')).toBe(false);
+    expect(dangerousUrl('JaVaScRiPt:alert(1)')).toBe(true);
+    expect(dangerousUrl('\u200bjavascript:alert(1)')).toBe(true);
+  });
+
+  it('sections.create / sections.update refuse vectors with a fix', async () => {
+    env = await makeEnv();
+    for (const bad of ['<script>x()</script>', '<img src="/a.jpg" onerror="x()">', '<p style="color:red">x</p>', '<a href="javascript:x()">x</a>', '<iframe srcdoc="<b>x</b>"></iframe>']) {
+      const r = await env.run('sections.create', { id: 'evil', html: hero('evil', 'Hi', bad) });
+      expect(r.ok, bad).toBe(false);
+      expect(r.error.fix.length).toBeGreaterThan(5);
+    }
+    const r = await env.run('sections.update', { id: 'home-hero', html: hero('home-hero', 'x', '<script>1</script>') });
+    expect(r.ok).toBe(false);
+  });
+
+  it('menus and redirects refuse javascript: URLs at save time', async () => {
+    env = await makeEnv();
+    expect((await env.run('menus.set', { name: 'main', items: [{ label: 'x', href: 'javascript:alert(1)' }] })).ok).toBe(false);
+    expect((await env.run('redirects.set', { from: '/old', to: 'javascript:alert(1)' })).ok).toBe(false);
+  });
+
+  it('theme CSS cannot break out of <style>', async () => {
+    env = await makeEnv();
+    await env.ok('theme.setCss', { css: '.x{color:red}</style><script>alert(1)</script>' }).catch(() => undefined);
+    await env.ok('publish', {});
+    const html = await (await env.get('/')).text();
+    expect(html).not.toMatch(/<\/style><script>alert/);
+  });
+});
+
+describe('SSRF', () => {
+  it('classifies private, loopback, link-local, CGNAT, ULA, mapped and multicast addresses', () => {
+    for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', 'fc00::1', 'fe80::1', '::ffff:127.0.0.1']) expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700:4700::1111']) expect(isPrivateAddress(ip), ip).toBe(false);
+  });
+
+  it('refuses private hosts, integer IPs, dotless names and non-http schemes', () => {
+    for (const u of ['http://127.0.0.1/x', 'http://2130706433/x', 'http://localhost/x', 'file:///etc/passwd', 'http://[::1]/x', 'http://intranet/x']) expect(() => assertPublicHttpUrl(u), u).toThrow();
+    expect(assertPublicHttpUrl('https://example.com/a.jpg').hostname).toBe('example.com');
+  });
+
+  it('names that resolve to a private address are blocked before connecting', async () => {
+    const f = new NodeFetcher({ resolve: async () => [{ address: '10.0.0.5', family: 4 }, { address: '93.184.216.34', family: 4 }] });
+    await expect(f.safeFetch('http://evil.example/a.jpg', { maxBytes: 1000 })).rejects.toMatchObject({ code: 'url_forbidden' });
+  });
+
+  it('media.upload by URL is refused for internal targets', async () => {
+    env = await makeEnv({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] });
+    for (const url of ['http://127.0.0.1:8080/a.jpg', 'http://rebind.example/a.jpg', 'http://169.254.169.254/latest/meta-data']) {
+      const r = await env.run('media.upload', { url, path: 'a.jpg' });
+      expect(r.ok, url).toBe(false);
+      expect(r.error.code).toBe('url_forbidden');
+    }
+  });
+});
+
+describe('access control', () => {
+  it('scope ladder', () => {
+    expect(hasScope(['publish'], 'content')).toBe(true);
+    expect(hasScope(['content'], 'publish')).toBe(false);
+    expect(hasScope(['admin'], 'admin')).toBe(true);
+  });
+
+  it('a content token cannot publish; a site token cannot touch another site or instance commands', async () => {
+    env = await makeEnv();
+    await env.ok('site.create', { slug: 'other', name: 'Other' });
+    const content = env.token(['content']);
+    const auth = (t: string, site?: string) => ({ authorization: `Bearer ${t}`, 'content-type': 'application/json', ...(site ? { 'x-keelzen-site': site } : {}) });
+    const post = (name: string, t: string, body: unknown, site?: string) => env!.app.request(`/api/cmd/${name}`, { method: 'POST', headers: { host: 'demo.test', ...auth(t, site) }, body: JSON.stringify(body) });
+    expect((await (await post('pages.list', content, {})).json()).ok).toBe(true);
+    const pub = await (await post('publish', content, {})).json();
+    expect(pub.error.code).toBe('forbidden');
+    const cross = await (await post('pages.list', content, {}, 'other')).json();
+    expect(cross.error.code).toBe('forbidden');
+    const inst = await (await post('site.create', env.token(['publish']), { slug: 'x', name: 'X' })).json();
+    expect(inst.error.code).toBe('forbidden');
+    const none = await env.app.request('/api/cmd/pages.list', { method: 'POST', headers: { host: 'demo.test' }, body: '{}' });
+    expect(none.status).toBe(401);
+    const bad = await post('pages.list', 'kz_not-a-real-token', {});
+    expect(bad.status).toBe(401);
+  });
+
+  it('revoked tokens stop working; /mcp needs a token', async () => {
+    env = await makeEnv();
+    const { token, rec } = env.platform.instance.createToken('agent', ['content'], 'demo');
+    env.platform.instance.revokeToken(rec.id);
+    const r = await env.app.request('/api/cmd/pages.list', { method: 'POST', headers: { host: 'demo.test', authorization: `Bearer ${token}` }, body: '{}' });
+    expect(r.status).toBe(401);
+    const m = await env.app.request('/mcp', { method: 'POST', headers: { host: 'demo.test', 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    expect(m.status).toBe(401);
+  });
+
+  it('publish with validation errors is blocked; force needs admin', async () => {
+    env = await makeEnv();
+    await env.ok('sections.create', { id: 'broken', page: 'home', html: hero('broken', 'x', '<a href="/missing-page">dead</a>') });
+    const pubTok = { id: 'p', name: 'p', scopes: ['publish' as const], site: 'demo', via: 'http' as const };
+    const r = await env.run('publish', {}, pubTok);
+    expect(r.ok).toBe(false);
+    expect(r.error.code).toBe('publish_blocked');
+    expect((await env.run('publish', { force: true }, pubTok)).error.code).toBe('forbidden');
+    expect((await env.run('publish', { force: true })).ok).toBe(true);
+  });
+
+  it('every write lands in the journal', async () => {
+    env = await makeEnv();
+    await env.ok('pages.create', { slug: 'about', title: 'About' });
+    await env.run('pages.create', { slug: 'about', title: 'About' });
+    const j = await env.ok('journal.list', {});
+    const rows = j.entries as { command: string; ok: boolean | number }[];
+    const mine = rows.filter((x) => x.command === 'pages.create');
+    expect(mine.length).toBe(2);
+    expect(mine.some((x) => !x.ok)).toBe(true);
+  });
+
+  it('setup page closes once a site exists', async () => {
+    env = await makeEnv();
+    const r = await env.get('/_kz/setup');
+    expect(r.status).toBe(302);
+    expect(r.headers.get('location')).toBe('/');
+    const post = await env.app.request('/_kz/setup', { method: 'POST', headers: { host: 'demo.test', 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=X&slug=x' });
+    expect(post.status).toBe(409);
+  });
+});
+
+describe('public responses and leads', () => {
+  it('pages carry CSP and security headers; bodies are capped', async () => {
+    env = await makeEnv();
+    await env.ok('publish', {});
+    const res = await env.get('/');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    const big = await env.app.request('/_kz/lead', { method: 'POST', headers: { host: 'demo.test', 'content-length': String(10 * 1024 * 1024), 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' });
+    expect(big.status).toBe(413);
+  });
+
+  it('leads: stored with locale and ISO time; honeypot stores nothing; rate limited per visitor', async () => {
+    env = await makeEnv();
+    await env.ok('forms.set', { id: 'contact', fields: [{ name: 'name', label: 'Name', required: true }, { name: 'email', label: 'Email', type: 'email', required: true }] });
+    await env.ok('publish', {});
+    const send = (body: Record<string, string>, ip: string) => env!.app.request('/_kz/lead', { method: 'POST', headers: { host: 'demo.test', 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', 'x-test-ip': ip }, body: new URLSearchParams(body).toString() });
+    const ok = await send({ form: 'contact', name: 'Ann', email: 'ann@example.com', page: '/' }, '198.51.100.1');
+    expect((await ok.json()).ok).toBe(true);
+    await send({ form: 'contact', name: 'Bot', email: 'bot@example.com', website: 'http://spam' }, '198.51.100.2');
+    const missing = await send({ form: 'contact', name: 'NoMail' }, '198.51.100.3');
+    expect(missing.status).toBe(400);
+    const leads = await env.ok('leads.list', {});
+    const items = leads.leads as { fields: Record<string, string>; locale: string; createdAt: string }[];
+    expect(items.length).toBe(1);
+    expect(items[0]!.fields.name).toBe('Ann');
+    expect(items[0]!.locale).toBe('en');
+    expect(items[0]!.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:\d{2})$/);
+    let last = 200;
+    for (let i = 0; i < 6; i++) last = (await send({ form: 'contact', name: 'R', email: 'r@example.com' }, '198.51.100.9')).status;
+    expect(last).toBe(429);
+  });
+});

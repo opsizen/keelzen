@@ -1,0 +1,52 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`cloudflare config > generates wrangler config: assets, D1, custom domains, send_email binding 1`] = `
+{
+  "account_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+  },
+  "compatibility_date": "2026-06-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "db-1",
+      "database_name": "keelzen-bakery",
+    },
+  ],
+  "main": "worker.js",
+  "name": "kz-bakery",
+  "no_bundle": true,
+  "observability": {
+    "enabled": true,
+  },
+  "preview_urls": false,
+  "routes": [
+    {
+      "custom_domain": true,
+      "pattern": "bakery.example",
+    },
+    {
+      "custom_domain": true,
+      "pattern": "www.bakery.example",
+    },
+  ],
+  "send_email": [
+    {
+      "destination_address": "owner@example.net",
+      "name": "EMAIL",
+    },
+  ],
+  "vars": {
+    "KZ_NOTIFY": "{"provider":"send_email","from":"booking@bakery.example","to":["owner@example.net"],"origin":"https://bakery.example"}",
+    "KZ_SITE": "bakery",
+  },
+  "version_metadata": {
+    "binding": "CF_VERSION",
+  },
+  "workers_dev": false,
+}
+`;

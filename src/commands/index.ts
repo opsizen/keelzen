@@ -1,0 +1,14 @@
+// Loads every command module so the registry is complete. Import this once from entry points.
+import './registry.js';
+import './site.js';
+import './design.js';
+import './content.js';
+import './leads.js';
+import './items.js';
+import './blog.js';
+import './media.js';
+import './publish.js';
+import './deploy.js';
+import '../mcp/skill.js';
+
+export { describe, execute, listCommands, getCommand, toolName, type Ctx } from './registry.js';

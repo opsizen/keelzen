@@ -1,0 +1,263 @@
+// Shared UI: icons, buttons, cards, toasts, confirm and modal dialogs, empty/loading states, data loading hook.
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ApiError, errText } from '../lib/api';
+import { useT } from '../i18n';
+
+const P: Record<string, string> = {
+  home: 'M3 11l9-7 9 7M5 9.5V20h14V9.5',
+  send: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
+  page: 'M6 3h9l4 4v14H6zM14 3v5h5',
+  palette: 'M12 3a9 9 0 000 18c1 0 1.5-.8 1.5-1.5 0-1.2-1-1.5-1-2.5s.8-1.5 2-1.5H17a4 4 0 004-4c0-4.7-4-8.5-9-8.5zM7.5 11h.01M10 7h.01M15 7.5h.01',
+  image: 'M3 5h18v14H3zM9 11a2 2 0 100-4 2 2 0 000 4M21 16l-5-5-10 8',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  link: 'M10 14a4 4 0 006 .5l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6-.5l-3 3a4 4 0 006 6l1-1',
+  search: 'M11 18a7 7 0 100-14 7 7 0 000 14M20 20l-3.5-3.5',
+  box: 'M20 7l-8-4-8 4 8 4zM4 7v10l8 4 8-4V7M12 11v10',
+  inbox: 'M3 13h5l1 3h6l1-3h5M5 5h14l2 8v6H3v-6z',
+  rocket: 'M5 15c-1 2-1 4-1 4s2 0 4-1M9 15l-3-3c1-5 5-9 12-9 0 7-4 11-9 12zM15 9h.01',
+  bot: 'M12 3v3M5 8h14v11H5zM9 13h.01M15 13h.01M9 16h6M2 12v3M22 12v3',
+  gear: 'M12 15a3 3 0 100-6 3 3 0 000 6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
+  globe: 'M12 21a9 9 0 100-18 9 9 0 000 18M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9S9.5 5.5 12 3',
+  plus: 'M12 5v14M5 12h14',
+  check: 'M5 12l4 4 10-10',
+  warn: 'M12 3l9 16H3zM12 10v4M12 17h.01',
+  info: 'M12 21a9 9 0 100-18 9 9 0 000 18M12 8h.01M12 11v5',
+  x: 'M6 6l12 12M18 6L6 18',
+  up: 'M12 19V5M5 12l7-7 7 7',
+  down: 'M12 5v14M5 12l7 7 7-7',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  copy: 'M9 9h11v11H9zM5 15V4h11',
+  upload: 'M12 16V4M6 10l6-6 6 6M4 20h16',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6',
+  code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',
+  key: 'M14 10a4 4 0 11-8 0 4 4 0 018 0zM13 12l8 8M17 16l-2 2',
+  clock: 'M12 21a9 9 0 100-18 9 9 0 000 18M12 7v5l3 2',
+  back: 'M15 18l-6-6 6-6',
+  ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  edit: 'M4 20h4L19 9l-4-4L4 16z',
+  logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3',
+  redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
+  news: 'M4 5h13v14H6a2 2 0 01-2-2zM17 9h3v8a2 2 0 01-2 2M7 9h7M7 13h7M7 16h4',
+  bullets: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
+  numbers: 'M10 6h11M10 12h11M10 18h11M3 5l1.500-1V9M3 15.500c0-2 3-2 3 0 0 1-3 2-3 3.500h3',
+  quote: 'M10 7H5v6h4c0 2-1 3-3 4M20 7h-5v6h4c0 2-1 3-3 4',
+  sites: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01',
+  phone: 'M7 3h10v18H7zM11 18h2',
+  monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+};
+
+export function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="ic">
+      <path d={P[name] ?? P.info} />
+    </svg>
+  );
+}
+
+type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'pri' | 'ghost' | 'bad' | 'default'; icon?: string; small?: boolean; busy?: boolean };
+export function Btn({ kind = 'default', icon, small, busy, children, className, ...rest }: BtnProps) {
+  return (
+    <button type="button" {...rest} disabled={rest.disabled || busy} className={['btn', kind !== 'default' ? kind : '', small ? 'sm' : '', className ?? ''].filter(Boolean).join(' ')}>
+      {busy ? <span className="spin" aria-hidden="true" /> : icon ? <Icon name={icon} size={small ? 15 : 17} /> : null}
+      {children}
+    </button>
+  );
+}
+
+export function Card({ title, actions, children, className, pad = true }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {
+  return (
+    <section className={'card ' + (className ?? '')}>
+      {(title || actions) && <header className="card-h">{title && <h2>{title}</h2>}{actions && <div className="row">{actions}</div>}</header>}
+      <div className={pad ? 'card-b' : ''}>{children}</div>
+    </section>
+  );
+}
+
+export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; back?: string }) {
+  const t = useT();
+  return (
+    <div className="page-h">
+      <div>
+        {back && <a className="back" href={back}><Icon name="back" size={15} />{t('common.back')}</a>}
+        <h1>{title}</h1>
+        {sub && <p>{sub}</p>}
+      </div>
+      {actions && <div className="row wrap">{actions}</div>}
+    </div>
+  );
+}
+
+export const Tag = ({ kind = 'mute', children }: { kind?: 'ok' | 'warn' | 'bad' | 'info' | 'mute'; children: ReactNode }) => <span className={'tag ' + kind}>{children}</span>;
+
+export function Empty({ icon = 'info', title, children, action }: { icon?: string; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="empty">
+      <Icon name={icon} size={28} />
+      <b>{title}</b>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function Loading() {
+  const t = useT();
+  return <div className="loading" role="status" aria-live="polite"><span className="spin" />{t('common.loading')}</div>;
+}
+
+export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const t = useT();
+  const issues = error instanceof ApiError ? error.issues : [];
+  return (
+    <div className="alert bad" role="alert">
+      <Icon name="warn" />
+      <div className="grow">
+        <b>{error instanceof ApiError ? error.message : errText(error)}</b>
+        {error instanceof ApiError && error.fix && <p className="fix">{t('common.fix')}: {error.fix}</p>}
+        {issues.length > 0 && (
+          <ul className="issues">
+            {issues.slice(0, 12).map((x, i) => <li key={i}>{x.field || x.where ? <code>{x.field || x.where}</code> : null} {x.message}{x.fix ? <span className="fix"> — {x.fix}</span> : null}</li>)}
+          </ul>
+        )}
+      </div>
+      {onRetry && <Btn small onClick={onRetry}>{t('common.retry')}</Btn>}
+    </div>
+  );
+}
+
+/** Load data with an async function; re-runs when deps change. */
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | undefined; error: unknown; loading: boolean; reload: () => void; set: (v: T) => void } {
+  const [state, setState] = useState<{ data?: T; error?: unknown; loading: boolean }>({ loading: true });
+  const [n, setN] = useState(0);
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  useEffect(() => {
+    let live = true;
+    setState((s) => ({ ...s, loading: true }));
+    fnRef.current().then((data) => live && setState({ data, loading: false }), (error) => live && setState({ error, loading: false }));
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, n]);
+  return { data: state.data, error: state.error, loading: state.loading, reload: useCallback(() => setN((x) => x + 1), []), set: useCallback((v: T) => setState({ data: v, loading: false }), []) };
+}
+
+// ---- toasts ----
+interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info' }
+const ToastCtx = createContext<(text: string, kind?: Toast['kind']) => void>(() => {});
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [list, setList] = useState<Toast[]>([]);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => { const all = timers.current; return () => all.forEach(clearTimeout); }, []);
+  const push = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
+    const id = Date.now() + Math.random();
+    setList((l) => [...l.slice(-3), { id, text, kind }]);
+    const timer = setTimeout(() => { timers.current.delete(timer); setList((l) => l.filter((x) => x.id !== id)); }, kind === 'bad' ? 9000 : 4000);
+    timers.current.add(timer);
+  }, []);
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div className="toasts" role="status" aria-live="polite">
+        {list.map((x) => (
+          <div key={x.id} className={'toast ' + x.kind}>
+            <Icon name={x.kind === 'bad' ? 'warn' : x.kind === 'info' ? 'info' : 'check'} />
+            <span className="grow">{x.text}</span>
+            <button type="button" className="x" aria-label="×" onClick={() => setList((l) => l.filter((y) => y.id !== x.id))}><Icon name="x" size={14} /></button>
+          </div>
+        ))}
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+export const useToast = () => useContext(ToastCtx);
+
+/** Run an action with a toast on success and on failure. Returns the result or undefined. */
+export function useAction() {
+  const toast = useToast();
+  const t = useT();
+  return useCallback(async <T,>(fn: () => Promise<T>, okText?: string): Promise<T | undefined> => {
+    try {
+      const r = await fn();
+      if (okText !== '') toast(okText ?? t('common.saved'), 'ok');
+      return r;
+    } catch (e) {
+      toast(errText(e), 'bad');
+      return undefined;
+    }
+  }, [toast, t]);
+}
+
+// ---- dialogs ----
+export function Modal({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } }
+  }, []);
+  return (
+    <dialog ref={ref} className={'modal' + (wide ? ' wide' : '')} onCancel={(e) => { e.preventDefault(); onClose(); }} aria-labelledby={id}>
+      <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="x" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>
+      <div className="modal-b">{children}</div>
+      {footer && <footer className="modal-f">{footer}</footer>}
+    </dialog>
+  );
+}
+
+interface ConfirmReq { text: string; danger?: boolean; ok?: string; resolve: (v: boolean) => void }
+const ConfirmCtx = createContext<(text: string, o?: { danger?: boolean; ok?: string }) => Promise<boolean>>(async () => false);
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [req, setReq] = useState<ConfirmReq | null>(null);
+  const t = useT();
+  const ask = useCallback((text: string, o: { danger?: boolean; ok?: string } = {}) => new Promise<boolean>((resolve) => setReq({ text, ...o, resolve })), []);
+  const close = (v: boolean) => { req?.resolve(v); setReq(null); };
+  return (
+    <ConfirmCtx.Provider value={ask}>
+      {children}
+      {req && (
+        <Modal title={t('common.confirm')} onClose={() => close(false)} footer={<><Btn onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
+          <p>{req.text}</p>
+        </Modal>
+      )}
+    </ConfirmCtx.Provider>
+  );
+}
+export const useConfirm = () => useContext(ConfirmCtx);
+
+export function Field({ label, hint, error, children, wide }: { label: ReactNode; hint?: ReactNode; error?: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <label className={'field' + (wide ? ' wide' : '') + (error ? ' has-err' : '')}>
+      <span className="lbl">{label}</span>
+      {children}
+      {error ? <span className="err">{error}</span> : hint ? <span className="hint">{hint}</span> : null}
+    </label>
+  );
+}
+
+/** Like Field, for content that is more than one control: a <label> would press the first button in it. */
+export function FieldGroup({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+  return (
+    <div className={'field' + (error ? ' has-err' : '')} role="group" aria-label={label}>
+      <span className="lbl">{label}</span>
+      {children}
+      {error && <span className="err">{error}</span>}
+    </div>
+  );
+}
+
+export function CopyBtn({ text, label }: { text: string; label?: string }) {
+  const t = useT();
+  const toast = useToast();
+  return <Btn small icon="copy" onClick={() => navigator.clipboard?.writeText(text).then(() => toast(t('common.copied')), () => toast(t('common.copyFailed'), 'bad'))}>{label ?? t('common.copy')}</Btn>;
+}
+
+/** Field-level errors from an ApiError (field → message + fix). */
+export function fieldErrors(e: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!(e instanceof ApiError)) return out;
+  for (const x of e.issues) if (x.field && !out[x.field]) out[x.field] = x.message;
+  if (e.field) out[e.field] = e.message + (e.fix ? ' ' + e.fix : '');
+  return out;
+}

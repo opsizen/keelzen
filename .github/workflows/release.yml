@@ -1,0 +1,117 @@
+# Runs when a version tag like v1.2.3 is pushed. Builds the package for small hosts and the Docker image from the source of that tag,
+# tries both, and only then publishes them: the image in the registry of GitHub, the package at the release of the tag. Uses no
+# secret but the token that GitHub gives to every run. A tag with a hyphen, like v1.2.3-beta, is published as a pre-release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Names for this tag
+        id: names
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          case "$version" in
+            *-*) tags="$image:$version" ;;
+            *) tags="$image:$version,$image:latest" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - name: Build the package
+        run: |
+          npm ci
+          npm run package
+
+      - name: Try the package as a customer does
+        env:
+          KEELZEN_SETUP_KEY: only-for-this-test
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          unzip -q dist-package/keelzen-*.zip -d "$RUNNER_TEMP/package"
+          (cd "$RUNNER_TEMP/package" && npm install --omit=dev)
+          (cd "$RUNNER_TEMP/package" && npm start -- --port 8080) &
+          curl -fsS --retry 60 --retry-delay 1 --retry-connrefused http://localhost:8080/healthz
+          npm run smoke -- http://localhost:8080 --setup-key "$KEELZEN_SETUP_KEY"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image for this machine
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: keelzen:test
+
+      - name: Try the image, replace the container and open a volume of another user
+        env:
+          KEELZEN_SETUP_KEY: only-for-this-test
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          start() {
+            docker run -d --name keelzen -p 8081:8080 -v keelzen-data:/data -e KEELZEN_SETUP_KEY keelzen:test
+            curl -fsS --retry 60 --retry-delay 1 --retry-all-errors http://localhost:8081/healthz
+          }
+          start
+          npm run smoke -- http://localhost:8081 --setup-key "$KEELZEN_SETUP_KEY"
+          docker logs keelzen > "$RUNNER_TEMP/first.log" 2>&1
+          if grep "Image sizes are off" "$RUNNER_TEMP/first.log"; then exit 1; fi
+          docker rm -f keelzen
+          start
+          curl -fsS http://localhost:8081/smoke-page | grep "First version"
+          docker rm -f keelzen
+
+          docker run --rm --user 0 --entrypoint sh -v other-data:/data keelzen:test -c "mkdir /data/sites && chown -R 0:0 /data"
+          if docker run --rm -v other-data:/data keelzen:test 2> "$RUNNER_TEMP/other.log"; then exit 1; fi
+          grep "cannot write to its data folder /data" "$RUNNER_TEMP/other.log"
+          docker run --rm --user 0 --entrypoint chown -v other-data:/data keelzen:test -R 1000:1000 /data
+          docker run --rm -v other-data:/data keelzen:test node dist/entry/cli.js sites
+
+      - name: Nothing but ignored files was written
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.names.outputs.version }}
+
+      - name: Attach the package to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            case "$GITHUB_REF_NAME" in
+              *-*) gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "CHANGELOG.md says what is new." --prerelease ;;
+              *) gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "CHANGELOG.md says what is new." ;;
+            esac
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist-package/keelzen-*.zip --clobber

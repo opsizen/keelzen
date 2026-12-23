@@ -1,0 +1,192 @@
+// Taking changes back. Every draft write is a revision with the record before and after it; undoing one puts "before" back
+// as a new revision, so an undo can be undone. The revisions of one command share a step (Site.step).
+import { fail } from './errors.js';
+import { normalizeFormDef, type FormDef } from './forms.js';
+import { hasScope, type Actor, type Scope } from './instance.js';
+import { checkUnused } from './refs.js';
+import { SettingsSchema, TokensSchema, type Entry, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
+import type { ComponentRec, Site } from './site.js';
+import { hiddenRoutes, inLoop } from './urls.js';
+import { stableJson } from './util.js';
+
+export interface RevisionRow { id: number; at: string; actor: string; entity: string; entity_id: string; before: string | null; after: string | null; step: string | null; step_actor: string | null; undoes: string | null }
+/** A record and what it should be; undefined: it should not be there. */
+export interface Target { entity: string; id: string; value: unknown }
+/** A record that was put back, with the revision that did it. */
+export interface Reverted { revision: number; entity: string; entityId: string; change: 'create' | 'update' | 'delete'; title?: string }
+
+export const changeOf = (r: Pick<RevisionRow, 'before' | 'after'>): Reverted['change'] => (r.before === null ? 'create' : r.after === null ? 'delete' : 'update');
+
+const menuKey = (id: string) => id.split(':') as [string, string];
+
+/** How each kind of record is read, written and removed. Pages and entries are written together (settle). */
+const KINDS: Record<string, { get(s: Site, id: string): unknown; put?(s: Site, by: string, id: string, v: any): void; del?(s: Site, by: string, id: string): void }> = {
+  settings: { get: (s) => s.settings(), put: (s, by, _id, v: Settings) => s.setSettings(by, v) },
+  tokens: { get: (s) => s.tokens(), put: (s, by, _id, v: Tokens) => s.setTokens(by, v) },
+  page: { get: (s, id) => s.page(id), del: (s, by, id) => s.deletePage(by, id) },
+  entry: { get: (s, id) => s.entry(id), del: (s, by, id) => s.deleteEntry(by, id) },
+  section: { get: (s, id) => s.section(id), put: (s, by, id, v: string) => s.putSection(by, id, v), del: (s, by, id) => s.deleteSection(by, id) },
+  component: { get: (s, id) => s.components().get(id), put: (s, by, id, v: ComponentRec) => s.putComponent(by, id, v), del: (s, by, id) => s.deleteComponent(by, id) },
+  menu: { get: (s, id) => s.menus().get(id), put: (s, by, id, v: MenuItem[]) => s.putMenu(by, ...menuKey(id), v), del: (s, by, id) => s.deleteMenu(by, ...menuKey(id)) },
+  form: { get: (s, id) => s.forms().get(id), put: (s, by, id, v: FormDef) => s.putForm(by, id, v), del: (s, by, id) => s.deleteForm(by, id) },
+  type: { get: (s, id) => s.types().get(id), put: (s, by, id, v: ItemType) => s.putType(by, id, v), del: (s, by, id) => s.deleteType(by, id) },
+  media: { get: (s, id) => s.media(id), put: (s, by, _id, v: MediaItem) => s.putMedia(by, v), del: (s, by, id) => s.deleteMedia(by, id) },
+  redirect: { get: (s, id) => s.redirects().find((r) => r.from === id), put: (s, by, _id, v: Redirect) => s.putRedirect(by, v), del: (s, by, id) => s.deleteRedirect(by, id) },
+};
+
+/** A record as a revision holds it: sections as plain text, everything else as JSON. */
+export const decode = (entity: string, text: string | null): unknown => (text === null ? undefined : entity === 'section' ? text : JSON.parse(text));
+
+/** The content of a record as text to compare: without the times of saving, with the defaults of today's schemas. */
+function contentOf(entity: string, id: string, v: any): string | undefined {
+  if (v === undefined) return undefined;
+  switch (entity) {
+    case 'section': return v;
+    case 'settings': return stableJson(SettingsSchema.parse(v));
+    case 'tokens': return stableJson(TokensSchema.parse(v));
+    case 'form': return stableJson(normalizeFormDef(v, id));
+    case 'page': case 'entry': return stableJson({ ...v, updatedAt: undefined });
+    case 'media': return stableJson({ ...v, createdAt: undefined });
+    default: return stableJson(v);
+  }
+}
+
+/** The records that are not yet what they should be. `read` gives the record as it is now. */
+export const different = (targets: Target[], read: (t: Target) => unknown): Target[] =>
+  targets.filter((t) => contentOf(t.entity, t.id, read(t)) !== contentOf(t.entity, t.id, t.value));
+
+/** Pages whose parents lead back to them. */
+function looped(site: Site): string[] {
+  const parents = new Map(site.pages().map((p) => [p.id, p.parent]));
+  return [...parents.keys()].filter((id) => inLoop(id, (x) => parents.get(x)));
+}
+
+/**
+ * Give records the state they should have. Call it in a transaction. Fails when that would take away what other records need:
+ * the item type of an entry, the language of a draft, or a page hierarchy without loops.
+ */
+export function settle(site: Site, by: string, targets: Target[]): void {
+  const { locales } = site.settings();
+  const loops = new Set(looped(site));
+  const dated = <T extends Page | Entry>(entity: string) => targets.filter((t) => t.entity === entity && t.value !== undefined)
+    .map((t) => ({ ...(t.value as T), updatedAt: (t.value as T).updatedAt ?? site.iso() }));
+  // Removed records first: they may hold the slug of one that comes back.
+  for (const t of targets) if (t.value === undefined) KINDS[t.entity]!.del?.(site, by, t.id);
+  site.putPages(by, dated<Page>('page'));
+  site.putEntries(by, dated<Entry>('entry'));
+  for (const t of targets) if (t.value !== undefined) KINDS[t.entity]!.put?.(site, by, t.id, t.value);
+  for (const t of targets) if (t.entity === 'type' && t.value === undefined && site.entries(t.id).length)
+    fail('type_in_use', `Item type "${t.id}" cannot go away: it still has entries.`, 'Delete its entries first (entries.delete).');
+  const left = site.settings().locales;
+  const stray = [...site.pages(), ...site.entries()].find((x) => x.status === 'draft' && locales.includes(x.locale) && !left.includes(x.locale));
+  if (stray) fail('locale_in_use', `Locale "${stray.locale}" cannot go away: the draft "${stray.id}" is written in it and would have no address.`, 'Delete the drafts in that locale first, or choose the locales yourself with site.update {locales}.');
+  const loop = looped(site).find((x) => !loops.has(x));
+  if (loop) fail('invalid_parent', `Page "${loop}" would be above its own parent.`, `Give it another parent first, or none: pages.update {"id":"${loop}","parent":null}.`);
+}
+
+/** The scope that the command needed which made this change. */
+export function scopeFor(entity: string, before: any, after: any): Scope {
+  switch (entity) {
+    case 'settings': return stableJson(before?.notifications) === stableJson(after?.notifications) ? 'design' : 'admin';
+    case 'tokens': case 'component': case 'type': return 'design';
+    case 'media': return before && before.sha !== after?.sha ? 'publish' : 'content';
+    default: return 'content';
+  }
+}
+
+const isNow = (site: Site, entity: string, id: string, value: unknown) => contentOf(entity, id, KINDS[entity]!.get(site, id)) === contentOf(entity, id, value);
+
+/** The record is as it was before this revision. */
+export const isUndone = (site: Site, r: RevisionRow): boolean => isNow(site, r.entity, r.entity_id, decode(r.entity, r.before));
+
+/** Later revisions of the record, oldest first, that taking this one back would lose; none when they were taken back themselves. */
+export const laterThan = (site: Site, r: RevisionRow): RevisionRow[] => (isNow(site, r.entity, r.entity_id, decode(r.entity, r.after)) ? []
+  : site.db.all<RevisionRow>('SELECT * FROM revisions WHERE entity=? AND entity_id=? AND id>? ORDER BY id', r.entity, r.entity_id, r.id));
+
+export function revision(site: Site, id: number): RevisionRow {
+  return site.db.get<RevisionRow>('SELECT * FROM revisions WHERE id=?', id) ?? fail('revision_not_found', `There is no revision ${id}.`, 'List them with revisions.list.', 'id');
+}
+
+/**
+ * What taking revisions back asks of the draft, one target per record. `rows`: oldest first. Fails when a record was changed
+ * again by something else, unless `force`. Records that are back already are left out.
+ */
+function targetsOf(site: Site, actor: Actor, rows: RevisionRow[], force: boolean): Target[] {
+  const records = new Map<string, { first: RevisionRow; last: RevisionRow }>();
+  for (const r of rows) records.set(`${r.entity}:${r.entity_id}`, { first: records.get(`${r.entity}:${r.entity_id}`)?.first ?? r, last: r });
+  const read = (t: Target) => KINDS[t.entity]!.get(site, t.id);
+  const targets = different([...records.values()].map(({ first }) => ({ entity: first.entity, id: first.entity_id, value: decode(first.entity, first.before) })), read);
+  for (const t of targets) {
+    const { first, last } = records.get(`${t.entity}:${t.id}`)!;
+    const after = decode(t.entity, last.after);
+    const now = read(t);
+    for (const need of [scopeFor(t.entity, t.value, after), ...(t.entity === 'settings' ? [scopeFor(t.entity, t.value, now)] : [])])
+      if (!hasScope(actor.scopes, need)) fail('forbidden', `Taking back revision ${first.id} (${t.entity} "${t.id}") needs scope "${need}", like the change itself.`, `Use a token with scope "${need}".`);
+    const newer = force ? [] : laterThan(site, last);
+    if (newer.length) {
+      fail('changed_later', `${t.entity} "${t.id}" was changed again after revision ${last.id}: ${newer.slice(-10).map((r) => `revision ${r.id} (${changeOf(r)} by ${r.actor}, ${r.at})`).join(', ')}.`,
+        `Read them with revisions.get. To put the record back anyway and lose these later changes: revisions.revert {"id":${first.id},"force":true}.`, undefined,
+        { newer: newer.map((r) => ({ id: r.id, at: r.at, actor: r.actor, entity: r.entity, entityId: r.entity_id, change: changeOf(r) })) });
+    }
+  }
+  return targets;
+}
+
+/**
+ * Settle and tell what was written. An entry that others name in a ref field stays, like with entries.delete. Fails too when a page
+ * or entry that is not put back itself would lose its address to one that is: a page that was deleted, and an article that somebody
+ * wrote at its address since.
+ */
+function apply(site: Site, by: string, targets: Target[]): Reverted[] {
+  const last = site.db.get<{ id: number | null }>('SELECT MAX(id) AS id FROM revisions')!.id ?? 0;
+  const gone = targets.flatMap((t) => (t.entity === 'entry' && t.value === undefined ? site.entry(t.id) ?? [] : []));
+  const known = new Set([...targets.map((t) => `${t.entity}:${t.id}`), ...hiddenRoutes(site.loadDraft()).map(({ route: r }) => `${r.kind}:${r.id}`)]);
+  settle(site, by, targets);
+  for (const e of gone) checkUnused(e, site.entries(), site.types());
+  const lost = hiddenRoutes(site.loadDraft()).find(({ route: r }) => !known.has(`${r.kind}:${r.id}`));
+  if (lost) {
+    const { route: r, by: other } = lost;
+    fail('address_taken', `The ${r.kind} "${r.id}" ("${r.title}") would lose its address ${r.path} to the ${other.kind} "${other.id}" ("${other.title}").`,
+      `Give it another address first: ${r.kind === 'page' ? 'pages' : 'entries'}.update {"id":"${r.id}","slug":"…"}.`);
+  }
+  return site.db.all<RevisionRow>('SELECT * FROM revisions WHERE id>? ORDER BY id', last).map((r) => {
+    const v = decode(r.entity, r.after ?? r.before) as { title?: string; name?: string };
+    const title = r.entity === 'page' || r.entity === 'entry' ? v.title : r.entity === 'type' ? v.name : undefined;
+    return { revision: r.id, entity: r.entity, entityId: r.entity_id, change: changeOf(r), ...(title ? { title } : {}) };
+  });
+}
+
+/** Put the record of one revision back to what it was before it. Empty: it is like that already. */
+export function revertRevision(site: Site, actor: Actor, id: number, force: boolean): Reverted[] {
+  return site.db.transaction(() => apply(site, actor.name, targetsOf(site, actor, [revision(site, id)], force)));
+}
+
+const stepOf = (r: RevisionRow) => r.step ?? `#${r.id}`;
+
+/** The revisions of the command that wrote `r`, oldest first; a revision from before steps were kept stands alone. */
+export const sameStep = (site: Site, r: RevisionRow): RevisionRow[] => (r.step ? site.db.all<RevisionRow>('SELECT * FROM revisions WHERE step=? ORDER BY id', r.step) : [r]);
+
+export interface UndoneStep { at: string; records: Reverted[] }
+
+/**
+ * Take the caller's last commands back, newest first, all or none. Undo itself is no command to undo here: a second call goes
+ * one command further back. Commands whose changes somebody took back already do not count.
+ */
+export function undo(site: Site, actor: Actor, steps: number): UndoneStep[] {
+  return site.db.transaction(() => {
+    const undone: UndoneStep[] = [];
+    let below = Number.MAX_SAFE_INTEGER;
+    while (undone.length < steps) {
+      const r = site.db.get<RevisionRow>(
+        `SELECT * FROM revisions r WHERE r.id<? AND r.undoes IS NULL AND (r.step_actor=? OR (r.step IS NULL AND r.actor=?))
+         AND NOT EXISTS (SELECT 1 FROM revisions u WHERE u.undoes=COALESCE(r.step, '#' || r.id)) ORDER BY r.id DESC LIMIT 1`, below, actor.id, actor.name);
+      if (!r) break;
+      const rows = sameStep(site, r);
+      below = rows[0]!.id;
+      const targets = targetsOf(site, actor, rows, false);
+      if (targets.length) undone.push({ at: r.at, records: site.marked({ ...site.step!, undoes: stepOf(r) }, () => apply(site, actor.name, targets)) });
+    }
+    if (!undone.length) fail('nothing_to_undo', 'There is no change of yours to undo.', 'revisions.list shows the changes of everybody; revisions.revert {id} takes one of them back.');
+    return undone;
+  });
+}

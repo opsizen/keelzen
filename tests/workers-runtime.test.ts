@@ -1,0 +1,135 @@
+// The whole platform in the real Workers runtime (local simulator).
+import { afterEach, describe, expect, it } from 'vitest';
+import { sha256Hex } from '../src/core/sha256.js';
+import { SETUP_KEY, script, setUp, simDir, startSim, type Sim } from './workers-sim.js';
+
+const running: Sim[] = [];
+const cleaners: (() => void)[] = [];
+const start = async (dir: string, o?: Parameters<typeof startSim>[1]) => {
+  const s = await startSim(dir, o);
+  running.push(s);
+  return s;
+};
+const fresh = () => {
+  const d = simDir();
+  cleaners.push(d.clean);
+  return d.dir;
+};
+afterEach(async () => {
+  for (const s of running.splice(0)) await s.stop();
+  for (const c of cleaners.splice(0)) c();
+});
+const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 15_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await ok()) return;
+  throw new Error(`timed out waiting: ${what}`);
+};
+const CONTACT = { id: 'contact', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'message', label: 'Message', type: 'textarea' }] };
+const postLead = async (url: string, fields: Record<string, string>) =>
+  (await fetch(`${url}/_kz/lead`, { method: 'POST', headers: { accept: 'application/json' }, body: new URLSearchParams({ _form: 'contact', ...fields }) })).json() as Promise<any>;
+
+describe('Keelzen on Workers', () => {
+  it('passes the smoke test, and keeps site, leads and keys over a restart', async () => {
+    const dir = fresh();
+    const a = await start(dir);
+    const { token } = await (await script('smoke.mjs')).runSmoke(a.url, { setupKey: SETUP_KEY, log: () => undefined });
+    await a.stop();
+    running.pop();
+
+    const b = await start(dir);
+    expect(await (await fetch(`${b.url}/smoke-page`)).text()).toContain('First version');
+    const leads = await b.cmd(token, 'leads.list');
+    expect(leads.ok, JSON.stringify(leads)).toBe(true);
+    expect(leads.data.leads.map((l: any) => l.fields.name)).toEqual(['Sam Visitor']);
+    expect((await fetch(`${b.url}/_kz/setup`, { redirect: 'manual' })).status).toBe(302);
+  });
+
+  it('retries a failed lead notification from an alarm, also when the object is no longer in memory', async () => {
+    const sent: any[] = [];
+    let status = 503;
+    const dir = fresh();
+    const o = { entry: 'tests/workers-alarm-entry.ts', outbound: async (req: Request) => { sent.push(await req.json()); return new Response('x', { status }); } };
+    let s = await start(dir, o);
+    const token = await setUp(s.url);
+    const ok = async (name: string, input: unknown) => {
+      const r = await s.cmd(token, name, input);
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+      return r.data;
+    };
+    await ok('forms.set', CONTACT);
+    await ok('publish', {});
+    await ok('notifications.set', { provider: 'webhook', to: ['owner@example.com'], secret: 'https://hooks.example.com/keelzen' });
+    const { id } = await postLead(s.url, { name: 'Ann' });
+    await until('the first delivery fails', async () => (await ok('leads.get', { id })).notify.attempts === 1);
+    const first = (await ok('leads.get', { id })).notify;
+    expect(first.status).toBe('pending');
+    expect(Date.parse(first.nextAt) - Date.now()).toBeGreaterThan(30_000);
+
+    // Bring the retry closer than its real minute, then end the runtime and start it on the same data: the object and its
+    // queue are gone, and only the stored alarm can start a new one, because nothing calls the Worker while we wait.
+    // (Miniflare's unsafeEvictDurableObject is no use here: it blocks this process, which has to answer the webhook.)
+    await fetch(`${s.url}/__test/retry-in?ms=4000`, { method: 'POST' });
+    await s.stop();
+    running.pop();
+    expect(sent.length).toBe(1);
+    status = 200;
+    s = await start(dir, o);
+    await until('the alarm sends it again', () => sent.length === 2);
+    await until('the lead is marked as sent', async () => (await ok('leads.get', { id })).notify.status === 'sent');
+    expect((await ok('leads.get', { id })).notify.attempts).toBe(2);
+  });
+
+  it('holds one site: a second is refused with the reason, and deleting the site makes room without losing the token', async () => {
+    const s = await start(fresh());
+    const token = await setUp(s.url);
+    const second = await s.cmd(token, 'site.create', { slug: 'second', name: 'Second' });
+    expect(second.error.code).toBe('site_limit');
+    expect(second.error.message).toContain('one site');
+    expect(second.error.fix).toContain('Node host');
+    expect(await (await fetch(s.url)).text()).toContain('Demo Studio'); // the refusal did not touch the first site
+
+    expect((await s.cmd(token, 'site.delete', { slug: 'demo', confirm: 'demo' })).ok).toBe(true);
+    expect((await s.cmd(token, 'site.create', { slug: 'second', name: 'Second', domains: ['not a host'] })).error.code).toBe('invalid_domain');
+    const again = await s.cmd(token, 'site.create', { slug: 'second', name: 'Second' });
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect((await s.cmd(token, 'site.list')).data.sites.map((x: any) => x.slug)).toEqual(['second']);
+  });
+
+  it('stores media above the 2 MB value limit, searches leads with long text and hides what cannot run here', async () => {
+    const s = await start(fresh());
+    const token = await setUp(s.url);
+    const png = new Uint8Array(2_500_000).map((_, i) => i % 251);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+    const up = await s.cmd(token, 'media.upload', { path: 'big.png', data: Buffer.from(png).toString('base64') });
+    expect(up.ok, JSON.stringify(up)).toBe(true);
+    expect(up.data).toMatchObject({ width: 40, height: 30 });
+    await s.cmd(token, 'publish');
+    const got = await fetch(`${s.url}/media/big.png`);
+    expect(got.headers.get('content-type')).toBe('image/png');
+    expect(sha256Hex(new Uint8Array(await got.arrayBuffer()))).toBe(sha256Hex(png));
+
+    await s.cmd(token, 'forms.set', CONTACT);
+    await s.cmd(token, 'publish');
+    const text = 'Could you please tell me whether the workshop on Saturday still has free places?';
+    expect((await postLead(s.url, { name: 'Ann', message: text })).ok).toBe(true);
+    expect((await postLead(s.url, { name: 'Bob', message: 'Hi' })).ok).toBe(true);
+    expect((await s.cmd(token, 'leads.list', { q: text.toUpperCase() })).data.total).toBe(1);
+
+    const list = (await (await fetch(`${s.url}/api/commands`, { headers: { authorization: `Bearer ${token}` } })).json()) as any;
+    const names: string[] = list.commands.map((c: any) => c.name);
+    expect(names).toContain('publish');
+    expect(names.filter((n) => n.startsWith('deploy.') || n === 'leads.pull')).toEqual([]);
+    expect((await s.cmd(token, 'deploy.cloudflare.publish')).error.code).toBe('deploy_unavailable');
+    expect((await fetch(`${s.url}/_kz/fonts/inter-latin-400-normal.woff2`)).headers.get('content-type')).toBe('font/woff2');
+    expect((await fetch(`${s.url}/fonts/inter-latin-400-normal.woff2`)).status).toBe(404);
+  });
+
+  it('refuses the setup without the secret KEELZEN_SETUP_KEY and says how to set it', async () => {
+    const s = await start(fresh(), { setupKey: null });
+    const page = await fetch(`${s.url}/_kz/setup`);
+    expect(page.status).toBe(403);
+    expect(await page.text()).toContain('wrangler secret put KEELZEN_SETUP_KEY');
+    const post = await fetch(`${s.url}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo', slug: 'demo' }) });
+    expect(post.status).toBe(403);
+    expect(await post.text()).not.toContain('kz_');
+  });
+});

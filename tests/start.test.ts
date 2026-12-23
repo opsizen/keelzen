@@ -1,0 +1,248 @@
+// Install from source: when npm start builds, the setup key of the first run, a port in use, one version number, and what the
+// README tells a newcomer to type.
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { NodeFetcher } from '../src/adapters/node/fetch.js';
+import { WorkersFetcher } from '../src/adapters/workers/fetch.js';
+import { createSite } from '../src/commands/site.js';
+import { VERSION } from '../src/core/platform.js';
+import { sha256Hex } from '../src/core/sha256.js';
+import { startServer } from '../src/entry/node.js';
+import { freePort, makeEnv, run } from './helpers.js';
+
+const root = path.resolve(import.meta.dirname, '..');
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+const pkg = JSON.parse(read('package.json')) as { version: string; scripts: Record<string, string> };
+
+const cleaners: (() => void | Promise<void>)[] = [];
+afterEach(async () => { for (const c of cleaners.splice(0).reverse()) await c(); });
+const tempDir = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-start-'));
+  cleaners.push(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold files briefly */ } });
+  return dir;
+};
+
+describe('npm start builds when it has to', () => {
+  /** A checkout with the real start and build scripts; the build steps only note that they ran and write the smallest result. */
+  function checkout() {
+    const dir = tempDir();
+    const put = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+    };
+    for (const name of ['start.mjs', 'build.mjs', 'source-hash.mjs']) put(`scripts/${name}`, read(`scripts/${name}`));
+    put('package.json', '{"type":"module"}');
+    put('src/entry/cli.ts', 'version one');
+    put('admin/src/main.tsx', 'admin one');
+    put('package-lock.json', '{}');
+    put('scripts/gen-assets.mjs', "import fs from 'node:fs'; for (const d of ['assets/fonts', 'src/generated']) fs.mkdirSync(d, { recursive: true }); fs.writeFileSync('src/generated/version.ts', String(Math.random()));");
+    put('scripts/build-worker.mjs', '');
+    put('scripts/build-admin.mjs', "import fs from 'node:fs'; if (fs.existsSync('fail')) process.exit(3); fs.mkdirSync('admin/dist', { recursive: true }); fs.writeFileSync('admin/dist/index.html', '');");
+    put('scripts/build-platform-worker.mjs', "console.log('BUILT');");
+    put('node_modules/typescript/package.json', '{}');
+    put('node_modules/typescript/bin/tsc', "const fs = require('node:fs'); fs.mkdirSync('dist/entry', { recursive: true }); fs.writeFileSync('dist/entry/cli.js', 'console.log(\"SERVED \" + process.argv.slice(2).join(\" \"))');");
+    put('node_modules/esbuild/package.json', '{}');
+    const start = async (...args: string[]) => {
+      const r = await run(process.execPath, ['scripts/start.mjs', ...args], dir);
+      return { code: r.status, err: r.stderr, builds: r.stdout.split('BUILT').length - 1, served: /^SERVED (.*)$/m.exec(r.stdout)?.[1] };
+    };
+    return { dir, put, start, remove: (rel: string) => fs.rmSync(path.join(dir, rel), { recursive: true }) };
+  }
+
+  it('once for the first start, once after a change to the source, not otherwise', async () => {
+    const c = checkout();
+    expect(await c.start()).toMatchObject({ code: 0, builds: 1, served: 'serve' });
+    expect(await c.start()).toMatchObject({ code: 0, builds: 0, served: 'serve' });
+    for (const rel of ['src/entry/cli.ts', 'admin/src/main.tsx', 'package-lock.json']) {
+      c.put(rel, '{"changed":true}');
+      expect(await c.start(), rel).toMatchObject({ builds: 1, served: 'serve' });
+      expect(await c.start(), rel).toMatchObject({ builds: 0 });
+    }
+    c.remove('admin/dist');
+    expect(await c.start()).toMatchObject({ builds: 1, served: 'serve' });
+  });
+
+  it('again after a failed build, also when the source is put back', async () => {
+    const c = checkout();
+    await c.start();
+    c.put('src/entry/cli.ts', 'version two');
+    c.put('fail', '');
+    expect(await c.start()).toMatchObject({ code: 3, served: undefined });
+    c.remove('fail');
+    c.put('src/entry/cli.ts', 'version one');
+    expect(await c.start()).toMatchObject({ builds: 1, served: 'serve' });
+  });
+
+  it('never without the source, and says what to run when the build tools are missing', async () => {
+    const c = checkout();
+    await c.start();
+    c.remove('node_modules/typescript');
+    expect(await c.start()).toMatchObject({ code: 0, builds: 0, served: 'serve' });
+    c.put('src/entry/cli.ts', 'version two');
+    const r = await c.start();
+    expect(r).toMatchObject({ code: 1, served: undefined });
+    expect(r.err).toContain('npm install --include=dev\n  npm start\n');
+    c.remove('src');
+    expect(await c.start()).toMatchObject({ code: 0, builds: 0, served: 'serve' });
+  });
+
+  it('passes the port on, also when PowerShell has dropped the "--"', async () => {
+    const c = checkout();
+    expect((await c.start('--port', '8081')).served).toBe('serve --port 8081');
+    expect((await c.start('8081')).served).toBe('serve --port 8081');
+  });
+
+  it('also when a hosting panel loads the startup file with require()', async () => {
+    const c = checkout();
+    await c.start();
+    c.put('panel.cjs', "require('./scripts/start.mjs');");
+    const r = await run(process.execPath, ['panel.cjs'], c.dir);
+    expect(r.stdout, r.stderr).toContain('SERVED serve');
+  });
+
+  it('the admin packages are installed again when the lock file names others', async () => {
+    const { packagesCurrent } = await import(new URL('../scripts/build-admin.mjs', import.meta.url).href) as { packagesCurrent: (dir: string) => boolean };
+    const dir = tempDir();
+    const write = (rel: string, packages: object) => fs.writeFileSync(path.join(dir, rel), JSON.stringify({ packages }));
+    const lock = { '': { version: '1.0.0' }, 'node_modules/a': { version: '1.0.0', integrity: 'x' }, 'node_modules/other-system': { version: '1.0.0', optional: true } };
+    write('package-lock.json', lock);
+    expect(packagesCurrent(dir)).toBe(false);
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    write('node_modules/.package-lock.json', { 'node_modules/a': lock['node_modules/a'] });
+    expect(packagesCurrent(dir)).toBe(true);
+    write('package-lock.json', { ...lock, 'node_modules/a': { version: '1.0.1', integrity: 'y' } });
+    expect(packagesCurrent(dir)).toBe(false);
+    write('package-lock.json', { ...lock, 'node_modules/b': { version: '1.0.0' } });
+    expect(packagesCurrent(dir)).toBe(false);
+  });
+});
+
+describe('first run on Node', () => {
+  /** keelzen serve from the source; resolves when it has printed its address or ended. */
+  async function serve(data: string, port: number) {
+    const env = { ...process.env, KEELZEN_DATA: data, KEELZEN_IMAGES: 'none', PORT: String(port) };
+    delete (env as NodeJS.ProcessEnv).KEELZEN_SETUP_KEY;
+    const child: ChildProcess = spawn(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'serve'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const ended = new Promise<void>((r) => child.once('close', () => r()));
+    const stop = () => { child.kill(); return ended; };
+    cleaners.push(stop);
+    const seen = { out: '', err: '' };
+    child.stderr!.on('data', (d) => (seen.err += d));
+    await Promise.race([ended, new Promise<void>((r) => child.stdout!.on('data', (d) => { seen.out += d; if (/http:\/\/localhost:\d+.*\n/.test(seen.out)) r(); }))]);
+    return { ...seen, child, stop };
+  }
+
+  it('prints the setup address with a key it keeps, refuses without the key, and stops printing it after the setup', async () => {
+    const data = tempDir();
+    const port = await freePort();
+    const base = `http://localhost:${port}`;
+    const address = (out: string) => new RegExp(`${base}/_kz/setup\\?key=([a-f0-9]{32})`).exec(out);
+    const first = await serve(data, port);
+    const key = address(first.out)?.[1];
+    expect(key, first.out + first.err).toBeTruthy();
+    await first.stop();
+
+    const second = await serve(data, port);
+    expect(address(second.out)?.[1]).toBe(key);
+    const page = await (await fetch(`${base}/_kz/setup?key=${key}`)).text();
+    expect(page).toContain(`value="${key}"`);
+    const post = (extra: Record<string, string>) => fetch(`${base}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo Studio', slug: 'demo', ...extra }) });
+    for (const wrong of [{}, { key: '' }, { key: 'guess' }] as Record<string, string>[]) {
+      const r = await post(wrong);
+      expect(r.status).toBe(403);
+      expect(await r.text()).not.toContain('kz_');
+    }
+    const done = await (await post({ key: key! })).text();
+    expect(done).toContain(`<pre>${base}/mcp</pre>`);
+    expect(done).toContain('href="/admin/"');
+    const token = /kz_[A-Za-z0-9_-]{20,}/.exec(done)![0];
+    const who = await (await fetch(`${base}/api/cmd/auth.whoami`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).json() as any;
+    expect(who.data.scopes).toEqual(['admin']);
+
+    for (const host of ['127.0.0.1', '[::1]']) expect((await fetch(`http://${host}:${port}/healthz`)).status, host).toBe(200);
+
+    const third = await serve(tempDir(), port);
+    expect(third.child.exitCode).toBe(1);
+    expect(third.out).toBe('');
+    expect(third.err.trimEnd().split('\n')).toEqual([expect.stringMatching(new RegExp(`Port ${port} is already in use.*--port \\d+.*PORT`))]);
+    await second.stop();
+
+    const fourth = await serve(data, port);
+    expect(fourth.out).toContain(`${base}/admin/`);
+    expect(fourth.out).not.toContain('key=');
+  });
+
+  it('does not share a port that another program has on IPv4 only', async () => {
+    const other = net.createServer();
+    await new Promise<void>((r) => other.listen(0, '0.0.0.0', r));
+    cleaners.push(() => { other.close(); });
+    const { port } = other.address() as net.AddressInfo;
+    await expect(startServer({ port, dataDir: tempDir(), images: 'none', quiet: true })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+  });
+
+  it('knows a trusted proxy by its IPv4 address', async () => {
+    const s = await startServer({ port: 0, dataDir: tempDir(), images: 'none', quiet: true, trustProxy: ['127.0.0.1'] });
+    cleaners.push(s.close);
+    createSite(s.platform, 'test', { slug: 'demo', name: 'Demo' });
+    const { port } = s.server.address() as net.AddressInfo;
+    await fetch(`http://127.0.0.1:${port}/_kz/lead`, { method: 'POST', headers: { 'x-forwarded-for': '198.51.100.1' }, body: new URLSearchParams({ _form: 'contact' }) });
+    // The rate limit counts per visitor, not per proxy.
+    expect(s.platform.site('demo').db.all<{ key: string }>('SELECT key FROM rate_limits').map((r) => r.key)).toContain('v:' + sha256Hex('demo|198.51.100.1').slice(0, 24));
+  });
+
+  it('a platform without a key refuses the setup', async () => {
+    const env = await makeEnv({ site: false });
+    cleaners.push(env.close);
+    expect((await env.get('/_kz/setup')).status).toBe(403);
+    const post = await env.app.request('/_kz/setup', { method: 'POST', body: new URLSearchParams({ name: 'Demo', slug: 'demo' }) });
+    expect(post.status).toBe(403);
+    expect(env.platform.instance.sites()).toEqual([]);
+  });
+});
+
+describe('one version number', () => {
+  it('comes from package.json, also in the user agent', async () => {
+    expect(VERSION).toBe(pkg.version);
+    const agents: (string | null | undefined)[] = [];
+    const server = (await import('node:http')).createServer((req, res) => { agents.push(req.headers['user-agent']); res.end('ok'); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    cleaners.push(() => { server.close(); });
+    await new NodeFetcher({ allowPrivate: true }).safeFetch(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}/`);
+    await new WorkersFetcher((async (_: string, init: RequestInit) => { agents.push(new Headers(init.headers).get('user-agent')); return new Response('ok'); }) as unknown as typeof fetch).safeFetch('https://a.example.com/');
+    expect(agents).toEqual(Array(2).fill(expect.stringContaining(`Keelzen/${pkg.version} `)));
+  });
+
+  it('is written by hand nowhere else', () => {
+    const files = ['README.md', 'Dockerfile', 'wrangler.jsonc'];
+    for (const dir of ['src', 'scripts', 'docs', 'admin/src']) for (const f of fs.readdirSync(path.join(root, dir), { recursive: true, encoding: 'utf8' })) if (/\.(ts|tsx|mjs|json|md)$/.test(f) && !f.startsWith('generated')) files.push(`${dir}/${f}`);
+    const named = /[Kk]eelzen[\s:/@-]+v?\d+\.\d+|\bVERSION\s*=\s*['"]|^Status: \d/m;
+    expect(files.filter((f) => named.test(read(f)))).toEqual([]);
+    expect(Object.values(pkg.scripts).filter((s) => /\d+\.\d+/.test(s))).toEqual([]);
+  });
+});
+
+describe('the README works in a source checkout', () => {
+  const blocks = (text: string) => [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map((m) => m[1]!).join('\n');
+
+  it.each(['README.md', 'docs/deploy-cloudflare.md', 'docs/docker.md', 'docs/small-hosts.md', 'docs/workers.md'])('%s: every npm script exists and no command needs keelzen on the path', (file) => {
+    const code = blocks(read(file));
+    for (const [, name] of code.matchAll(/npm run ([\w:]+)/g)) expect(Object.keys(pkg.scripts)).toContain(name);
+    expect(code).not.toMatch(/^\s*keelzen /m);
+  });
+
+  it('lists every setting the server reads, as the help text does', () => {
+    const readme = read('README.md');
+    const cli = read('src/entry/cli.ts');
+    const help = cli.slice(cli.indexOf('Environment:'), cli.indexOf('async function platformOnly'));
+    const names = new Set(['src/entry/cli.ts', 'src/adapters/node/deploy-cloudflare.ts'].flatMap((f) => [...read(f).matchAll(/\benv\.([A-Z][A-Z_]+)/g)].map((m) => m[1]!)));
+    expect(names.size).toBeGreaterThan(8);
+    for (const n of names) {
+      expect(readme, n).toContain(`\`${n}\``);
+      expect(help, n).toContain(`  ${n} `);
+    }
+  });
+});

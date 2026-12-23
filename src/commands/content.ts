@@ -1,0 +1,373 @@
+// Content commands: pages (per locale, linked translations), HTML sections (path-based ops), menus, redirects, SEO.
+// Forms, leads and notifications live in leads.ts.
+import { z } from 'zod';
+import { define, o, type RunCtx } from './registry.js';
+import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Page } from '../core/schema.js';
+import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, type Op } from '../core/html/ops.js';
+import { fragmentProblems } from '../core/html/safe.js';
+import { fail } from '../core/errors.js';
+import { sha256Hex } from '../core/sha256.js';
+import { mergePatch, slugify } from '../core/util.js';
+import { buildUrlTable, inLoop, normPath, safePath } from '../core/urls.js';
+import { EXAMPLES } from '../core/starter.js';
+
+const statusEnum = z.enum(['draft', 'published']);
+
+function siteLocale(ctx: RunCtx, locale?: string): string {
+  const s = ctx.site.settings();
+  const L = locale ?? s.defaultLocale;
+  if (!s.locales.includes(L)) fail('locale_not_enabled', `Locale "${L}" is not enabled for this site (${s.locales.join(', ')}).`, `Add it first: site.update {"patch":{"locales":[${[...s.locales, L].map((x) => `"${x}"`).join(',')}]}}.`, 'locale');
+  return L;
+}
+
+function mustPage(ctx: RunCtx, id: string): Page {
+  const p = ctx.site.page(id);
+  if (!p) fail('page_not_found', `No page "${id}".`, 'List pages with pages.list.', 'id');
+  return p!;
+}
+
+/** A page that is about to be written with a parent: the parent exists and is not below the page itself. */
+function checkParent(ctx: RunCtx, id: string, parent: string): void {
+  if (parent === id) fail('invalid_parent', 'A page cannot be its own parent.', 'Pick another parent.', 'parent');
+  mustPage(ctx, parent);
+  const parents = new Map(ctx.site.pages().map((p) => [p.id, p.parent])).set(id, parent);
+  if (inLoop(id, (x) => parents.get(x))) fail('invalid_parent', `Page "${parent}" is below page "${id}", so it cannot be its parent.`, `Pick another parent, or move "${parent}" first.`, 'parent');
+}
+
+const draftPath = (ctx: RunCtx, kind: 'page' | 'entry', id: string) => buildUrlTable(ctx.site.loadDraft(), { drafts: true }).pathOf(kind, id);
+
+/** Check HTML for a section and make sure its root carries data-kz-section="id" (added when missing). */
+export function prepareSection(id: string, html: string): string {
+  const problems = fragmentProblems(html);
+  if (problems.length) fail('unsafe_html', `Section HTML is not allowed: ${problems[0]!.message}`, problems[0]!.fix, 'html', problems);
+  let out = html;
+  const frag = parse(html);
+  const els = childEls(frag);
+  if (els.length === 1 && els[0].tagName === 'section' && getAttr(els[0], 'data-kz-section') === undefined) {
+    const at = els[0].sourceCodeLocation.startTag.startOffset + '<section'.length;
+    out = html.slice(0, at) + ` data-kz-section="${id}"` + html.slice(at);
+  }
+  assertSectionRoot(out, id);
+  return out;
+}
+
+function pageSummary(ctx: RunCtx, p: Page, path?: string) {
+  return { id: p.id, locale: p.locale, slug: p.slug, title: p.title, status: p.status, path: path ?? null, group: p.group, sections: p.sections, ...(p.parent ? { parent: p.parent } : {}) };
+}
+
+// ---- pages ----
+define({
+  name: 'pages.list', title: 'List pages', scope: 'read',
+  description: 'All pages with locale, path (draft view), status and section ids.',
+  input: o({ locale: localeStr.optional() }),
+  run(ctx, input) {
+    const table = buildUrlTable(ctx.site.loadDraft(), { drafts: true });
+    return { pages: ctx.site.pages().filter((p) => !input.locale || p.locale === input.locale).map((p) => pageSummary(ctx, p, table.pathOf('page', p.id))) };
+  },
+});
+
+define({
+  name: 'pages.get', title: 'Read a page', scope: 'read',
+  input: o({ id: idStr }),
+  run(ctx, input) {
+    const p = mustPage(ctx, input.id);
+    const table = buildUrlTable(ctx.site.loadDraft(), { drafts: true });
+    const translations = ctx.site.pages().filter((x) => x.group === p.group).map((x) => ({ id: x.id, locale: x.locale, path: table.pathOf('page', x.id) ?? null }));
+    return { ...p, path: table.pathOf('page', p.id) ?? null, translations, sectionOutlines: p.sections.map((sid) => ({ id: sid, exists: ctx.site.section(sid) !== undefined })) };
+  },
+});
+
+define({
+  name: 'pages.create', title: 'Create a page', scope: 'content', write: true, atomic: true,
+  description: 'A page is an ordered list of sections. slug "" = home page of its locale. Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Sections can be listed now or added with sections.create {page}.',
+  input: o({
+    id: idStr.optional(), slug: slugStr, title: z.string().min(1).max(200), locale: localeStr.optional(), parent: idStr.optional(),
+    status: statusEnum.default('published'), sections: z.array(idStr).default([]), seo: SeoSchema.default({}), navTitle: z.string().max(60).optional(),
+    order: z.number().int().default(0), translationOf: idStr.optional(),
+  }),
+  example: { slug: 'services', title: 'Services', seo: { description: `Brakes, tires, oil changes and inspections at ${EXAMPLES.repair.name}.` } },
+  run(ctx, input) {
+    const L = siteLocale(ctx, input.locale);
+    const def = ctx.site.settings().defaultLocale;
+    const id = input.id ?? `${input.slug || 'home'}${L === def ? '' : '-' + L.toLowerCase()}`;
+    if (ctx.site.page(id)) fail('page_exists', `Page "${id}" already exists.`, 'Use pages.update, or pass another id.', 'id');
+    if (input.parent) checkParent(ctx, id, input.parent);
+    const group = input.translationOf ? mustPage(ctx, input.translationOf).group : id;
+    for (const s of input.sections) if (ctx.site.section(s) === undefined) fail('section_not_found', `No section "${s}".`, 'Create sections first (sections.create) or leave sections empty.', 'sections');
+    const page: Page = { id, locale: L, slug: input.slug, title: input.title, ...(input.parent ? { parent: input.parent } : {}), group, status: input.status, sections: input.sections, seo: input.seo, ...(input.navTitle ? { navTitle: input.navTitle } : {}), order: input.order, updatedAt: ctx.site.iso() };
+    ctx.site.putPage(ctx.actor.name, page);
+    const path = draftPath(ctx, 'page', id);
+    if (path && !safePath(path)) fail('bad_path', `Path ${path} is not allowed.`, 'Use simple slugs.', 'slug');
+    return pageSummary(ctx, page, path);
+  },
+});
+
+define({
+  name: 'pages.update', title: 'Update a page', scope: 'content', write: true, atomic: true,
+  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
+  input: o({
+    id: idStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), parent: idStr.nullable().optional(), status: statusEnum.optional(),
+    sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), navTitle: z.string().max(60).nullable().optional(), order: z.number().int().optional(),
+    ifUpdatedAt: z.string().max(40).optional(),
+  }),
+  example: { id: 'services', sections: ['services-hero', 'services-list', 'services-cta'] },
+  run(ctx, input) {
+    const p = mustPage(ctx, input.id);
+    if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== p.updatedAt) fail('page_changed', `Page "${p.id}" was saved again at ${p.updatedAt}. Nothing was changed.`, 'Read it with pages.get, check what is new, and send the updatedAt of that version.', 'ifUpdatedAt');
+    if (input.sections) for (const s of input.sections) if (ctx.site.section(s) === undefined) fail('section_not_found', `No section "${s}".`, 'Create it with sections.create first.', 'sections');
+    if (input.parent) checkParent(ctx, p.id, input.parent);
+    const next: Page = {
+      ...p,
+      ...(input.slug !== undefined ? { slug: input.slug } : {}),
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.sections !== undefined ? { sections: input.sections } : {}),
+      ...(input.order !== undefined ? { order: input.order } : {}),
+      seo: input.seo ? SeoSchema.parse(mergePatch(p.seo, input.seo)) : p.seo,
+      updatedAt: ctx.site.iso(),
+    };
+    if (input.parent === null) delete next.parent; else if (input.parent) next.parent = input.parent;
+    if (input.navTitle === null) delete next.navTitle; else if (input.navTitle) next.navTitle = input.navTitle;
+    ctx.site.putPage(ctx.actor.name, next);
+    return pageSummary(ctx, next, draftPath(ctx, 'page', next.id));
+  },
+});
+
+define({
+  name: 'pages.delete', title: 'Delete a page', scope: 'content', write: true, atomic: true, destructive: true,
+  description: 'Removes the page from the draft; sections used by no other page or entry are deleted too (keepSections:true keeps them). Goes live at publish; undo can bring it back.',
+  input: o({ id: idStr, keepSections: z.boolean().default(false) }),
+  run(ctx, input) {
+    const p = mustPage(ctx, input.id);
+    ctx.site.deletePage(ctx.actor.name, p.id);
+    const removed: string[] = [];
+    if (!input.keepSections) for (const s of p.sections) if (!ctx.site.sectionUsers(s).length) { ctx.site.deleteSection(ctx.actor.name, s); removed.push(s); }
+    return { deleted: p.id, sectionsDeleted: removed };
+  },
+});
+
+define({
+  name: 'pages.translate', title: 'Create a translation of a page', scope: 'content', write: true, atomic: true,
+  description: 'Copies the page and its sections into another locale (section ids get a "-<locale>" suffix) and links them as translations. Then rewrite the texts with sections.patch.',
+  input: o({ id: idStr, locale: localeStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), newId: idStr.optional() }),
+  example: { id: 'services', locale: 'vi', slug: 'dich-vu', title: 'Dịch vụ' },
+  run(ctx, input) {
+    const src = mustPage(ctx, input.id);
+    const L = siteLocale(ctx, input.locale);
+    if (ctx.site.pages().some((x) => x.group === src.group && x.locale === L)) fail('translation_exists', `Page group "${src.group}" already has a "${L}" version.`, 'Update that page instead.', 'locale');
+    const suffix = '-' + L.toLowerCase();
+    const id = input.newId ?? `${src.id.replace(/-[a-z]{2,3}(-[a-z]{2})?$/, '')}${suffix}`;
+    if (ctx.site.page(id)) fail('page_exists', `Page "${id}" already exists.`, 'Pass newId.', 'newId');
+    const sections: string[] = [];
+    for (const sid of src.sections) {
+      const html = ctx.site.section(sid);
+      if (html === undefined) continue;
+      let nid = `${sid}${suffix}`.slice(0, 80);
+      for (let i = 2; ctx.site.section(nid) !== undefined; i++) nid = `${sid}${suffix}-${i}`.slice(0, 80);
+      ctx.site.putSection(ctx.actor.name, nid, html.replace(`data-kz-section="${sid}"`, `data-kz-section="${nid}"`));
+      sections.push(nid);
+    }
+    let parent: string | undefined;
+    if (src.parent) parent = ctx.site.pages().find((x) => x.group === ctx.site.page(src.parent!)?.group && x.locale === L)?.id;
+    const page: Page = { ...src, id, locale: L, slug: input.slug ?? src.slug, title: input.title ?? src.title, sections, ...(parent ? { parent } : {}), updatedAt: ctx.site.iso() };
+    if (parent) checkParent(ctx, id, parent); else delete page.parent;
+    ctx.site.putPage(ctx.actor.name, page);
+    return pageSummary(ctx, page, draftPath(ctx, 'page', id));
+  },
+});
+
+// ---- sections ----
+/** Stands for exactly this text of a section. */
+const versionOf = (html: string) => sha256Hex(html).slice(0, 16);
+const ifVersion = z.string().max(40).optional();
+
+/** The section that is about to be changed; refused when it is not the version that the caller read. */
+function sectionToChange(ctx: RunCtx, id: string, known: string | undefined): string {
+  const html = ctx.site.section(id) ?? fail('section_not_found', `No section "${id}".`, 'List sections with sections.list, or create it with sections.create.', 'id');
+  if (known !== undefined && known !== versionOf(html)) fail('section_changed', `Section "${id}" was saved again since you read it. Nothing was changed.`, 'Read it with sections.get, check what is new, and send the version of that answer.', 'ifVersion');
+  return html;
+}
+
+define({
+  name: 'sections.list', title: 'List sections', scope: 'read',
+  input: o({ page: idStr.optional() }),
+  run(ctx, input) {
+    if (input.page) return { sections: mustPage(ctx, input.page).sections };
+    return { sections: ctx.site.sectionIds().map((id) => ({ id, usedBy: ctx.site.sectionUsers(id) })) };
+  },
+});
+
+define({
+  name: 'sections.get', title: 'Read a section', scope: 'read',
+  description: 'HTML plus an outline: every element with its path ("0.2.1"), tag, class, short text — use paths in sections.patch. version stands for exactly this text: send it as ifVersion with your change.',
+  input: o({ id: idStr }),
+  run(ctx, input) {
+    const html = ctx.site.section(input.id);
+    if (html === undefined) fail('section_not_found', `No section "${input.id}".`, 'List sections with sections.list.', 'id');
+    return { id: input.id, html, version: versionOf(html!), outline: outline(html!), usedBy: ctx.site.sectionUsers(input.id) };
+  },
+});
+
+define({
+  name: 'sections.create', title: 'Create a section', scope: 'content', write: true, atomic: true,
+  description: 'Real HTML with one root <section data-kz-section="<id>" class="kz-section">. Use token classes and kz-* primitives; no scripts, no style=. With "page", the section is inserted into that page (at "position", default end).',
+  input: o({ id: idStr.optional(), html: z.string().min(1).max(200_000), page: idStr.optional(), position: z.number().int().min(0).optional() }),
+  example: { id: 'home-offer', page: 'home', position: 1, html: `<section data-kz-section="home-offer" class="kz-section alt"><div class="kz-container kz-stack"><span class="kz-eyebrow">${EXAMPLES.bakery.name}</span><h2>Bread baked this morning</h2><p>Sourdough, rye and rolls from our own oven.</p><div class="kz-cluster"><a class="kz-btn primary" href="/contact">Order for tomorrow</a></div></div></section>` },
+  run(ctx, input) {
+    const page = input.page ? mustPage(ctx, input.page) : undefined;
+    let id = input.id;
+    if (!id) {
+      const base = slugify(page ? page.id : 'section') || 'section';
+      for (let i = (page?.sections.length ?? 0) + 1; ; i++) if (ctx.site.section(`${base}-${i}`) === undefined) { id = `${base}-${i}`; break; }
+    }
+    if (ctx.site.section(id!) !== undefined) fail('section_exists', `Section "${id}" already exists.`, 'Use sections.update or sections.patch, or pass another id.', 'id');
+    const html = prepareSection(id!, input.html);
+    ctx.site.putSection(ctx.actor.name, id!, html);
+    if (page) {
+      const list = [...page.sections];
+      list.splice(input.position ?? list.length, 0, id!);
+      ctx.site.putPage(ctx.actor.name, { ...page, sections: list, updatedAt: ctx.site.iso() });
+    }
+    return { id, page: page?.id ?? null, outline: outline(html) };
+  },
+});
+
+define({
+  name: 'sections.update', title: 'Replace a section', scope: 'content', write: true, atomic: true,
+  description: 'Replace the whole HTML (prefer sections.patch for small edits: it keeps untouched bytes). ifVersion: the version you read (sections.get); refused (section_changed) when the section was saved again since.',
+  input: o({ id: idStr, html: z.string().min(1).max(200_000), ifVersion }),
+  run(ctx, input) {
+    sectionToChange(ctx, input.id, input.ifVersion);
+    const html = prepareSection(input.id, input.html);
+    ctx.site.putSection(ctx.actor.name, input.id, html);
+    return { id: input.id, version: versionOf(html), outline: outline(html) };
+  },
+});
+
+const pathSchema = z.union([z.string(), z.array(z.number().int().min(0))]);
+const position = z.enum(['before', 'after', 'prepend', 'append']);
+const opSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('setText'), path: pathSchema, text: z.string(), node: z.number().int().min(0).optional().describe('Replace only this piece of the text directly inside the element (0 = the first) and keep the tags next to it, e.g. a <strong> or <br>. Without it, everything inside the element is replaced.') }),
+  z.object({ op: z.literal('setAttr'), path: pathSchema, name: z.string(), value: z.string() }),
+  z.object({ op: z.literal('removeAttr'), path: pathSchema, name: z.string() }),
+  z.object({ op: z.literal('setClass'), path: pathSchema, class: z.string().optional(), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }),
+  z.object({ op: z.literal('insertHTML'), path: pathSchema, position, html: z.string() }),
+  z.object({ op: z.literal('remove'), path: pathSchema }),
+  z.object({ op: z.literal('move'), path: pathSchema, to: pathSchema, position }),
+  z.object({ op: z.literal('duplicate'), path: pathSchema }),
+  z.object({ op: z.literal('replaceHTML'), path: pathSchema, html: z.string() }),
+]);
+
+define({
+  name: 'sections.patch', title: 'Edit a section by element path', scope: 'content', write: true, atomic: true,
+  description: 'Operations on element paths from sections.get outline: setText, setAttr, removeAttr, setClass, insertHTML (before|after|prepend|append), remove, move, duplicate, replaceHTML. setText replaces everything inside the element; with node (0, 1…) only that piece of its text, so links and bold words next to it stay. Applied in order; paths shift after inserts/removes. One failure rejects all. Untouched markup keeps every byte. ifVersion as in sections.update: the paths then fit the version you read.',
+  input: o({ id: idStr, ops: z.array(opSchema).min(1).max(200), ifVersion }),
+  example: { id: 'home-hero', ops: [{ op: 'setText', path: '0.1', text: `Fresh bread from ${EXAMPLES.bakery.name}` }, { op: 'setAttr', path: '0.2.0', name: 'href', value: '/contact' }] },
+  run(ctx, input) {
+    const cur = sectionToChange(ctx, input.id, input.ifVersion);
+    const html = applyOps(cur, input.ops as Op[], input.id);
+    const problems = fragmentProblems(html);
+    if (problems.length) fail('unsafe_html', `The result is not allowed: ${problems[0]!.message}`, problems[0]!.fix, 'ops', problems);
+    ctx.site.putSection(ctx.actor.name, input.id, html);
+    return { id: input.id, changed: html !== cur, version: versionOf(html), outline: outline(html) };
+  },
+});
+
+define({
+  name: 'sections.delete', title: 'Delete a section', scope: 'content', write: true, atomic: true, destructive: true,
+  description: 'Deletes the section and removes it from every page and entry that lists it.',
+  input: o({ id: idStr }),
+  run(ctx, input) {
+    for (const p of ctx.site.pages()) if (p.sections.includes(input.id)) ctx.site.putPage(ctx.actor.name, { ...p, sections: p.sections.filter((s) => s !== input.id), updatedAt: ctx.site.iso() });
+    for (const e of ctx.site.entries()) if (e.sections.includes(input.id)) ctx.site.putEntry(ctx.actor.name, { ...e, sections: e.sections.filter((s) => s !== input.id), updatedAt: ctx.site.iso() });
+    ctx.site.deleteSection(ctx.actor.name, input.id);
+    return { deleted: input.id };
+  },
+});
+
+// ---- menus ----
+define({
+  name: 'menus.list', title: 'List menus', scope: 'read',
+  description: 'Menus per locale. The header uses settings.header.menu (default "main"), the footer settings.footer.menu (default "footer").',
+  input: o({}),
+  run: (ctx) => ({ menus: [...ctx.site.menus()].map(([key, items]) => ({ name: key.split(':')[0], locale: key.split(':')[1], items })) }),
+});
+
+define({
+  name: 'menus.set', title: 'Replace a menu', scope: 'content', write: true,
+  description: 'Items: {label, href, children?}. href: a site path, https URL, tel: or mailto:. One menu per locale.',
+  input: o({ name: idStr, locale: localeStr.optional(), items: z.array(MenuItemSchema).max(30) }),
+  example: { name: 'main', items: [{ label: 'Services', href: '/services' }, { label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }] },
+  run(ctx, input) {
+    const L = siteLocale(ctx, input.locale);
+    ctx.site.putMenu(ctx.actor.name, input.name, L, input.items);
+    return { name: input.name, locale: L, items: input.items };
+  },
+});
+
+define({
+  name: 'menus.delete', title: 'Delete a menu', scope: 'content', write: true, destructive: true,
+  input: o({ name: idStr, locale: localeStr.optional() }),
+  run(ctx, input) {
+    const L = siteLocale(ctx, input.locale);
+    ctx.site.deleteMenu(ctx.actor.name, input.name, L);
+    return { deleted: `${input.name}:${L}` };
+  },
+});
+
+// ---- redirects ----
+define({
+  name: 'redirects.list', title: 'List redirects', scope: 'read',
+  description: 'Manual and automatic (auto:true, added when a published path changes) redirects. Pages always win over redirects.',
+  input: o({}),
+  run: (ctx) => ({ redirects: ctx.site.redirects() }),
+});
+
+define({
+  name: 'redirects.set', title: 'Add or change a redirect', scope: 'content', write: true,
+  input: o({ from: z.string().startsWith('/').max(500), to: safeHref, code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308)]).default(301) }),
+  example: { from: '/old-prices', to: '/prices', code: 301 },
+  run(ctx, input) {
+    const from = normPath(input.from);
+    if (!safePath(from)) fail('bad_path', `"${input.from}" is not a valid path.`, 'Use a plain site path like /old-page.', 'from');
+    if (input.to.startsWith('/') && normPath(input.to) === from) fail('redirect_loop', 'A redirect cannot point to itself.', 'Pick another target.', 'to');
+    ctx.site.putRedirect(ctx.actor.name, { from, to: input.to, code: input.code, auto: false });
+    return { from, to: input.to, code: input.code };
+  },
+});
+
+define({
+  name: 'redirects.delete', title: 'Delete a redirect', scope: 'content', write: true,
+  input: o({ from: z.string().startsWith('/') }),
+  run(ctx, input) {
+    ctx.site.deleteRedirect(ctx.actor.name, normPath(input.from));
+    return { deleted: normPath(input.from) };
+  },
+});
+
+// ---- SEO ----
+define({
+  name: 'seo.set', title: 'Set SEO of a page or entry', scope: 'content', write: true, atomic: true,
+  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (/media/… or https), noindex, canonical, schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
+  input: o({ page: idStr.optional(), entry: idStr.optional(), patch: z.record(z.string(), z.unknown()) }),
+  example: { page: 'services', patch: { title: `Check-ups, fillings and crowns | ${EXAMPLES.dental.name}`, description: 'Dental care for adults and children: check-ups, cleanings, fillings and crowns.' } },
+  run(ctx, input) {
+    if (!!input.page === !!input.entry) fail('invalid_input', 'Send exactly one of page or entry.', 'Example: {"page":"home","patch":{"description":"…"}}.');
+    const check = (seo: z.infer<typeof SeoSchema>) => {
+      for (const b of seo.schema ?? []) if (typeof b['@type'] !== 'string') fail('invalid_schema', 'Every schema block needs "@type".', 'Add "@type", e.g. "Service" or "Offer".', 'patch.schema');
+      if (seo.image && !/^(\/media\/|https:\/\/)/.test(seo.image)) fail('invalid_image', 'seo.image must be /media/… or an https URL.', 'Upload with media.upload and use its path.', 'patch.image');
+      return seo;
+    };
+    if (input.page) {
+      const p = mustPage(ctx, input.page);
+      const seo = check(SeoSchema.parse(mergePatch(p.seo, input.patch)));
+      ctx.site.putPage(ctx.actor.name, { ...p, seo, updatedAt: ctx.site.iso() });
+      return { page: p.id, seo };
+    }
+    const e = ctx.site.entry(input.entry!);
+    if (!e) fail('entry_not_found', `No entry "${input.entry}".`, 'List entries with entries.list.', 'entry');
+    const seo = check(SeoSchema.parse(mergePatch(e!.seo, input.patch)));
+    ctx.site.putEntry(ctx.actor.name, { ...e!, seo, updatedAt: ctx.site.iso() });
+    return { entry: e!.id, seo };
+  },
+});

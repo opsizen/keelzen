@@ -1,0 +1,140 @@
+// The portable platform: ports + instance + lazily opened sites. One instance serves many sites by host name.
+import type { Ports } from './ports.js';
+import { Instance, normHost } from './instance.js';
+import { Site } from './site.js';
+import { fail } from './errors.js';
+import { LruCache } from './cache.js';
+import { Notifier } from './notifier.js';
+import { MAX_API_BODY } from './media.js';
+
+/** The version of package.json (scripts/gen-assets.mjs). */
+export { VERSION } from '../generated/version.js';
+
+interface Open { site: Site; lastUsed: number }
+
+export interface PlatformOptions {
+  /** Close sites idle for this long (ms). */
+  idleMs?: number;
+  /** Max sites kept open. */
+  maxOpen?: number;
+  /** Serve this site when the Host header matches no domain. */
+  defaultSite?: string;
+  /** The key the first-run setup page asks for. Without one nobody can set up the installation. */
+  setupKey?: string;
+  /** What the setup page says when there is no setupKey: how to get one on this runtime. */
+  setupRefused?: string;
+}
+
+export class Platform {
+  readonly ports: Ports;
+  readonly instance: Instance;
+  readonly opts: PlatformOptions;
+  /** Rendered HTML cache across sites, tagged `site:<slug>` so a publish purges one site. */
+  readonly pageCache = new LruCache<{ body: string; status: number; type: string; headers?: Record<string, string> }>(2000, 64 * 1024 * 1024);
+  /** Lead notification queue (Runner port + retries). */
+  readonly notifier: Notifier;
+  private readonly open = new Map<string, Open>();
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  constructor(ports: Ports, opts: PlatformOptions = {}) {
+    this.ports = ports;
+    this.opts = opts;
+    this.instance = new Instance(ports.instanceDb, this.now, ports.instanceTablePrefix);
+    this.notifier = new Notifier(this);
+    const idle = opts.idleMs ?? 10 * 60_000;
+    ports.runner.every('evict-idle-sites', Math.min(idle, 60_000), () => this.evictIdle(idle));
+  }
+
+  /** Body cap of /api/cmd and /mcp in bytes; tool texts and the agent guide state the same number. */
+  get maxApiBody(): number {
+    return this.ports.maxApiBody ?? MAX_API_BODY;
+  }
+
+  /** Nobody has set up this installation yet: the first-run setup page is open to who has the setup key. */
+  get setupOpen(): boolean {
+    return this.instance.sites().length === 0 && !this.instance.hasAdmin();
+  }
+
+  now = (): Date => (this.ports.now ? this.ports.now() : new Date());
+
+  log(level: 'info' | 'warn' | 'error', message: string, data?: Record<string, unknown>) {
+    this.ports.log?.(level, message, data);
+  }
+
+  /** Open a site by slug (must exist in the instance). */
+  site(slug: string): Site {
+    const hit = this.open.get(slug);
+    if (hit) {
+      hit.lastUsed = Date.now();
+      return hit.site;
+    }
+    if (!this.instance.hasSite(slug)) fail('site_not_found', `Site "${slug}" does not exist.`, 'List sites with site.list, or create one with site.create.', 'site');
+    const site = new Site(slug, this.ports.registry.open(slug), this.now);
+    this.open.set(slug, { site, lastUsed: Date.now() });
+    this.notifier.scan(site);
+    const max = this.opts.maxOpen ?? 200;
+    if (this.open.size > max) {
+      const oldest = [...this.open.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+      if (oldest && oldest[0] !== slug) this.close(oldest[0]);
+    }
+    return site;
+  }
+
+  /** The sites that are open now. Unlike site(), looking at them here does not keep an idle one open. */
+  openSites(): Site[] {
+    return [...this.open.values()].map((o) => o.site);
+  }
+
+  /** Create the storage of a new site (instance row is added by the caller in the same command). */
+  createSiteDb(slug: string): Site {
+    const site = new Site(slug, this.ports.registry.open(slug), this.now);
+    this.open.set(slug, { site, lastUsed: Date.now() });
+    return site;
+  }
+
+  close(slug: string): void {
+    const o = this.open.get(slug);
+    if (!o) return;
+    this.open.delete(slug);
+    try { o.site.db.close(); } catch { /* already closed */ }
+  }
+
+  closeAll(): void {
+    for (const slug of [...this.open.keys()]) this.close(slug);
+  }
+
+  private evictIdle(idleMs: number) {
+    const cutoff = Date.now() - idleMs;
+    for (const [slug, o] of this.open) if (o.lastUsed < cutoff && !this.locks.has(slug)) this.close(slug);
+  }
+
+  /** Which site a Host header serves. Unknown host: the configured default site, or the only site when there is exactly one. */
+  siteForHost(host: string | undefined): string | undefined {
+    const h = host ? normHost(host) : '';
+    const hit = h ? this.instance.siteForHost(h) : undefined;
+    if (hit) return hit;
+    if (this.opts.defaultSite && this.instance.hasSite(this.opts.defaultSite)) return this.opts.defaultSite;
+    const all = this.instance.sites();
+    return all.length === 1 ? all[0]!.slug : undefined;
+  }
+
+  /** Serialize writes per site (commands with awaits must not interleave). */
+  async withLock<T>(slug: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(slug) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => (release = r));
+    const chain = prev.then(() => mine);
+    this.locks.set(slug, chain);
+    await prev.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(slug) === chain) this.locks.delete(slug);
+    }
+  }
+
+  purge(slug: string): void {
+    this.pageCache.purgeTag('site:' + slug);
+  }
+}

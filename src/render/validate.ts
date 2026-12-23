@@ -1,0 +1,195 @@
+// validate: what would go live if the draft were published now. Errors block publish; warnings do not.
+// Every issue carries {code, message, fix, where} so agents can repair without guessing.
+import { parse as parseDoc } from 'parse5';
+import { assertSectionRoot, getAttr, parse } from '../core/html/ops.js';
+import { fragmentProblems, vectorsInDocument } from '../core/html/safe.js';
+import { classesIn, knownClasses } from '../core/css.js';
+import { checkContrast } from '../core/tokens.js';
+import { iconExists } from '../core/icons.js';
+import { KzError } from '../core/errors.js';
+import { tryDecode } from '../core/util.js';
+import { sampleTexts } from '../core/starter.js';
+import type { SiteData } from '../core/site.js';
+import { buildUrlTable, normPath, type UrlTable } from '../core/urls.js';
+import { KZ_TAGS, textOf } from './expand.js';
+import { pagedRoute, renderRoute } from './page.js';
+import { iconMediaPath } from '../core/site-icon.js';
+
+export interface Issue { code: string; message: string; fix: string; where: string }
+export interface ValidateReport { ok: boolean; errors: Issue[]; warnings: Issue[]; checked: { routes: number; sections: number } }
+
+const ERROR_WARNINGS = new Set(['section_missing', 'component_missing', 'form_missing', 'icon_unknown', 'type_unknown', 'image_missing', 'slot_unknown', 'field_unknown']);
+const FIX: Record<string, string> = {
+  section_missing: 'Create the section (sections.create) or remove its id from the page (pages.update).',
+  component_missing: 'Create the component (components.set) or remove the <kz-component> tag.',
+  form_missing: 'Create the form (forms.create) or fix the name attribute.',
+  icon_unknown: 'Pick a valid name with icons.list.',
+  type_unknown: 'Create the item type (types.set) or fix the "of" attribute.',
+  image_missing: 'Upload the file with media.upload or fix the src.',
+  slot_unknown: 'Use a slot listed in the agent guide (site.guide).',
+  field_unknown: 'Add the field to the item type (types.set) or fix the name.',
+};
+
+const SAMPLE_FIX = 'Write the real text of the business (sections.patch, sections.update), or delete the section (sections.delete).';
+const CONTENT_TAGS = new Set(['img', 'svg', 'video', 'audio', 'iframe', 'form']);
+const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** Sample texts (starter.ts) in the elements and alt texts below `node`, without those below `skip`. */
+function samplesIn(node: any, skip?: any, out = new Set<string>()): Set<string> {
+  if (node === skip) return out;
+  const kids: any[] = node.content?.childNodes ?? node.childNodes ?? [];
+  if (kids.some((k) => k.nodeName === '#text' && k.value.trim())) for (const x of sampleTexts(clean(textOf(node)))) out.add(x);
+  if (node.tagName === 'img') for (const x of sampleTexts(clean(getAttr(node, 'alt') ?? ''))) out.add(x);
+  for (const k of kids) if (k.tagName) samplesIn(k, skip, out);
+  return out;
+}
+
+const hasContent = (node: any): boolean => (node.childNodes ?? []).some((k: any) => (k.nodeName === '#text' ? !!k.value.trim() : CONTENT_TAGS.has(k.tagName) || hasContent(k)));
+
+const STATIC_PATHS = new Set(['/sitemap.xml', '/robots.txt', '/llms.txt']);
+
+export function linkResolves(d: SiteData, table: UrlTable, href: string): boolean {
+  const decoded = tryDecode(href.split('#')[0]!.split('?')[0]!, decodeURI);
+  if (decoded === undefined) return false;
+  const p = normPath(decoded || '/');
+  if (table.route(p) || table.feeds.has(p) || pagedRoute(d, table, p) || table.redirectOf(p) || STATIC_PATHS.has(p) || p.startsWith('/_kz/')) return true;
+  const m = /^\/media\/(.+)$/.exec(p);
+  return !!m && d.media.has(m[1]!);
+}
+
+export function validate(draft: SiteData, opts: { origin: string; now: Date; canTransform: boolean }): ValidateReport {
+  // Draft entries do not go live: they are in no list, so they cannot block a publish or add a page to one.
+  const d: SiteData = { ...draft, entries: draft.entries.filter((e) => e.status === 'published') };
+  const errors: Issue[] = [];
+  const warnings: Issue[] = [];
+  const table = buildUrlTable(d);
+  const s = d.settings;
+  const classes = new Set([...knownClasses(), ...classesIn(s.css ?? '')]);
+
+  // Home pages and duplicate paths.
+  if (!table.route('/')) errors.push({ code: 'no_home', message: `No published home page for "${s.defaultLocale}".`, fix: 'Create a page with slug "" in the default locale (pages.create) and publish status.', where: 'pages' });
+  const seen = new Map<string, string>();
+  for (const p of d.pages.filter((x) => x.status === 'published')) {
+    const key = `${p.locale}|${p.parent ?? ''}|${p.slug}`;
+    if (seen.has(key)) errors.push({ code: 'duplicate_path', message: `Pages "${seen.get(key)}" and "${p.id}" have the same path.`, fix: 'Change one slug.', where: 'page:' + p.id });
+    seen.set(key, p.id);
+    if (!s.locales.includes(p.locale)) warnings.push({ code: 'locale_not_enabled', message: `Page "${p.id}" is in locale "${p.locale}", which the site does not enable.`, fix: 'Add the locale with site.update {locales} or delete the page.', where: 'page:' + p.id });
+  }
+  // Translation coverage.
+  if (s.locales.length > 1) {
+    const groups = new Map<string, Set<string>>();
+    for (const p of d.pages.filter((x) => x.status === 'published')) (groups.get(p.group) ?? groups.set(p.group, new Set()).get(p.group)!).add(p.locale);
+    for (const [g, ls] of groups) for (const L of s.locales) if (!ls.has(L)) warnings.push({ code: 'translation_missing', message: `Page group "${g}" has no "${L}" version.`, fix: `Create it with pages.translate {"id":"${g}","locale":"${L}"}.`, where: 'page:' + g });
+  }
+
+  // Sections used by live pages/entries.
+  const used = new Map<string, string>();
+  const samples = new Map<string, Set<string>>();
+  for (const p of d.pages.filter((x) => x.status === 'published')) for (const id of p.sections) used.set(id, 'page:' + p.id);
+  for (const e of d.entries.filter((x) => x.status === 'published')) for (const id of e.sections) used.set(id, 'entry:' + e.id);
+  for (const [id, owner] of used) {
+    const html = d.sections.get(id);
+    if (html === undefined) continue; // reported by rendering
+    const where = 'section:' + id;
+    try {
+      assertSectionRoot(html, id);
+    } catch (e) {
+      if (e instanceof KzError) errors.push({ code: e.code, message: e.message, fix: e.fix, where });
+    }
+    for (const pr of fragmentProblems(html)) errors.push({ ...pr, where });
+    checkFragmentRefs(d, html, where, classes, errors, warnings);
+    samples.set(id, samplesIn(parse(html)));
+    for (const x of samples.get(id)!) warnings.push({ code: 'sample_text', message: `The section still has the sample text "${x}".`, fix: SAMPLE_FIX, where });
+    void owner;
+  }
+  for (const [name, c] of d.components) {
+    const where = 'component:' + name;
+    for (const pr of fragmentProblems(c.html)) errors.push({ ...pr, where });
+    checkFragmentRefs(d, c.html, where, classes, errors, warnings);
+  }
+
+  // Menus.
+  for (const [key, items] of d.menus) {
+    const walk = (list: typeof items) => {
+      for (const it of list) {
+        if (it.href.startsWith('/') && !linkResolves(d, table, it.href)) errors.push({ code: 'broken_link', message: `Menu "${key}" links to ${it.href}, which does not exist.`, fix: 'Point the item at an existing page path, or create the page.', where: 'menu:' + key });
+        if (it.children) walk(it.children);
+      }
+    };
+    walk(items);
+  }
+
+  // Render every route, and every further page of its lists.
+  const todo = table.routes().map((route) => ({ route, n: 1 }));
+  for (const { route, n } of todo) {
+    const where = `${route.kind}:${route.id}`;
+    const res = renderRoute(d, table, route, { origin: opts.origin, canTransform: opts.canTransform, now: opts.now }, n);
+    if (n === 1) for (let k = 2; k <= res.pages; k++) todo.push({ route, n: k });
+    for (const w of res.warnings) {
+      const issue = { code: w.code, message: w.message, fix: FIX[w.code] ?? 'See the message.', where };
+      (ERROR_WARNINGS.has(w.code) ? errors : warnings).push(issue);
+    }
+    for (const v of vectorsInDocument(res.html, { platform: true })) errors.push({ code: 'unsafe_output', message: `Rendered page contains ${v.code} on <${v.tag}>${v.attr ? ` (${v.attr})` : ''}.`, fix: 'Remove the unsafe markup from the section, component or settings.', where });
+    const doc = parseDoc(res.html);
+    let h1 = 0;
+    let bodyEl: any, mainEl: any;
+    const visit = (n: any, inMain: boolean) => {
+      for (const el of n.childNodes ?? []) {
+        if (!el.tagName) continue;
+        const main = inMain || el.tagName === 'main';
+        if (el.tagName === 'body') bodyEl ??= el;
+        if (el.tagName === 'main') mainEl ??= el; // the first one: a section may hold another
+        if (main && el.tagName === 'h1') h1++;
+        if (main && el.tagName === 'img' && getAttr(el, 'alt') === undefined) warnings.push({ code: 'img_no_alt', message: `An image (${getAttr(el, 'src') ?? '?'}) has no alt text.`, fix: 'Add alt="…" describing the image (alt="" for decoration).', where });
+        if (main && el.tagName === 'a') {
+          const href = getAttr(el, 'href') ?? '';
+          if (href.startsWith('/') && !href.startsWith('//') && !linkResolves(d, table, href)) errors.push({ code: 'broken_link', message: `Link to ${href} does not resolve.`, fix: 'Point the link at an existing page, or add a redirect (redirects.set).', where });
+        }
+        visit(el.tagName === 'template' ? el.content : el, main);
+      }
+    };
+    visit(doc, false);
+    if (n > 1) continue; // heading, title and description are those of page 1
+    if (h1 !== 1) warnings.push({ code: 'h1_count', message: `Page has ${h1} <h1> elements.`, fix: 'Use exactly one <h1> per page (the hero heading).', where });
+    const title = /<title>([^<]*)<\/title>/.exec(res.html)?.[1] ?? '';
+    if (title.length > 65) warnings.push({ code: 'title_long', message: `Title is ${title.length} characters.`, fix: 'Keep titles under 60 characters (seo.set {title}).', where });
+    if (!/<meta name="description"/.test(res.html)) warnings.push({ code: 'description_missing', message: 'Page has no meta description.', fix: 'Set one with seo.set {description} or site.update {description}.', where });
+    if (!hasContent(mainEl)) warnings.push({ code: 'sample_text', message: `The page ${route.path} has no content.`, fix: 'Add sections (sections.create {page, html}), or keep the page a draft until it has some (pages.update {"status":"draft"}).', where });
+    // Each text once, at the narrowest place: its section, the settings for header and footer, else the page.
+    const around = samplesIn(bodyEl, mainEl);
+    for (const x of around) warnings.push({ code: 'sample_text', message: `The header or footer still shows the sample text "${x}".`, fix: 'Change it in the settings (site.update: name, tagline, description, footer) or in the menus (menus.set).', where: 'settings' });
+    const sections = (route.kind === 'page' ? d.pages : d.entries).find((x) => x.id === route.id)!.sections;
+    const known = new Set([...around, ...sections.flatMap((id) => [...(samples.get(id) ?? [])])]);
+    const description = /<meta name="description" content="([^"]*)"/.exec(res.html)?.[1] ?? '';
+    for (const x of new Set([...samplesIn(mainEl), ...sampleTexts(title), ...sampleTexts(description)])) if (!known.has(x)) warnings.push({ code: 'sample_text', message: `The page still has the sample text "${x}" in its title, description, a component or an entry.`, fix: 'Write the real text of the business (seo.set, pages.update, entries.update, components.set).', where });
+  }
+
+  for (const c of checkContrast(d.tokens)) warnings.push({ code: 'low_contrast', message: `Contrast ${c.pair} is ${c.ratio}:1 (needs ${c.min}:1).`, fix: c.fix, where: 'tokens' });
+  for (const r of d.redirects) if (r.to.startsWith('/') && !linkResolves(d, table, r.to)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from });
+
+  const icon = iconMediaPath(d);
+  if (!icon) warnings.push({ code: 'icon_not_set', message: 'The site has no icon: browsers request /favicon.ico and get a 404.', fix: 'Upload a square PNG (512×512) or SVG with media.upload, then site.update {"patch":{"icon":"/media/<path>"}}.', where: 'settings.icon' });
+  else if (!d.media.has(icon)) errors.push({ code: 'icon_missing', message: `settings.icon points to /media/${icon}, which does not exist.`, fix: 'Upload the file with media.upload or fix settings.icon.', where: 'settings.icon' });
+  if (d.redirects.some((r) => r.from === '/favicon.ico') && icon) warnings.push({ code: 'favicon_redirect', message: 'A redirect for /favicon.ico is no longer needed: settings.icon serves it.', fix: 'Delete it with redirects.delete {"from":"/favicon.ico"}.', where: 'redirect:/favicon.ico' });
+
+  const uniq = (list: Issue[]) => [...new Map(list.map((i) => [`${i.code}|${i.message}|${i.where}`, i])).values()];
+  const errs = uniq(errors);
+  return { ok: errs.length === 0, errors: errs, warnings: uniq(warnings).slice(0, 300), checked: { routes: table.byPath.size, sections: used.size } };
+}
+
+function checkFragmentRefs(d: SiteData, html: string, where: string, classes: Set<string>, errors: Issue[], warnings: Issue[]) {
+  const walk = (n: any) => {
+    for (const el of n.childNodes ?? []) {
+      if (!el.tagName) continue;
+      const tag = String(el.tagName);
+      if (tag.startsWith('kz-') && !KZ_TAGS.has(tag)) errors.push({ code: 'unknown_tag', message: `<${tag}> is not a Keelzen tag.`, fix: `Use one of: ${[...KZ_TAGS].join(', ')}.`, where });
+      if (tag === 'kz-icon' && !iconExists(getAttr(el, 'name') ?? '')) errors.push({ code: 'icon_unknown', message: `No icon "${getAttr(el, 'name')}".`, fix: FIX.icon_unknown!, where });
+      for (const c of (getAttr(el, 'class') ?? '').split(/\s+/).filter(Boolean)) {
+        if (!classes.has(c)) warnings.push({ code: 'unknown_class', message: `Class "${c}" is not defined by the platform or the site stylesheet.`, fix: 'Use classes from classes.list, or define it with theme.setCss.', where });
+      }
+      walk(tag === 'template' ? el.content : el);
+    }
+  };
+  walk(parse(html));
+  void d;
+}

@@ -1,0 +1,74 @@
+{
+  "name": "keelzen",
+  "version": "1.0.0",
+  "description": "Keelzen — open-source web platform where AI agents build and run business websites through MCP, at runtime, with no rebuild.",
+  "license": "MIT",
+  "author": "Opsizen",
+  "type": "module",
+  "engines": {
+    "node": ">=23.4"
+  },
+  "bin": {
+    "keelzen": "dist/entry/cli.js"
+  },
+  "files": [
+    "dist",
+    "assets"
+  ],
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "gen": "node scripts/gen-assets.mjs",
+    "predev": "node scripts/gen-assets.mjs",
+    "dev": "tsx watch --clear-screen=false src/entry/cli.ts serve",
+    "prekeelzen": "node scripts/gen-assets.mjs",
+    "keelzen": "tsx src/entry/cli.ts",
+    "build": "node scripts/build.mjs",
+    "build:admin": "node scripts/build-admin.mjs",
+    "start:workers": "node scripts/start-workers.mjs",
+    "deploy:workers": "node scripts/deploy-workers.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "pretest:admin": "node scripts/build-admin.mjs --packages",
+    "test:admin": "npm --prefix admin test",
+    "e2e:admin": "npm --prefix admin run e2e",
+    "pretypecheck": "node scripts/gen-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check": "node scripts/check-portable.mjs",
+    "pretest": "node scripts/gen-assets.mjs && node scripts/check-portable.mjs && node scripts/build-admin.mjs --packages",
+    "test": "vitest run",
+    "package": "node scripts/package.mjs",
+    "docker:build": "node scripts/docker-build.mjs",
+    "docker:save": "node scripts/docker-save.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "hono": "^4.13.0",
+    "parse5": "^8.0.0",
+    "zod": "^4.1.0"
+  },
+  "optionalDependencies": {
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@fontsource/cormorant-garamond": "^5",
+    "@fontsource/great-vibes": "^5",
+    "@fontsource/inter": "^5",
+    "@fontsource/lora": "^5",
+    "@fontsource/merriweather": "^5",
+    "@fontsource/montserrat": "^5",
+    "@fontsource/nunito": "^5",
+    "@fontsource/open-sans": "^5",
+    "@fontsource/playfair-display": "^5",
+    "@fontsource/poppins": "^5",
+    "@fontsource/roboto": "^5",
+    "@types/node": "^24",
+    "actionlint": "^2.0.6",
+    "esbuild": "~0.28.2",
+    "lucide-static": "*",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4",
+    "typescript": "^5",
+    "vitest": "^3",
+    "wrangler": "~4.160.0"
+  }
+}

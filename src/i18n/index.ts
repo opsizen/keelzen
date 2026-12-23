@@ -1,0 +1,54 @@
+// UI strings of public pages (form labels, errors, 404, chrome) by key. English is the source language; add a locale by
+// adding locales/<tag>.json with the same keys. Missing keys fall back to English, then to the key itself.
+import en from './locales/en.json' with { type: 'json' };
+import vi from './locales/vi.json' with { type: 'json' };
+import type { Localized } from '../core/schema.js';
+
+export type MessageKey = keyof typeof en;
+const DICTS: Record<string, Record<string, string>> = { en, vi };
+
+export const uiLocales = () => Object.keys(DICTS);
+
+/** Translate `key` for `locale` ("es-MX" falls back to "es", then English). `{name}` placeholders are replaced from `vars`. */
+export function t(locale: string, key: MessageKey | string, vars: Record<string, string | number> = {}): string {
+  const lang = locale.split('-')[0]!;
+  const raw = DICTS[locale]?.[key] ?? DICTS[lang]?.[key] ?? (en as Record<string, string>)[key] ?? key;
+  return raw.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
+}
+
+/** Pick the text for `locale` from a localized value (string = same for all locales). */
+export function pick(v: Localized | undefined, locale: string, fallback: string): string {
+  if (v === undefined) return '';
+  if (typeof v === 'string') return v;
+  return v[locale] ?? v[locale.split('-')[0]!] ?? v[fallback] ?? Object.values(v)[0] ?? '';
+}
+
+/** Money in the site currency, formatted for the page locale. */
+export function formatMoney(amount: number, currency: string, locale: string): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: 'currency', currency, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+/** A date (YYYY-MM-DD or ISO) formatted for the page locale. */
+export function formatDate(iso: string, locale: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  try {
+    return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!)));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+/** "09:30" → "9:30 AM" (en-US) or "09:30" (vi) using the locale's clock. */
+export function formatTime(hhmm: string, locale: string): string {
+  const [h, mi] = hhmm.split(':').map(Number);
+  try {
+    return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, 0, 1, h, mi)));
+  } catch {
+    return hhmm;
+  }
+}

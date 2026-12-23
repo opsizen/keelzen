@@ -1,0 +1,25 @@
+// Keelzen as a whole on Cloudflare Workers: site, admin, MCP, publishing and forms (docs/workers.md).
+// This file is the same for everybody. Your own values stay out of it: pass the Worker name on the command line
+// (npm run deploy:workers -- --name my-site), set KEELZEN_SETUP_KEY as a secret and add your domain in the dashboard. Do not
+// add routes here: a deploy leaves the domains of the dashboard alone only as long as this file and the command name none.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "keelzen",
+  // Built by npm run build and uploaded as it is, so the size the build checks is the size Cloudflare gets.
+  "main": "dist/workers/worker.js",
+  "no_bundle": true,
+  "find_additional_modules": false,
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  // Admin UI and fonts. The Worker always runs first, so these files keep the headers (CSP, caching) the app sets.
+  "assets": { "directory": "./dist/workers/assets", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none", "not_found_handling": "none" },
+  // Smaller AVIF/WebP sizes of pictures. When it fails or the free quota is used up, visitors get the original picture.
+  "images": { "binding": "IMAGES" },
+  // One Durable Object holds the whole installation in its SQLite storage, media included. No R2 bucket: an account has to go
+  // through a checkout before it can use R2.
+  "durable_objects": { "bindings": [{ "name": "KEELZEN", "class_name": "KeelzenObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["KeelzenObject"] }],
+  "observability": { "enabled": true }
+}

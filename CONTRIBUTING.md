@@ -1,0 +1,33 @@
+# Contributing
+
+- Write code, comments, commit messages and docs in English.
+- Keep `src/core`, `src/render`, `src/commands`, `src/mcp`, `src/http`, `src/export` and `src/i18n` free of Node APIs; put
+  platform code behind the ports in `src/core/ports.ts` and implement it under `src/adapters/`. `npm run check` enforces this.
+- That code also runs on Cloudflare Workers: no timers, random values or I/O while a module loads, no code generated from strings, and
+  SQL without `BEGIN`, with at most 100 bound values and no long `LIKE` patterns. `tests/workers-runtime.test.ts` runs the whole app
+  in the Workers simulator.
+- Every new command goes through `define()` in `src/commands/` so it is available on MCP, HTTP and the CLI at once. Errors use
+  `fail(code, message, fix)` with a fix an agent can act on.
+- Interface text goes through `src/i18n/locales/*.json`; add the key to `en.json` first.
+- Add or update tests in `tests/` and run `npm test` and `npm run typecheck` before opening a pull request.
+
+## The same checks at home
+
+Every push of a branch or a version tag like `v1.2.3`, and every pull request, runs `.github/workflows/test.yml` on a clean Linux
+machine. To run the same yourself:
+
+- **Checks:** `npm install`, `npm test`, `npm run typecheck`, `npm run test:admin`.
+- **Admin in a browser:** `npm run build`, then `npm run e2e:admin -- <full path of a folder for the screenshots>`. It takes the Chromium
+  of Playwright; for another Chrome set `CHROME_PATH` to its program.
+- **Each way to install:** start a Keelzen that has no data yet. In a second terminal run
+  `npm run smoke -- http://localhost:8080 --setup-key <key>` with the key from the address that the start prints. It signs in to the
+  admin with the same browser as above; without one it only sends the requests of the admin, which does not show a broken screen.
+  - source: `npm start`
+  - Cloudflare Workers: `npm run start:workers` (port 8787), and `npm run deploy:workers -- --name my-site --dry-run`
+  - package: `npm run package`, unpack the zip from `dist-package/` into an empty folder, and run there `npm install --omit=dev` and `npm start`
+  - Docker: `npm run docker:build`, then `docker run` as in the [README](README.md#docker), with the image `keelzen`
+
+To start without data and keep what you have, set `KEELZEN_DATA` to a new folder. The Workers simulator always uses `.data/workers`.
+
+Each job ends with `git status`: running Keelzen or its tests must not change a file of the checkout. When the README names a new way to
+install, the workflow needs a job for it.

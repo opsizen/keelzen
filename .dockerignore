@@ -1,0 +1,16 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!scripts
+!src
+!LICENSE
+!admin
+admin/node_modules
+admin/dist
+admin/tests
+admin/scripts
+src/generated
+**/.env*
+**/.dev.vars*

@@ -1,0 +1,136 @@
+// Glue between stored site data and the pure form functions (forms.ts): entries as option sources, the live definition of
+// a form, and the effective notification recipients.
+import { resolveFormDef, type EntryCtx, type FormDef } from './forms.js';
+import { loadPublished } from './publish.js';
+import type { Site, SiteData } from './site.js';
+import type { Localized } from './schema.js';
+
+/**
+ * Entries of a site view as records for resolveFormDef. Entry meta lives under reserved keys (_id, _slug, _title, _locale,
+ * _group = translation group, _order) so it never collides with a field of the same name; the plain keys id, slug and title
+ * (reserved field names) are kept for valueField/labelField, and group/order/locale are filled from meta only when the type
+ * has no field with that name. Select fields are replaced by their option name in the entry's locale. Published entries only
+ * (drafts too in a draft view), ordered by order/title with the default-locale record first in each translation group.
+ */
+export function formEntries(d: SiteData): EntryCtx {
+  const def = d.settings.defaultLocale;
+  return {
+    entries(type: string) {
+      const t = d.types.get(type);
+      const list = d.entries
+        .filter((e) => e.type === type && (d.snapshotId === null || e.status === 'published'))
+        .sort((a, b) => (a.locale === def ? 0 : 1) - (b.locale === def ? 0 : 1) || a.order - b.order || a.title.localeCompare(b.title));
+      return list.map((e) => {
+        const fields: Record<string, unknown> = { ...e.fields };
+        for (const f of t?.fields ?? []) {
+          if (f.type !== 'select' || typeof fields[f.name] !== 'string') continue;
+          const opt = f.options?.find((o) => o.slug === fields[f.name]);
+          if (opt) fields[f.name] = pickName(opt.name, e.locale, def);
+        }
+        return {
+          locale: e.locale, group: e.group, order: e.order, ...fields,
+          id: e.id, slug: e.slug, title: e.title,
+          _id: e.id, _slug: e.slug, _title: e.title, _locale: e.locale, _group: e.group, _order: e.order,
+        };
+      });
+    },
+  };
+}
+
+function pickName(v: Localized, locale: string, def: string): string {
+  if (typeof v === 'string') return v;
+  return v[locale] ?? v[def] ?? Object.values(v)[0] ?? '';
+}
+
+/** A form as visitors see it: from the published snapshot (draft when the form was never published), options resolved. */
+export function liveForm(site: Site, id: string): FormDef | undefined {
+  const live = loadPublished(site);
+  const fromLive = live?.forms.get(id);
+  if (fromLive && live) return resolveFormDef(fromLive, formEntries(live));
+  const draft = site.forms().get(id);
+  return draft ? resolveFormDef(draft, formEntries(site.loadDraft())) : undefined;
+}
+
+/** Site meta: the business email that an admin approved as recipient of leads; "" = none. */
+const APPROVED_EMAIL = 'notify.business_email';
+const businessEmail = (s: SiteData['settings']): string => (typeof s.business?.email === 'string' && s.business.email.includes('@') ? s.business.email : '');
+const notifying = (s: SiteData['settings']) => (s.notifications?.provider ?? 'none') !== 'none';
+
+/**
+ * From now on leads without other recipients go to the business email as it is in the settings now. Only for callers with admin
+ * scope: notification settings work at once, while business.email is a draft setting that design scope, undo and restore change.
+ */
+export const approveBusinessEmail = (site: Site): void => site.setMeta(APPROVED_EMAIL, businessEmail(site.settings()));
+
+/**
+ * The recipient when neither the form nor notifications.to names one. While notifications are on: the approved business email.
+ * While they are off nobody has approved one, and `settings` tells who it would be.
+ */
+export function fallbackRecipient(site: Site, settings = site.settings()): string {
+  return notifying(site.settings()) ? site.meta(APPROVED_EMAIL) ?? '' : businessEmail(settings);
+}
+
+/** Site meta, one row per form: the recipients that an admin approved for it, as a JSON list; [] = the default ones. No row: nobody decided yet. */
+const approvedKey = (form: string) => `notify.form:${form}`;
+
+/**
+ * From now on the leads of this form go to its notify.to as it is in `def`, or to the default recipients when it names none. Only
+ * for callers with admin scope: everybody with content scope changes forms, and undo and restore bring old ones back.
+ */
+export const approveFormRecipients = (site: Site, def: FormDef): void => site.setMeta(approvedKey(def.id), JSON.stringify(def.notify?.to ?? []));
+
+/** An admin turned notifications on: forms that nobody decided about yet keep the recipients they name now. */
+export function approveUndecidedForms(site: Site): void {
+  const forms = new Map([...(loadPublished(site)?.forms ?? []), ...site.forms()]);
+  for (const def of forms.values()) if (site.meta(approvedKey(def.id)) === undefined) approveFormRecipients(site, def);
+}
+
+const named = (list: string[]) => list.map((x) => `"${x}"`).join(', ');
+
+/** What to say when these forms name other recipients than those who get their leads. */
+export function formRecipientWarnings(site: Site, ids: string[]): string[] {
+  const forms = site.forms();
+  return ids.flatMap((id) => {
+    const def = forms.get(id);
+    if (!def) return [];
+    const own = def.notify?.to ?? [], to = recipientsFor(def, site);
+    if ([...(own.length ? own : defaultRecipients(site))].sort().join() === [...to].sort().join()) return [];
+    const approve = JSON.stringify({ id, patch: { notify: own.length ? { to: own } : null } });
+    return [`Form "${id}" names ${named(own) || 'no recipients of its own'} now, but its leads still go to ${named(to) || 'nobody'}: who gets them changes only with an admin token, forms.update ${approve}.`];
+  });
+}
+
+/** What to say when the business email was changed and leads still go to the one before. */
+export function leadEmailWarnings(site: Site): string[] {
+  const s = site.settings();
+  const now = businessEmail(s), to = fallbackRecipient(site);
+  if (s.notifications?.to?.length || now === to) return [];
+  return [`business.email is ${now ? `"${now}"` : 'empty'} now, but leads still go to ${to ? `"${to}"` : 'nobody'}: who gets them changes only with an admin token, notifications.set {"to":${now ? 'null} (null = the business email as it is now)' : '["owner@example.com"]}'}.`];
+}
+
+/** Who gets the leads of a form without recipients of its own: notifications.to as set now, else the business email (fallbackRecipient). */
+export function defaultRecipients(site: Site, settings = site.settings()): string[] {
+  const to = site.settings().notifications?.to;
+  if (to?.length) return to;
+  const e = fallbackRecipient(site, settings);
+  return e ? [e] : [];
+}
+
+/**
+ * Where the leads of a form go; every notification and export asks here. The recipients that an admin approved for the form, else
+ * the default ones. What the definition itself names counts only while notifications are off and nobody has decided.
+ * `settings`: those of the view the form is from, when it is not the draft.
+ */
+export function recipientsFor(def: FormDef, site: Site, settings = site.settings()): string[] {
+  const approved = site.meta(approvedKey(def.id));
+  const own = approved !== undefined ? JSON.parse(approved) as string[] : notifying(site.settings()) ? [] : def.notify?.to ?? [];
+  return own.length ? own : defaultRecipients(site, settings);
+}
+
+/** A form with optionsFrom resolved and effective recipients filled in (static export, forms.json). */
+export function exportForm(def: FormDef, site: Site, d: SiteData, warnings?: string[]): FormDef {
+  const r = resolveFormDef(def, formEntries(d), warnings);
+  const to = recipientsFor(r, site, d.settings);
+  if (!to.length && !r.notify) return r;
+  return { ...r, notify: { ...(r.notify ?? {}), to } };
+}
