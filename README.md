@@ -72,6 +72,7 @@ Keelzen has no settings file. It reads environment variables, and works without 
 | `KEELZEN_DEFAULT_SITE` | the only site | Id of the site that answers requests for an unknown domain. |
 | `KEELZEN_TRUST_PROXY` | none | IP addresses of your reverse proxies, separated by commas, or `*` for any. Only they may tell the visitor's address (`X-Forwarded-For`), which limits form posts per visitor. |
 | `KEELZEN_IMAGES` | `sharp` | `none` switches off the smaller AVIF/WebP sizes of pictures. They are also off when the optional package `sharp` is not installed; the server says so at start. |
+| `KEELZEN_ANALYTICS` | `none` | `cloudflare` lets public pages load the counter that [Cloudflare Web Analytics](docs/workers.md#web-analytics) adds when your domain runs through Cloudflare. On Workers this is the default. |
 | `KEELZEN_ALLOW_PRIVATE_FETCH` | off | `1` lets media imports and webhooks reach private network addresses. Leave it off on a public host. |
 | `CLOUDFLARE_API_TOKEN` | none | Only for [a static copy on Cloudflare](docs/deploy-cloudflare.md). Never stored. |
 | `CLOUDFLARE_ACCOUNT_ID` | none | Only for a static copy on Cloudflare. |

@@ -123,6 +123,36 @@ describe('Keelzen on Workers', () => {
     expect((await fetch(`${s.url}/fonts/inter-latin-400-normal.woff2`)).status).toBe(404);
   });
 
+  it('public pages allow the counter of Cloudflare Web Analytics unless it is switched off; admin, setup and previews never do', async () => {
+    const dir = fresh();
+    const csp = async (at: string, headers = {}) => (await fetch(at, { headers })).headers.get('content-security-policy');
+    const counter = /cloudflareinsights/;
+    const on = await start(dir);
+    expect(await csp(`${on.url}/_kz/setup`)).toMatch(/^(?!.*cloudflareinsights).+$/);
+    const token = await setUp(on.url);
+    for (const at of ['/', '/no-such-page']) {
+      const page = await csp(on.url + at);
+      expect(page, at).toContain("script-src 'self' https://static.cloudflareinsights.com;");
+      expect(page, at).toContain("connect-src 'self' https://cloudflareinsights.com;");
+    }
+    const closed = async (url: string) => {
+      expect(await csp(`${url}/admin/`)).toContain("script-src 'self';");
+      expect(await csp(`${url}/admin/`)).not.toMatch(counter);
+      expect(await csp(`${url}/_kz/preview/`, { authorization: `Bearer ${token}` })).toContain("script-src 'self';");
+      expect(await csp(`${url}/_kz/preview/`, { authorization: `Bearer ${token}` })).not.toMatch(counter);
+    };
+    await closed(on.url);
+    await on.stop();
+    running.pop();
+
+    const off = await start(dir, { vars: { KEELZEN_ANALYTICS: 'none' } });
+    for (const at of ['/', '/no-such-page']) {
+      expect(await csp(off.url + at), at).toContain("script-src 'self';");
+      expect(await csp(off.url + at), at).not.toMatch(counter);
+    }
+    await closed(off.url);
+  });
+
   it('refuses the setup without the secret KEELZEN_SETUP_KEY and says how to set it', async () => {
     const s = await start(fresh(), { setupKey: null });
     const page = await fetch(`${s.url}/_kz/setup`);

@@ -9,8 +9,9 @@ nothing that asks for a payment card.
 3. [Use your own domain](#use-your-own-domain)
 4. [Upgrade](#upgrade)
 5. [Pictures](#pictures)
-6. [Limits of the free plan](#limits-of-the-free-plan)
-7. [Backup](#backup)
+6. [Web Analytics](#web-analytics)
+7. [Limits of the free plan](#limits-of-the-free-plan)
+8. [Backup](#backup)
 
 ## This or a static copy?
 
@@ -135,6 +136,27 @@ not change your data.
 To switch Cloudflare Images off, delete the line `"images"` from `wrangler.jsonc` and deploy again. That is a change to a tracked file,
 which you then have to keep over upgrades.
 
+## Web Analytics
+
+Cloudflare Web Analytics counts the visits of your site. When it is on for your domain, as it is on many from the start, Cloudflare puts
+its counter into every page. The public pages of Keelzen allow exactly that: the script from `https://static.cloudflareinsights.com` and
+its reports to `https://cloudflareinsights.com`. The admin, the setup page and previews of the draft never do. The numbers are in the
+[dashboard](https://dash.cloudflare.com/) under **Analytics & Logs** → **Web Analytics**.
+
+Privacy: while the counter is on, the browser of every visitor loads that script from Cloudflare and reports the page and its loading
+times, so name it in your privacy notice or switch it off.
+
+To switch it off, turn Web Analytics off for your domain in the dashboard, and set `KEELZEN_ANALYTICS` to `none`, so that pages allow
+nothing from Cloudflare any more:
+
+```sh
+npx wrangler secret put KEELZEN_ANALYTICS --name my-site
+```
+
+It asks for a value: type `none`. The value is no secret, but like the setup key it stays when you deploy again. With `none` alone the
+counter is still put into the pages, and the browser blocks it with an error in its console. To allow it again:
+`npx wrangler secret delete KEELZEN_ANALYTICS --name my-site`.
+
 ## Limits of the free plan
 
 Every page view runs the Worker and the Durable Object. The numbers belong to Cloudflare and change; the links have the current ones.
@@ -221,6 +243,8 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
 - **One site.** A second site is refused with the error `site_limit`. Deploy another Worker under another name, or use a Docker or
   Node host for several sites.
 - **Requests up to 8 MB**, not 25 MB (see [Pictures](#pictures)).
+- **Web Analytics is allowed** unless you [switch it off](#web-analytics). Docker and Node allow it only with
+  `KEELZEN_ANALYTICS=cloudflare`, for a domain that runs through Cloudflare.
 - **No `keelzen` command line** against the Worker. Use MCP, the admin UI or `POST /api/cmd/<name>`.
 - **No static copy from here.** The `deploy.cloudflare.*` commands and `leads.pull` need Node; they are not listed, and the admin
   UI hides their panel.

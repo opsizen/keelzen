@@ -76,6 +76,7 @@ describe('the guide', () => {
     expect(guide).toContain('A task that asks for a published\n   or live site is that word');
     expect(guide).toContain('at 390 px (phone) and 1440 px (computer) width');
     expect(guide.indexOf('preset `contact`')).toBeLessThan(guide.indexOf('{"preset":"booking"}'));
+    expect(guide).toContain('write `.kz-split.top` or take another name');
     expect(guide).toContain(EXAMPLES.repair.name);
     // Agents read all of it before they start. Cut something before you raise this.
     expect(guide.length).toBeLessThan(29_000);

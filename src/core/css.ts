@@ -360,6 +360,7 @@ function emitRules(rules: CssRule[], has: (c: string) => boolean): string {
 }
 
 let parsed: CssRule[] | undefined;
+const baseRules = () => (parsed ??= parseRules(baseCss().replace(/\/\*[\s\S]*?\*\//g, '')));
 const prunedCache = new Map<string, string>();
 /**
  * Base CSS for one page: only rules whose selectors can match the classes used in the page (`pageClasses`). Rules
@@ -370,8 +371,7 @@ export function baseCssFor(pageClasses: Iterable<string>): string {
   const key = [...set].sort().join(' ');
   let hit = prunedCache.get(key);
   if (hit === undefined) {
-    parsed ??= parseRules(baseCss().replace(/\/\*[\s\S]*?\*\//g, ''));
-    hit = emitRules(parsed, (c) => set.has(c));
+    hit = emitRules(baseRules(), (c) => set.has(c));
     if (prunedCache.size > 500) prunedCache.clear();
     prunedCache.set(key, hit);
   }
@@ -401,7 +401,62 @@ export function classesIn(css: string): Set<string> {
   return out;
 }
 
-/** Mistakes in a site stylesheet that do not break it but silently undo a declaration. */
+/** The compounds of a selector: ".a > .b.c" has ".a" and ".b.c". */
+function compoundsOf(sel: string): string[] {
+  let depth = 0, out = '';
+  for (const ch of sel.replace(/\s+/g, ' ')) {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    out += depth === 0 && ' >+~'.includes(ch) ? '\n' : ch;
+  }
+  return out.split('\n').filter(Boolean);
+}
+/** Without pseudo-classes and pseudo-elements. Those that name a class, an id or an attribute stay: they pick other elements. */
+const withoutPseudo = (compound: string) => compound.replace(/::?[\w-]+(\([^.#[]*\))?/g, '');
+
+let modifierParts: Map<string, Set<string>> | undefined;
+/** Classes that the base CSS uses only on top of a part, like "top" in .kz-split.top, with the parts that have them. */
+function modifiers(): Map<string, Set<string>> {
+  if (modifierParts) return modifierParts;
+  modifierParts = new Map();
+  const walk = (rules: CssRule[]) => {
+    for (const r of rules) {
+      if (r.children) walk(r.children);
+      for (const { text } of r.selectors ?? []) for (const compound of compoundsOf(text)) {
+        const part = withoutPseudo(withoutNot(compound));
+        for (const [, name] of part.matchAll(/(?<=.)\.((?!kz)[a-zA-Z][\w-]*)/g)) modifierParts!.set(name!, (modifierParts!.get(name!) ?? new Set()).add(part));
+      }
+    }
+  };
+  walk(baseRules());
+  return modifierParts;
+}
+
+/** Rules for something of the site's own that also hit the platform's parts, because all they name is a modifier: ".top", not ".kz-split.top". */
+function modifierWarnings(css: string): string[] {
+  const found = new Map<string, Set<string>>();
+  const plain = css.replace(/\/\*[\s\S]*?\*\/|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|url\([^"')]*\)/gi, (m) => (m.startsWith('/*') ? '' : '""'));
+  // What stands before a "{" is a selector, also in @media and nested in another rule, or an at-rule.
+  for (const before of plain.split('{').slice(0, -1)) {
+    const prelude = before.slice(Math.max(before.lastIndexOf('}'), before.lastIndexOf(';')) + 1).trim();
+    if (prelude.startsWith('@')) continue;
+    for (const sel of splitSelectors(prelude)) {
+      const last = withoutPseudo(compoundsOf(sel).at(-1) ?? '');
+      if (!/^\*?(\.[\w-]+)+$/.test(last)) continue;
+      const names = [...new Set(last.split('.').slice(1))];
+      if (!names.every((n) => modifiers().has(n))) continue;
+      const key = names.join('.');
+      found.set(key, (found.get(key) ?? new Set()).add(sel.replace(/\s+/g, ' ')));
+    }
+  }
+  return [...found].map(([key, selectors]) => {
+    const names = key.split('.');
+    const parts = [...new Set(names.flatMap((n) => [...modifiers().get(n)!]))].join(', ');
+    return `${[...selectors].join(', ')}: the platform uses "${names.join('", "')}" for parts of its own, ${parts}, and this changes them too. Combine it with the kz- class as written here, or take another name for something of your own, like .my-${names[0]}.`;
+  });
+}
+
+/** Mistakes in a site stylesheet that do not break it but silently undo a declaration or change parts of the platform. */
 export function cssWarnings(css: string): string[] {
   const out: string[] = [];
   for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -411,7 +466,7 @@ export function cssWarnings(css: string): string[] {
       if (at >= 0 && decls.indexOf('font', at + 1) > at) out.push(`${m[1]!.trim()}: "font:" after "${v}" resets it. Put the font shorthand first.`);
     }
   }
-  return out;
+  return [...out, ...modifierWarnings(css)];
 }
 
 /** Safety checks for the site stylesheet (agents write it). Returns a problem or undefined. */

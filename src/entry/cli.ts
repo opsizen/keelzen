@@ -8,6 +8,7 @@ import { DataDirError } from '../adapters/node/data-dir.js';
 import { createNodePlatform } from '../adapters/node/platform.js';
 import { execute, listCommands } from '../commands/index.js';
 import { createSite } from '../commands/site.js';
+import { analyticsOf } from '../core/csp.js';
 import { publish } from '../core/publish.js';
 import { exportSite } from '../export/static.js';
 import { SCOPES, type Actor, type Scope } from '../core/instance.js';
@@ -45,6 +46,7 @@ Environment:
   KEELZEN_DEFAULT_SITE    site served for unknown hosts (default: the only site)
   KEELZEN_SETUP_KEY       key of the first-run setup page (default: serve makes one, keeps it in the data directory and prints it)
   KEELZEN_TRUST_PROXY     comma-separated proxy IPs allowed to set X-Forwarded-For ("*" = any)
+  KEELZEN_ANALYTICS       none (default) | cloudflare — public pages allow the counter that Cloudflare Web Analytics adds
   KEELZEN_ALLOW_PRIVATE_FETCH  1: media imports and webhooks may reach private addresses (default: refused)
   CLOUDFLARE_API_TOKEN    deploy cloudflare / leads pull (never stored by Keelzen)
   CLOUDFLARE_ACCOUNT_ID   Cloudflare account for deploy cloudflare / leads pull
@@ -73,7 +75,7 @@ async function main(argv: string[]): Promise<number> {
       const port = Number(v.port ?? env.PORT ?? 8080);
       const { close, platform } = await startServer({
         port, host: v.host ?? env.HOST, dataDir: dataDir(), images: imagesMode(), defaultSite: env.KEELZEN_DEFAULT_SITE, setupKey: env.KEELZEN_SETUP_KEY,
-        trustProxy: env.KEELZEN_TRUST_PROXY?.split(',').map((s) => s.trim()).filter(Boolean), allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1',
+        analytics: analyticsOf(env.KEELZEN_ANALYTICS, 'none'), trustProxy: env.KEELZEN_TRUST_PROXY?.split(',').map((s) => s.trim()).filter(Boolean), allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1',
       }).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'EADDRINUSE') throw e;
         process.stderr.write(`Port ${port} is already in use. Choose another one, for example: npm start -- --port ${port + 1} (or set the environment variable PORT).\n`);

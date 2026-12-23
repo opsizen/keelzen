@@ -90,6 +90,8 @@ Never print or store the token in site content.
 3. **Never invent facts** (prices, reviews, awards, hours, people). Leave out what you do not know and tell the owner what is missing.
 4. **Style with tokens and classes.** No \`style=\`, no \`<style>\`/\`<script>\`, no on* handlers in sections — they are rejected.
    Anything the classes cannot do: add a small class to the site stylesheet (\`theme_setCss\`, use \`var(--kz-*)\`), then use the class.
+   Give it a name of its own, like \`.price-ring\`. A rule on a name of §6 alone, like \`.top{…}\`, also changes every \`kz-split top\`;
+   \`theme_setCss\` warns: write \`.kz-split.top\` or take another name.
 5. Errors come back as \`{code, message, fix, field}\` — do what \`fix\` says.
 6. Deleting pages, entries, media or leads needs the owner's clear go-ahead.
 

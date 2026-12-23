@@ -325,6 +325,24 @@ describe('G11 G12 serving performance and digits', () => {
     expect(files.has(SITE_JS_PATH.slice(1))).toBe(true);
   });
 
+  it('theme.setCss warns about a rule that hits the platform by one of its modifiers alone, and refuses nothing', async () => {
+    env = await makeEnv();
+    const warnings = async (css: string): Promise<string[]> => (await env!.ok('theme.setCss', { css })).warnings;
+    const [top, ...more] = await warnings('.top{padding-block:6rem}');
+    expect(more).toEqual([]);
+    expect(top).toBe('.top: the platform uses "top" for parts of its own, .kz-split.top, and this changes them too. Combine it with the kz- class as written here, or take another name for something of your own, like .my-top.');
+    expect((await env.ok('theme.getCss')).css).toBe('.top{padding-block:6rem}');
+
+    for (const name of ['top', 'narrow', 'half', 'dark', 'feat', 'cover', 'sticky', 'primary', 'center', 'lg', 'cols-2', 'ratio-1x1', 'check']) expect((await warnings(`.${name}{margin:0}`))[0], name).toContain(`uses "${name}" for parts of its own`);
+    // Wherever the rule stands and whatever is before the class: the platform's part inside is hit as well.
+    for (const css of ['.page .top{margin:0}', '.page > .top{margin:0}', '.mine,\n.top{margin:0}', '*.top{margin:0}', '.top:hover{margin:0}', '.top::before{content:"}"}', '.top:not(:last-child){margin:0}', '.top.narrow{margin:0}',
+      '@media (min-width:40rem){.top{margin:0}}', '@layer a,b;.top{margin:0}', '.page{color:red;.top{margin:0}}', '.a{background:url("data:image/svg+xml,{")}/* .x{ */.top{margin:0}']) expect((await warnings(css)).length, css).toBe(1);
+    for (const css of ['.kz-section.top{margin:0}', '.page-top{margin:0}', '.top-bar{margin:0}', '.page.top{margin:0}', '#intro.top{margin:0}', '.top .title{margin:0}', '.kz-split{&.top{margin:0}}', '.top:not(.kz-split){margin:0}',
+      '.a{background:url("#x.top{")}', '.a::after{content:".top{"}', '/* .top{} */.a{margin:0}', '@keyframes top{from{margin:0}}', '.c-accent{margin:0}', '.photo-ring{margin:0}']) expect(await warnings(css), css).toEqual([]);
+    // One warning for one name, with every selector that has it.
+    expect(await warnings('.top{margin:0}.page .top{margin:0}.top{padding:0}.dark{color:red}')).toEqual([expect.stringMatching(/^\.top, \.page \.top: /), expect.stringMatching(/^\.dark: .* \.kz-section\.dark,/)]);
+  });
+
   it('prices use lining digits; fonts.numerals sets them site-wide', async () => {
     env = await makeEnv();
     expect(baseCss()).toContain('.kz-price,.kz-amount,.kz-stat b,.kz-hours td,.nums{font-variant-numeric:lining-nums tabular-nums}');

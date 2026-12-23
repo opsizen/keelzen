@@ -4,6 +4,7 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { describe, execute, listCommands, type Ctx } from '../commands/index.js';
+import { pageCsp } from '../core/csp.js';
 import { KzError } from '../core/errors.js';
 import type { Actor } from '../core/instance.js';
 import { VERSION, type Platform } from '../core/platform.js';
@@ -36,7 +37,8 @@ export interface AppOptions {
   clientIp?: (c: Context) => string | undefined;
 }
 
-const PUBLIC_CSP = "default-src 'self'; img-src 'self' data: https:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https:; form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'";
+/** Previews of the draft: like public pages, but a look at the draft is no visit, so no analytics. */
+const PREVIEW_CSP = `${pageCsp()}; frame-ancestors 'self'`;
 const STRICT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 /** Admin UI: own scripts and styles only (constructed stylesheets are allowed by CSP), API on the same origin, preview frames. */
 const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -107,6 +109,7 @@ function requestOrigin(c: Context): string {
 
 export function createApp(platform: Platform, opts: AppOptions = {}) {
   const app = new Hono();
+  const publicCsp = `${pageCsp(platform.opts.analytics)}; frame-ancestors 'self'`;
   const ip = (c: Context) => opts.clientIp?.(c) ?? c.req.header('cf-connecting-ip') ?? undefined;
   const siteOf = (c: Context): string | undefined => platform.siteForHost(c.req.header('host'));
   /** Canonical origin: settings.primaryDomain, else the first mapped domain, else the request origin. */
@@ -272,7 +275,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const draft = platform.site(slug).loadDraft();
     const res = renderPath(draft, path, { origin: domainOrigin(slug, c, draft.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
     if (res.type === 'redirect') return previewRedirect(c, previewUrl(slug, res.location), res.status);
-    const headers = { 'content-security-policy': PUBLIC_CSP, ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
+    const headers = { 'content-security-policy': PREVIEW_CSP, ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
     if (res.type === 'file') return c.body(res.body, res.status, { ...headers, 'content-type': res.contentType });
     return c.html(slug === siteOf(c) ? res.html : previewMedia(res.html, draft, slug), res.status, headers);
   });
@@ -449,7 +452,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     }
     if (out.type === 'redirect') return c.redirect(out.headers!.location!, out.status as any);
     const etag = out.headers?.etag;
-    const headers = { 'content-type': out.type, 'cache-control': sent ? 'no-store' : 'public, max-age=0, must-revalidate', 'content-security-policy': PUBLIC_CSP, ...SECURITY_HEADERS, ...(etag && !sent ? { etag } : {}) };
+    const headers = { 'content-type': out.type, 'cache-control': sent ? 'no-store' : 'public, max-age=0, must-revalidate', 'content-security-policy': publicCsp, ...SECURITY_HEADERS, ...(etag && !sent ? { etag } : {}) };
     if (etag && !sent && c.req.header('if-none-match') === etag) return c.body(null, 304, headers);
     if (c.req.method === 'HEAD') return c.body(null, out.status as any, headers);
     return c.body(out.body, out.status as any, headers);

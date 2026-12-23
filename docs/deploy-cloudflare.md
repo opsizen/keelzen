@@ -94,7 +94,8 @@ in the dashboard (**Analytics & Logs → Web Analytics**), otherwise the beacon 
 npm run keelzen -- cmd deploy.cloudflare.set '{"analytics":"none"}' --site my-site
 ```
 
-`keelzen export` (a plain static export) and the Node server keep the strict CSP; only the Cloudflare deploy adds the beacon.
+`keelzen export` (a plain static export) keeps the strict CSP. A running Keelzen has the same choice in the variable
+`KEELZEN_ANALYTICS`: on by default [on Workers](workers.md#web-analytics), off on Node and Docker.
 
 ## Email options
 

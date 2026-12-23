@@ -4,6 +4,7 @@
 // object's alarm is set to the earliest one; when it fires the notifier reads the rows and the due retries run.
 import { createApp } from '../../http/app.js';
 import '../../commands/index.js';
+import { analyticsOf } from '../../core/csp.js';
 import { Platform } from '../../core/platform.js';
 import type { Ports } from '../../core/ports.js';
 import { PassthroughImages } from '../passthrough-images.js';
@@ -48,7 +49,7 @@ export class KeelzenObject {
       fetcher: new WorkersFetcher(),
       assets: new BindingAssets(env.ASSETS),
       log,
-    }, env.KEELZEN_SETUP_KEY ? { setupKey: env.KEELZEN_SETUP_KEY } : { setupRefused: NO_SETUP_KEY });
+    }, { analytics: analyticsOf(env.KEELZEN_ANALYTICS, 'cloudflare'), ...(env.KEELZEN_SETUP_KEY ? { setupKey: env.KEELZEN_SETUP_KEY } : { setupRefused: NO_SETUP_KEY }) });
     this.app = createApp(this.platform);
   }
 

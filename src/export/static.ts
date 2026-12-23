@@ -5,6 +5,7 @@
 // Portable: writes through a callback.
 import type { Platform } from '../core/platform.js';
 import type { Site, SiteData } from '../core/site.js';
+import { pageCsp, type Analytics } from '../core/csp.js';
 import { fail } from '../core/errors.js';
 import { loadPublished } from '../core/publish.js';
 import { fontPlan } from '../core/fonts.js';
@@ -42,32 +43,10 @@ export interface ExportResult { files: { path: string; bytes: number }[]; routes
 /** File for a route path: "/" → index.html, "/about" → about.html, "/vi" → vi.html. */
 export const fileForPath = (p: string) => (p === '/' ? 'index.html' : p.slice(1) + '.html');
 
-/** Third-party analytics the host injects into every page and the CSP must allow. */
-export type ExportAnalytics = 'cloudflare' | 'none';
-/** Cloudflare Web Analytics: the beacon script it injects and the endpoint the beacon posts to (/cdn-cgi/rum). */
-export const CLOUDFLARE_ANALYTICS = { script: 'https://static.cloudflareinsights.com', connect: 'https://cloudflareinsights.com' } as const;
-
-/** CSP of exported pages: same-origin scripts and connections, plus the injected analytics beacon when asked. */
-export function exportCsp(analytics: ExportAnalytics = 'none'): string {
-  const cf = analytics === 'cloudflare';
-  return [
-    "default-src 'self'",
-    "img-src 'self' data: https:",
-    cf ? `script-src 'self' ${CLOUDFLARE_ANALYTICS.script}` : "script-src 'self'",
-    ...(cf ? [`connect-src 'self' ${CLOUDFLARE_ANALYTICS.connect}`] : []),
-    "style-src 'self' 'unsafe-inline'",
-    "font-src 'self'",
-    'frame-src https:',
-    "form-action 'self'",
-    "base-uri 'self'",
-    "object-src 'none'",
-  ].join('; ');
-}
-
 export interface ExportOptions {
   origin?: string;
   /** Analytics the host injects (Cloudflare deploys: 'cloudflare'); default 'none' keeps the strict same-origin CSP. */
-  analytics?: ExportAnalytics;
+  analytics?: Analytics;
 }
 
 export async function exportSite(platform: Platform, slug: string, write: Writer, opts: ExportOptions = {}): Promise<ExportResult> {
@@ -108,7 +87,7 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
   // content-addressed files are immutable, media originals a day plus background revalidation.
   files.set('_headers', [
     '/*',
-    `  Content-Security-Policy: ${exportCsp(opts.analytics)}`,
+    `  Content-Security-Policy: ${pageCsp(opts.analytics)}`,
     '  X-Content-Type-Options: nosniff',
     '  Referrer-Policy: strict-origin-when-cross-origin',
     '  Cache-Control: public, max-age=0, must-revalidate',

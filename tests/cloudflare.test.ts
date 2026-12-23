@@ -8,7 +8,8 @@ import { handle, resetCaches, LIMITS, type D1, type D1Stmt, type Env } from '../
 import { D1_SCHEMA, FORMS_GLOBAL, isoInZone, type FormsFile } from '../src/deploy/cloudflare/shared.js';
 import { CfConfigSchema, notifyFor, wranglerConfig, prerequisites } from '../src/deploy/cloudflare/config.js';
 import { MAX_BUNDLE_BYTES } from '../src/adapters/node/deploy-cloudflare.js';
-import { exportCsp, exportSite } from '../src/export/static.js';
+import { pageCsp } from '../src/core/csp.js';
+import { exportSite } from '../src/export/static.js';
 import { makeEnv, type Env as TestEnv } from './helpers.js';
 
 // ---- in-memory D1 on node:sqlite ----
@@ -318,11 +319,11 @@ describe('keelzen deploy cloudflare (node)', () => {
 
     expect((await t.ok('deploy.cloudflare.set', { analytics: 'none' })).analytics).toBe('none');
     await t.ok('deploy.cloudflare.publish', { dryRun: true, outDir: out, skipWranglerCheck: true });
-    expect(csp(out)).toBe(exportCsp());
+    expect(csp(out)).toBe(pageCsp());
     expect(csp(out)).not.toContain('cloudflareinsights');
     expect((await t.run('deploy.cloudflare.set', { analytics: 'google' })).ok).toBe(false);
 
-    // A plain static export and the Node server keep the strict same-origin CSP.
+    // A plain static export and the Node server, unless it is set there, keep the strict same-origin CSP.
     const files = new Map<string, string>();
     await exportSite(t.platform, 'demo', async (p, b) => { if (p === '_headers') files.set(p, String(b)); });
     expect(files.get('_headers')).toContain("Content-Security-Policy: default-src 'self'; img-src 'self' data: https:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https:; form-action 'self'; base-uri 'self'; object-src 'none'\n");

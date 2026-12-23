@@ -123,8 +123,8 @@ describe('npm start builds when it has to', () => {
 
 describe('first run on Node', () => {
   /** keelzen serve from the source; resolves when it has printed its address or ended. */
-  async function serve(data: string, port: number) {
-    const env = { ...process.env, KEELZEN_DATA: data, KEELZEN_IMAGES: 'none', PORT: String(port) };
+  async function serve(data: string, port: number, settings: Record<string, string> = {}) {
+    const env = { ...process.env, KEELZEN_DATA: data, KEELZEN_IMAGES: 'none', PORT: String(port), ...settings };
     delete (env as NodeJS.ProcessEnv).KEELZEN_SETUP_KEY;
     const child: ChildProcess = spawn(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'serve'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     const ended = new Promise<void>((r) => child.once('close', () => r()));
@@ -135,6 +135,22 @@ describe('first run on Node', () => {
     await Promise.race([ended, new Promise<void>((r) => child.stdout!.on('data', (d) => { seen.out += d; if (/http:\/\/localhost:\d+.*\n/.test(seen.out)) r(); }))]);
     return { ...seen, child, stop };
   }
+
+  it('public pages allow the counter of Cloudflare Web Analytics only when KEELZEN_ANALYTICS says so, the admin never', async () => {
+    const data = tempDir();
+    const port = await freePort();
+    const csp = async (at: string) => (await fetch(`http://localhost:${port}${at}`)).headers.get('content-security-policy')!;
+    const plain = await serve(data, port);
+    const key = /\?key=([a-f0-9]{32})/.exec(plain.out)![1]!;
+    await fetch(`http://localhost:${port}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo Studio', slug: 'demo', key }) });
+    expect(await csp('/')).toContain("script-src 'self';");
+    expect(await csp('/')).not.toContain('cloudflareinsights');
+    await plain.stop();
+
+    await serve(data, port, { KEELZEN_ANALYTICS: 'cloudflare' });
+    expect(await csp('/')).toContain("script-src 'self' https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com;");
+    expect(await csp('/admin/')).not.toContain('cloudflareinsights');
+  });
 
   it('prints the setup address with a key it keeps, refuses without the key, and stops printing it after the setup', async () => {
     const data = tempDir();

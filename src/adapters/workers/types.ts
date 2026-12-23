@@ -47,4 +47,6 @@ export interface WorkerEnv {
   IMAGES?: ImagesBinding;
   /** Secret asked for on the first-run setup page. */
   KEELZEN_SETUP_KEY?: string;
+  /** cloudflare (default): public pages allow the Cloudflare Web Analytics beacon; none: they do not. */
+  KEELZEN_ANALYTICS?: string;
 }

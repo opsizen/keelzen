@@ -1,5 +1,6 @@
 // The portable platform: ports + instance + lazily opened sites. One instance serves many sites by host name.
 import type { Ports } from './ports.js';
+import type { Analytics } from './csp.js';
 import { Instance, normHost } from './instance.js';
 import { Site } from './site.js';
 import { fail } from './errors.js';
@@ -21,6 +22,8 @@ export interface PlatformOptions {
   defaultSite?: string;
   /** The key the first-run setup page asks for. Without one nobody can set up the installation. */
   setupKey?: string;
+  /** Analytics that the host injects into public pages and their CSP allows (default none). */
+  analytics?: Analytics;
   /** What the setup page says when there is no setupKey: how to get one on this runtime. */
   setupRefused?: string;
 }

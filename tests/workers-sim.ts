@@ -34,14 +34,14 @@ export function simDir(): { dir: string; clean: () => void } {
   return { dir, clean: () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold files briefly */ } } };
 }
 
-/** Start the Worker on the data in `dir`. `images: false`: without the Cloudflare Images binding. `entry`: a test entry instead of src/entry/worker.ts. `outbound` answers every request the Worker sends to the internet. */
-export async function startSim(dir: string, o: { setupKey?: string | null; entry?: string; images?: boolean; outbound?: (req: Request) => Response | Promise<Response> } = {}): Promise<Sim> {
+/** Start the Worker on the data in `dir`. `images: false`: without the Cloudflare Images binding. `entry`: a test entry instead of src/entry/worker.ts. `vars`: more settings of the Worker. `outbound` answers every request the Worker sends to the internet. */
+export async function startSim(dir: string, o: { setupKey?: string | null; entry?: string; images?: boolean; vars?: Record<string, string>; outbound?: (req: Request) => Response | Promise<Response> } = {}): Promise<Sim> {
   if (!bundles.has(o.entry)) bundles.set(o.entry, script('build-platform-worker.mjs').then((m) => m.bundlePlatformWorker(o.entry && path.join(root, o.entry))));
   const key = o.setupKey === undefined ? SETUP_KEY : o.setupKey;
   const mf = new Miniflare(convertV4MiniflareOptions({
     name: 'keelzen', cf: false, port: 0, host: '127.0.0.1', compatibilityDate: '2026-06-01', resourcePersistencePath: path.join(dir, 'data'),
     modules: [{ type: 'ESModule', path: 'worker.js', contents: await bundles.get(o.entry) }],
-    bindings: key ? { KEELZEN_SETUP_KEY: key } : {},
+    bindings: { ...(key ? { KEELZEN_SETUP_KEY: key } : {}), ...o.vars },
     ...(o.images === false ? {} : { images: { binding: 'IMAGES' } }),
     durableObjects: { KEELZEN: { className: 'KeelzenObject', useSQLite: true } },
     assets: { directory: path.join(dir, 'assets'), binding: 'ASSETS', run_worker_first: true, assetConfig: { html_handling: 'none', not_found_handling: 'none' }, routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true } },

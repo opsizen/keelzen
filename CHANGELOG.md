@@ -17,6 +17,8 @@
 - You can choose the closing line of the footer, for example the license of your content instead of "All rights reserved": on the **Settings** screen or with `site.update {"patch":{"footer":{"note":"© {year} Example Studio"}}}`, in each language of the site. `{year}` is always the current year, and an empty text prints no line.
 - You can show your profiles on social networks with their own icon: GitHub, X, Mastodon, Bluesky, Discord and Zalo no longer have the globe, and screen readers say their name. The list of profiles is on the **Settings** screen too.
 - You see the language links of the footer side by side instead of below each other.
+- You can see the visits of a site on Cloudflare Workers in Cloudflare Web Analytics, without errors in the browser console: public pages allow its counter, the admin does not. `KEELZEN_ANALYTICS=none` switches it off; on Node and Docker behind Cloudflare `KEELZEN_ANALYTICS=cloudflare` switches it on. See `docs/workers.md`.
+- You are warned when a rule in the site's stylesheet also changes parts of the platform: `theme.setCss` names a selector like `.top`, which also hits every `kz-split top`, and says what to write instead.
 
 ## 1.0.0 — 2026-12-23
 
