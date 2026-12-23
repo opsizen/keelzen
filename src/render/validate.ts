@@ -10,7 +10,7 @@ import { KzError } from '../core/errors.js';
 import { tryDecode } from '../core/util.js';
 import { sampleTexts } from '../core/starter.js';
 import type { SiteData } from '../core/site.js';
-import { buildUrlTable, normPath, type UrlTable } from '../core/urls.js';
+import { buildUrlTable, hiddenRoutes, normPath, separateFix, type UrlTable } from '../core/urls.js';
 import { KZ_TAGS, textOf } from './expand.js';
 import { pagedRoute, renderRoute } from './page.js';
 import { shareProblem } from './share.js';
@@ -68,13 +68,18 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   const s = d.settings;
   const classes = new Set([...knownClasses(), ...classesIn(s.css ?? '')]);
 
-  // Home pages and duplicate paths.
+  // Home pages and shared addresses.
   if (!table.route('/')) errors.push({ code: 'no_home', message: `No published home page for "${s.defaultLocale}".`, fix: 'Create a page with slug "" in the default locale (pages.create) and publish status.', where: 'pages' });
-  const seen = new Map<string, string>();
+  const hidden = hiddenRoutes(d);
+  const live = new Set(hidden.map(({ route: r }) => `${r.kind}:${r.id}`));
+  const shared = (h: (typeof hidden)[number], more = ''): Issue => ({
+    code: 'duplicate_path', message: `The ${h.route.kind} "${h.route.id}" ("${h.route.title}") cannot be opened: the ${h.by.kind} "${h.by.id}" ("${h.by.title}") has the same address ${h.route.path}.${more}`,
+    fix: separateFix(draft, h), where: `${h.route.kind}:${h.route.id}`,
+  });
+  errors.push(...hidden.map((h) => shared(h)));
+  // With a draft on one side it is no fault of the live site yet.
+  warnings.push(...hiddenRoutes(draft, { drafts: true }).filter(({ route: r }) => !live.has(`${r.kind}:${r.id}`)).map((h) => shared(h, ' One of them is a draft: the two cannot be published together.')));
   for (const p of d.pages.filter((x) => x.status === 'published')) {
-    const key = `${p.locale}|${p.parent ?? ''}|${p.slug}`;
-    if (seen.has(key)) errors.push({ code: 'duplicate_path', message: `Pages "${seen.get(key)}" and "${p.id}" have the same path.`, fix: 'Change one slug.', where: 'page:' + p.id });
-    seen.set(key, p.id);
     if (!s.locales.includes(p.locale)) warnings.push({ code: 'locale_not_enabled', message: `Page "${p.id}" is in locale "${p.locale}", which the site does not enable.`, fix: 'Add the locale with site.update {locales} or delete the page.', where: 'page:' + p.id });
   }
   // Translation coverage.

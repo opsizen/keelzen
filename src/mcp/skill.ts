@@ -46,6 +46,7 @@ const BUILD = {
   quote: call('forms_create', { id: 'quote', kind: 'custom', fields: [{ name: 'phone', type: 'tel', label: 'Phone', required: true }, { name: 'job', type: 'select', label: 'What is it about?', options: ['Brakes', 'Tires'] }] }),
   blog: call('blog_setup', { categories: ['News'], authors: [EXAMPLE_AUTHOR] }),
   article: call('entries_create', { type: 'article', title: 'When to change your tires', fields: { summary: 'One or two sentences.', cover: '/media/home/workshop.png', body: '<p>…</p><h2>…</h2>', categories: ['news'], author: 'robin-example' } }),
+  dated: call('entries_create', { type: 'article', title: 'Why brakes squeal', date: '2026-05-04', fields: { body: '<p>…</p>' } }),
 };
 
 /** `maxApiBody`: the body cap of this installation (platform.maxApiBody). */
@@ -292,8 +293,9 @@ Color presets: ${PRESETS.map((p) => `\`${p.id}\``).join(', ')}. Fonts: ${fontCat
 2. Pictures first (\`media_upload\`), then the article:
    \`${BUILD.article}\`.
    \`body\` is HTML without \`<h1>\` (the title is the \`<h1>\`); give each \`<img>\` an \`alt\`. \`categories\` and \`author\` take slugs or ids.
-   \`date\` is \`YYYY-MM-DD\` or a full time with offset; without it the article gets today's date. A date in the future does not delay
-   anything: keep the article \`"status":"draft"\` until it may go out.
+   \`date\` (\`YYYY-MM-DD\` or a full time with offset) stands next to \`title\`, not in \`fields\`; without it the article gets today's date:
+   \`${BUILD.dated}\`.
+   A date in the future does not delay anything: keep the article \`"status":"draft"\` until it may go out.
 3. Addresses: \`/blog/<slug>\`, \`/blog/category/<slug>\`, \`/blog/author/<slug>\`, further pages \`/blog/page/2\`, feed \`/blog/feed.xml\`; other
    languages with their prefix (\`/vi/blog/…\`). Feed, BlogPosting data, share picture (the cover, unless it is an SVG), breadcrumbs and sitemap are automatic.
 4. Another language: \`entries_create\` with \`locale\` and \`translationOf\`, for categories and authors too; an article shows only those

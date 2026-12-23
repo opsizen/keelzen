@@ -91,12 +91,12 @@ define({
 
 define({
   name: 'theme.setCss', title: 'Replace the site stylesheet', scope: 'design', write: true,
-  description: 'Site-specific CSS appended after the platform CSS (inlined, so keep it small). Use var(--kz-*) tokens, not raw colors. No @import, no url() outside /media/. Sections then use these classes.',
+  description: 'Site-specific CSS appended after the platform CSS (inlined, so keep it small). Use var(--kz-*) tokens, not raw colors. No @import. Pictures come from the media of the site, with or without quotes: url("/media/a.jpg"); other addresses are refused. Sections then use these classes.',
   input: o({ css: z.string().max(200_000) }),
   example: { css: '.photo-ring{border:3px solid var(--kz-accent);border-radius:50%}' },
   run(ctx, input) {
     const why = cssProblem(input.css);
-    if (why) fail('unsafe_css', `The stylesheet ${why}.`, 'Remove that part; use token variables and /media/ URLs only.', 'css');
+    if (why) fail('unsafe_css', `The stylesheet ${why}.`, 'Remove that part. Colors come from token variables, pictures from the media of the site: media.upload, then url("/media/a.jpg").', 'css');
     const s = ctx.site.settings();
     ctx.site.setSettings(ctx.actor.name, { ...s, css: input.css });
     return { bytes: input.css.length, classes: [...classesIn(input.css)].sort(), warnings: cssWarnings(input.css) };

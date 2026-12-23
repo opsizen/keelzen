@@ -207,7 +207,7 @@ define({
         ...existing,
         'Categories and authors are entries: entries.create {"type":"category","title":"News"}, entries.create {"type":"author","title":"Robin Example","fields":{"summary":"Who writes here."}}.',
         'Upload pictures with media.upload; use the path as cover and in <img src="/media/…" alt="…"> inside the text.',
-        'Write an article: entries.create {"type":"article","title":"…","fields":{"summary":"…","cover":"/media/blog/cover.jpg","body":"<p>…</p>","categories":["news"],"author":"robin-example"}}. Without date it gets today\'s date.',
+        'Write an article: entries.create {"type":"article","title":"…","fields":{"summary":"…","cover":"/media/blog/cover.jpg","body":"<p>…</p>","categories":["news"],"author":"robin-example"}}. Without date it gets today\'s date; another one goes next to title: "date":"YYYY-MM-DD".',
         ...(s.locales.length > 1 ? ['In another language: the same call with "locale" and "translationOf":"<id of the first version>". Categories and authors need a version in that language too.'] : []),
         `Link the blog in the menu: menus.set (send the whole menu with {"label":"${t(s.defaultLocale, 'blog.title')}","href":"${pages[0]!.path}"} added).`,
         'Run validate, look at it with preview.render {"path":"/blog"}, and publish when the site owner asks for it.',

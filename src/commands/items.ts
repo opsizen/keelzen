@@ -13,6 +13,10 @@ const statusEnum = z.enum(['draft', 'published']);
 const entryDate = z.string().refine(isEntryDate, 'A date is YYYY-MM-DD, or a full time with its offset like "2027-01-31T08:00:00-06:00"')
   .describe('YYYY-MM-DD, or a full time with its offset ("2027-01-31T08:00:00-06:00"). Shown and sorted by; it does not delay publishing.');
 
+/** What an entry has beside the fields of its type: sent next to title by entries.create and entries.update, or by the first alone. */
+const BESIDE_FIELDS = ['id', 'title', 'slug', 'date', 'status', 'order', 'sections', 'seo'];
+const AT_CREATE = ['type', 'locale', 'translationOf'];
+
 function mustType(ctx: RunCtx, id: string): ItemType {
   const t = ctx.site.types().get(id);
   if (!t) fail('type_not_found', `No item type "${id}".`, 'Create it with types.set, or list types with types.list.', 'type');
@@ -21,12 +25,17 @@ function mustType(ctx: RunCtx, id: string): ItemType {
 
 /**
  * Check entry fields against the type declaration; returns the cleaned field map. Refs come as id, slug or group and are stored as group.
- * `had`: the fields as they are stored. A ref that is there already may name an entry that is gone, so the other fields can still be edited.
+ * `had`: the fields as they are stored; none for a new entry. A ref that is there already may name an entry that is gone, so the other fields can still be edited.
  */
-export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Record<string, unknown>, had: Record<string, unknown> = {}): Record<string, unknown> {
+export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Record<string, unknown>, had?: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fields)) {
     const f = t.fields.find((x) => x.name === k);
+    if (!f && (BESIDE_FIELDS.includes(k) || (!had && AT_CREATE.includes(k)))) {
+      fail('field_unknown', `"${k}" is no field of type "${t.name}": every entry has it, and it belongs next to "title", not in "fields".`,
+        `Send it there: ${had ? 'entries.update {"id":"…"' : 'entries.create {"type":"…","title":"…"'}${['id', 'type', 'title'].includes(k) ? '' : `,"${k}":${k === 'date' ? '"YYYY-MM-DD"' : '…'}`},"fields":{…}}.`, `fields.${k}`);
+    }
+    if (!f && k === 'url') fail('field_unknown', `"url" is no field of type "${t.name}": the address of an entry is made of the url of its type and its slug.`, 'Leave it out. For another address send "slug" next to "title".', 'fields.url');
     if (!f) fail('field_unknown', `Type "${t.name}" has no field "${k}".`, `Fields: ${t.fields.map((x) => x.name).join(', ') || '(none)'}. Add it with types.set.`, `fields.${k}`);
     if (v === null || v === '') continue;
     const bad = (why: string): never => fail('field_invalid', `Field "${k}" ${why}.`, `Send a valid ${f!.type} value.`, `fields.${k}`);
@@ -41,7 +50,7 @@ export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Re
         if (Array.isArray(v) ? !f!.many || v.some((x) => typeof x !== 'string') : typeof v !== 'string') bad(f!.many ? 'must be a list of entry slugs or ids' : 'must be the slug or id of one entry');
         const targets = ctx.site.entries(f!.to);
         const groups = [...new Set((Array.isArray(v) ? v as string[] : [v as string]).map((x) => resolveRef(targets, f!.to!, x, locale)
-          ?? (refGroups(had[k]).includes(x) ? x : undefined)
+          ?? (refGroups(had?.[k]).includes(x) ? x : undefined)
           ?? fail('ref_not_found', `Field "${k}": there is no ${f!.to} entry "${x}".`, `Use a slug or id${targets.length ? ` (${[...new Set(targets.map((e) => e.slug))].slice(0, 20).join(', ')})` : ''}, or create it first: entries.create {"type":"${f!.to}","title":"…"}.`, `fields.${k}`)))];
         if (groups.length) out[k] = f!.many ? groups : groups[0];
         continue;
@@ -77,7 +86,7 @@ define({
 
 define({
   name: 'types.set', title: 'Create or replace an item type', scope: 'design', write: true,
-  description: 'Declare fields (text, richtext, number, money, bool, date, select, image, url, ref). ref links to entries of the type in "to" (many:true = a list) and follows the language of the page. kind makes a type part of a blog (blog.setup does it for you). url: pattern for entry pages ("/services/{slug}"); omit for list-only types (price items). card/template: component names for list cards and entry pages.',
+  description: 'Declare fields (text, richtext, number, money, bool, date, select, image, url, ref). ref links to entries of the type in "to" (many:true = a list) and follows the language of the page. kind makes a type part of a blog (blog.setup does it for you). url: pattern for entry pages ("/services/{slug}"); omit for list-only types (price items). Refused (address_taken) when an entry would then have the address of a page or of another entry. card/template: component names for list cards and entry pages.',
   input: o({ id: idStr, def: ItemTypeSchema }),
   example: { id: 'service', def: { name: 'Service', fields: [{ name: 'category', label: 'Category', type: 'select', options: [{ slug: 'brakes', name: 'Brakes' }, { slug: 'tires', name: 'Tires' }] }, { name: 'price', label: 'Price', type: 'money', required: true }, { name: 'duration', label: 'Minutes', type: 'number' }, { name: 'photo', label: 'Photo', type: 'image' }], sort: 'order' } },
   run(ctx, input) {
@@ -94,7 +103,7 @@ define({
 
 define({
   name: 'types.delete', title: 'Delete an item type', scope: 'design', write: true, destructive: true,
-  description: 'Only when it has no entries (delete them first).',
+  description: 'Only when it has no entries (delete them first) and no ref field of another type points to it; the error names type and field.',
   input: o({ id: idStr }),
   run(ctx, input) {
     if (ctx.site.entries(input.id).length) fail('type_in_use', `Type "${input.id}" still has entries.`, 'Delete its entries first (entries.delete).', 'id');
@@ -149,10 +158,11 @@ export function createEntry(ctx: RunCtx, input: z.infer<typeof createInput>) {
   const base = input.slug ?? slugify(input.title);
   if (!base && input.slug === undefined) fail('invalid_slug', 'Could not make a slug from the title.', 'Send slug explicitly.', 'slug');
   // Slugs only matter in URLs: suffix a derived slug (or any slug of a list-only type) instead of failing.
-  const taken = (x: string) => ctx.site.entries(input.type).some((e) => e.locale === L && e.slug === x);
+  const taken = (x: string) => ctx.site.entries(input.type).find((e) => e.locale === L && e.slug === x);
   let slug = base;
   if (taken(slug) && (input.slug === undefined || !t.url)) for (let i = 2; taken(slug); i++) slug = `${base.slice(0, 76)}-${i}`;
-  if (taken(slug)) fail('slug_taken', `Slug "${slug}" is already used by another ${input.type} entry in locale "${L}"; entries of this type have pages at ${t.url}, so the URL must be unique.`, 'Choose another slug, or leave slug out to get a free one.', 'slug');
+  const other = taken(slug);
+  if (other) fail('slug_taken', `Slug "${slug}" is already used by the ${input.type} entry "${other.id}" ("${other.title}") in locale "${L}"; entries of this type have pages at ${t.url}, so the URL must be unique.`, 'Choose another slug, or leave slug out to get a free one.', 'slug');
   let id = input.id ?? `${input.type}-${slug}${L === def ? '' : '-' + L.toLowerCase()}`.slice(0, 80);
   if (!input.id) for (let i = 2; ctx.site.entry(id); i++) id = `${input.type}-${slug}-${i}`.slice(0, 80);
   if (ctx.site.entry(id)) fail('entry_exists', `Entry "${id}" already exists.`, 'Use entries.update.', 'id');
@@ -171,7 +181,7 @@ export function createEntry(ctx: RunCtx, input: z.infer<typeof createInput>) {
 
 define({
   name: 'entries.create', title: 'Create an entry', scope: 'content', write: true, atomic: true,
-  description: 'Fields are checked against the type. A ref field takes slugs or ids of entries. An article without date gets today\'s date. Link translations with translationOf. sections: optional extra sections on the entry page. Slugs are unique per type and locale: a slug made from the title gets "-2", "-3"… when taken; an explicit slug that is taken is an error only for types with entry pages (url), list-only types get the suffix too (see slugAdjusted in the answer).',
+  description: 'Fields are checked against the type. A ref field takes slugs or ids of entries. date stands next to title, not in fields; an article without it gets today\'s date. Link translations with translationOf. sections: optional extra sections on the entry page. Slugs are unique per type and locale: a slug made from the title gets "-2", "-3"… when taken; an explicit slug that is taken is an error only for types with entry pages (url), list-only types get the suffix too (see slugAdjusted in the answer). Refused (address_taken) when a page or an entry of another type has the address; the error names it.',
   input: createInput,
   example: { type: 'service', title: 'Brake check', fields: { category: 'brakes', price: 45, duration: 30 }, order: 2 },
   run: createEntry,
@@ -179,7 +189,7 @@ define({
 
 define({
   name: 'entries.update', title: 'Update an entry', scope: 'content', write: true, atomic: true,
-  description: 'fields and seo merge (null deletes a field). ifUpdatedAt: the updatedAt of the version you read (entries.get); refused (entry_changed) when the entry was saved again since.',
+  description: 'fields and seo merge (null deletes a field). date, slug and status stand next to title, not in fields. A slug that leads to an address in use is refused. ifUpdatedAt: the updatedAt of the version you read (entries.get); refused (entry_changed) when the entry was saved again since.',
   input: o({
     id: idStr, title: z.string().min(1).max(200).optional(), slug: slugStr.optional(), status: statusEnum.optional(), fields: z.record(z.string(), z.unknown()).optional(),
     sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), date: entryDate.nullable().optional(), order: z.number().int().optional(),

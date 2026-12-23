@@ -1,6 +1,7 @@
 // URL table of a site view: path ↔ route, locale prefixes, translation alternates, redirects and automatic 301s.
 // Rules: the default locale has no prefix ("/about"); other locales are prefixed ("/vi/about", locale home "/vi").
 // No trailing slash except "/". Routes always win over redirects.
+import { fail } from './errors.js';
 import type { Entry, ItemType, Page, Redirect } from './schema.js';
 import type { SiteData } from './site.js';
 
@@ -140,15 +141,40 @@ export function routesOf(data: Addressed, opts: { drafts?: boolean } = {}): Rout
   return out;
 }
 
-/** Pages and entries, drafts too, that cannot be opened because another one (`by`) has the same address. */
-export function hiddenRoutes(data: Addressed): { route: Route; by: Route }[] {
+/** Pages and entries that cannot be opened because another one (`by`) has the same address. */
+export function hiddenRoutes(data: Addressed, opts: { drafts?: boolean } = {}): { route: Route; by: Route }[] {
   const first = new Map<string, Route>();
-  return routesOf(data, { drafts: true }).flatMap((route) => {
+  return routesOf(data, opts).flatMap((route) => {
     const by = first.get(route.path);
     if (!by) first.set(route.path, route);
     return by ? [{ route, by }] : [];
   });
 }
+
+/** The call that gives a page or entry another address; none for a home page, and for an entry whose address is made of its id. */
+function moveCall(data: Addressed, r: Route): string | undefined {
+  const can = r.kind === 'page' ? data.pages.find((p) => p.id === r.id)?.slug : data.types.get(data.entries.find((e) => e.id === r.id)?.type ?? '')?.url?.includes('{slug}');
+  return can ? `${r.kind === 'page' ? 'pages' : 'entries'}.update {"id":"${r.id}","slug":"…"}` : undefined;
+}
+
+/**
+ * Refuse a change after which a page or entry, drafts too, has the address of another one: only one of the two could be opened. Those that
+ * shared an address before the change may go on doing so, so that such a site can still be edited; validate names them.
+ */
+export function checkAddresses(before: Addressed, after: Addressed, field?: string): void {
+  const was = new Map(routesOf(before, { drafts: true }).map((r) => [`${r.kind}:${r.id}`, r.path]));
+  const oldPath = (r: Route) => was.get(`${r.kind}:${r.id}`);
+  const clash = hiddenRoutes(after, { drafts: true }).find(({ route, by }) => oldPath(route) === undefined || oldPath(route) !== oldPath(by));
+  if (!clash) return;
+  const [comes, there] = oldPath(clash.route) === clash.route.path ? [clash.by, clash.route] : [clash.route, clash.by];
+  const move = moveCall(after, there);
+  fail('address_taken', `The address ${there.path} is in use by the ${there.kind} "${there.id}" ("${there.title}"); the ${comes.kind} "${comes.id}" ("${comes.title}") cannot have it too.`,
+    `Choose another address${move ? `, or give the ${there.kind} "${there.id}" another one first: ${move}` : ''}.`, field);
+}
+
+/** For validate: what to change when two of the site have one address already. */
+export const separateFix = (data: Addressed, { route, by }: { route: Route; by: Route }): string =>
+  `Give one of them another address (${[route, by].flatMap((r) => moveCall(data, r) ?? []).join(' or ') || 'the url of an item type changes with types.set'}), or delete the one that is not needed.`;
 
 /** Build the URL table. `drafts`: include draft-status pages and entries (preview). */
 export function buildUrlTable(data: SiteData, opts: { drafts?: boolean } = {}): UrlTable {

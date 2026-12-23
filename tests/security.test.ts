@@ -59,6 +59,23 @@ describe('sanitizer: script vectors', () => {
     const html = await (await env.get('/')).text();
     expect(html).not.toMatch(/<\/style><script>alert/);
   });
+
+  it('theme CSS loads pictures of the site, with or without quotes, and nothing from elsewhere', async () => {
+    env = await makeEnv();
+    await env.ok('media.upload', { path: 'a.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>').toString('base64') });
+    const good = ['/media/a.svg', '"/media/a.svg"', "'/media/a.svg'", ' "/media/a.svg" ', ' /media/a.svg ', '"data:image/png;base64,AA=="', "'#dots'"];
+    for (const address of good) expect(await env.run('theme.setCss', { css: `.x{background:url(${address})}` }), address).toMatchObject({ ok: true });
+    const foreign = ['https://example.com/a.jpg', '//example.com/a.jpg', 'media/a.svg', '/other/a.svg', 'data:text/html,x', 'https://example.com/media/a.svg'];
+    for (const address of foreign) {
+      for (const q of ['', '"', "'", ' ', '" ', ' "']) {
+        const r = await env.run('theme.setCss', { css: `.a{background:url("/media/a.svg")}.x{background:URL(${q}${address}${q.trim()})}` });
+        expect(r.error, q + address).toMatchObject({ code: 'unsafe_css', message: `The stylesheet loads "${address}", which is not under /media/.`, fix: expect.stringContaining('url("/media/a.jpg")') });
+      }
+    }
+    await env.ok('theme.setCss', { css: '.x{background:url("/media/a.svg")}.y{background:url(\'/media/a.svg\')}' });
+    await env.ok('publish', {});
+    expect(await (await env.get('/')).text()).toContain('.x{background:url("/media/a.svg")}.y{background:url(\'/media/a.svg\')}');
+  });
 });
 
 describe('SSRF', () => {

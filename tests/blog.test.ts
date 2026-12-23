@@ -242,6 +242,41 @@ describe('refs', () => {
     await env.ok('entries.delete', { id: 'category-news' });
   });
 
+  it('a type that a ref field of another type points to cannot go away: not by types.delete, undo or revert', async () => {
+    env = await makeEnv();
+    const def = (name: string, ...fields: object[]) => ({ name, fields });
+    const ref = { name: 'place', label: 'Place', type: 'ref', to: 'place' };
+    await env.ok('types.set', { id: 'place', def: def('Place', { name: 'near', label: 'Near', type: 'ref', to: 'place' }) });
+    await env.ok('types.set', { id: 'job', def: def('Job', ref) });
+    const r = await env.run('types.delete', { id: 'place' });
+    expect(r.error).toMatchObject({ code: 'type_in_use', message: expect.stringContaining('"place" of type "job"'), fix: expect.stringContaining('types.set') });
+    const [made] = (await env.ok('revisions.list', { entity: 'type', id: 'place' })).revisions;
+    expect((await env.run('revisions.revert', { id: made.id })).error).toMatchObject({ code: 'type_in_use', message: expect.stringContaining('"place" of type "job"') });
+    expect((await env.ok('types.list')).types.map((t: any) => t.id)).toEqual(['job', 'place']);
+
+    // Without the field it goes, also with a ref to itself; the definition with the field then does not come back alone.
+    await env.ok('types.set', { id: 'job', def: def('Job') });
+    const [dropped] = (await env.ok('revisions.list', { entity: 'type', id: 'job' })).revisions;
+    await env.ok('types.delete', { id: 'place' });
+    expect((await env.run('revisions.revert', { id: dropped.id })).error).toMatchObject({ code: 'type_in_use', message: expect.stringContaining('Item type "place" is needed') });
+    // The three types of a blog point to each other, and one undo takes all of them away.
+    await env.ok('blog.setup', {});
+    expect((await env.run('types.delete', { id: 'category' })).error.message).toContain('"categories" of type "article"');
+    await env.ok('undo');
+    expect((await env.ok('types.list')).types.map((t: any) => t.id)).toEqual(['job']);
+  });
+
+  it('a snapshot that was published without such a type comes back with it', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup', {});
+    // As types.delete once left it.
+    env.platform.site('demo').db.run("DELETE FROM item_types WHERE id='author'");
+    await env.ok('publish', { force: true });
+    await env.ok('types.set', { id: 'author', def: { name: 'Author', fields: [] } });
+    expect((await env.ok('history.restore', { snapshot: 1 })).kept).toMatchObject([{ kind: 'type', id: 'author' }]);
+    expect((await env.ok('types.list')).types.map((t: any) => t.id)).toEqual(['article', 'author', 'category']);
+  });
+
   it('work for types of one\'s own; where matches a slug, an id and the entry of the page', async () => {
     env = await makeEnv();
     expect((await env.run('types.set', { id: 'job', def: { name: 'Job', fields: [{ name: 'place', label: 'Place', type: 'ref' }] } })).error.code).toBe('ref_type_unknown');
@@ -274,6 +309,23 @@ describe('dates', () => {
     expect(r.error.message).toContain('YYYY-MM-DD');
     const a = await article('Y');
     expect((await env.run('entries.update', { id: a.id, date: '2027-13-01' })).ok).toBe(false);
+  });
+
+  it('sent in fields, like slug or status, the error names the right place and shows the call', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup', {});
+    const made = await env.run('entries.create', { type: 'article', title: 'X', fields: { body, date: '2027-01-31' } });
+    expect(made.error).toMatchObject({ code: 'field_unknown', field: 'fields.date' });
+    expect(made.error.message).toContain('"date" is no field of type "Article": every entry has it, and it belongs next to "title"');
+    expect(made.error.fix).toBe('Send it there: entries.create {"type":"…","title":"…","date":"YYYY-MM-DD","fields":{…}}.');
+    expect((await article('X', { date: '2027-01-31' })).date).toBe('2027-01-31');
+    const changed = await env.run('entries.update', { id: 'article-x', fields: { date: '2027-02-01' } });
+    expect(changed.error.fix).toBe('Send it there: entries.update {"id":"…","date":"YYYY-MM-DD","fields":{…}}.');
+    expect((await env.ok('entries.update', { id: 'article-x', date: '2027-02-01' })).date).toBe('2027-02-01');
+    // types.set refuses a field with a built-in name, so no error may send there for one.
+    for (const k of ['title', 'slug', 'url', 'date', 'id', 'status', 'locale']) expect((await env.run('entries.create', { type: 'article', title: 'Y', fields: { body, [k]: 'x' } })).error.fix, k).not.toContain('types.set');
+    expect((await env.run('entries.create', { type: 'article', title: 'Y', fields: { body, price: 3 } })).error.fix).toContain('Add it with types.set');
+    expect((await env.ok('site.guide')).skill).toMatch(/entries_create \{"type":"article","title":"[^"]+","date":"\d{4}-\d\d-\d\d","fields":/);
   });
 
   it('a new article gets today\'s date in the site time zone; other entries get none', async () => {

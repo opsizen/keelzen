@@ -204,8 +204,8 @@ live site.
 Agents have the same: `undo` for their own last changes, `revisions.revert`, `rollback` and `history.restore`.
 
 An undo is refused, with the reason, when it would switch off a language that a draft is written in, take away a category, author or
-other entry that an article names, put a page under one of its own subpages, or bring back a page or article at an address that another
-one has now.
+other entry that an article names, take away an item type that a field of another type points to, put a page under one of its own
+subpages, or bring back a page or article at an address that another one has now.
 
 ## Cloudflare Workers
 

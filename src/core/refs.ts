@@ -22,6 +22,20 @@ export function checkUnused(target: Entry, entries: Entry[], types: Map<string, 
   if (users.length) fail('entry_in_use', `"${target.title}" is used by ${users.length === 1 ? '1 entry' : `${users.length} entries`}: ${users.slice(0, 20).map((x) => `"${x.title}" (${x.id})`).join(', ')}${users.length > 20 ? ', …' : ''}.`, 'Take it out of their fields first (entries.update {id, fields}), or delete them.', 'id');
 }
 
+/** Ref fields that point to an item type which is not there. */
+const danglingRefs = (types: Map<string, ItemType>) => [...types].flatMap(([type, t]) => t.fields.flatMap((f) => (f.type === 'ref' && f.to && !types.has(f.to) ? [{ type, field: f.name, to: f.to }] : [])));
+
+/** Refuse a change after which a ref field points to an item type that is not there. A field that did so before the change may stay. */
+export function checkRefTypes(before: Map<string, ItemType>, after: Map<string, ItemType>): void {
+  const had = new Set(danglingRefs(before).map((x) => JSON.stringify(x)));
+  const lost = danglingRefs(after).filter((x) => !had.has(JSON.stringify(x)));
+  if (!lost.length) return;
+  const { to, type } = lost[0]!;
+  const users = lost.filter((x) => x.to === to);
+  fail('type_in_use', `Item type "${to}" is needed by ${users.length === 1 ? 'a ref field' : `${users.length} ref fields`}: ${users.map((x) => `"${x.field}" of type "${x.type}"`).join(', ')}.`,
+    `First take the field out of "${type}", or let it point to another type ("to"): types.set with the whole definition.`);
+}
+
 /** Translation group of the entry that a group, id or slug names; a slug of `locale` goes before one of another locale. */
 export function resolveRef(entries: Entry[], type: string, value: string, locale: string): string | undefined {
   const all = entries.filter((e) => e.type === type);

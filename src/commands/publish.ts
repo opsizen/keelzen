@@ -17,7 +17,7 @@ export function siteOrigin(ctx: RunCtx): string {
 
 define({
   name: 'validate', title: 'Validate the draft', scope: 'read',
-  description: 'Checks what would go live: section roots, unsafe HTML, missing sections/components/forms/icons/media, broken internal links, menus, headings, alt text, SEO basics, translations, contrast, and sample text or empty pages that are still there (sample_text). Errors block publish. Run before reporting work as done.',
+  description: 'Checks what would go live: section roots, unsafe HTML, missing sections/components/forms/icons/media, pages and entries with the same address (duplicate_path), broken internal links, menus, headings, alt text, SEO basics, translations, contrast, and sample text or empty pages that are still there (sample_text). Errors block publish. Run before reporting work as done.',
   input: o({}),
   run(ctx) {
     return validate(ctx.site.loadDraft(), { origin: siteOrigin(ctx), now: ctx.platform.now(), canTransform: ctx.platform.ports.images.canTransform });
@@ -124,7 +124,7 @@ async function afterReverting(ctx: RunCtx): Promise<{ warnings?: string[] }> {
 
 define({
   name: 'undo', title: 'Undo your last changes', scope: 'content', write: true,
-  description: 'Takes back your own latest draft changes (those of this token), newest first. One step is one command with everything it wrote; the commands of a batch count one by one. All steps or none. Called again, it goes further back. It leaves the changes of others alone and refuses when one of them changed the same record later, or when a page or entry would lose its address to one that comes back (address_taken). To take an undo back: revisions.revert with the revision ids in the answer. The live site changes at the next publish.',
+  description: 'Takes back your own latest draft changes (those of this token), newest first. One step is one command with everything it wrote; the commands of a batch count one by one. All steps or none. Called again, it goes further back. It leaves the changes of others alone and refuses when one of them changed the same record later, or when what comes back would have the address that another page or entry has now (address_taken). To take an undo back: revisions.revert with the revision ids in the answer. The live site changes at the next publish.',
   input: o({ steps: z.number().int().min(1).max(50).default(1) }),
   example: { steps: 1 },
   async run(ctx, input) {
@@ -141,7 +141,7 @@ const revisionView = (r: RevisionRow) => ({
 
 define({
   name: 'revisions.revert', title: 'Take back one revision', scope: 'content', write: true,
-  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry would lose its address to the record (address_taken): give that one another slug first. Other records of the same command are named in the answer and stay as they are. The live site changes at the next publish.',
+  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry has the address of the record now (address_taken): give that one another slug first. Other records of the same command are named in the answer and stay as they are. The live site changes at the next publish.',
   input: o({ id: z.number().int().positive(), force: z.boolean().default(false) }),
   example: { id: 42 },
   async run(ctx, input) {

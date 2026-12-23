@@ -79,7 +79,7 @@ define({
 
 define({
   name: 'pages.create', title: 'Create a page', scope: 'content', write: true, atomic: true,
-  description: 'A page is an ordered list of sections. slug "" = home page of its locale. Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Sections can be listed now or added with sections.create {page}.',
+  description: 'A page is an ordered list of sections. slug "" = home page of its locale. Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it). Sections can be listed now or added with sections.create {page}.',
   input: o({
     id: idStr.optional(), slug: slugStr, title: z.string().min(1).max(200), locale: localeStr.optional(), parent: idStr.optional(),
     status: statusEnum.default('published'), sections: z.array(idStr).default([]), seo: SeoSchema.default({}), navTitle: z.string().max(60).optional(),
@@ -104,7 +104,7 @@ define({
 
 define({
   name: 'pages.update', title: 'Update a page', scope: 'content', write: true, atomic: true,
-  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
+  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. A move to an address that another page or an entry has is refused, also when a subpage would get it. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
   input: o({
     id: idStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), parent: idStr.nullable().optional(), status: statusEnum.optional(),
     sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), navTitle: z.string().max(60).nullable().optional(), order: z.number().int().optional(),
@@ -135,7 +135,7 @@ define({
 
 define({
   name: 'pages.delete', title: 'Delete a page', scope: 'content', write: true, atomic: true, destructive: true,
-  description: 'Removes the page from the draft; sections used by no other page or entry are deleted too (keepSections:true keeps them). Goes live at publish; undo can bring it back.',
+  description: 'Removes the page from the draft; sections used by no other page or entry are deleted too (keepSections:true keeps them). Its subpages move to the top level; refused when one would get an address in use there. Goes live at publish; undo can bring it back.',
   input: o({ id: idStr, keepSections: z.boolean().default(false) }),
   run(ctx, input) {
     const p = mustPage(ctx, input.id);

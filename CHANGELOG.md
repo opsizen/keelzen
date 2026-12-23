@@ -10,6 +10,10 @@
 - You no longer lose typed text in the admin: page details, SEO, settings, entries, menus, design and every dialog with a form ask before you leave them, also with Esc or the Back button. Moving, adding or deleting a section keeps the title and the SEO text you are typing, and so does a save that is still running.
 - You can see what an **Undo** takes back without reading HTML: the window shows the changed headings, texts, links and fields before and after, and the HTML only when you ask for it.
 - You can set the date of every entry in the admin, not only of an article in the blog editor: the form under **Items** has a date too, for lists that are sorted by it.
+- You can trust that every page and article you save can be opened: a page or entry never gets the address of another one, whether you create, move, translate, undo or change the address of an item type or the languages of the site; the error names the one that has it. `validate` reports pages and entries of an older site that share an address, and `publish` waits until one of them has another.
+- You can see at once where the date of an article goes: when an agent sends `date`, `slug`, `status` or another built-in value in `fields`, the error says that it belongs next to `title`, and the guide shows a call with a date.
+- You can write pictures in the site's stylesheet with quotes, `url("/media/a.jpg")` or `url('/media/a.jpg')`, as well as without; an address outside `/media/` is still refused, and the error names it.
+- You can no longer break an article by deleting an item type it needs: `types.delete` and undo refuse while a ref field of another type points to it, and name type and field.
 
 ## 1.0.0 — 2026-12-23
 

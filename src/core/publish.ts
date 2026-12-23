@@ -341,6 +341,8 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
       for (const [, tag, name] of html.matchAll(/<kz-(component|form)\b[^>]*?\sname="([^"]+)"/g)) keep(tag as 'component' | 'form', name);
       for (const [, type] of html.matchAll(/<kz-slot\b[^>]*?\sof="([^"]+)"/g)) keep('type', type);
     };
+    // And the ones that ref fields of the snapshot point to, when it was published without them.
+    for (const t of d.types.values()) for (const f of t.fields) keep('type', f.to);
     for (const x of [...pages, ...entries]) for (const s of x.sections) shows(now.sections.get(s) ?? '');
     for (const e of entries) {
       keep('type', e.type);
@@ -433,7 +435,8 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
     const have = removable(now, now.pages, now.entries);
     const gone = have.filter((t) => !names.has(keyOf(t)));
     const current = new Map([...have, ...lasting(now)].map((t) => [keyOf(t), t.value]));
-    settle(site, by, [...gone.map((t) => ({ ...t, value: undefined })), ...different([...wanted, ...of('section', copies), ...lasting({ ...d, settings })], (t) => current.get(keyOf(t)))]);
+    // Not checked: the drafts have made room above, and a snapshot in which two share an address must still come back. validate names them.
+    site.asOne(() => settle(site, by, [...gone.map((t) => ({ ...t, value: undefined })), ...different([...wanted, ...of('section', copies), ...lasting({ ...d, settings })], (t) => current.get(keyOf(t)))]), { check: false });
     const topped = new Map(pages.filter(moved).map((p) => [p.id, p.parent!]));
     const describe = (t: Target): RestoredRecord => ({
       ...describeRecord(keyOf(t), t.value, now),

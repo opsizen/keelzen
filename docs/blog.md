@@ -97,9 +97,9 @@ the admin names it.
   `site.update {"patch":{"seo":{"image":"/media/share.jpg"}}}`.
 - `body` is HTML. Pictures in it get their size and smaller AVIF/WebP versions like everywhere else; a missing file blocks publishing.
 - `categories` and `author` take the slug or id of the entries.
-- `date` is a day (`2027-01-31`) or a full time with its offset (`2027-01-31T08:00:00-06:00`). Without it the article gets today's date in
-  the time zone of the site. Articles are sorted by it. **A date in the future does not hold an article back**; keep it as
-  `"status": "draft"` until it may go out.
+- `date` stands next to `title`, not in `fields`, and so do `slug` and `status`. It is a day (`2027-01-31`) or a full time with its offset
+  (`2027-01-31T08:00:00-06:00`). Without it the article gets today's date in the time zone of the site. Articles are sorted by it. **A date
+  in the future does not hold an article back**; keep it as `"status": "draft"` until it may go out.
 
 Change it with `entries.update`. Descriptions and photos of categories and authors are under **Items** in the admin.
 
@@ -118,6 +118,11 @@ A category or author that articles refer to cannot be deleted, and an undo canno
 Other languages have their prefix: `/vi/blog`, `/vi/blog/feed.xml`. An article, category or author in another language is an entry of its own,
 created with `"locale"` and `"translationOf"`. The pages then point to each other with `hreflang`. An article shows the categories and
 the author that exist in its language.
+
+No two pages or entries can have the same address, drafts included. When a page `spring` below `/blog` exists, an article with the slug
+`spring` is refused with the error `address_taken`, which names the page; the same holds the other way round, and for every other change
+that would lead there. On a site from before this rule, `validate` reports the ones that share an address as `duplicate_path`, and nothing
+is published until one of them has another.
 
 A page number past the end answers 404. Further pages of a list are not in the sitemap, and neither are categories without a published
 article.
@@ -148,4 +153,5 @@ More articles of the same categories, inside `blog-article`:
 - `kind` of an item type: `article` gives its entries the feed, `BlogPosting` data and newest-first order; `category` and `author` mark
   what articles refer to. The feed is under the path of the type: `"url": "/news/{slug}"` has `/news/feed.xml`.
 - The field type `ref` links to entries of another type: `{"name":"team","label":"Team","type":"ref","to":"member","many":true}`.
+  While such a field points to a type, `types.delete` refuses to delete that type and names the field.
 - `per-page` works for lists of every type.

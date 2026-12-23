@@ -7,6 +7,8 @@ import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, 
 import { defaultTokens } from './tokens.js';
 import { fail } from './errors.js';
 import { normalizeFormDef } from './forms.js';
+import { checkRefTypes } from './refs.js';
+import { checkAddresses, type Addressed } from './urls.js';
 import { randomHex } from './util.js';
 
 export interface ComponentRec { html: string; description?: string }
@@ -70,12 +72,17 @@ function altsOf(raw: string | null): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** What the address of a page or entry is made of, beside the page above it or its item type. */
+const placeOf = (x: Page | Entry) => JSON.stringify([x.locale, x.slug, 'type' in x ? x.type : x.parent]);
+
 export class Site {
   readonly slug: string;
   readonly db: SiteDb;
   private readonly now: () => Date;
   /** Set while a command runs (commands/registry.ts); writes to one site never overlap. */
   step?: Step;
+  /** Set while asOne runs. */
+  private inOne = false;
 
   constructor(slug: string, db: SiteDb, now: () => Date = () => new Date()) {
     this.slug = slug;
@@ -126,6 +133,34 @@ export class Site {
       this.iso(), by, entity, id, b, a, this.step?.id ?? null, this.step?.actor ?? null, this.step?.undoes ?? null);
   }
 
+  // ---- rules between records ----
+  /**
+   * Run writes as one change. Every write that can break a rule between records goes through here, and when `fn` is done the rules hold: no
+   * page or entry has the address of another one, and no ref field points to an item type that is not there. `field`: the input that an
+   * error about an address names. `check: false`: the caller has seen to the rules itself, as far as they can hold.
+   */
+  asOne<T>(fn: () => T, { field, check = true }: { field?: string; check?: boolean } = {}): T {
+    if (this.inOne) return fn();
+    this.inOne = true;
+    try {
+      return this.db.transaction(() => {
+        const before = check ? this.addressed() : undefined;
+        const out = fn();
+        if (before) {
+          const after = this.addressed();
+          checkAddresses(before, after, field);
+          checkRefTypes(before.types, after.types);
+        }
+        return out;
+      });
+    } finally { this.inOne = false; }
+  }
+  /** What addresses depend on, without reading the texts of the entries. */
+  private addressed(): Addressed {
+    const entries = this.db.all<EntryRow>("SELECT id, type, locale, slug, title, grp, status, '{}' AS fields, '[]' AS sections, '{}' AS seo, NULL AS date, ord, updated_at FROM entries ORDER BY type, locale, ord, title");
+    return { settings: this.settings(), types: this.types(), pages: this.pages(), entries: entries.map(entryFromRow) };
+  }
+
   // ---- settings & tokens ----
   settings(): Settings {
     const raw = this.meta('settings');
@@ -135,8 +170,12 @@ export class Site {
   setSettings(by: string, next: Settings): void {
     const before = this.meta('settings');
     const s = SettingsSchema.parse(next);
-    this.setMeta('settings', JSON.stringify(s));
-    this.revise(by, 'settings', 'site', before, JSON.stringify(s));
+    const write = () => {
+      this.setMeta('settings', JSON.stringify(s));
+      this.revise(by, 'settings', 'site', before, JSON.stringify(s));
+    };
+    const languages = (x: Settings) => JSON.stringify([x.defaultLocale, x.locales]);
+    if (before !== undefined && languages(this.settings()) !== languages(s)) this.asOne(write); else write();
   }
   tokens(): Tokens {
     return TokensSchema.parse(JSON.parse(this.meta('tokens') ?? JSON.stringify(defaultTokens())));
@@ -157,15 +196,21 @@ export class Site {
     return r ? pageFromRow(r) : undefined;
   }
   putPage(by: string, p: Page): void {
-    this.writePage(by, p, this.page(p.id));
+    this.putPages(by, [p]);
   }
   /** Store several pages at once: pages that trade slugs with each other do not get in each other's way. */
   putPages(by: string, list: Page[]): void {
     this.db.transaction(() => {
       const before = list.map((p) => this.page(p.id));
-      this.freeSlugs('pages', list);
-      list.forEach((p, i) => this.writePage(by, p, before[i]));
+      this.placed(list, before, () => {
+        this.freeSlugs('pages', list);
+        list.forEach((p, i) => this.writePage(by, p, before[i]));
+      });
     });
+  }
+  /** Write pages or entries, as one change when one of them is new or gets another address. */
+  private placed<T extends Page | Entry>(list: T[], before: (T | undefined)[], write: () => void): void {
+    if (list.some((x, i) => !before[i] || placeOf(before[i]) !== placeOf(x))) this.asOne(write, { field: 'slug' }); else write();
   }
   /** Give rows that are about to be written a slug that no record can have. */
   private freeSlugs(table: 'pages' | 'entries', list: { id: string }[]): void {
@@ -187,8 +232,11 @@ export class Site {
   deletePage(by: string, id: string): void {
     const before = this.page(id);
     if (!before) return;
-    this.db.run('DELETE FROM pages WHERE id=?', id);
-    this.revise(by, 'page', id, before, undefined);
+    // Its subpages move to the top level.
+    this.asOne(() => {
+      this.db.run('DELETE FROM pages WHERE id=?', id);
+      this.revise(by, 'page', id, before, undefined);
+    });
   }
 
   // ---- sections ----
@@ -282,14 +330,18 @@ export class Site {
   }
   putType(by: string, id: string, def: ItemType): void {
     const before = this.types().get(id);
-    this.db.run('INSERT INTO item_types(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at', id, JSON.stringify(def), this.iso());
-    this.revise(by, 'type', id, before, def);
+    this.asOne(() => {
+      this.db.run('INSERT INTO item_types(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at', id, JSON.stringify(def), this.iso());
+      this.revise(by, 'type', id, before, def);
+    });
   }
   deleteType(by: string, id: string): void {
     const before = this.types().get(id);
     if (!before) return;
-    this.db.run('DELETE FROM item_types WHERE id=?', id);
-    this.revise(by, 'type', id, before, undefined);
+    this.asOne(() => {
+      this.db.run('DELETE FROM item_types WHERE id=?', id);
+      this.revise(by, 'type', id, before, undefined);
+    });
   }
   entries(type?: string): Entry[] {
     const rows = type
@@ -302,14 +354,16 @@ export class Site {
     return r ? entryFromRow(r) : undefined;
   }
   putEntry(by: string, e: Entry): void {
-    this.writeEntry(by, e, this.entry(e.id));
+    this.putEntries(by, [e]);
   }
   /** Like putPages. */
   putEntries(by: string, list: Entry[]): void {
     this.db.transaction(() => {
       const before = list.map((e) => this.entry(e.id));
-      this.freeSlugs('entries', list);
-      list.forEach((e, i) => this.writeEntry(by, e, before[i]));
+      this.placed(list, before, () => {
+        this.freeSlugs('entries', list);
+        list.forEach((e, i) => this.writeEntry(by, e, before[i]));
+      });
     });
   }
   private writeEntry(by: string, e: Entry, before: Entry | undefined): void {

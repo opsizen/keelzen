@@ -419,6 +419,6 @@ export function cssProblem(css: string): string | undefined {
   if (/<\/?style|<\/?script|<!--/i.test(css)) return 'contains HTML tags';
   if (/expression\s*\(|javascript:|behavior\s*:|-moz-binding/i.test(css)) return 'contains script-like values';
   if (/@import/i.test(css)) return 'uses @import (load fonts through tokens instead)';
-  if (/url\(\s*['"]?\s*(?!\/media\/|data:image\/|#)/i.test(css)) return 'loads url() from outside /media/';
+  for (const [, address] of css.matchAll(/url\(\s*["']?\s*([^"')\s]*)/gi)) if (!/^(\/media\/|data:image\/|#)/i.test(address!)) return `loads "${address!.slice(0, 100)}", which is not under /media/`;
   return undefined;
 }

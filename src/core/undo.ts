@@ -6,7 +6,7 @@ import { hasScope, type Actor, type Scope } from './instance.js';
 import { checkUnused } from './refs.js';
 import { SettingsSchema, TokensSchema, type Entry, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
 import type { ComponentRec, Site } from './site.js';
-import { hiddenRoutes, inLoop } from './urls.js';
+import { inLoop } from './urls.js';
 import { stableJson } from './util.js';
 
 export interface RevisionRow { id: number; at: string; actor: string; entity: string; entity_id: string; before: string | null; after: string | null; step: string | null; step_actor: string | null; undoes: string | null }
@@ -133,22 +133,15 @@ function targetsOf(site: Site, actor: Actor, rows: RevisionRow[], force: boolean
 }
 
 /**
- * Settle and tell what was written. An entry that others name in a ref field stays, like with entries.delete. Fails too when a page
- * or entry that is not put back itself would lose its address to one that is: a page that was deleted, and an article that somebody
- * wrote at its address since.
+ * Settle and tell what was written. An entry that others name in a ref field stays, like with entries.delete. The rules between records
+ * hold as for every other change (Site.asOne): a page that was deleted does not come back at the address of an article that somebody wrote
+ * since, and the other way round.
  */
 function apply(site: Site, by: string, targets: Target[]): Reverted[] {
   const last = site.db.get<{ id: number | null }>('SELECT MAX(id) AS id FROM revisions')!.id ?? 0;
   const gone = targets.flatMap((t) => (t.entity === 'entry' && t.value === undefined ? site.entry(t.id) ?? [] : []));
-  const known = new Set([...targets.map((t) => `${t.entity}:${t.id}`), ...hiddenRoutes(site.loadDraft()).map(({ route: r }) => `${r.kind}:${r.id}`)]);
-  settle(site, by, targets);
+  site.asOne(() => settle(site, by, targets));
   for (const e of gone) checkUnused(e, site.entries(), site.types());
-  const lost = hiddenRoutes(site.loadDraft()).find(({ route: r }) => !known.has(`${r.kind}:${r.id}`));
-  if (lost) {
-    const { route: r, by: other } = lost;
-    fail('address_taken', `The ${r.kind} "${r.id}" ("${r.title}") would lose its address ${r.path} to the ${other.kind} "${other.id}" ("${other.title}").`,
-      `Give it another address first: ${r.kind === 'page' ? 'pages' : 'entries'}.update {"id":"${r.id}","slug":"…"}.`);
-  }
   return site.db.all<RevisionRow>('SELECT * FROM revisions WHERE id>? ORDER BY id', last).map((r) => {
     const v = decode(r.entity, r.after ?? r.before) as { title?: string; name?: string };
     const title = r.entity === 'page' || r.entity === 'entry' ? v.title : r.entity === 'type' ? v.name : undefined;
