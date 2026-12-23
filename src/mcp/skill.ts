@@ -43,6 +43,7 @@ const BUILD = {
   patch: call('sections_patch', { id: 'home-hero', ops: [{ op: 'setText', path: '0.0.1', text: 'Your car back by tonight' }] }),
   languages: call('site_update', { patch: { locales: ['en', 'vi'] } }),
   translate: call('pages_translate', { id: 'about', locale: 'vi', slug: 'gioi-thieu', title: 'Giới thiệu' }),
+  note: call('site_update', { patch: { footer: { note: `© {year} ${SHOP}` } } }),
   quote: call('forms_create', { id: 'quote', kind: 'custom', fields: [{ name: 'phone', type: 'tel', label: 'Phone', required: true }, { name: 'job', type: 'select', label: 'What is it about?', options: ['Brakes', 'Tires'] }] }),
   blog: call('blog_setup', { categories: ['News'], authors: [EXAMPLE_AUTHOR] }),
   article: call('entries_create', { type: 'article', title: 'When to change your tires', fields: { summary: 'One or two sentences.', cover: '/media/home/workshop.png', body: '<p>…</p><h2>…</h2>', categories: ['news'], author: 'robin-example' } }),
@@ -183,7 +184,7 @@ media_update {"path":"home/workshop.png","alt":{"vi":"Hai chiếc xe trên cầu
 
 - **Settings** (\`site_get\` / \`site_update\`): name, tagline, description, \`locales\` (default \`["en"]\`), \`defaultLocale\`, \`currency\`
   (formats prices with Intl), \`timezone\`, \`business\` (schema.org type, phone, email, address, geo, hours, hoursUnlisted, mapEmbed,
-  directionsUrl, sameAs), \`header\` (menu, sticky, cta, ctaOnMobile), \`footer\`, \`dock\` (fixed call/action bar on phones),
+  directionsUrl, sameAs), \`header\` (menu, sticky, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones),
   \`announcement\` (text, href, until ISO), \`seo\`, \`logo\`, \`icon\`, \`primaryDomain\`, \`redirectToPrimary\`.
 - **Site icon**: a square PNG (512×512) or SVG in the media, set as \`icon\` (\`"/media/brand/icon.png"\`). Keelzen makes the favicon,
   touch icon, manifest and head links from it.
@@ -194,6 +195,9 @@ media_update {"path":"home/workshop.png","alt":{"vi":"Hai chiếc xe trên cầu
   or \`{days:["Su"], closed:true}\`. Days no row names show "Closed" — unless \`business.hoursUnlisted: "unknown"\`, which leaves them
   out everywhere (never invent a closing day). A booking form then needs \`booking.closedMessage\` for the days without hours.
 - **Header CTA** shows on phones too (compact); \`header.ctaOnMobile: false\` hides it below 768 px (the dock can carry it).
+- **Footer**: \`footer.note\` replaces the closing line "© … All rights reserved.", for all locales or each its own; \`{year}\` is the current
+  year, \`""\` prints no line: \`${BUILD.note}\`. \`business.sameAs\` lists the profile
+  addresses (GitHub, LinkedIn, Facebook…), shown with icon and name of the network.
 - **Pages**: one per locale, ordered list of **section** ids. slug \`""\` = home. Default locale has no URL prefix
   (\`/services\`); others do (\`/vi/dich-vu\`). Translations share a group → automatic \`hreflang\` and sitemap alternates.
 - **Sections**: real HTML with ONE root \`<section class="kz-section">\` (its \`data-kz-section\` is added for you). Edit with

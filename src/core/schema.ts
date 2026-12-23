@@ -139,7 +139,7 @@ export const BusinessSchema = z.looseObject({
   priceRange: z.string().optional(),
   mapEmbed: z.string().regex(/^https:\/\//).optional().describe('https URL for an <iframe> map (Google Maps embed URL).'),
   directionsUrl: safeHref.optional(),
-  sameAs: z.array(z.string().url()).optional().describe('Social profile URLs.'),
+  sameAs: z.array(z.string().url()).optional().describe('Addresses of social profiles: links in the footer with the icon and the name of the network (a globe and the host name when it is not known), and sameAs of schema.org.'),
 });
 
 const ctaRef = z.object({ label: localized, href: safeHref, icon: z.string().optional() });
@@ -168,6 +168,7 @@ export const SettingsSchema = z.looseObject({
   footer: z.looseObject({
     menu: z.string().default('footer'),
     text: localized.optional(),
+    note: localized.optional().describe('Closing line, printed instead of "© <year> <name>. All rights reserved.": {year} is the current year, "" prints no line.'),
   }).default({ menu: 'footer' }),
   dock: z.looseObject({
     enabled: z.boolean().default(false),

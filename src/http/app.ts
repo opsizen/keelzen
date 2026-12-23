@@ -434,7 +434,8 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const sent = url.searchParams.get('sent') ?? undefined;
     // The page names its origin (canonical link, og:url, JSON-LD), and without a domain that is what the client sent as Host.
     const origin = domainOrigin(slug, c, live.settings);
-    const key = `${slug}:${live.snapshotId}:${origin}:${c.req.path}`;
+    // The footer names the current year.
+    const key = `${slug}:${live.snapshotId}:${platform.now().getUTCFullYear()}:${origin}:${c.req.path}`;
     const cached = sent ? undefined : platform.pageCache.get(key);
     let out = cached;
     if (!out) {

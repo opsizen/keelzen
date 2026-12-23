@@ -14,6 +14,9 @@
 - You can see at once where the date of an article goes: when an agent sends `date`, `slug`, `status` or another built-in value in `fields`, the error says that it belongs next to `title`, and the guide shows a call with a date.
 - You can write pictures in the site's stylesheet with quotes, `url("/media/a.jpg")` or `url('/media/a.jpg')`, as well as without; an address outside `/media/` is still refused, and the error names it.
 - You can no longer break an article by deleting an item type it needs: `types.delete` and undo refuse while a ref field of another type points to it, and name type and field.
+- You can choose the closing line of the footer, for example the license of your content instead of "All rights reserved": on the **Settings** screen or with `site.update {"patch":{"footer":{"note":"© {year} Example Studio"}}}`, in each language of the site. `{year}` is always the current year, and an empty text prints no line.
+- You can show your profiles on social networks with their own icon: GitHub, X, Mastodon, Bluesky, Discord and Zalo no longer have the globe, and screen readers say their name. The list of profiles is on the **Settings** screen too.
+- You see the language links of the footer side by side instead of below each other.
 
 ## 1.0.0 — 2026-12-23
 

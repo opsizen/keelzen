@@ -235,12 +235,12 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzf-cols{grid-template-columns:minmax(16rem,2fr) repeat(auto-fit,minmax(11rem,1fr))}
 .kzf-cols ul ul{padding:.45rem 0 0 1rem}
 .kzf h2{font-size:var(--kz-fs-l);color:#fff;margin-bottom:.75rem}
-.kzf ul{list-style:none;padding:0;display:grid;gap:.45rem}
+.kzf-grid ul{list-style:none;padding:0;display:grid;gap:.45rem}
 .kzf a{text-decoration:none}
 .kzf a:hover{text-decoration:underline}
-.kzf-social{display:flex;gap:.5rem;margin-top:var(--kz-sp-s)}
+.kzf-social{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:var(--kz-sp-s)}
 .kzf-social a{display:grid;place-items:center;width:2.75rem;height:2.75rem;border:1px solid var(--kz-line);border-radius:50%}
-.kzf-bottom{margin-top:var(--kz-sp-xl);padding-top:var(--kz-sp-s);border-top:1px solid var(--kz-line);font-size:var(--kz-fs-s);color:var(--kz-fg-muted);display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;justify-content:space-between}
+.kzf-bottom{margin-top:var(--kz-sp-xl);padding-top:var(--kz-sp-s);border-top:1px solid var(--kz-line);font-size:var(--kz-fs-s);color:var(--kz-fg-muted);display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.5rem;justify-content:space-between}
 .kz-dock{display:none}
 @media (max-width:1023px){
 .kz-grid.cols-4,.kz-grid.cols-5{grid-template-columns:repeat(2,minmax(0,1fr))}

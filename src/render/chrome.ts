@@ -73,7 +73,7 @@ export function footerHtml(ctx: RenderCtx): string {
   const about = pick(s.footer.text, L, s.defaultLocale) || pick(s.description, L, s.defaultLocale);
   const social = (b.sameAs ?? []).map((u) => {
     const si = socialIcon(u);
-    return `<a href="${escAttr(u)}" rel="noopener" aria-label="${escAttr(si.label)}">${icon(si.icon)}</a>`;
+    return `<a href="${escAttr(u)}" rel="noopener" aria-label="${escAttr(si.label)}" title="${escAttr(si.label)}">${icon(si.icon)}</a>`;
   }).join('');
   const contact: string[] = [];
   const addr = addressLine(ctx);
@@ -87,7 +87,10 @@ export function footerHtml(ctx: RenderCtx): string {
     contact.length || items.length ? `<div>${contact.length ? `<h2>${escHtml(t(L, 'contact'))}</h2>` : ''}<ul>${contact.join('')}${itemList(items)}</ul></div>` : '',
     hours ? `<div><h2>${escHtml(t(L, 'hours'))}</h2>${hours}</div>` : '',
   ].filter(Boolean);
-  return `<footer class="kzf"><div class="kz-container"><div class="kzf-grid${groups.length ? ' kzf-cols' : ''}">${cols.join('')}</div><div class="kzf-bottom"><span>${escHtml(t(L, 'rights', { year: ctx.now.getUTCFullYear(), name: s.name }))}</span>${languagesHtml(ctx, 'kz-chips')}</div></div></footer>`;
+  const year = ctx.now.getUTCFullYear();
+  const note = s.footer.note === undefined ? t(L, 'rights', { year, name: s.name }) : pick(s.footer.note, L, s.defaultLocale).replaceAll('{year}', String(year)).trim();
+  const bottom = (note && `<span>${escHtml(note)}</span>`) + languagesHtml(ctx, 'kz-chips');
+  return `<footer class="kzf"><div class="kz-container"><div class="kzf-grid${groups.length ? ' kzf-cols' : ''}">${cols.join('')}</div>${bottom && `<div class="kzf-bottom">${bottom}</div>`}</div></footer>`;
 }
 
 export function dockHtml(ctx: RenderCtx): string {

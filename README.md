@@ -181,6 +181,22 @@ An item with sub-items can do without a link; it is then only a heading. Agents 
 {"name":"footer","items":[{"label":"Workshop","children":[{"label":"Services","href":"/services"},{"label":"About","href":"/about"}]}]}
 ```
 
+### Footer
+
+The footer ends with "© 2027 Example Studio. All rights reserved." with the current year and the name of your site. On the **Settings**
+screen you can write a line of your own instead, for example the license of your content, in each language of the site. `{year}` in it
+stands for the current year, and an empty line prints nothing.
+
+On the same screen you list your profiles on social networks, one address per line. GitHub, X, LinkedIn, YouTube, Facebook, Instagram,
+TikTok, Mastodon, Bluesky, Discord, Zalo, Yelp and Google are shown with their icon, any other address with a globe. Screen readers say
+the name of the network, or the host name of the address. A Mastodon server that Keelzen does not know has the globe too.
+
+Agents send both with `site.update`; `"note": null` brings the standard line back:
+
+```json
+{"patch":{"footer":{"note":{"en":"© {year} Example Studio. Texts under CC BY 4.0.","es":"© {year} Example Studio. Textos bajo CC BY 4.0."}},"business":{"sameAs":["https://github.com/example","https://mastodon.social/@example"]}}}
+```
+
 ### Take a change back
 
 The **Publish** screen lists every change of the draft. **Undo** on a line shows the changed texts before and after, with a button for the
