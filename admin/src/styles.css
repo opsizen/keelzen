@@ -151,6 +151,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .alert{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:var(--r-sm);margin:0}
 .alert.bad{background:var(--bad-soft);color:var(--bad)}.alert.bad b{color:var(--bad)}.alert.warn{background:var(--warn-soft);color:var(--warn)}
 .alert p{margin:4px 0 0}.alert .issues{color:var(--ink-2)}
+/* The lines of a change: what kind of text it is, then the text. */
+.changed{list-style:none;margin:8px 0;padding:0;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2)}
+.changed li{display:flex;flex-direction:column;gap:2px;padding:8px 12px;overflow-wrap:anywhere}.changed li+li{border-top:1px solid var(--line)}
 pre.code{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;overflow:auto;font:12.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;margin:8px 0}
 code.token{padding:8px;font-size:13px;word-break:break-all}
 

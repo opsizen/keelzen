@@ -1,10 +1,12 @@
 // Media: grid, drag & drop upload (lib/upload.ts), alt text, delete.
 import { useRef, useState } from 'react';
 import { cleanName, MAX_MEDIA_BYTES, uploadFile } from '../lib/upload';
+import { useTyped } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { useT } from '../i18n';
-import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { FormModal } from '../ui/FormModal';
+import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { draftSrc, type MediaItem } from './shared';
 
 export default function Media() {
@@ -85,24 +87,19 @@ function EditMedia({ item, onClose, onSaved, onDelete }: { item: MediaItem; onCl
   const def = settings?.defaultLocale ?? 'en';
   // Other locales get their own alt text; empty means "use the default-locale text".
   const others = (settings?.locales ?? []).filter((l) => l !== def);
-  const [alt, setAlt] = useState(item.alt ?? '');
-  const [alts, setAlts] = useState<Record<string, string>>(() => ({ ...(item.alts ?? {}) }));
+  const { form: { alt, alts }, set, dirty } = useTyped({ alt: item.alt ?? '', alts: Object.fromEntries(others.map((l) => [l, item.alts?.[l] ?? ''])) });
   const save = () => site.call('media.update', others.length ? { path: item.path, alt: { [def]: alt, ...Object.fromEntries(others.map((l) => [l, alts[l] ?? ''])) } } : { path: item.path, alt });
   const snippet = `<img src="${item.src}" alt="${alt.replace(/"/g, '&quot;')}">`;
   return (
-    <Modal wide title={item.path} onClose={onClose} footer={<>
-      {onDelete && <Btn kind="bad" icon="trash" onClick={onDelete}>{t('common.delete')}</Btn>}
-      <span className="grow" />
-      <Btn onClick={onClose}>{t('common.cancel')}</Btn>
-      {s.can('media.update') && <Btn kind="pri" onClick={async () => { if (await run(save)) onSaved(); }}>{t('common.save')}</Btn>}
-    </>}>
+    <FormModal wide dirty={dirty} title={item.path} onClose={onClose} start={onDelete && <Btn kind="bad" icon="trash" onClick={onDelete}>{t('common.delete')}</Btn>}
+      footer={s.can('media.update') && <Btn kind="pri" onClick={async () => { if (await run(save)) onSaved(); }}>{t('common.save')}</Btn>}>
       <div className="media-edit">
         {item.mime.startsWith('image/') ? <img src={draftSrc(item, site.slug)} alt={alt} /> : <Icon name="page" size={48} />}
         <div className="form">
-          <Field label={others.length ? `${t('media.alt')} · ${def.toUpperCase()}` : t('media.alt')} hint={t('media.altHint')}><textarea className="inp" rows={3} maxLength={300} value={alt} onChange={(e) => setAlt(e.target.value)} readOnly={!s.can('media.update')} /></Field>
+          <Field label={others.length ? `${t('media.alt')} · ${def.toUpperCase()}` : t('media.alt')} hint={t('media.altHint')}><textarea className="inp" rows={3} maxLength={300} value={alt} onChange={(e) => set({ alt: e.target.value })} readOnly={!s.can('media.update')} /></Field>
           {others.map((l) => (
             <Field key={l} label={`${t('media.alt')} · ${l.toUpperCase()}`} hint={t('media.altLocaleHint', { locale: def.toUpperCase() })}>
-              <textarea className="inp" rows={2} maxLength={300} lang={l} value={alts[l] ?? ''} placeholder={alt} onChange={(e) => setAlts({ ...alts, [l]: e.target.value })} readOnly={!s.can('media.update')} />
+              <textarea className="inp" rows={2} maxLength={300} lang={l} value={alts[l] ?? ''} placeholder={alt} onChange={(e) => set({ alts: { ...alts, [l]: e.target.value } })} readOnly={!s.can('media.update')} />
             </Field>
           ))}
           <dl className="meta">
@@ -114,6 +111,6 @@ function EditMedia({ item, onClose, onSaved, onDelete }: { item: MediaItem; onCl
           <div className="row"><code className="ellipsis grow">{snippet}</code><CopyBtn text={snippet} /></div>
         </div>
       </div>
-    </Modal>
+    </FormModal>
   );
 }

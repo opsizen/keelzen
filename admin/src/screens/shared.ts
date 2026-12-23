@@ -30,7 +30,17 @@ export function loc(v: Localized | undefined, locale: string): string {
   return v[locale] ?? Object.values(v)[0] ?? '';
 }
 
-/** The texts of a revision, cut down to the lines that differ with two lines around them; null: the record was not there. */
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** What a form shows after the server answered: `stored`, except in the fields that changed since the form was `was`. */
+export const mergeTyped = <T extends object>(now: T, was: T, stored: T): T =>
+  Object.fromEntries(Object.keys(stored).map((k) => [k, same(now[k as keyof T], was[k as keyof T]) ? stored[k as keyof T] : now[k as keyof T]])) as T;
+
+/** Whether `stored` has another new text for a field that changed in the form too. */
+export const clashes = <T extends object>(now: T, was: T, stored: T): boolean =>
+  (Object.keys(stored) as (keyof T)[]).some((k) => !same(now[k], was[k]) && !same(stored[k], was[k]) && !same(stored[k], now[k]));
+
+/** The source of a revision, cut down to the lines that differ with two lines around them; null: the record was not there. */
 export function changedText(before: string | null, after: string | null): { before: string | null; after: string | null } {
   const lines = (s: string | null): string[] => {
     try { const v: unknown = JSON.parse(s ?? ''); if (v && typeof v === 'object') return JSON.stringify(v, null, 2).split('\n'); } catch { /* HTML */ }

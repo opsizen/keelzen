@@ -475,7 +475,7 @@ describe('shared helpers', () => {
     expect(loc('Name', 'vi')).toBe('Name');
     expect(actorName('claude (tok_123)')).toBe('claude');
   });
-  it('cuts the texts of a revision down to what differs', () => {
+  it('cuts the source of a revision down to what differs', () => {
     expect(changedText('a\nb\nc\nold\nd\ne\nf', 'a\nb\nc\nnew\nd\ne\nf')).toEqual({ before: '…\nb\nc\nold\nd\ne\n…', after: '…\nb\nc\nnew\nd\ne\n…' });
     expect(changedText('{"title":"A","slug":"x"}', '{"title":"B","slug":"x"}')).toEqual({ before: '{\n  "title": "A",\n  "slug": "x"\n}', after: '{\n  "title": "B",\n  "slug": "x"\n}' });
     expect(changedText(null, '<p>New</p>')).toEqual({ before: null, after: '<p>New</p>' });
@@ -588,7 +588,11 @@ describe('components', () => {
       });
       expect(screen.queryByRole('button', { name: 'Undo: Design home' })).toBe(null);
       fireEvent.click(screen.getByRole('button', { name: 'Undo: Section home' }));
-      expect(await screen.findByText('<h1>Old</h1>')).toBeTruthy();
+      expect((await screen.findByRole('region', { name: 'Before' })).textContent).toBe('BeforeHeading 1Old');
+      expect(screen.getByRole('region', { name: 'After' }).textContent).toBe('AfterHeading 1New');
+      expect(document.querySelector('dialog')!.textContent).not.toContain('<h1>');
+      fireEvent.click(screen.getByRole('button', { name: 'Show the HTML' }));
+      expect(screen.getByText('<h1>Old</h1>')).toBeTruthy();
       expect(screen.getByText('<h1>New</h1>')).toBeTruthy();
       expect(screen.getByRole('alert').textContent).toContain('kim');
       expect(calls.some(([n]) => n === 'revisions.revert')).toBe(false);

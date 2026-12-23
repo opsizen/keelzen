@@ -64,6 +64,7 @@ export default function SectionEditor({ pageId, sectionId }: { pageId: string; s
     if (!canEdit || !dirty || busy) return;
     setBusy(true);
     setError(undefined);
+    const sent = { code, edits };
     try {
       const read = () => site.call<Section>('sections.get', { id: sectionId });
       let patch = ops;
@@ -80,7 +81,11 @@ export default function SectionEditor({ pageId, sectionId }: { pageId: string; s
         },
       });
       if (!done) return;
-      show(await read());
+      const now = await read();
+      setStored(now);
+      // What was typed while it was saved stays, and is unsaved.
+      setCode((x) => (x === sent.code ? now.html : x));
+      setEdits((x) => Object.fromEntries(Object.entries(x).filter(([k, v]) => v !== sent.edits[k])));
       setVersion((x) => x + 1);
       toast(t('common.saved'));
       void checkIssues();

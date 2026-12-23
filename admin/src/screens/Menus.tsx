@@ -1,9 +1,10 @@
 // Menus per content language: items with label + link and one level of children; reorder, save, delete.
 import { useEffect, useState } from 'react';
+import { useUnsaved } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Btn, Card, Empty, ErrorBox, Icon, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad } from '../ui/kit';
-import { moveItem, type MenuItem } from './shared';
+import { moveItem, same, type MenuItem } from './shared';
 
 interface Menu { name: string; locale: string; items: MenuItem[] }
 
@@ -15,25 +16,36 @@ export default function Menus() {
   const confirm = useConfirm();
   const data = useLoad(() => site.call<{ menus: Menu[] }>('menus.list'), [site.slug]);
   const [name, setName] = useState('main');
-  const [items, setItems] = useState<MenuItem[]>([]);
+  /** Changed items by language and menu, so that another tab or another language does not lose them. */
+  const [edits, setEdits] = useState<Record<string, MenuItem[]>>({});
   const [errs, setErrs] = useState<Record<string, string>>({});
   const menus = (data.data?.menus ?? []).filter((m) => m.locale === site.locale);
-  const names = [...new Set(['main', 'footer', ...(data.data?.menus ?? []).map((m) => m.name)])];
+  const names = [...new Set(['main', 'footer', ...(data.data?.menus ?? []).map((m) => m.name), ...Object.keys(edits).map((key) => key.split('/')[1]!)])];
   const current = menus.find((m) => m.name === name);
-  useEffect(() => { setItems(structuredClone(current?.items ?? [])); setErrs({}); }, [current, name, site.locale]);
+  const at = `${site.locale}/${name}`;
+  const items = edits[at] ?? current?.items ?? [];
+  const setItems = (next: MenuItem[]) => setEdits((e) => ({ ...e, [at]: next }));
+  useEffect(() => setErrs({}), [at]);
+  const unsaved = (key: string) => key in edits && !same(edits[key], data.data?.menus.find((m) => `${m.locale}/${m.name}` === key)?.items ?? []);
+  const dirty = unsaved(at);
+  useUnsaved(Object.keys(edits).some(unsaved));
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
   if (!data.data) return <Loading />;
   const canEdit = s.can('menus.set');
-  const dirty = JSON.stringify(items) !== JSON.stringify(current?.items ?? []);
   const save = async () => {
     const r = await run(async () => {
-      try { return await site.call('menus.set', { name, locale: site.locale, items }); } catch (e) { setErrs(fieldErrors(e)); throw e; }
+      try { return await site.call<Menu>('menus.set', { name, locale: site.locale, items }); } catch (e) { setErrs(fieldErrors(e)); throw e; }
     });
-    if (r) { setErrs({}); data.reload(); }
+    if (!r) return;
+    setErrs({});
+    data.set({ menus: current ? data.data!.menus.map((m) => (m === current ? r : m)) : [...data.data!.menus, r] });
+    // What was changed while it was saved stays.
+    setEdits((e) => { const { [at]: now, ...rest } = e; return now === items ? rest : e; });
+    data.reload();
   };
   const del = async () => {
     if (!(await confirm(t('menus.confirmDelete', { name }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('menus.delete', { name, locale: site.locale }), t('menus.deleted'))) data.reload();
+    if (await run(() => site.call('menus.delete', { name, locale: site.locale }), t('menus.deleted'))) { setEdits(({ [at]: _gone, ...rest }) => rest); data.reload(); }
   };
   const addMenu = () => {
     const n = prompt(t('menus.newName'))?.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
@@ -72,7 +84,7 @@ export default function Menus() {
         <Btn kind="pri" icon="check" disabled={!dirty} onClick={save}>{t('common.save')}</Btn>
       </>} />
       <div className="tabs" role="tablist">
-        {names.map((n) => <button key={n} type="button" role="tab" aria-selected={n === name} className={n === name ? 'on' : ''} onClick={() => setName(n)}>{n}{!menus.some((m) => m.name === n) && <> <Tag>{t('menus.notSet')}</Tag></>}</button>)}
+        {names.map((n) => <button key={n} type="button" role="tab" aria-selected={n === name} className={n === name ? 'on' : ''} onClick={() => setName(n)}>{n}{unsaved(`${site.locale}/${n}`) ? <> <Tag kind="warn">{t('sections.unsaved')}</Tag></> : !menus.some((m) => m.name === n) && <> <Tag>{t('menus.notSet')}</Tag></>}</button>)}
       </div>
       <Card actions={canEdit && current && s.can('menus.delete') ? <Btn small kind="ghost" icon="trash" onClick={del}>{t('common.delete')}</Btn> : undefined} title={name}>
         <p className="hint">{t('menus.subHint')}</p>

@@ -1,9 +1,11 @@
 // Agents & tokens: connect an AI agent (copy-ready MCP config), create/revoke scoped tokens, journal filtered by agent.
 import { useMemo, useState } from 'react';
 import { api, SCOPES, type Scope } from '../lib/api';
+import { useTyped } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { useT } from '../i18n';
+import { FormModal } from '../ui/FormModal';
 import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
 import { actorName, mcpConfigs, type JournalEntry } from './shared';
 
@@ -138,26 +140,24 @@ function CreateToken({ onClose, onDone }: { onClose: () => void; onDone: (token:
   const t = useT();
   const site = useSite();
   const run = useAction();
-  const [name, setName] = useState('');
-  const [scope, setScope] = useState<Scope>('publish');
-  const [bind, setBind] = useState(true);
+  const { form: { name, scope, bind }, set, dirty } = useTyped({ name: '', scope: 'publish' as Scope, bind: true });
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await run(() => api.call<{ token: string }>('auth.tokens.create', { name, scopes: [scope], ...(bind && scope !== 'admin' ? { site: site.slug } : {}) }), '');
     if (r) onDone(r.token, name);
   };
   return (
-    <Modal title={t('agents.newToken')} onClose={onClose} footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="pri" type="submit" form="new-token" disabled={!name.trim()}>{t('common.create')}</Btn></>}>
+    <FormModal dirty={dirty} title={t('agents.newToken')} onClose={onClose} footer={<Btn kind="pri" type="submit" form="new-token" disabled={!name.trim()}>{t('common.create')}</Btn>}>
       <form id="new-token" className="form" onSubmit={submit}>
-        <Field label={t('agents.name')} hint={t('agents.nameHint')}><input className="inp" autoFocus required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="claude-builder" /></Field>
+        <Field label={t('agents.name')} hint={t('agents.nameHint')}><input className="inp" autoFocus required maxLength={80} value={name} onChange={(e) => set({ name: e.target.value })} placeholder="claude-builder" /></Field>
         <fieldset className="scopes">
           <legend className="lbl">{t('agents.scope')}</legend>
           {SCOPES.map((sc) => (
-            <label key={sc} className="radio"><input type="radio" name="scope" checked={scope === sc} onChange={() => setScope(sc)} /><b>{sc}</b><span className="sub">{t('scope.' + sc)}</span></label>
+            <label key={sc} className="radio"><input type="radio" name="scope" checked={scope === sc} onChange={() => set({ scope: sc })} /><b>{sc}</b><span className="sub">{t('scope.' + sc)}</span></label>
           ))}
         </fieldset>
-        <label className="check"><input type="checkbox" checked={bind && scope !== 'admin'} disabled={scope === 'admin'} onChange={(e) => setBind(e.target.checked)} />{t('agents.bindSite', { site: site.slug })}</label>
+        <label className="check"><input type="checkbox" checked={bind && scope !== 'admin'} disabled={scope === 'admin'} onChange={(e) => set({ bind: e.target.checked })} />{t('agents.bindSite', { site: site.slug })}</label>
       </form>
-    </Modal>
+    </FormModal>
   );
 }

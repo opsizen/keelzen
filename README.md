@@ -156,7 +156,8 @@ its cover. Without any of these a page shows its first picture that is at least 
 
 You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the preview,
 and what you do not touch stays as it is. The second tab has the HTML. On the **Blog** screen you set up a blog, write articles with
-headings, lists, links and pictures, save them as a draft or publish them ([docs/blog.md](docs/blog.md)). When somebody else saved the
+headings, lists, links and pictures, save them as a draft or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not save
+is not lost by accident: the admin asks before you leave a form or close a dialog. When somebody else saved the
 same section, page or article while you were writing, the admin never replaces their version unasked. A publish takes the whole draft
 live, so the admin first lists everything else that is waiting. Only what the list shows goes live: when somebody saves something while
 you look at it, in the admin, through an agent or in the shell, nothing is published yet, and you get the fresh list with that change
@@ -182,8 +183,9 @@ An item with sub-items can do without a link; it is then only a heading. Agents 
 
 ### Take a change back
 
-The **Publish** screen lists every change of the draft. **Undo** on a line shows the text before and after, and puts that one record back;
-everything else stays. The undo is in the list too, so you can undo it. Publish to bring it to the live site.
+The **Publish** screen lists every change of the draft. **Undo** on a line shows the changed texts before and after, with a button for the
+HTML, and puts that one record back; everything else stays. The undo is in the list too, so you can undo it. Publish to bring it to the
+live site.
 
 - **Roll back** makes an older version live at once, with its pictures. The draft keeps the newer state, so the admin offers to restore
   it as well.

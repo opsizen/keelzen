@@ -1,5 +1,6 @@
 // Design: color tokens with swatches and contrast check, fonts, spacing, radius, shapes; presets; components list.
 import { useEffect, useState } from 'react';
+import { useUnsaved } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Btn, Card, Empty, ErrorBox, Field, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
@@ -42,10 +43,11 @@ export default function Design() {
   const [contrast, setContrast] = useState<Contrast[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (data.data) { setTok(structuredClone(data.data.tokens)); setContrast(data.data.contrast); } }, [data.data]);
+  const dirty = !!tok && !!data.data && JSON.stringify(tok) !== JSON.stringify(data.data.tokens);
+  useUnsaved(dirty);
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
   if (!data.data || !tok) return <Loading />;
   const canEdit = s.can('tokens.update');
-  const dirty = JSON.stringify(tok) !== JSON.stringify(data.data.tokens);
   const setColor = (role: string, v: string) => setTok({ ...tok, colors: { ...tok.colors, [role]: v } });
   const save = async () => {
     setBusy(true);

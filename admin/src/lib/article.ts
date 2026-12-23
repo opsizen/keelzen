@@ -1,6 +1,6 @@
 // The form of an article: entry → form, form → input of entries.create and entries.update with only what changed.
 import { tryDecode } from '../../../src/core/util';
-import { coerceField, dayIn, refValues, today, type Entry, type ItemType } from '../screens/shared';
+import { coerceField, dayIn, mergeTyped, refValues, same, today, type Entry, type ItemType } from '../screens/shared';
 
 export interface ArticleForm {
   title: string;
@@ -25,7 +25,6 @@ export function articleForm(type: ItemType, e: Entry | null, tz: string): Articl
   };
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export const sameForm = (a: ArticleForm, b: ArticleForm) => same(a, b);
 
 /** Input for the server. With `base` (an existing article) only what differs from it; an emptied value deletes the stored one. */
@@ -70,7 +69,6 @@ export function articleFiles(type: ItemType, f: ArticleForm): Set<string> {
 
 /** After saving `sent`, the form shows what the server stored, except where somebody typed on while it was saved. */
 export function mergeForm(now: ArticleForm, sent: ArticleForm, stored: ArticleForm): ArticleForm {
-  const pick = <T extends object>(n: T, s: T, d: T): T => Object.fromEntries(Object.keys(d).map((k) => [k, same(n[k as keyof T], s[k as keyof T]) ? d[k as keyof T] : n[k as keyof T]])) as T;
   // The status is chosen by the button that saved.
-  return { ...pick(now, sent, stored), status: stored.status, fields: pick(now.fields, sent.fields, stored.fields) };
+  return { ...mergeTyped(now, sent, stored), status: stored.status, fields: mergeTyped(now.fields, sent.fields, stored.fields) };
 }

@@ -1,6 +1,6 @@
 // SEO: site defaults (title template, share image, noindex) and a per-page overview with quick fixes for title/description.
-import { useEffect, useState } from 'react';
 import { useSession, useSite } from '../lib/session';
+import { useTyped, useUnsaved } from '../lib/editing';
 import { siteHref } from '../lib/router';
 import { useT } from '../i18n';
 import { Btn, Card, ErrorBox, Field, FieldGroup, Loading, PageHead, Tag, useAction, useLoad } from '../ui/kit';
@@ -16,8 +16,8 @@ export default function Seo() {
   const site = useSite();
   const run = useAction();
   const seoDefaults = (site.info!.settings.seo ?? {}) as { titleTemplate?: string; image?: string; noindex?: boolean };
-  const [d, setD] = useState({ titleTemplate: seoDefaults.titleTemplate ?? '%s | %site', image: seoDefaults.image ?? '', noindex: !!seoDefaults.noindex });
-  useEffect(() => setD({ titleTemplate: seoDefaults.titleTemplate ?? '%s | %site', image: seoDefaults.image ?? '', noindex: !!seoDefaults.noindex }), [site.info]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { form: d, set, dirty, saved } = useTyped({ titleTemplate: seoDefaults.titleTemplate ?? '%s | %site', image: seoDefaults.image ?? '', noindex: !!seoDefaults.noindex });
+  useUnsaved(dirty);
   const pages = useLoad(async () => {
     const list = await site.call<{ pages: PageSummary[] }>('pages.list', { locale: site.locale });
     // pages.list has no SEO fields: read each page (sites have tens of pages, not thousands).
@@ -25,7 +25,7 @@ export default function Seo() {
   }, [site.slug, site.locale]);
   const saveDefaults = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await run(() => site.call('site.update', { patch: { seo: { titleTemplate: d.titleTemplate, image: d.image || null, noindex: d.noindex } } }))) site.reload();
+    if (await run(() => site.call('site.update', { patch: { seo: { titleTemplate: d.titleTemplate, image: d.image || null, noindex: d.noindex } } }))) { saved(d); site.reload(); }
   };
   return (
     <>
@@ -34,10 +34,10 @@ export default function Seo() {
         <form className="form" onSubmit={saveDefaults}>
           <fieldset disabled={!s.can('site.update')}>
             <div className="grid g2">
-              <Field label={t('seo.titleTemplate')} hint={t('seo.titleTemplateHint')}><input className="inp mono" value={d.titleTemplate} onChange={(e) => setD({ ...d, titleTemplate: e.target.value })} /></Field>
-              <FieldGroup label={t('seo.image')} hint={t('seo.siteImageHint')}><PictureInput url types={SHARE_TYPES} label={t('seo.image')} readOnly={!s.can('site.update')} value={d.image} onChange={(image) => setD((x) => ({ ...x, image }))} /></FieldGroup>
+              <Field label={t('seo.titleTemplate')} hint={t('seo.titleTemplateHint')}><input className="inp mono" value={d.titleTemplate} onChange={(e) => set({ titleTemplate: e.target.value })} /></Field>
+              <FieldGroup label={t('seo.image')} hint={t('seo.siteImageHint')}><PictureInput url types={SHARE_TYPES} label={t('seo.image')} readOnly={!s.can('site.update')} value={d.image} onChange={(image) => set({ image })} /></FieldGroup>
             </div>
-            <label className="check"><input type="checkbox" checked={d.noindex} onChange={(e) => setD({ ...d, noindex: e.target.checked })} />{t('seo.siteNoindex')}</label>
+            <label className="check"><input type="checkbox" checked={d.noindex} onChange={(e) => set({ noindex: e.target.checked })} />{t('seo.siteNoindex')}</label>
             <div className="row"><Btn kind="pri" type="submit">{t('common.save')}</Btn></div>
           </fieldset>
         </form>

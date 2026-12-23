@@ -1,9 +1,11 @@
 // Pages: one row per translation group, one column per locale (translation status), create, translate, delete.
 import { useState } from 'react';
 import { useSession, useSite } from '../lib/session';
-import { go, siteHref } from '../lib/router';
+import { useTyped } from '../lib/editing';
+import { goSaved, siteHref } from '../lib/router';
 import { useT } from '../i18n';
-import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad } from '../ui/kit';
+import { FormModal } from '../ui/FormModal';
+import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad } from '../ui/kit';
 import { translationMatrix, type PageSummary } from './shared';
 
 export default function Pages() {
@@ -63,8 +65,8 @@ export default function Pages() {
           </div>
         </Card>
       )}
-      {creating && <CreatePage onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); go(siteHref(site.slug, 'pages', id)); }} />}
-      {translating && <TranslatePage {...translating} onClose={() => setTranslating(null)} onDone={(id) => { setTranslating(null); go(siteHref(site.slug, 'pages', id)); }} />}
+      {creating && <CreatePage onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); goSaved(siteHref(site.slug, 'pages', id)); }} />}
+      {translating && <TranslatePage {...translating} onClose={() => setTranslating(null)} onDone={(id) => { setTranslating(null); goSaved(siteHref(site.slug, 'pages', id)); }} />}
     </>
   );
 }
@@ -75,7 +77,7 @@ function CreatePage({ onClose, onDone }: { onClose: () => void; onDone: (id: str
   const t = useT();
   const site = useSite();
   const run = useAction();
-  const [f, setF] = useState({ title: '', slug: '', locale: site.locale, status: 'draft', description: '' });
+  const { form: f, set, dirty } = useTyped({ title: '', slug: '', locale: site.locale, status: 'draft', description: '' });
   const [errs, setErrs] = useState<Record<string, string>>({});
   const slug = f.slug || slugify(f.title);
   const submit = async (e: React.FormEvent) => {
@@ -88,21 +90,21 @@ function CreatePage({ onClose, onDone }: { onClose: () => void; onDone: (id: str
     if (r) onDone(r.id);
   };
   return (
-    <Modal title={t('pages.new')} onClose={onClose} footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="pri" type="submit" form="create-page" disabled={!f.title}>{t('common.create')}</Btn></>}>
+    <FormModal dirty={dirty} title={t('pages.new')} onClose={onClose} footer={<Btn kind="pri" type="submit" form="create-page" disabled={!f.title}>{t('common.create')}</Btn>}>
       <form id="create-page" className="form" onSubmit={submit}>
-        <Field label={t('pages.title')} error={errs.title}><input className="inp" required autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
-        <Field label={t('pages.slug')} hint={t('pages.slugHint')} error={errs.slug}><input className="inp mono" value={f.slug} placeholder={slug} onChange={(e) => setF({ ...f, slug: e.target.value })} /></Field>
+        <Field label={t('pages.title')} error={errs.title}><input className="inp" required autoFocus value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+        <Field label={t('pages.slug')} hint={t('pages.slugHint')} error={errs.slug}><input className="inp mono" value={f.slug} placeholder={slug} onChange={(e) => set({ slug: e.target.value })} /></Field>
         <div className="grid g2">
           <Field label={t('common.language')} error={errs.locale}>
-            <select className="inp" value={f.locale} onChange={(e) => setF({ ...f, locale: e.target.value })}>{site.info!.settings.locales.map((l) => <option key={l}>{l}</option>)}</select>
+            <select className="inp" value={f.locale} onChange={(e) => set({ locale: e.target.value })}>{site.info!.settings.locales.map((l) => <option key={l}>{l}</option>)}</select>
           </Field>
           <Field label={t('common.status')}>
-            <select className="inp" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="draft">{t('status.draft')}</option><option value="published">{t('status.published')}</option></select>
+            <select className="inp" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="draft">{t('status.draft')}</option><option value="published">{t('status.published')}</option></select>
           </Field>
         </div>
-        <Field label={t('seo.description')} hint={t('seo.descriptionHint')} error={errs['seo.description']}><textarea className="inp" rows={2} maxLength={400} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+        <Field label={t('seo.description')} hint={t('seo.descriptionHint')} error={errs['seo.description']}><textarea className="inp" rows={2} maxLength={400} value={f.description} onChange={(e) => set({ description: e.target.value })} /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -110,20 +112,19 @@ function TranslatePage({ page, locale, onClose, onDone }: { page: PageSummary; l
   const t = useT();
   const site = useSite();
   const run = useAction();
-  const [title, setTitle] = useState(page.title);
-  const [slug, setSlug] = useState(page.slug);
+  const { form: f, set, dirty } = useTyped({ title: page.title, slug: page.slug });
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const r = await run(() => site.call<PageSummary>('pages.translate', { id: page.id, locale, title, slug }), t('pages.translated'));
+    const r = await run(() => site.call<PageSummary>('pages.translate', { id: page.id, locale, ...f }), t('pages.translated'));
     if (r) onDone(r.id);
   };
   return (
-    <Modal title={t('pages.translateTo', { title: page.title, locale: locale.toUpperCase() })} onClose={onClose} footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="pri" type="submit" form="tr-page">{t('pages.translate')}</Btn></>}>
+    <FormModal dirty={dirty} title={t('pages.translateTo', { title: page.title, locale: locale.toUpperCase() })} onClose={onClose} footer={<Btn kind="pri" type="submit" form="tr-page">{t('pages.translate')}</Btn>}>
       <form id="tr-page" className="form" onSubmit={submit}>
         <p className="hint">{t('pages.translateHint')}</p>
-        <Field label={t('pages.title')}><input className="inp" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-        <Field label={t('pages.slug')} hint={t('pages.slugHint')}><input className="inp mono" value={slug} onChange={(e) => setSlug(e.target.value)} /></Field>
+        <Field label={t('pages.title')}><input className="inp" autoFocus value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+        <Field label={t('pages.slug')} hint={t('pages.slugHint')}><input className="inp mono" value={f.slug} onChange={(e) => set({ slug: e.target.value })} /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }

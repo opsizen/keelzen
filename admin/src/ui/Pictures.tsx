@@ -6,7 +6,8 @@ import { MAX_MEDIA_BYTES, uploadNew } from '../lib/upload';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { draftSrc, type MediaItem } from '../screens/shared';
-import { Btn, Empty, ErrorBox, Field, Icon, Loading, Modal, useAction, useLoad, useToast } from './kit';
+import { FormModal } from './FormModal';
+import { Btn, Empty, ErrorBox, Field, Icon, Loading, useAction, useLoad, useToast } from './kit';
 
 export interface Picked { src: string; alt: string }
 
@@ -42,7 +43,7 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale }: { onPick
   const shown = (list.data?.media ?? []).filter((m) => fits(m) && (!q || `${m.path} ${m.alt ?? ''}`.toLowerCase().includes(q.toLowerCase())));
   // In the body, not in the form that holds the field: Enter in the search must not send that form.
   return createPortal(
-    <Modal wide title={t('pic.title')} onClose={onClose} footer={askAlt && chosen && <Btn kind="pri" onClick={() => onPick({ src: chosen.src, alt: alt.trim() })}>{t('pic.insert')}</Btn>}>
+    <FormModal wide dirty={!!askAlt && !!chosen && alt !== altOf(chosen)} title={t('pic.title')} onClose={onClose} footer={askAlt && chosen && <Btn kind="pri" onClick={() => onPick({ src: chosen.src, alt: alt.trim() })}>{t('pic.insert')}</Btn>}>
       <div className="stack">
         <div className="row wrap">
           <input className="inp sm grow" type="search" placeholder={t('common.filter')} aria-label={t('common.filter')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -65,7 +66,7 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale }: { onPick
           </ul>
         )}
       </div>
-    </Modal>, document.body);
+    </FormModal>, document.body);
 }
 
 /** `url`: the field also takes the address of a picture elsewhere, so it can be typed. `required`: it can be changed but not removed. */

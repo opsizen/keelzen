@@ -1,5 +1,6 @@
 // Redirects: manual and automatic (added when a published path changes); add, change, delete.
 import { useState } from 'react';
+import { useUnsaved } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Btn, Card, Empty, ErrorBox, Field, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad } from '../ui/kit';
@@ -15,6 +16,7 @@ export default function Redirects() {
   const list = useLoad(() => site.call<{ redirects: Redirect[] }>('redirects.list'), [site.slug]);
   const [f, setF] = useState({ from: '', to: '', code: '301' });
   const [errs, setErrs] = useState<Record<string, string>>({});
+  useUnsaved(!!(f.from || f.to));
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await run(async () => {

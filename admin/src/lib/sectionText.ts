@@ -5,12 +5,14 @@
 export type FieldKind = 'text' | 'href' | 'src' | 'alt' | 'title';
 export interface TextField { key: string; path: string; kind: FieldKind; /** Number of the text node; none: the element is empty. */ node?: number; value: string }
 export type GroupKind = 'heading' | 'paragraph' | 'listItem' | 'quote' | 'button' | 'link' | 'picture' | 'form' | 'text';
-export interface TextGroup { key: string; kind: GroupKind; /** 1–6 for a heading. */ level?: number; fields: TextField[] }
+export interface TextGroup { key: string; kind: GroupKind; /** 1–6 for a heading. */ level?: number; /** The whole text as a reader sees it. */ text: string; fields: TextField[] }
 export type PatchOp = { op: 'setText'; path: string; text: string; node?: number } | { op: 'setAttr'; path: string; name: string; value: string };
 
 /** Elements whose text is not text of the page, or is read differently by a browser and by the server. */
 const SKIP = new Set(['svg', 'math', 'script', 'style', 'template', 'noscript', 'iframe', 'textarea', 'select', 'title']);
 const BLOCKS: Record<string, GroupKind> = { h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', p: 'paragraph', li: 'listItem', blockquote: 'quote' };
+/** Elements inside a line: the text goes on after them without a space. */
+const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'cite', 'code', 'del', 'em', 'i', 'ins', 'kbd', 'label', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var']);
 const MAY_BE_EMPTY = new Set([...Object.keys(BLOCKS), 'a', 'button']);
 
 const isButton = (el: Element) => el.localName === 'button' || (el.localName === 'a' && el.classList.contains('kz-btn'));
@@ -33,11 +35,13 @@ export function sectionTexts(html: string): TextGroup[] {
   const root = tpl.content.firstElementChild;
   if (!root) return [];
   const groups = new Map<Element, TextGroup>();
+  const whole = new Map<Element, string>();
+  const read = (owner: Element, text: string) => whole.set(owner, (whole.get(owner) ?? '') + text);
   const add = (owner: { el: Element; kind: GroupKind }, f: Omit<TextField, 'key'>) => {
     const key = `${f.path}|${f.kind}${f.node ?? ''}`;
     let g = groups.get(owner.el);
     if (!g) {
-      g = { key, kind: owner.kind, ...(owner.kind === 'heading' ? { level: Number(owner.el.localName[1]) } : {}), fields: [] };
+      g = { key, kind: owner.kind, ...(owner.kind === 'heading' ? { level: Number(owner.el.localName[1]) } : {}), text: '', fields: [] };
       groups.set(owner.el, g);
     }
     g.fields.push({ key, ...f });
@@ -46,6 +50,7 @@ export function sectionTexts(html: string): TextGroup[] {
     if (SKIP.has(el.localName)) return;
     const at = path.join('.');
     const own = ownerOf(el, root);
+    if (!INLINE.has(el.localName)) read(own.el, ' ');
     if (el.localName === 'img') {
       const owner = { el, kind: 'picture' as const };
       add(owner, { path: at, kind: 'src', value: el.getAttribute('src') ?? '' });
@@ -56,15 +61,18 @@ export function sectionTexts(html: string): TextGroup[] {
     let node = 0, child = 0, texts = 0;
     for (const n of el.childNodes) {
       if (n.nodeType === Node.TEXT_NODE) {
+        read(own.el, n.nodeValue!);
         const value = el.closest('pre') ? n.nodeValue! : collapse(n.nodeValue!);
         if (value) { add(own, { path: at, kind: 'text', node, value }); texts++; }
         node++;
       } else if (n.nodeType === Node.ELEMENT_NODE) walk(n as Element, [...path, child++]);
     }
+    if (!INLINE.has(el.localName)) read(own.el, ' ');
     if (!texts && !child && MAY_BE_EMPTY.has(el.localName)) add(own, { path: at, kind: 'text', value: '' });
     if (el.localName === 'a' && el.hasAttribute('href')) add(own, { path: at, kind: 'href', value: el.getAttribute('href')! });
   };
   walk(root, []);
+  for (const [el, g] of groups) g.text = collapse(whole.get(el) ?? '');
   return [...groups.values()];
 }
 

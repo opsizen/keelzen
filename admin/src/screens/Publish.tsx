@@ -1,6 +1,7 @@
 // Publish: what would go live, validate the draft, publish with a message, history with rollback (live) and restore (draft), draft revisions with undo.
 import { useState } from 'react';
 import { ApiError, hasScope } from '../lib/api';
+import { useUnsaved } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { useT } from '../i18n';
@@ -29,6 +30,7 @@ export default function Publish() {
   const hist = useLoad(() => site.call<{ live: number | null; snapshots: Snapshot[] }>('history.list', { limit: 50 }), [site.slug]);
   const revs = useLoad(() => site.call<{ revisions: Revision[] }>('revisions.list', { limit: 50 }), [site.slug]);
   const [message, setMessage] = useState('');
+  useUnsaved(!!message);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState<unknown>();
   /** The last publish was refused because the list was out of date; the fresh one is shown. */

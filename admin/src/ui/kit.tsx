@@ -192,24 +192,42 @@ export function useAction() {
 // ---- dialogs ----
 /**
  * Opens a <dialog> in the same step that puts it on the page. In a plain effect a busy machine leaves it there closed for a while:
- * nobody sees it, and keys and clicks still go to the page behind it.
+ * nobody sees it, and keys and clicks still go to the page behind it. Esc calls `onClose`; only the owner takes the dialog away.
+ * Returns whether it is open: a closed dialog takes no focus, so an autoFocus element must not come before that.
  */
-export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>): void {
+export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose: () => void): boolean {
+  const [open, setOpen] = useState(false);
+  const close = useRef(onClose);
+  close.current = onClose;
   useLayoutEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } }
+    const d = ref.current!;
+    const show = () => { try { d.showModal(); } catch { d.setAttribute('open', ''); } };
+    // The events of a dialog or a file field further in are not for this one. React hands them on to every dialog around them.
+    const cancel = (e: Event) => { if (e.target === d && e.cancelable) { e.preventDefault(); close.current(); } };
+    // A browser may close a dialog without asking when Esc comes twice. It comes back, and the owner decides here too.
+    const closed = (e: Event) => { if (e.target === d) { show(); close.current(); } };
+    show();
+    setOpen(true);
+    d.addEventListener('cancel', cancel);
+    d.addEventListener('close', closed);
+    return () => {
+      d.removeEventListener('cancel', cancel);
+      d.removeEventListener('close', closed);
+      d.close(); // gives the focus back to where it was before
+    };
   }, [ref]);
+  return open;
 }
 
 export function Modal({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useOpenDialog(ref);
+  const open = useOpenDialog(ref, onClose);
   return (
-    <dialog ref={ref} className={'modal' + (wide ? ' wide' : '')} onCancel={(e) => { e.preventDefault(); onClose(); }} aria-labelledby={id}>
+    <dialog ref={ref} className={'modal' + (wide ? ' wide' : '')} aria-labelledby={id}>
       <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="x" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>
-      <div className="modal-b">{children}</div>
-      {footer && <footer className="modal-f">{footer}</footer>}
+      {open && <div className="modal-b">{children}</div>}
+      {open && footer && <footer className="modal-f">{footer}</footer>}
     </dialog>
   );
 }

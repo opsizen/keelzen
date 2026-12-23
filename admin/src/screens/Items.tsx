@@ -3,12 +3,13 @@
 import { useState } from 'react';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
-import { updateEntry } from '../lib/editing';
+import { updateEntry, useTyped } from '../lib/editing';
 import { go, siteHref } from '../lib/router';
 import { useT } from '../i18n';
-import { Btn, Card, Empty, ErrorBox, Field, FieldGroup, Loading, Modal, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { FormModal } from '../ui/FormModal';
+import { Btn, Card, Empty, ErrorBox, Field, FieldGroup, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { PictureInput } from '../ui/Pictures';
-import { coerceField, loc, type Entry, type ItemType, type TypeField } from './shared';
+import { coerceField, dayIn, loc, type Entry, type ItemType, type TypeField } from './shared';
 
 export default function Items({ type }: { type?: string }) {
   const t = useT();
@@ -108,6 +109,14 @@ function Entries({ type, onChange }: { type: ItemType; onChange: () => void }) {
   );
 }
 
+const entryForm = (type: ItemType, e: Entry | undefined, tz: string) => ({
+  title: e?.title ?? '', slug: e?.slug ?? '', status: e?.status ?? 'published', order: String(e?.order ?? 0), date: e?.date ? dayIn(e.date, tz) : '',
+  vals: Object.fromEntries(type.fields.map((f) => {
+    const v = e?.fields[f.name];
+    return [f.name, f.type === 'bool' ? !!v : v === undefined || v === null ? '' : String(v)];
+  })) as Record<string, string | boolean>,
+});
+
 function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: Entry; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const s = useSession();
@@ -118,19 +127,14 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
   const confirm = useConfirm();
   const mayOverwrite = (now: Entry) => confirm(t('items.confirmOverwrite', { when: fmt.date(now.updatedAt) }), { danger: true, ok: t('common.overwrite') });
   const canSave = s.can(entry ? 'entries.update' : 'entries.create');
-  const [title, setTitle] = useState(entry?.title ?? '');
-  const [slug, setSlug] = useState(entry?.slug ?? '');
-  const [status, setStatus] = useState(entry?.status ?? 'published');
-  const [order, setOrder] = useState(String(entry?.order ?? 0));
-  const [vals, setVals] = useState<Record<string, string | boolean>>(() => Object.fromEntries(type.fields.map((f) => {
-    const v = entry?.fields[f.name];
-    return [f.name, f.type === 'bool' ? !!v : v === undefined || v === null ? '' : String(v)];
-  })));
+  const stored = entryForm(type, entry, site.info!.settings.timezone);
+  const { form: { title, slug, status, order, date, vals }, set: change, dirty } = useTyped(stored);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const fields = Object.fromEntries(type.fields.map((f) => [f.name, coerceField(f, vals[f.name] ?? '')]));
-    const base = { title, status, order: Number(order) || 0, ...(slug ? { slug } : {}) };
+    // A stored date may hold a time; it stays unless another day is chosen.
+    const base = { title, status, order: Number(order) || 0, ...(slug ? { slug } : {}), ...(date !== stored.date ? { date: date || null } : {}) };
     const r = await run(async () => {
       try {
         if (entry) return await updateEntry(site.call, entry.id, entry.updatedAt, { ...base, fields }, mayOverwrite);
@@ -141,7 +145,7 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
   };
   const input = (f: TypeField) => {
     const v = vals[f.name];
-    const set = (x: string | boolean) => setVals({ ...vals, [f.name]: x });
+    const set = (x: string | boolean) => change({ vals: { ...vals, [f.name]: x } });
     switch (f.type) {
       case 'bool': return <input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} />;
       case 'richtext': return <textarea className="inp mono" rows={5} value={String(v)} onChange={(e) => set(e.target.value)} />;
@@ -155,14 +159,15 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
     }
   };
   return (
-    <Modal wide title={entry ? entry.title : t('items.newOf', { type: type.name })} onClose={onClose} footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn>{canSave && <Btn kind="pri" type="submit" form="entry-form">{t('common.save')}</Btn>}</>}>
+    <FormModal wide dirty={dirty} title={entry ? entry.title : t('items.newOf', { type: type.name })} onClose={onClose} footer={canSave && <Btn kind="pri" type="submit" form="entry-form">{t('common.save')}</Btn>}>
       <form id="entry-form" className="form" onSubmit={submit}>
         <fieldset disabled={!canSave}>
           <div className="grid g2">
-            <Field label={t('items.title')} error={errs.title}><input className="inp" required autoFocus value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-            <Field label={t('pages.slug')} error={errs.slug}><input className="inp mono" value={slug} placeholder={t('items.slugAuto')} onChange={(e) => setSlug(e.target.value)} /></Field>
-            <Field label={t('common.status')}><select className="inp" value={status} onChange={(e) => setStatus(e.target.value as Entry['status'])}><option value="published">{t('status.published')}</option><option value="draft">{t('status.draft')}</option></select></Field>
-            <Field label={t('items.order')}><input className="inp" type="number" value={order} onChange={(e) => setOrder(e.target.value)} /></Field>
+            <Field label={t('items.title')} error={errs.title}><input className="inp" required autoFocus value={title} onChange={(e) => change({ title: e.target.value })} /></Field>
+            <Field label={t('pages.slug')} error={errs.slug}><input className="inp mono" value={slug} placeholder={t('items.slugAuto')} onChange={(e) => change({ slug: e.target.value })} /></Field>
+            <Field label={t('common.status')}><select className="inp" value={status} onChange={(e) => change({ status: e.target.value as Entry['status'] })}><option value="published">{t('status.published')}</option><option value="draft">{t('status.draft')}</option></select></Field>
+            <Field label={t('items.order')}><input className="inp" type="number" value={order} onChange={(e) => change({ order: e.target.value })} /></Field>
+            <Field label={t('blog.date')} hint={t('items.dateHint')} error={errs.date}><input className="inp" type="date" value={date} onChange={(e) => change({ date: e.target.value })} /></Field>
           </div>
           <div className="grid g2">
             {type.fields.map((f) => (f.type === 'image' ? <FieldGroup key={f.name} label={f.label + (f.required ? ' *' : '')} error={errs[`fields.${f.name}`]}>{input(f)}</FieldGroup> :
@@ -171,6 +176,6 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
           </div>
         </fieldset>
       </form>
-    </Modal>
+    </FormModal>
   );
 }

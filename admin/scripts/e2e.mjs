@@ -1,6 +1,6 @@
 // Admin smoke test: starts a Keelzen server on a temp data dir, signs in with a token, creates a page and a section,
-// edits the section as HTML and as texts, publishes, checks the live page, sets up the blog, writes an article without HTML,
-// undoes a change, rolls back and restores the draft, and takes screenshots at 1440 and 390 px
+// edits the section as HTML and as texts, leaves forms with typed text, publishes, checks the live page, sets up the blog, writes an
+// article without HTML, undoes a change, rolls back and restores the draft, and takes screenshots at 1440 and 390 px
 // (failed.png: the moment when a step failed).
 // Usage: node admin/scripts/e2e.mjs [outDir]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). Exits non-zero on the first failed step.
@@ -103,7 +103,9 @@ try {
     await page.locator('nav.side').getByRole('link', { name: 'Pages' }).click();
     await page.getByRole('button', { name: 'New page' }).click();
     const dlg = page.locator('dialog[open]');
-    await dlg.getByLabel('Title').fill('Services');
+    await dlg.waitFor();
+    await page.keyboard.type('Services'); // the title has the focus
+    check((await dlg.getByLabel('Title').inputValue()) === 'Services', 'the typed title is not in its field');
     await dlg.getByLabel('Status').selectOption('published');
     await dlg.getByLabel('Meta description').fill('Manicures, pedicures and nail art in a bright, relaxing salon. Book online in a minute.');
     await dlg.getByRole('button', { name: 'Create' }).click();
@@ -160,6 +162,95 @@ try {
     await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
     await button('Leave', dialog).click();
     await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
+  });
+  const leave = page.getByText('Leave without saving? Your changes will be lost.');
+  /** Goes somewhere else, stays when asked, and goes there again. */
+  const asks = async (field, text, go) => {
+    await field.fill(text);
+    await go();
+    await leave.waitFor();
+    check(await button('Leave', dialog).evaluate((b) => b === document.activeElement), 'the button that says yes has no focus');
+    await button('Cancel', dialog.last()).click();
+    await leave.waitFor({ state: 'detached' });
+    check((await field.inputValue()) === text, `"${text}" is gone`);
+    await go();
+    await button('Leave', dialog).click();
+    await field.waitFor({ state: 'detached' });
+  };
+  const toMenu = (name) => () => page.locator('nav.side').getByRole('link', { name, exact: true }).click();
+  await step('page settings, SEO and site settings ask before typed text is lost', async () => {
+    await toMenu('Pages')();
+    await page.getByRole('link', { name: 'Services' }).click();
+    await page.locator('.sec-list li').first().waitFor();
+    await asks(page.getByLabel('SEO title'), 'Half a title', () => page.goBack());
+    await toMenu('SEO')();
+    await asks(page.getByLabel('Title template'), '%s at %site', toMenu('Media'));
+    await toMenu('Settings')();
+    await asks(page.getByLabel('Tagline'), 'Half a tagline', toMenu('Media'));
+    // A saved form does not ask.
+    await toMenu('Settings')();
+    await page.getByLabel('Tagline').fill('Nails and more');
+    await button('Save').click();
+    await toast(/Saved/);
+    await toMenu('Media')();
+    await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
+    check((await apiCall('site.get')).settings.tagline === 'Nails and more', 'the tagline was not saved');
+  });
+  await step('moving a section keeps the typed title and SEO text of the page', async () => {
+    const { id } = await apiCall('sections.create', { page: 'services', html: '<section><h2>Second</h2></section>' });
+    await page.goto(`${base}/admin/#/s/demo/pages/services`);
+    await page.getByLabel('Title', { exact: true }).fill('Our services');
+    await page.getByLabel('SEO title').fill('Nail services in town');
+    await button('Move down').first().click();
+    await toast(/Order saved/);
+    await page.locator('.sec-list li').first().getByRole('link', { name: id, exact: true }).waitFor();
+    const typed = [await page.getByLabel('Title', { exact: true }).inputValue(), await page.getByLabel('SEO title').inputValue()];
+    check(typed.join('|') === 'Our services|Nail services in town', `the form says ${typed}`);
+    await shot('04c-page-moved-1440');
+    await button('Save').first().click();
+    await page.locator('.page-h').getByText('Unsaved changes').waitFor({ state: 'detached' });
+    const saved = await apiCall('pages.get', { id: 'services' });
+    check(saved.title === 'Our services' && saved.seo.title === 'Nail services in town' && saved.sections[0] === id, JSON.stringify(saved));
+    await apiCall('sections.delete', { id });
+    await apiCall('pages.update', { id: 'services', title: 'Services', seo: { title: null } });
+  });
+  await step('the form of an entry asks before typed text is lost, and has a date', async () => {
+    await apiCall('types.set', { id: 'team', def: { name: 'Team', fields: [{ name: 'photo', label: 'Photo', type: 'image' }] } });
+    await page.goto(`${base}/admin/#/s/demo/items/team`);
+    const title = dialog.getByLabel('Title');
+    const typed = async () => { await button('New entry').click(); await title.waitFor(); await page.keyboard.type('Robin'); };
+    await typed();
+    // Esc in the picture chooser closes only the chooser.
+    await button('Choose picture: Photo').click();
+    await dialog.getByText('Choose a picture').waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.getByText('Choose a picture').waitFor({ state: 'detached' });
+    check((await title.inputValue()) === 'Robin', 'the entry was closed with the picture chooser');
+    // Esc asks, also when it is pressed again and again: the browser then closes a dialog without asking the page.
+    await title.focus();
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Escape');
+      await leave.waitFor();
+      await page.keyboard.press('Escape');
+      await leave.waitFor({ state: 'detached' });
+      check(await title.isVisible(), `the form is gone after Esc number ${2 * i + 2}`);
+    }
+    check((await title.inputValue()) === 'Robin', 'the typed text is gone');
+    await title.focus();
+    await button('Cancel', dialog).click();
+    await leave.waitFor();
+    await shot('04d-entry-asks-1440');
+    await button('Leave', dialog).click();
+    await title.waitFor({ state: 'detached' });
+    await typed();
+    await dialog.getByLabel('Date').fill('2027-03-04');
+    await button('Save', dialog).click();
+    await title.waitFor({ state: 'detached' });
+    const { entries } = await apiCall('entries.list', { type: 'team' });
+    check(entries.length === 1 && entries[0].date === '2027-03-04', JSON.stringify(entries));
+    await apiCall('entries.delete', { id: entries[0].id });
+    await apiCall('types.delete', { id: 'team' });
+    await page.reload();
   });
   await step('agent adds a contact form (API)', async () => {
     await apiCall('forms.set', { id: 'contact', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'phone', label: 'Phone', type: 'tel', required: true }, { name: 'message', label: 'Message', type: 'textarea' }] });
@@ -304,12 +395,13 @@ try {
     await page.keyboard.press('Enter');
     await page.getByRole('checkbox', { name: 'News' }).waitFor();
     check(await page.getByRole('checkbox', { name: 'News' }).isChecked(), 'the new category is not chosen');
+    await page.getByLabel('Date').fill('2027-03-04');
     await shot('17-article-1440');
     await button('Save draft').click();
     await saved();
     await page.waitForURL(/#\/s\/demo\/blog\/edit\/./);
     const { entries } = await apiCall('entries.list', { type: 'article' });
-    check(entries.length === 1 && entries[0].status === 'draft', JSON.stringify(entries));
+    check(entries.length === 1 && entries[0].status === 'draft' && entries[0].date === '2027-03-04', JSON.stringify(entries));
     const want = '<h2>Soft colors first</h2><p>Look at <a href="/services">our services</a> and choose:</p><ul><li>Blush</li><li>Cream</li></ul><img src="/media/cover-2.png" alt="Three bottles of polish">';
     check(entries[0].fields.body === want, `the body is ${entries[0].fields.body}`);
     // Nobody else can load the new pictures yet; the form, the text and the preview show them.
@@ -408,9 +500,14 @@ try {
     await apiCall('pages.create', { slug: 'team', title: 'Our team' });
     await page.locator('nav.side').getByRole('link', { name: 'Publish' }).click();
     await button('Undo: Section services-1').first().click();
-    await dialog.getByRole('region', { name: 'Before' }).getByText('Nail services').waitFor();
-    await dialog.getByRole('region', { name: 'After' }).getByText('A mistake').waitFor();
+    const side = async (name) => (await dialog.getByRole('region', { name }).locator('li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join('|');
+    await dialog.getByRole('region', { name: 'After' }).waitFor();
+    check((await side('Before')) === 'Heading 1 Nail services & prices' && (await side('After')) === 'Heading 1 A mistake', `it shows ${await side('Before')} -> ${await side('After')}`);
+    check(!/<\w/.test(await dialog.innerText()), 'the undo window shows HTML');
     await shot('25-undo-1440');
+    await button('Show the HTML', dialog).click();
+    await dialog.locator('pre', { hasText: '<h1>A mistake</h1>' }).waitFor();
+    await shot('25b-undo-html-1440');
     await button('Undo', dialog).click();
     await toast(/Change undone/);
     check((await apiCall('sections.get', { id: 'services-1' })).html === html, 'the section is not as it was');

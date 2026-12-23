@@ -1,7 +1,7 @@
 // What every text editor of the admin does: warn before unsaved text is lost, save with Ctrl+S, and never save over somebody else's
 // version unasked.
-import { useEffect, useRef } from 'react';
-import type { Entry } from '../screens/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { clashes, mergeTyped, same, type Entry } from '../screens/shared';
 import { useT } from '../i18n';
 import { useConfirm } from '../ui/kit';
 import { ApiError } from './api';
@@ -44,17 +44,47 @@ export function updateEntry(call: <T>(name: string, input: Record<string, unknow
   });
 }
 
-/** While `dirty`: ask before another screen opens, and let the browser ask before the tab closes. */
-export function useUnsaved(dirty: boolean) {
+/**
+ * While `dirty`: ask before another screen opens, and let the browser ask before the tab closes. For a way out that is not an address,
+ * like closing a dialog, the returned function asks; true: nothing is unsaved, or the person agreed to lose it.
+ */
+export function useUnsaved(dirty: boolean): () => Promise<boolean> {
   const t = useT();
   const confirm = useConfirm();
+  const ask = useCallback(() => confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') }), [confirm, t]);
   useEffect(() => {
     if (!dirty) return;
-    const off = setGuard(() => confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') }));
+    const off = setGuard(() => ask()); // a function of its own for each form
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => { off(); window.removeEventListener('beforeunload', warn); };
-  }, [dirty, confirm, t]);
+  }, [dirty, ask]);
+  return async () => !dirty || ask();
+}
+
+/**
+ * The form of a record. `stored` is the form of what the server has; when that changes, because the record was saved or read again,
+ * the form follows, except in the fields that the person changed.
+ */
+export function useTyped<T extends object>(stored: T) {
+  const [now, setNow] = useState({ stored, base: stored, form: stored, clash: false });
+  let { form, base, clash } = now;
+  if (!same(stored, now.stored)) {
+    clash ||= clashes(form, base, stored);
+    form = mergeTyped(form, base, stored);
+    base = stored;
+    setNow({ stored, base, form, clash });
+  }
+  return {
+    form,
+    /** Something in the form is not saved. */
+    dirty: !same(form, base),
+    /** Somebody else changed a field that the person changed too, and the form still holds the text of the person. */
+    clash,
+    set: (patch: Partial<T>) => setNow((x) => ({ ...x, form: { ...x.form, ...patch } })),
+    /** The server took `sent`; what was typed since is still unsaved. */
+    saved: (sent: T) => setNow((x) => ({ ...x, base: sent, clash: false })),
+  };
 }
 
 export function useSaveKey(save: () => void) {

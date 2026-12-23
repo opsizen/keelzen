@@ -15,7 +15,8 @@ export const siteHref = (site: string, ...parts: (string | number | undefined | 
 export const go = (to: string) => { if (location.hash !== to) location.hash = to; };
 
 type Guard = () => Promise<boolean>;
-let guard: Guard | null = null;
+/** One for each form with unsaved text that is open; the last one lies on top, like a dialog over a page. */
+let guards: Guard[] = [];
 let asking = false;
 let shown = location.hash;
 const listeners = new Set<() => void>();
@@ -23,18 +24,19 @@ const show = (hash: string) => { shown = hash; for (const f of listeners) f(); }
 
 /** Ask `g` before the address changes. Returns the function that removes the guard. */
 export function setGuard(g: Guard): () => void {
-  guard = g;
-  return () => { if (guard === g) guard = null; };
+  guards.push(g);
+  return () => { guards = guards.filter((x) => x !== g); };
 }
 
 /** True when nothing is unsaved, or the person agreed to lose it. */
 export async function mayLeave(): Promise<boolean> {
-  if (!guard) return true;
+  const ask = guards.at(-1);
+  if (!ask) return true;
   if (asking) return false;
   asking = true;
   try {
-    const ok = await guard();
-    if (ok) guard = null;
+    const ok = await ask();
+    if (ok) guards = [];
     return ok;
   } finally { asking = false; }
 }
@@ -42,10 +44,16 @@ export async function mayLeave(): Promise<boolean> {
 window.addEventListener('hashchange', () => {
   const to = location.hash;
   if (to === shown) return;
-  if (!guard) return show(to);
+  if (!guards.length) return show(to);
   history.replaceState(null, '', shown || location.pathname);
   void mayLeave().then((ok) => { if (ok) go(to); });
 });
+
+/** Open another screen after the work of this one is stored: there is nothing left to ask. */
+export function goSaved(to: string) {
+  guards = [];
+  go(to);
+}
 
 /** Change the address without a step in the history and without asking: the same work under its new address. */
 export function replaceRoute(to: string) {

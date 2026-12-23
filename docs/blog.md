@@ -40,7 +40,8 @@ The **Blog** screen lists the articles of a language with status, date and categ
 - Title, summary, cover and text. The text has headings, bold, italic, lists, quotes, links and pictures; no HTML is needed. Pictures come
   from the media of the site or from your computer.
 - Categories and author. Type a new name to add one.
-- Date, address, and a title and description for search engines. Empty ones are filled from the article.
+- Date, under **Details**: today for a new article; choose another day to move the article in the list.
+- Address, and a title and description for search engines. Empty ones are filled from the article.
 
 **Save draft** keeps the article out of the live site and shows it in the preview. An article that is already published keeps its live
 version until the next publish. **Publish** takes the whole draft of the site live, not only this article; when other changes are waiting,

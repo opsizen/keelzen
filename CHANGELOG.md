@@ -6,6 +6,10 @@
 - You can group the links of the footer: an item of the menu `footer` with sub-items is a column with its label as heading. When the site has no phone number, email or address, the links in the footer no longer stand under the heading "Contact".
 - You get a picture with every link that somebody shares: a page without its own shows the share image of the site, which you choose once on the **SEO** screen or with `site.update {"patch":{"seo":{"image":"/media/share.jpg"}}}`, and without that its first picture that is at least 600 pixels wide. Its size and description are sent along, an SVG is no longer used because apps do not show it, and `validate` names the pages that still have no picture and a chosen one that cannot be shown.
 - You can use `$$`, `$&` or `%site` in the title of a page or article and in the name of the site: the browser tab, search results and shared links show it as you wrote it.
+- You can type as soon as a dialog of the admin opens: **New page** and every other dialog with a form start in their first field, and a question starts on the button that says yes.
+- You no longer lose typed text in the admin: page details, SEO, settings, entries, menus, design and every dialog with a form ask before you leave them, also with Esc or the Back button. Moving, adding or deleting a section keeps the title and the SEO text you are typing, and so does a save that is still running.
+- You can see what an **Undo** takes back without reading HTML: the window shows the changed headings, texts, links and fields before and after, and the HTML only when you ask for it.
+- You can set the date of every entry in the admin, not only of an article in the blog editor: the form under **Items** has a date too, for lists that are sorted by it.
 
 ## 1.0.0 — 2026-12-23
 

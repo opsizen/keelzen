@@ -5,7 +5,8 @@ import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { go, siteHref } from '../lib/router';
 import { useT } from '../i18n';
-import { Btn, Card, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { FormModal } from '../ui/FormModal';
+import { Btn, Card, Empty, ErrorBox, Field, Loading, PageHead, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { loc, type Localized } from './shared';
 
 /** forms.list returns field descriptors as objects (wave 1) or "name:type*" strings (wave 2). */
@@ -192,6 +193,7 @@ function LeadModal({ id, fallback, statuses, statusLabel, onClose, onChanged, on
     const r = await run(() => site.call<Renotify>('leads.renotify', { id: l.id, force: l.notify?.status === 'sent' }), '');
     if (r) { toast(resendDone ? resendDone(r) : '', r.summary.sent ? 'ok' : 'bad'); lead.reload(); onChanged(); }
   };
+  const dirty = !!l && ((notes !== null && notes !== (l.notes ?? '')) || (st !== null && st !== l.status));
   const canNotes = s.can('leads.update') && schemaEnum(s.commands.get('leads.update')?.input, 'status').length > 0;
   const save = async () => {
     if (!l) return;
@@ -202,12 +204,8 @@ function LeadModal({ id, fallback, statuses, statusLabel, onClose, onChanged, on
     if (await run(() => site.call('leads.update', patch))) { onChanged(); onClose(); }
   };
   return (
-    <Modal wide title={l ? `${l.form} · ${fmt.date(l.createdAt)}` : t('leads.leads')} onClose={onClose} footer={<>
-      {onDelete && l && <Btn kind="bad" icon="trash" onClick={() => onDelete(l)}>{t('common.delete')}</Btn>}
-      <span className="grow" />
-      <Btn onClick={onClose}>{t('common.cancel')}</Btn>
-      {canNotes && <Btn kind="pri" onClick={save}>{t('common.save')}</Btn>}
-    </>}>
+    <FormModal wide dirty={dirty} title={l ? `${l.form} · ${fmt.date(l.createdAt)}` : t('leads.leads')} onClose={onClose} start={onDelete && l && <Btn kind="bad" icon="trash" onClick={() => onDelete(l)}>{t('common.delete')}</Btn>}
+      footer={canNotes && <Btn kind="pri" onClick={save}>{t('common.save')}</Btn>}>
       {lead.error ? <ErrorBox error={lead.error} /> : !l ? <Loading /> : (
         <div className="form">
           <dl className="meta">
@@ -228,6 +226,6 @@ function LeadModal({ id, fallback, statuses, statusLabel, onClose, onChanged, on
           {canNotes && <Field label={t('leads.notes')} hint={t('leads.notesHint')}><textarea className="inp" rows={4} maxLength={4000} value={notes ?? l.notes ?? ''} onChange={(e) => setNotes(e.target.value)} /></Field>}
         </div>
       )}
-    </Modal>
+    </FormModal>
   );
 }

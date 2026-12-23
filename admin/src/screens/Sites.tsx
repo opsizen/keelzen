@@ -1,9 +1,11 @@
 // Sites (instance admin): list, create, map/unmap domains, delete (type the slug to confirm).
 import { useState } from 'react';
 import { api, errText } from '../lib/api';
+import { useTyped } from '../lib/editing';
 import { useSession } from '../lib/session';
 import { siteHref } from '../lib/router';
 import { useI18n } from '../i18n';
+import { FormModal } from '../ui/FormModal';
 import { Btn, Card, Empty, ErrorBox, Field, Loading, Modal, PageHead, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 
 interface SiteRow { slug: string; name: string; createdAt: string; domains: string[] }
@@ -65,10 +67,10 @@ export default function Sites() {
 function CreateSite({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
-  const [f, setF] = useState({ name: '', slug: '', locales: 'en', currency: 'USD', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', domain: '', preset: '' });
+  const { form: f, set: change, dirty } = useTyped({ name: '', slug: '', locales: 'en', currency: 'USD', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', domain: '', preset: '' });
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => change({ [k]: e.target.value });
   const slug = f.slug || f.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +86,7 @@ function CreateSite({ onClose, onDone }: { onClose: () => void; onDone: () => vo
     } finally { setBusy(false); }
   };
   return (
-    <Modal title={t('sites.new')} onClose={onClose} footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="pri" type="submit" form="create-site" busy={busy} disabled={!f.name}>{t('common.create')}</Btn></>}>
+    <FormModal dirty={dirty} title={t('sites.new')} onClose={onClose} footer={<Btn kind="pri" type="submit" form="create-site" busy={busy} disabled={!f.name}>{t('common.create')}</Btn>}>
       <form id="create-site" className="form" onSubmit={submit}>
         <Field label={t('sites.name')} error={errs.name}><input className="inp" required value={f.name} onChange={set('name')} autoFocus /></Field>
         <Field label={t('sites.slug')} hint={t('sites.slugHint')} error={errs.slug}><input className="inp mono" value={f.slug} placeholder={slug} onChange={set('slug')} pattern="[a-z0-9][a-z0-9-]{0,47}" /></Field>
@@ -101,7 +103,7 @@ function CreateSite({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           </select>
         </Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -114,11 +116,11 @@ function AddDomain({ site, onClose, onDone }: { site: SiteRow; onClose: () => vo
     if (await run(() => api.call('site.domains.add', { domain: d.trim() }, site.slug), t('sites.mapped'))) onDone();
   };
   return (
-    <Modal title={t('sites.addDomainTo', { site: site.name })} onClose={onClose} footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="pri" type="submit" form="add-domain" disabled={!d.trim()}>{t('common.add')}</Btn></>}>
+    <FormModal dirty={!!d.trim()} title={t('sites.addDomainTo', { site: site.name })} onClose={onClose} footer={<Btn kind="pri" type="submit" form="add-domain" disabled={!d.trim()}>{t('common.add')}</Btn>}>
       <form id="add-domain" className="form" onSubmit={submit}>
         <Field label={t('sites.domain')} hint={t('sites.domainHint')}><input className="inp" autoFocus value={d} onChange={(e) => setD(e.target.value)} placeholder="www.example.com" /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 

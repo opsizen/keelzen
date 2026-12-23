@@ -18,7 +18,7 @@ export default function Palette({ site, types, onClose }: { site?: string; types
   const [pages, setPages] = useState<PageSummary[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const ref = useRef<HTMLDialogElement>(null);
-  useOpenDialog(ref);
+  useOpenDialog(ref, onClose);
   useEffect(() => {
     input.current?.focus();
     if (site && s.can('pages.list')) api.call<{ pages: PageSummary[] }>('pages.list', {}, site).then((r) => setPages(r.pages), () => undefined);
@@ -39,7 +39,7 @@ export default function Palette({ site, types, onClose }: { site?: string; types
   useEffect(() => setSel(0), [q]);
   const pick = (it?: Item) => { if (it) { go(it.to); onClose(); } };
   return (
-    <dialog ref={ref} className="modal palette" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }} aria-label={t('palette.open')}>
+    <dialog ref={ref} className="modal palette" onClick={(e) => { if (e.target === ref.current) onClose(); }} aria-label={t('palette.open')}>
       <div className="pal-in">
         <Icon name="search" />
         <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.placeholder')} role="combobox" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={items[sel] ? 'pal-' + sel : undefined}

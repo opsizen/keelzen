@@ -3,11 +3,13 @@
 import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Editor } from '@tiptap/core';
+import { useTyped } from '../lib/editing';
 import { cleanHref } from '../lib/sectionText';
 import { cleanPaste, editorExtensions, editorHtml, survives } from '../lib/richText';
 import { useSite } from '../lib/session';
 import { useT } from '../i18n';
-import { Btn, Field, Icon, Loading, Modal } from './kit';
+import { FormModal } from './FormModal';
+import { Btn, Field, Icon, Loading } from './kit';
 import { LinkInput, useSitePaths } from './LinkInput';
 import { MediaPicker } from './Pictures';
 
@@ -109,8 +111,7 @@ function LinkDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
   const on = ed.isActive('link');
   // Without a selection there is no text to put the link on: ask for it.
   const needsText = !on && ed.state.selection.empty;
-  const [href, setHref] = useState<string>(on ? ed.getAttributes('link').href ?? '' : '');
-  const [text, setText] = useState('');
+  const { form: { href, text }, set, dirty } = useTyped({ href: String((on && ed.getAttributes('link').href) || ''), text: '' });
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     const to = cleanHref(href);
@@ -119,24 +120,24 @@ function LinkDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
     onClose();
   };
   return createPortal(
-    <Modal title={t('body.link')} onClose={onClose} footer={<>
+    <FormModal dirty={dirty} title={t('body.link')} onClose={onClose} footer={<>
       {on && <Btn onClick={() => { ed.chain().focus().extendMarkRange('link').unsetLink().run(); onClose(); }}>{t('body.unlink')}</Btn>}
       <Btn kind="pri" type="submit" form="link-form">{t('common.ok')}</Btn>
     </>}>
       <form id="link-form" className="form" onSubmit={save}>
-        {needsText && <Field label={t('body.linkText')}><input className="inp" autoFocus value={text} onChange={(e) => setText(e.target.value)} /></Field>}
-        <Field label={t('text.href')} hint={t('text.hrefHint')}><LinkInput required autoFocus={!needsText} paths={paths} value={href} onChange={setHref} /></Field>
+        {needsText && <Field label={t('body.linkText')}><input className="inp" autoFocus value={text} onChange={(e) => set({ text: e.target.value })} /></Field>}
+        <Field label={t('text.href')} hint={t('text.hrefHint')}><LinkInput required autoFocus={!needsText} paths={paths} value={href} onChange={(x) => set({ href: x })} /></Field>
       </form>
-    </Modal>, document.body);
+    </FormModal>, document.body);
 }
 
 function AltDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
   const t = useT();
-  const [alt, setAlt] = useState<string>(ed.getAttributes('image').alt ?? '');
+  const { form: { alt }, set, dirty } = useTyped({ alt: String(ed.getAttributes('image').alt ?? '') });
   return createPortal(
-    <Modal title={t('pic.alt')} onClose={onClose} footer={<Btn kind="pri" type="submit" form="alt-form">{t('common.ok')}</Btn>}>
+    <FormModal dirty={dirty} title={t('pic.alt')} onClose={onClose} footer={<Btn kind="pri" type="submit" form="alt-form">{t('common.ok')}</Btn>}>
       <form id="alt-form" onSubmit={(e) => { e.preventDefault(); ed.chain().focus().updateAttributes('image', { alt: alt.trim() || null }).run(); onClose(); }}>
-        <Field label={t('pic.alt')} hint={t('pic.altHint')}><input className="inp" autoFocus maxLength={300} value={alt} onChange={(e) => setAlt(e.target.value)} /></Field>
+        <Field label={t('pic.alt')} hint={t('pic.altHint')}><input className="inp" autoFocus maxLength={300} value={alt} onChange={(e) => set({ alt: e.target.value })} /></Field>
       </form>
-    </Modal>, document.body);
+    </FormModal>, document.body);
 }

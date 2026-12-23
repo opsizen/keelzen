@@ -12,7 +12,11 @@ it('saves a heading without its link, and says where sub-items show', async () =
   const sent: unknown[] = [];
   const site = {
     slug: 'demo', locale: 'en',
-    call: async (name: string, input?: unknown) => { if (name === 'menus.set') sent.push(JSON.parse(JSON.stringify(input))); return { menus: [{ name: 'main', locale: 'en', items }] }; },
+    call: async (name: string, input?: unknown) => {
+      if (name !== 'menus.set') return { menus: [{ name: 'main', locale: 'en', items }] };
+      sent.push(JSON.parse(JSON.stringify(input)));
+      return sent.at(-1);
+    },
   } as unknown as SiteState;
   const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, [{ name: 'menus.set', title: '', scope: 'content', write: true }], () => {});
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Menus /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
