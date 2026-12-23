@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 — 2026-12-24
 
 - You can give the items of the main menu sub-items: on computers they open below their item with the mouse and the keyboard, without JavaScript, stay inside the window and mark the current page. Before, only the menu on phones showed them. An item that is only the heading of its sub-items needs no link.
 - You can group the links of the footer: an item of the menu `footer` with sub-items is a column with its label as heading. When the site has no phone number, email or address, the links in the footer no longer stand under the heading "Contact".
