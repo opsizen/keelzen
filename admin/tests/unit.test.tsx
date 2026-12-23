@@ -176,6 +176,23 @@ describe('article editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Heading' }));
     expect(got).toBe('<h2>Hi</h2><img src="/media/cover.png" alt="A">');
   });
+  it('has the focus in the text as soon as a button or the link dialog is done, not a frame later', async () => {
+    const site = { slug: 'demo', locale: 'en', call: async () => ({ pages: [] }) } as unknown as SiteState;
+    let got = '';
+    const { container } = render(<ConfirmProvider><SiteCtx.Provider value={site}><BodyEditor value="<p>Hi</p>" onChange={(x) => { got = x; }} label="Text" locale="en" /></SiteCtx.Provider></ConfirmProvider>);
+    const text = container.querySelector<HTMLElement>('.ProseMirror')!;
+    const tool = (name: string) => screen.getByRole('button', { name });
+    tool('Heading').focus();
+    fireEvent.click(tool('Heading'));
+    expect([document.activeElement === text, got]).toEqual([true, '<h2>Hi</h2>']);
+    tool('Link').focus();
+    fireEvent.click(tool('Link'));
+    fireEvent.change(await screen.findByLabelText('Text of the link'), { target: { value: 'Us' } });
+    fireEvent.change(screen.getByLabelText(/^Link address/), { target: { value: 'about' } });
+    fireEvent.submit(document.getElementById('link-form')!);
+    expect([document.querySelector('dialog'), document.activeElement === text]).toEqual([null, true]);
+    expect(got).toContain('<a href="/about">Us</a>');
+  });
   it('sends only what changed, so an untouched text keeps its kz- tags and the date its time', () => {
     const base = articleForm(type, entry, 'America/Chicago');
     expect(base).toMatchObject({ date: '2027-01-31', seoDescription: 'D', fields: { categories: ['news'], author: ['robin'] } });

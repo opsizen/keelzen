@@ -1,8 +1,8 @@
 // Editor for a rich text field (lazy chunk): Tiptap with a toolbar, and the HTML view. A text that Tiptap cannot give back as it
 // was opens in the HTML view, with the reason.
 import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Editor } from '@tiptap/core';
+import { createPortal, flushSync } from 'react-dom';
+import { Editor, type ChainedCommands } from '@tiptap/core';
 import { useTyped } from '../lib/editing';
 import { cleanHref } from '../lib/sectionText';
 import { cleanPaste, editorExtensions, editorHtml, survives } from '../lib/richText';
@@ -14,6 +14,8 @@ import { LinkInput, useSitePaths } from './LinkInput';
 import { MediaPicker } from './Pictures';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
+
+type Change = (c: ChainedCommands) => ChainedCommands;
 
 export default function BodyEditor({ value, onChange, label, locale, readOnly }: { value: string; onChange: (html: string) => void; label: string; locale: string; readOnly?: boolean }) {
   const t = useT();
@@ -61,7 +63,12 @@ function RichText({ value, onChange, label, locale, readOnly }: { value: string;
       extensions: editorExtensions(slug),
       content: start.current,
       editable: !readOnly,
-      editorProps: { transformPastedHTML: cleanPaste, attributes: { 'aria-label': label, 'aria-multiline': 'true', lang: locale } },
+      editorProps: {
+        transformPastedHTML: cleanPaste,
+        attributes: { 'aria-label': label, 'aria-multiline': 'true', lang: locale },
+        // The cursor comes back together with the focus. ProseMirror waits a moment for it, and a key pressed until then is lost.
+        handleDOMEvents: { focus: (view) => { view.focus(); return false; } },
+      },
       // An untouched text goes back exactly as it came.
       onUpdate: ({ editor: e }) => { const now = editorHtml(e); change.current(now === untouched ? start.current : now); },
       onTransaction: redraw,
@@ -70,7 +77,18 @@ function RichText({ value, onChange, label, locale, readOnly }: { value: string;
     setEd(editor);
     return () => { editor.destroy(); setEd(null); };
   }, [label, locale, readOnly, slug]);
-  const run = (fn: (c: ReturnType<Editor['chain']>) => ReturnType<Editor['chain']>) => () => { if (ed) fn(ed.chain().focus()).run(); };
+  /**
+   * Every change by a button or a dialog goes through here. The dialog is closed and the text has the focus before the next key
+   * arrives; `focus()` of Tiptap waits for the next frame, and on a busy computer what somebody types until then is lost.
+   */
+  const edit = (change: Change) => {
+    if (!ed) return;
+    const away = !ed.view.hasFocus();
+    flushSync(() => setDialog(null));
+    ed.view.focus();
+    change(away ? ed.chain().scrollIntoView() : ed.chain()).run();
+  };
+  const run = (change: Change) => () => edit(change);
   const tool = (name: string, on: boolean, act: () => void, face: React.ReactNode) => (
     // The press must not take the focus, or the selection in the text is gone.
     <button key={name} type="button" className={'tool' + (on ? ' on' : '')} aria-pressed={on} aria-label={t('body.' + name)} title={t('body.' + name)} onMouseDown={(e) => e.preventDefault()} onClick={act}>{face}</button>
@@ -98,14 +116,14 @@ function RichText({ value, onChange, label, locale, readOnly }: { value: string;
         )}
         <div ref={host} />
       </div>
-      {ed && dialog === 'link' && <LinkDialog ed={ed} onClose={() => setDialog(null)} />}
-      {ed && dialog === 'picture' && <MediaPicker askAlt locale={locale} onClose={() => setDialog(null)} onPick={(p) => { setDialog(null); ed.chain().focus().setImage({ src: p.src, ...(p.alt ? { alt: p.alt } : {}) }).run(); }} />}
-      {ed && dialog === 'alt' && <AltDialog ed={ed} onClose={() => setDialog(null)} />}
+      {ed && dialog === 'link' && <LinkDialog ed={ed} edit={edit} onClose={() => setDialog(null)} />}
+      {ed && dialog === 'picture' && <MediaPicker askAlt locale={locale} onClose={() => setDialog(null)} onPick={(p) => edit((c) => c.setImage({ src: p.src, ...(p.alt ? { alt: p.alt } : {}) }))} />}
+      {ed && dialog === 'alt' && <AltDialog ed={ed} edit={edit} onClose={() => setDialog(null)} />}
     </>
   );
 }
 
-function LinkDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
+function LinkDialog({ ed, edit, onClose }: { ed: Editor; edit: (change: Change) => void; onClose: () => void }) {
   const t = useT();
   const paths = useSitePaths();
   const on = ed.isActive('link');
@@ -115,13 +133,13 @@ function LinkDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     const to = cleanHref(href);
-    if (needsText) ed.chain().focus().insertContent({ type: 'text', text: text.trim() || to, marks: [{ type: 'link', attrs: { href: to } }] }).run();
-    else ed.chain().focus().extendMarkRange('link').setLink({ href: to }).run();
-    onClose();
+    edit((c) => (needsText
+      ? c.insertContent({ type: 'text', text: text.trim() || to, marks: [{ type: 'link', attrs: { href: to } }] })
+      : c.extendMarkRange('link').setLink({ href: to })));
   };
   return createPortal(
     <FormModal dirty={dirty} title={t('body.link')} onClose={onClose} footer={<>
-      {on && <Btn onClick={() => { ed.chain().focus().extendMarkRange('link').unsetLink().run(); onClose(); }}>{t('body.unlink')}</Btn>}
+      {on && <Btn onClick={() => edit((c) => c.extendMarkRange('link').unsetLink())}>{t('body.unlink')}</Btn>}
       <Btn kind="pri" type="submit" form="link-form">{t('common.ok')}</Btn>
     </>}>
       <form id="link-form" className="form" onSubmit={save}>
@@ -131,12 +149,12 @@ function LinkDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
     </FormModal>, document.body);
 }
 
-function AltDialog({ ed, onClose }: { ed: Editor; onClose: () => void }) {
+function AltDialog({ ed, edit, onClose }: { ed: Editor; edit: (change: Change) => void; onClose: () => void }) {
   const t = useT();
   const { form: { alt }, set, dirty } = useTyped({ alt: String(ed.getAttributes('image').alt ?? '') });
   return createPortal(
     <FormModal dirty={dirty} title={t('pic.alt')} onClose={onClose} footer={<Btn kind="pri" type="submit" form="alt-form">{t('common.ok')}</Btn>}>
-      <form id="alt-form" onSubmit={(e) => { e.preventDefault(); ed.chain().focus().updateAttributes('image', { alt: alt.trim() || null }).run(); onClose(); }}>
+      <form id="alt-form" onSubmit={(e) => { e.preventDefault(); edit((c) => c.updateAttributes('image', { alt: alt.trim() || null })); }}>
         <Field label={t('pic.alt')} hint={t('pic.altHint')}><input className="inp" autoFocus maxLength={300} value={alt} onChange={(e) => set({ alt: e.target.value })} /></Field>
       </form>
     </FormModal>, document.body);

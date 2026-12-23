@@ -38,6 +38,8 @@ export default function CodeEditor({ value, onChange, label, readOnly }: { value
           change.current(doc === came.current.doc ? came.current.value : doc);
         }),
         EditorView.contentAttributes.of({ 'aria-label': label }),
+        // The cursor comes back together with the focus. CodeMirror waits a moment for it, and a key pressed until then is lost.
+        EditorView.domEventHandlers({ focus: (_, v) => { v.focus(); return false; } }),
         THEME,
       ],
     });

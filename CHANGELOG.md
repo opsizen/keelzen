@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can type on right after a dialog of the admin closes: the cursor is back where it was, in every field, in the article editor and in the HTML view. Before, text typed after **Cancel**, Esc or the command palette was lost, and on a slow computer also the first letters after a link or a button of the toolbar.
+
 ## 1.0.1 — 2026-12-24
 
 - You can give the items of the main menu sub-items: on computers they open below their item with the mouse and the keyboard, without JavaScript, stay inside the window and mark the current page. Before, only the menu on phones showed them. An item that is only the heading of its sub-items needs no link.

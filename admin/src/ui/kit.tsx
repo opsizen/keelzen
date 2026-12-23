@@ -220,6 +220,11 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
       d.removeEventListener('cancel', cancel);
       d.removeEventListener('close', closed);
       d.close(); // gives the focus back to where it was before
+      // But not the cursor: that stays in the dialog and is gone with it, and with it all that somebody types next. A text field
+      // puts its cursor back when it gets the focus anew.
+      let at = document.activeElement;
+      while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+      if (at instanceof HTMLElement && at !== document.body) { at.blur(); at.focus({ preventScroll: true }); }
     };
   }, [ref]);
   return open;

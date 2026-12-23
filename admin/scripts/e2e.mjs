@@ -1,7 +1,7 @@
 // Admin smoke test: starts a Keelzen server on a temp data dir, signs in with a token, creates a page and a section,
-// edits the section as HTML and as texts, leaves forms with typed text, publishes, checks the live page, sets up the blog, writes an
-// article without HTML, undoes a change, rolls back and restores the draft, and takes screenshots at 1440 and 390 px
-// (failed.png: the moment when a step failed).
+// edits the section as HTML and as texts, leaves forms with typed text, publishes, checks the live page, sets up the blog, types on
+// right after dialogs while the page is busy, writes an article without HTML, undoes a change, rolls back and restores the draft, and
+// takes screenshots at 1440 and 390 px (failed.png: the moment when a step failed).
 // Usage: node admin/scripts/e2e.mjs [outDir]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). Exits non-zero on the first failed step.
 import fs from 'node:fs';
@@ -190,6 +190,7 @@ try {
     // A saved form does not ask.
     await toMenu('Settings')();
     await page.getByLabel('Tagline').fill('Nails and more');
+    await page.locator('.toast', { hasText: 'Saved' }).first().waitFor({ state: 'detached' }); // the message of an earlier save
     await button('Save').click();
     await toast(/Saved/);
     await toMenu('Media')();
@@ -336,6 +337,7 @@ try {
   await step('command palette jumps to a section (Ctrl+K)', async () => {
     await page.keyboard.press('Control+K');
     await page.getByPlaceholder('Jump to a page, section or screen…').fill('services-1');
+    await dialog.getByRole('option', { name: 'services-1' }).waitFor(); // the pages come from the server
     await page.keyboard.press('Enter');
     await page.locator('.text-group').first().waitFor({ timeout: 15000 });
   });
@@ -347,6 +349,52 @@ try {
     await page.locator('nav.side').getByRole('link', { name: 'Blog' }).waitFor();
     await page.getByText('No articles in this language').waitFor();
     await shot('16-blog-empty-1440');
+  });
+  /** Presses `key`, which keeps the page busy for a moment, and types `text` meanwhile: what fast typing on a slow computer is. */
+  const typeWhileBusy = async (key, text) => {
+    await page.evaluate(() => addEventListener('keydown', () => { for (const end = performance.now() + 300; performance.now() < end;); }, { once: true, capture: true }));
+    await Promise.all([key, ...text].map((k) => page.keyboard.press(k)));
+  };
+  await step('what somebody types right after a dialog or a button of the toolbar is not lost, also on a slow computer', async () => {
+    const is = (what, now, want) => check(now === want, `${what}: ${now}`);
+    /** Opens the command palette over the field that has the focus, closes it and types on. */
+    const throughPalette = async (text) => {
+      await page.keyboard.press('Control+K');
+      await dialog.waitFor();
+      await typeWhileBusy('Escape', text);
+    };
+    await page.getByRole('link', { name: 'New article' }).click();
+    const title = page.getByLabel('Title *');
+    await title.click();
+    await page.keyboard.type('Soft ');
+    await throughPalette('colors');
+    is('the title', await title.inputValue(), 'Soft colors');
+    const body = page.locator('.ProseMirror');
+    const text = () => body.locator('p').first().innerHTML();
+    await body.click();
+    await page.keyboard.type('Look at ');
+    await button('Link').click();
+    await dialog.getByLabel('Text of the link').fill('our services');
+    await dialog.getByLabel('Link address').fill('services');
+    await typeWhileBusy('Enter', ' and');
+    is('after a link', await text(), 'Look at <a href="/services">our services</a> and');
+    await throughPalette(' choose');
+    is('after the palette', await text(), 'Look at <a href="/services">our services</a> and choose');
+    await button('Link').click();
+    await dialog.getByLabel('Text of the link').waitFor();
+    await typeWhileBusy('Escape', ': ');
+    await button('Bold').focus();
+    await typeWhileBusy('Enter', 'red');
+    is('after a cancelled link and the button for bold', await text(), 'Look at <a href="/services">our services</a> and choose: <strong>red</strong>');
+    await button('HTML').click();
+    const code = page.locator('.cm-content');
+    await code.click();
+    await page.keyboard.press('Control+End');
+    await throughPalette(' End');
+    check((await code.innerText()).endsWith('</p> End'), `the HTML view: ${await code.innerText()}`);
+    await toMenu('Blog')();
+    await button('Leave', dialog).click();
+    await page.getByRole('link', { name: 'New article' }).waitFor();
   });
   const picture = (name) => ({ name, mimeType: 'image/png', buffer: testPng(640, 400) });
   /** Waits until a picture is there, with the width when it is given. */
