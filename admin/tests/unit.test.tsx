@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { useLayoutEffect } from 'react';
 import { describe, expect, it, afterEach, vi as vitest } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import en from '../src/i18n/en.json';
 import vi from '../src/i18n/vi.json';
 import { loadDict, makeFmt, translate } from '../src/i18n';
-import { ApiError, hasScope, openPreview, previewUrl, tokenStore, unwrap } from '../src/lib/api';
+import { api, ApiError, hasScope, openPreview, previewUrl, tokenStore, unwrap } from '../src/lib/api';
 import { returnCursor } from '../src/lib/editing';
 import { parseHash, siteHref } from '../src/lib/router';
 import { PART_BYTES, uploadFile, uploadNew } from '../src/lib/upload';
@@ -533,6 +533,10 @@ describe('shared helpers', () => {
     expect(loc({ en: 'Name', vi: 'Tên' }, 'vi')).toBe('Tên');
     expect(loc('Name', 'vi')).toBe('Name');
     expect(actorName('claude (tok_123)')).toBe('claude');
+    expect(actorName('cli (cli)')).toBe('cli');
+    // A connected app is named with the token it was connected with, in the journal (with its id) and in the list of versions.
+    expect(actorName('ChatGPT (owner) (app_12ab)')).toBe('ChatGPT (owner)');
+    expect(actorName('ChatGPT (owner)')).toBe('ChatGPT (owner)');
   });
   it('cuts the source of a revision down to what differs', () => {
     expect(changedText('a\nb\nc\nold\nd\ne\nf', 'a\nb\nc\nnew\nd\ne\nf')).toEqual({ before: '…\nb\nc\nold\nd\ne\n…', after: '…\nb\nc\nnew\nd\ne\n…' });
@@ -581,6 +585,36 @@ describe('components', () => {
     const Look = () => { useLayoutEffect(() => { open.push(document.querySelector('dialog')!.open); }, []); return null; };
     render(<>{ui}<Look /></>);
     expect(open).toEqual([true]);
+  });
+  it('Enter in the command palette before the pages have arrived opens the page as soon as they are here', async () => {
+    let arrive: (data: unknown) => void = () => {};
+    vitest.spyOn(api, 'call').mockImplementation((() => new Promise((resolve) => { arrive = resolve; })) as unknown as typeof api.call);
+    const session = makeSession({ id: 't', name: 'n', scopes: ['read'], site: null }, [{ name: 'pages.list', title: '', scope: 'read', write: false }], () => {});
+    const palette = () => { location.hash = '#/s/demo'; const onClose = vitest.fn(); render(<SessionCtx.Provider value={session}><Palette site="demo" types={[]} onClose={onClose} /></SessionCtx.Provider>); return onClose; };
+    const input = () => screen.getByRole('combobox');
+    const here = () => act(async () => arrive({ pages: [{ id: 'about', locale: 'en', title: 'About us', path: '/about', sections: [] }] }));
+
+    let closed = palette();
+    fireEvent.change(input(), { target: { value: 'about' } });
+    expect(screen.getByRole('listbox').textContent).toBe('Loading…');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(closed).not.toHaveBeenCalled();
+    await here();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(location.hash).toBe('#/s/demo/pages/about');
+    cleanup();
+
+    // Other words since: the Enter was not for these.
+    closed = palette();
+    fireEvent.change(input(), { target: { value: 'abo' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    fireEvent.change(input(), { target: { value: 'about' } });
+    await here();
+    expect(screen.getByRole('option').textContent).toContain('About us');
+    expect(closed).not.toHaveBeenCalled();
+    fireEvent.change(input(), { target: { value: 'nothing like it' } });
+    expect(screen.getByRole('listbox').textContent).toBe('Nothing found');
+    vitest.restoreAllMocks();
   });
   it('Login submits the trimmed token and shows server errors', async () => {
     let got = '';
@@ -709,6 +743,7 @@ describe('components', () => {
       const session = makeSession({ id: 't', name: 'n', scopes: ['read'], site: 'salon' }, [], () => {});
       const { container } = render(<SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Agents /></SiteCtx.Provider></SessionCtx.Provider>);
       await screen.findByText('No activity yet');
+      fireEvent.click(screen.getByRole('tab', { name: 'Claude Code' }));
       return { config: () => container.querySelector('pre.code')!.textContent!, guide: () => screen.getByRole('link', { name: 'Agent guide' }).getAttribute('href') };
     };
     it('the one the admin is open on, and the domain as a second choice', async () => {
@@ -727,5 +762,44 @@ describe('components', () => {
       expect(config()).toContain(` ${location.origin}/mcp `);
       expect(screen.queryAllByRole('radio')).toEqual([]);
     });
+    it('for ChatGPT and Claude the domain of the site, alone and with the steps, and a warning when it has none', async () => {
+      const { config } = await show(['example.com']);
+      for (const [tab, link] of [['ChatGPT', 'https://chatgpt.com/plugins'], ['Claude', 'https://claude.ai/customize/connectors']] as const) {
+        fireEvent.click(screen.getByRole('tab', { name: tab }));
+        expect(config()).toBe('https://example.com/mcp');
+        expect(screen.getByRole('link', { name: `Open ${tab}` }).getAttribute('href')).toBe(link);
+        expect(screen.getAllByRole('listitem').length).toBe(4);
+        expect(screen.queryByRole('radio')).toBe(null);
+        expect(screen.queryByText(/must be a public one/)).toBe(null);
+      }
+      cleanup();
+      const none = await show([]);
+      fireEvent.click(screen.getByRole('tab', { name: 'ChatGPT' }));
+      expect(none.config()).toBe(`${location.origin}/mcp`);
+      expect(screen.getByText(/must be a public one/)).toBeTruthy();
+    });
+  });
+
+  it('Agents lists the connected apps and ends the access of one after a question', async () => {
+    const settings = { name: 'Salon', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' };
+    let apps = [{ id: 'app_1', name: 'ChatGPT', scope: 'design', key: 'owner', createdAt: '2027-01-01T00:00:00Z', lastUsedAt: new Date().toISOString() }];
+    const ended: unknown[] = [];
+    const call = async (name: string, input?: Record<string, unknown>) => {
+      if (name === 'auth.apps.list') return { apps };
+      if (name === 'auth.apps.revoke') { ended.push(input); apps = []; return {}; }
+      return { entries: [] };
+    };
+    const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call: call as any };
+    const session = makeSession({ id: 't', name: 'n', scopes: ['publish'], site: 'salon' }, [{ name: 'auth.apps.list', title: '', scope: 'read', write: false }], () => {});
+    render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Agents /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
+    const row = (await screen.findByText('connected with the token "owner"')).closest('tr')!;
+    expect(row.textContent).toContain('ChatGPT');
+    expect(row.textContent).toContain('Prepare changes');
+    fireEvent.click(screen.getByRole('button', { name: 'End access' }));
+    await screen.findByText(/End the access of "ChatGPT"\?/);
+    expect(ended).toEqual([]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'End access' }).at(-1)!);
+    await screen.findByText('No connected apps');
+    expect(ended).toEqual([{ id: 'app_1' }]);
   });
 });

@@ -6,8 +6,8 @@ import { useSiteFmt } from '../lib/fmt';
 import { updateEntry, useTyped } from '../lib/editing';
 import { go, siteHref } from '../lib/router';
 import { useT } from '../i18n';
-import { FormModal } from '../ui/FormModal';
-import { Btn, Card, Empty, ErrorBox, Field, FieldGroup, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { FormModal, useCreate } from '../ui/FormModal';
+import { Btn, Card, Empty, ErrorBox, Field, FieldGroup, Loading, PageHead, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { PictureInput } from '../ui/Pictures';
 import { coerceField, dayIn, loc, type Entry, type ItemType, type TypeField } from './shared';
 
@@ -121,7 +121,7 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
   const t = useT();
   const s = useSession();
   const site = useSite();
-  const run = useAction();
+  const { errs, busy, create } = useCreate(['title', 'slug', 'order', 'date', ...type.fields.map((f) => `fields.${f.name}`)]);
   const fmt = useSiteFmt();
   const toast = useToast();
   const confirm = useConfirm();
@@ -129,18 +129,13 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
   const canSave = s.can(entry ? 'entries.update' : 'entries.create');
   const stored = entryForm(type, entry, site.info!.settings.timezone);
   const { form: { title, slug, status, order, date, vals }, set: change, dirty } = useTyped(stored);
-  const [errs, setErrs] = useState<Record<string, string>>({});
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const fields = Object.fromEntries(type.fields.map((f) => [f.name, coerceField(f, vals[f.name] ?? '')]));
     // A stored date may hold a time; it stays unless another day is chosen.
     const base = { title, status, order: Number(order) || 0, ...(slug ? { slug } : {}), ...(date !== stored.date ? { date: date || null } : {}) };
-    const r = await run(async () => {
-      try {
-        if (entry) return await updateEntry(site.call, entry.id, entry.updatedAt, { ...base, fields }, mayOverwrite);
-        return await site.call('entries.create', { type: type.id, locale: site.locale, ...base, fields: Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null)) });
-      } catch (x) { setErrs(fieldErrors(x)); throw x; }
-    }, '');
+    const r = await create(() => (entry ? updateEntry(site.call, entry.id, entry.updatedAt, { ...base, fields }, mayOverwrite)
+      : site.call('entries.create', { type: type.id, locale: site.locale, ...base, fields: Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null)) })), '');
     if (r) { toast(t('common.saved')); onDone(); }
   };
   const input = (f: TypeField) => {
@@ -159,14 +154,14 @@ function EntryForm({ type, entry, onClose, onDone }: { type: ItemType; entry?: E
     }
   };
   return (
-    <FormModal wide dirty={dirty} title={entry ? entry.title : t('items.newOf', { type: type.name })} onClose={onClose} footer={canSave && <Btn kind="pri" type="submit" form="entry-form">{t('common.save')}</Btn>}>
+    <FormModal wide dirty={dirty} title={entry ? entry.title : t('items.newOf', { type: type.name })} onClose={onClose} errs={errs} footer={canSave && <Btn kind="pri" type="submit" form="entry-form" busy={busy}>{t('common.save')}</Btn>}>
       <form id="entry-form" className="form" onSubmit={submit}>
         <fieldset disabled={!canSave}>
           <div className="grid g2">
             <Field label={t('items.title')} error={errs.title}><input className="inp" required autoFocus value={title} onChange={(e) => change({ title: e.target.value })} /></Field>
             <Field label={t('pages.slug')} error={errs.slug}><input className="inp mono" value={slug} placeholder={t('items.slugAuto')} onChange={(e) => change({ slug: e.target.value })} /></Field>
             <Field label={t('common.status')}><select className="inp" value={status} onChange={(e) => change({ status: e.target.value as Entry['status'] })}><option value="published">{t('status.published')}</option><option value="draft">{t('status.draft')}</option></select></Field>
-            <Field label={t('items.order')}><input className="inp" type="number" value={order} onChange={(e) => change({ order: e.target.value })} /></Field>
+            <Field label={t('items.order')} error={errs.order}><input className="inp" type="number" value={order} onChange={(e) => change({ order: e.target.value })} /></Field>
             <Field label={t('blog.date')} hint={t('items.dateHint')} error={errs.date}><input className="inp" type="date" value={date} onChange={(e) => change({ date: e.target.value })} /></Field>
           </div>
           <div className="grid g2">

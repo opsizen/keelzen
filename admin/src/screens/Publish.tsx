@@ -67,7 +67,7 @@ export default function Publish() {
     reloadAll();
     // The draft is as it was: without this the next publish quietly brings the newer state back.
     if (!s.can('history.restore')) toast(t('publish.draftNewer', { id: sn.id }), 'info');
-    else if (await confirm(`${t('publish.draftNewer', { id: sn.id })} ${t('publish.draftNewerAsk', { id: sn.id })}`, { ok: t('publish.restore') })) await bringBack(sn);
+    else if (await confirm(`${t('publish.draftNewer', { id: sn.id })} ${t('publish.draftNewerAsk', { id: sn.id })}`, { danger: true, ok: t('publish.restore') })) await bringBack(sn);
   };
   const bringBack = async (sn: Snapshot) => {
     const r = await run(() => site.call<Restored>('history.restore', { snapshot: sn.id }), t('publish.restored', { id: sn.id }));

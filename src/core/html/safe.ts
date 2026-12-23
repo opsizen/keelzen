@@ -21,9 +21,12 @@ const SMIL_TAGS = new Set(['animate', 'set', 'animatemotion', 'animatetransform'
 const SMIL_VALUE_ATTRS = new Set(['values', 'to', 'from', 'by']);
 const SAFE_DATA_IMG = /^data:image\/(png|jpe?g|gif|webp|avif);base64,/;
 
-/** URL with a script-running scheme (javascript:, vbscript:, data: that is not a bitmap). Whitespace and control characters are removed first. */
+/** An address as a browser reads it: without white space and control characters, in lower case. */
+export const bareUrl = (value: string): string => Array.from(String(value)).filter((ch) => { const c = ch.codePointAt(0)!; return !(c <= 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0xad || (c >= 0x200b && c <= 0x200f) || c === 0x2028 || c === 0x2029 || c === 0xfeff); }).join('').toLowerCase();
+
+/** URL with a script-running scheme (javascript:, vbscript:, data: that is not a bitmap). */
 export function dangerousUrl(value: string, opts: { allowDataImage?: boolean } = {}): boolean {
-  const s = Array.from(String(value)).filter((ch) => { const c = ch.codePointAt(0)!; return !(c <= 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0xad || (c >= 0x200b && c <= 0x200f) || c === 0x2028 || c === 0x2029 || c === 0xfeff); }).join('').toLowerCase();
+  const s = bareUrl(value);
   if (/^(javascript|vbscript|livescript|jscript|mocha):/.test(s)) return true;
   if (s.startsWith('data:')) return !(opts.allowDataImage && SAFE_DATA_IMG.test(s));
   return false;

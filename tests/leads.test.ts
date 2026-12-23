@@ -49,8 +49,7 @@ describe('booking preset and rendering', () => {
     expect(def.kind).toBe('booking');
     expect(def.fields.map((f: { name: string }) => f.name)).toEqual(['name', 'phone', 'email', 'service', 'date', 'time', 'notes']);
     expect(def.fields[0].label).toEqual({ en: 'Your name', vi: 'Họ tên' });
-    expect(def.booking).toMatchObject({ timezone: 'America/Chicago', slotMinutes: 30, leadTimeMinutes: 60, maxDaysAhead: 60 });
-    expect(def.booking.openHours).toHaveLength(6);
+    expect(def.booking).toMatchObject({ timezone: 'America/Chicago', openHours: 'business', slotMinutes: 30, leadTimeMinutes: 60, maxDaysAhead: 60 });
     expect(def.fields[3].optionsFrom).toEqual({ type: 'services', groupField: 'category' });
     expect(s.created.embed).toBe('<kz-form name="booking"></kz-form>');
     const dup = await env.run('forms.create', { preset: 'booking' });
@@ -85,7 +84,7 @@ describe('booking preset and rendering', () => {
     expect(vi).toBeTruthy();
     const sent = await (await env.get('/book?sent=booking')).text();
     expect(sent).toContain('<p class="kz-form-msg ok" role="status" aria-live="polite"');
-    expect(sent).toContain('Thank you! We received your request');
+    expect(sent).toContain('Thank you. Your message has been sent.');
     const js = await (await env.get('/_kz/site.js')).text();
     expect(js).toContain('data-err-for');
     expect(js).toContain('kzBooking');
@@ -374,7 +373,7 @@ describe('who gets the leads changes only with admin scope', () => {
     env = (await salon()).env;
     await env.ok('publish');
     await on();
-    env.platform.site('demo').db.exec("DELETE FROM meta WHERE key='notify.business_email'; UPDATE meta SET value='4' WHERE key='schema_version'");
+    env.platform.site('demo').db.exec("DELETE FROM meta WHERE key='notify.business_email'; UPDATE meta SET value='4' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
     env.platform.close('demo');
     expect(await deliveredTo()).toEqual(['owner@salon.test']);
     await env.ok('site.update', email('other@example.com'), as('design'));
@@ -494,7 +493,7 @@ describe('who gets the leads changes only with admin scope', () => {
       await env.ok('forms.update', to('waiting@example.com'), as('publish'));
       await env.ok('forms.create', { preset: 'contact', notify: { to: ['front@example.com'] } }, as('publish'));
       await env.ok('forms.create', { id: 'plain', fields: [{ name: 'name', label: 'Name' }] }, as('publish'));
-      env.platform.site('demo').db.exec("DELETE FROM meta WHERE key LIKE 'notify.form:%'; UPDATE meta SET value='5' WHERE key='schema_version'");
+      env.platform.site('demo').db.exec("DELETE FROM meta WHERE key LIKE 'notify.form:%'; UPDATE meta SET value='5' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
       env.platform.close('demo');
       expect(await deliveredTo()).toEqual(['desk@example.com']);
       expect((await env.ok('notifications.get')).recipients).toEqual([
@@ -751,7 +750,9 @@ describe('MCP end-to-end: forms, leads, notifications', () => {
     const n = await tool(publisher, 'notifications_get');
     expect(n).toMatchObject({ provider: 'log', secretSet: false, deliveries: { sent: 1 } });
     const guide = await tool(publisher, 'site_guide');
-    expect(guide.skill).toContain('forms_create {"preset":"booking"}');
+    expect(guide.skill).toContain('For appointments, or other fields, read\n   topic `forms` first');
+    expect((await tool(publisher, 'site_guide', { topic: 'forms' })).skill).toContain('forms_create {"preset":"booking"}');
     expect(guide.skill).toContain('notifications_set');
+    expect((await tool(publisher, 'site_guide', { topic: 'mail' })).skill).toContain('`leads_renotify {');
   });
 });

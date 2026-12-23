@@ -1,14 +1,15 @@
 // HTTP surface (Hono, web-standard Request/Response — runs on Node and Workers):
 //   public pages by Host · /media · /sitemap.xml · /robots.txt · /llms.txt · /_kz/* platform assets, leads, preview, agent guide
-//   /api/cmd/<command> · /api/commands · /mcp (bearer tokens) · /admin (built admin UI) · first-run setup.
+//   /api/cmd/<command> · /api/commands · /mcp (bearer tokens, or apps that signed in: oauth.ts) · /admin (built admin UI) · first-run setup.
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { describe, execute, listCommands, type Ctx } from '../commands/index.js';
 import { pageCsp } from '../core/csp.js';
 import { KzError } from '../core/errors.js';
 import type { Actor } from '../core/instance.js';
+import { OLDEST_RELEASE } from '../core/db-schema.js';
 import { VERSION, type Platform } from '../core/platform.js';
-import { loadPublished, publish } from '../core/publish.js';
+import { loadPublished, visitorDraft } from '../core/publish.js';
 import { acceptLead, legacyWire } from '../core/leads.js';
 import { parseLeadBody } from '../core/lead-body.js';
 import { WIRE } from '../core/forms.js';
@@ -17,11 +18,12 @@ import { siteMedia, sniff, uploadLimits } from '../core/media.js';
 import { sendOriginal } from '../core/originals.js';
 import { ensureVariant } from '../core/variants.js';
 import { sha256Hex } from '../core/sha256.js';
-import { escAttr, escHtml, tryDecode } from '../core/util.js';
+import { escAttr, escHtml, htmlPattern, tryDecode } from '../core/util.js';
 import { handleMcp, inputJsonSchema } from '../mcp/server.js';
-import { skillMd } from '../mcp/skill.js';
+import { mountOAuth } from './oauth.js';
+import { TOPICS, skillMd, topicMd } from '../mcp/skill.js';
 import { EXAMPLES } from '../core/starter.js';
-import { renderPath } from '../render/page.js';
+import { renderPath, urlTableOf } from '../render/page.js';
 import { previewMedia } from '../render/preview-media.js';
 import { llmsTxt, robotsTxt, sitemapXml } from '../render/seo.js';
 import { LEGACY_SITE_JS_PATH, SITE_JS, SITE_JS_PATH } from '../render/assets.js';
@@ -30,7 +32,7 @@ import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-i
 import type { MediaItem } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
-import { platformPage } from './platform-page.js';
+import { platformPage, unpublishedPage } from './platform-page.js';
 import type { Site } from '../core/site.js';
 
 export interface AppOptions {
@@ -128,7 +130,12 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     return { platform, actor, siteSlug: hdr || actor.site || siteOf(c), origin: requestOrigin(c) };
   }
 
-  app.get('/healthz', (c) => c.json({ ok: true, version: VERSION }));
+  // Which version runs helps an attacker too, so only who has a key is told. `oldest`: the release up to which an upgrade can be taken back.
+  app.get('/healthz', (c) => c.json({ ok: true }));
+  app.get('/_kz/health', (c) => {
+    if (!authenticate(c, 'http')) return jsonError(c, 401, 'unauthorized', 'Missing or invalid bearer token.', 'Send "Authorization: Bearer <token>".');
+    return c.json({ ok: true, version: VERSION, database: { oldest: OLDEST_RELEASE } }, 200, { 'cache-control': 'no-store' });
+  });
 
   // ---- platform assets ----
   app.get(SITE_JS_PATH, (c) => c.body(SITE_JS, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': IMMUTABLE }));
@@ -142,14 +149,15 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   });
   app.get('/_kz/agent/SKILL.md', (c) => {
     const slug = siteOf(c);
-    let site: { slug: string; name: string; locales: string[] } | undefined;
-    if (slug) {
-      try {
-        const s = platform.site(slug).settings();
-        site = { slug, name: s.name, locales: s.locales };
-      } catch { /* not set up */ }
-    }
+    // Anybody can read this: the name is the public one, and there is none before the first publish.
+    const site = slug ? { slug, name: loadPublished(platform.site(slug))?.settings.name } : undefined;
     return c.body(skillMd(requestOrigin(c), platform.maxApiBody, site), 200, { 'content-type': 'text/markdown; charset=utf-8' });
+  });
+  app.get('/_kz/agent/:file', (c) => {
+    const topic = /^(.+)\.md$/.exec(c.req.param('file'))?.[1] ?? '';
+    const text = topicMd(topic, requestOrigin(c), platform.maxApiBody, siteOf(c));
+    if (text === undefined) return jsonError(c, 404, 'topic_not_found', 'The agent guide has no such topic.', `The main guide is /_kz/agent/SKILL.md, its topics are ${TOPICS.map((t) => `/_kz/agent/${t.id}.md`).join(', ')}.`);
+    return c.body(text, 200, { 'content-type': 'text/markdown; charset=utf-8' });
   });
 
   // ---- leads ----
@@ -183,6 +191,8 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     }
   });
 
+  const oauth = mountOAuth(app, platform, { siteOf, ip, origin: requestOrigin, readBody: readLimited });
+
   // ---- API + MCP ----
   app.get('/api/commands', (c) => {
     const actor = authenticate(c, 'http');
@@ -206,8 +216,8 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     return c.json(res, status as any);
   });
   app.all('/mcp', async (c) => {
-    const actor = authenticate(c, 'mcp', true);
-    if (!actor) return c.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized: send "Authorization: Bearer <token>".' }, id: null }, 401, { 'www-authenticate': 'Bearer' });
+    const actor = authenticate(c, 'mcp', true) ?? oauth.appOf(c);
+    if (!actor) return c.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized: sign in, or send "Authorization: Bearer <token>".' }, id: null }, 401, { 'www-authenticate': oauth.challenge(c) });
     const max = platform.maxApiBody;
     const tooLarge = () => c.json({ jsonrpc: '2.0', error: { code: -32600, message: `Request too large: the limit is ${max} bytes (a ${uploadLimits(max).fileMB} MB file as base64). Upload bigger files in parts with media_uploadChunk (media.uploadChunk over HTTP), or from a public URL with media_upload {url}.` }, id: null }, 413);
     if (c.req.method === 'POST' && Number(c.req.header('content-length') ?? 0) > max) {
@@ -225,7 +235,9 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   // /_kz/preview and for /media, because the pictures of a draft are not public; the GET form redirects to the preview
   // without the token. Preview pages send no Referer and are noindex.
   const previewSlug = (c: Context, actor?: Actor) => c.req.header('x-keelzen-site') || c.req.query('site') || actor?.site || siteOf(c);
-  const previewUrl = (slug: string, path: string) => `/_kz/preview${path.startsWith('/') && !path.startsWith('//') ? path : '/'}?site=${encodeURIComponent(slug)}`;
+  /** ?as=visitor: without the pages and entries that are drafts (visitorDraft). */
+  const asVisitor = (c: Context) => c.req.query('as') === 'visitor';
+  const previewUrl = (c: Context, slug: string, path: string) => `/_kz/preview${path.startsWith('/') && !path.startsWith('//') ? path : '/'}?site=${encodeURIComponent(slug)}${asVisitor(c) ? '&as=visitor' : ''}`;
   /** Check the token for the site and set the preview cookie; undefined when the token cannot preview it. */
   const openPreview = (c: Context, actor: Actor | undefined): string | undefined => {
     const slug = previewSlug(c, actor);
@@ -255,12 +267,12 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   app.post('/_kz/preview-entry', (c) => {
     const slug = openPreview(c, authenticate(c, 'http'));
     if (!slug) return previewDenied(c);
-    return c.json({ ok: true, data: { site: slug, url: previewUrl(slug, c.req.query('path') ?? '/'), expiresIn: PREVIEW_TTL_MS / 1000 } }, 200, PREVIEW_HEADERS);
+    return c.json({ ok: true, data: { site: slug, url: previewUrl(c, slug, c.req.query('path') ?? '/'), expiresIn: PREVIEW_TTL_MS / 1000 } }, 200, PREVIEW_HEADERS);
   });
   app.get('/_kz/preview-entry', (c) => {
     const slug = openPreview(c, authenticate(c, 'http', true));
     if (!slug) return previewDenied(c);
-    return previewRedirect(c, previewUrl(slug, c.req.query('path') ?? '/'));
+    return previewRedirect(c, previewUrl(c, slug, c.req.query('path') ?? '/'));
   });
   app.get('/_kz/preview/*', (c) => {
     const path = c.req.path.slice('/_kz/preview'.length) || '/';
@@ -268,14 +280,15 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (c.req.query('token') !== undefined) {
       const slug = openPreview(c, authenticate(c, 'http', true));
       if (!slug) return previewDenied(c);
-      return previewRedirect(c, previewUrl(slug, path));
+      return previewRedirect(c, previewUrl(c, slug, path));
     }
     const actor = previewer(c, previewSlug(c));
     const slug = previewSlug(c, actor);
     if (!actor || !slug || (actor.site && actor.site !== slug)) return previewDenied(c);
-    const draft = platform.site(slug).loadDraft();
+    const site = platform.site(slug);
+    const draft = asVisitor(c) ? visitorDraft(site) : site.loadDraft();
     const res = renderPath(draft, path, { origin: domainOrigin(slug, c, draft.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
-    if (res.type === 'redirect') return previewRedirect(c, previewUrl(slug, res.location), res.status);
+    if (res.type === 'redirect') return previewRedirect(c, previewUrl(c, slug, res.location), res.status);
     const headers = { 'content-security-policy': PREVIEW_CSP, ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
     if (res.type === 'file') return c.body(res.body, res.status, { ...headers, 'content-type': res.contentType });
     return c.html(slug === siteOf(c) ? res.html : previewMedia(res.html, draft, slug), res.status, headers);
@@ -311,24 +324,23 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (!platform.setupOpen) return c.redirect('/', 302);
     const refused = setupRefused();
     if (refused) return c.html(setupRefusedPage(refused), 403, setupHeaders);
-    return c.html(setupPage({ oneSite, key: c.req.query('key') }), 200, setupHeaders);
+    return c.html(setupPage({ oneSite, typed: { key: c.req.query('key') } }), 200, setupHeaders);
   });
   app.post('/_kz/setup', async (c) => {
     if (!platform.setupOpen) return jsonError(c, 409, 'setup_done', 'This instance is already set up.', 'Use an admin token with site.create.');
     const refused = setupRefused();
     if (refused) return c.html(setupRefusedPage(refused), 403, setupHeaders);
     const form = Object.fromEntries(new URLSearchParams(await readLimited(c.req.raw, 8192)));
-    if (form.key !== platform.opts.setupKey) return c.html(setupPage({ oneSite, error: form.key ? 'The setup key is wrong.' : 'The setup key is missing.' }), 403, setupHeaders);
+    if (form.key !== platform.opts.setupKey) return c.html(setupPage({ oneSite, typed: { ...form, key: undefined }, error: form.key ? 'The setup key is wrong.' : 'The setup key is missing.' }), 403, setupHeaders);
     const name = (form.name ?? '').trim().slice(0, 120);
     const slug = (form.slug ?? '').trim().toLowerCase();
     try {
       const site = createSite(platform, 'setup', { slug, name, domains: form.domain ? [form.domain] : [] });
-      publish(site, 'setup', 'First publish');
       const { token } = platform.instance.createToken('admin', ['admin'], null);
       platform.instance.journal('setup', 'http', 'setup', JSON.stringify({ slug, name }), true);
       return c.html(setupDone(requestOrigin(c), site, token), 200, { 'content-security-policy': STRICT_CSP, 'cache-control': 'no-store' });
     } catch (e) {
-      if (e instanceof KzError) return c.html(setupPage({ oneSite, key: form.key, error: `${e.message} ${e.fix}` }), 400, setupHeaders);
+      if (e instanceof KzError) return c.html(setupPage({ oneSite, typed: form, error: `${e.message} ${e.fix}` }), 400, setupHeaders);
       throw e;
     }
   });
@@ -347,6 +359,16 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (!named || named === own) return own ? { slug: own, guest: false } : undefined;
     return platform.instance.hasSite(named) && seesDraft(c, named) ? { slug: named, guest: true } : undefined;
   };
+  // An address without a file can be that of an old one, with a redirect: files go first, like pages do. The answer is kept by no cache
+  // either (noMedia). Not for ?site=: the target is an address of the site of the host.
+  app.get('/media/*', async (c, next) => {
+    await next();
+    const slug = siteOf(c);
+    if (c.res.status !== 404 || !slug || (c.req.query('site') ?? slug) !== slug) return;
+    const live = loadPublished(platform.site(slug));
+    const r = live && urlTableOf(live).redirectOf(c.req.path);
+    if (r) c.res = c.redirect(r.to, r.code as any);
+  });
   app.get('/media/_v/:sha/:file', async (c) => {
     const m = /^(\d{2,4})\.(avif|webp)$/.exec(c.req.param('file'));
     const sha = c.req.param('sha');
@@ -431,7 +453,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     }
     const site: Site = platform.site(slug);
     const live = loadPublished(site);
-    if (!live) return c.html('<!doctype html><title>Coming soon</title><p>This site has not been published yet.</p>', 503, { 'retry-after': '300', 'content-security-policy': STRICT_CSP });
+    if (!live) return c.html(unpublishedPage(site.settings().defaultLocale), 503, { 'retry-after': '300', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'content-security-policy': STRICT_CSP });
     const url = new URL(c.req.url);
     const toPrimary = primaryRedirect(platform, slug, live.settings, c.req.header('host'), url.pathname + url.search);
     if (toPrimary) return c.redirect(toPrimary, 301);
@@ -472,13 +494,15 @@ function setupRefusedPage(why: string): string {
   return platformPage('Set up Keelzen', `<h1>A setup key is needed first</h1><p>${escHtml(why)}</p>`);
 }
 
-function setupPage({ oneSite, key, error }: { oneSite: boolean; key?: string; error?: string }): string {
+/** `typed`: what the fields hold, so that an error does not cost what was written. */
+function setupPage({ oneSite, typed, error }: { oneSite: boolean; typed: Partial<Record<'name' | 'slug' | 'domain' | 'key', string>>; error?: string }): string {
+  const value = (field: keyof typeof typed) => (typed[field] ? ` value="${escAttr(typed[field])}"` : '');
   return platformPage('Set up Keelzen', `<h1>Set up Keelzen</h1><p>${oneSite ? 'Create your site and an admin token. You can add domains later through MCP.' : 'Create your first site and an admin token. You can add more sites and domains later through MCP.'}</p>${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}
 <form method="post" action="/_kz/setup">
-<label>Site name<input name="name" required maxlength="120" placeholder="${EXAMPLES.bakery.name}"></label>
-<label>Site id <small>(lowercase letters, digits, hyphens)</small><input name="slug" required pattern="[a-z0-9][a-z0-9-]{0,47}" placeholder="${EXAMPLES.bakery.slug}"></label>
-<label>Domain <small>(optional, e.g. example.com)</small><input name="domain" placeholder="example.com"></label>
-<label>Setup key <small>(in the address the server printed at start, or the KEELZEN_SETUP_KEY you set)</small><input name="key" type="password" required${key ? ` value="${escAttr(key)}"` : ''}></label>
+<label>Site name<input name="name" required maxlength="120" placeholder="${EXAMPLES.bakery.name}"${value('name')}></label>
+<label>Site id <small>(lowercase letters, digits, hyphens)</small><input name="slug" required pattern="${htmlPattern('[A-Za-z0-9][A-Za-z0-9-]{0,47}')}" placeholder="${EXAMPLES.bakery.slug}"${value('slug')}></label>
+<label>Domain <small>(optional, e.g. example.com)</small><input name="domain" placeholder="example.com"${value('domain')}></label>
+<label>Setup key <small>(in the address the server printed at start, or the KEELZEN_SETUP_KEY you set)</small><input name="key" type="password" required${value('key')}></label>
 <button type="submit">Create site</button></form>`);
 }
 
@@ -488,5 +512,5 @@ function setupDone(origin: string, site: Site, token: string): string {
 <p><strong>MCP address for AI agents:</strong></p><pre>${escHtml(origin)}/mcp</pre>
 <p>Agents send the token as the header <code>Authorization: Bearer &lt;token&gt;</code>. For Claude Code:</p><pre>claude mcp add --transport http ${escAttr(site.slug)} ${escHtml(origin)}/mcp --header "Authorization: Bearer ${escHtml(token)}"</pre>
 <p>Then ask it to read <a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a> and build the site.</p>
-<p><strong>Admin:</strong> <a href="/admin/">${escHtml(origin)}/admin/</a> (sign in with the token)<br><strong>Your site:</strong> <a href="/">${escHtml(origin)}/</a></p>`);
+<p><strong>Admin:</strong> <a href="/admin/">${escHtml(origin)}/admin/</a> (sign in with the token)<br><strong>Your site:</strong> <a href="/">${escHtml(origin)}/</a> (visitors see it from the first publish on)</p>`);
 }

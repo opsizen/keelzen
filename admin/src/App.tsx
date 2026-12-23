@@ -1,15 +1,16 @@
 // App shell: login gate, header (site, content language, UI language, who am I), side navigation, routes, command palette.
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, setUnauthorizedHandler, tokenStore, type Me } from './lib/api';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSession, useSite, type Session } from './lib/session';
-import { go, href, mayLeave, siteHref, useRoute } from './lib/router';
+import { go, hasUnsaved, href, mayLeave, siteHref, useRoute } from './lib/router';
 import { I18nCtx, LANGS, initialLang, loadDict, makeFmt, saveLang, translate, useI18n, useT, type I18n } from './i18n';
-import { ConfirmProvider, ErrorBox, Foot, Icon, Loading, Logo, ToastProvider, useLoad } from './ui/kit';
+import { ConfirmProvider, ErrorBox, Foot, Icon, Loading, Logo, ToastProvider, useLoad, useOpenDialog } from './ui/kit';
 import { Login } from './screens/Login';
 import { Dashboard } from './screens/Dashboard';
 import { navItems } from './lib/nav';
 
 const Sites = lazy(() => import('./screens/Sites'));
+const Business = lazy(() => import('./screens/Business'));
 const Pages = lazy(() => import('./screens/Pages'));
 const PageEdit = lazy(() => import('./screens/PageEdit'));
 const SectionEditor = lazy(() => import('./screens/SectionEditor'));
@@ -55,25 +56,45 @@ function Gate() {
   const [session, setSession] = useState<Session | null>(null);
   const [state, setState] = useState<'checking' | 'login' | 'ready'>(() => (tokenStore.get() ? 'checking' : 'login'));
   const [error, setError] = useState<unknown>();
-  const logout = useCallback(() => { tokenStore.clear(); setSession(null); setState('login'); }, []);
+  /** The key ran out while a form had unsaved text. The screen stays, and the sign-in lies over it. */
+  const [ended, setEnded] = useState(false);
+  const route = useRoute();
+  const t = useT();
+  const logout = useCallback(() => { tokenStore.clear(); setSession(null); setEnded(false); setState('login'); }, []);
   const start = useCallback(async (token: string, remember?: boolean) => {
     const [me, cmds] = await Promise.all([api.whoami(token), api.commands(token)]);
     if (remember !== undefined) tokenStore.set(token, remember);
     setSession(makeSession(me as Me, cmds.commands, logout));
+    setEnded(false);
     setState('ready');
   }, [logout]);
   useEffect(() => {
-    setUnauthorizedHandler(() => { tokenStore.clear(); setSession(null); setState('login'); });
+    setUnauthorizedHandler(() => { if (hasUnsaved()) { tokenStore.clear(); setEnded(true); } else logout(); });
     const tok = tokenStore.get();
     if (tok) start(tok).catch((e) => { setError(e); tokenStore.clear(); setState('login'); });
-  }, [start]);
+  }, [start, logout]);
+  /** With another key; one for another site would open that site instead of the text. */
+  const again = async (token: string, remember: boolean) => {
+    const { site } = await api.whoami(token);
+    if (site && site !== route.parts[1]) throw new Error(t('auth.otherSite', { site }));
+    await start(token, remember);
+  };
   if (state === 'checking') return <Loading />;
   if (state === 'login' || !session) return <Login initialError={error} onLogin={start} />;
   return (
     <SessionCtx.Provider value={session}>
       <Shell />
+      {ended && <Over onClose={async () => { if (await mayLeave()) logout(); }}><Login initialError={new Error(t('auth.again'))} onLogin={again} /></Over>}
     </SessionCtx.Provider>
   );
+}
+
+/** A whole page over the one that is open. */
+function Over({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const open = useOpenDialog(ref, onClose);
+  const t = useT();
+  return <dialog ref={ref} className="over" aria-label={t('auth.title')}>{open && children}</dialog>;
 }
 
 function Shell() {
@@ -114,6 +135,7 @@ function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams 
   let el: ReactNode;
   switch (screen) {
     case '': el = <Dashboard />; break;
+    case 'business': el = <Business />; break;
     case 'pages':
       el = !a ? <Pages /> : b === 'sections' && c ? <SectionEditor pageId={a} sectionId={c} /> : <PageEdit id={a} />;
       break;
@@ -142,6 +164,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
   const types = useContext(SiteCtx)?.types;
   const [menuOpen, setMenuOpen] = useState(false);
   const [palette, setPalette] = useState(false);
+  const main = useRef<HTMLElement>(null);
   useEffect(() => setMenuOpen(false), [route]);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -153,7 +176,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
   const screen = site ? route.parts[2] ?? '' : 'sites';
   return (
     <div className="app">
-      <a className="skip" href="#main">{t('common.skip')}</a>
+      <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); main.current?.focus(); }}>{t('common.skip')}</a>
       <header className="top">
         <button type="button" className="burger" aria-label={t('nav.menu')} aria-expanded={menuOpen} onClick={() => setMenuOpen((x) => !x)}><Icon name="menu" /></button>
         <a className="brand" aria-label="Keelzen" href={site ? siteHref(site) : href('sites')}><Logo /><span className="hide-sm">Keelzen</span></a>
@@ -196,7 +219,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
             </div>
           </nav>
         </div>
-        <main id="main" className="main" tabIndex={-1}>
+        <main ref={main} id="main" className="main" tabIndex={-1}>
           <div className="content">{children}</div>
           <Foot />
         </main>

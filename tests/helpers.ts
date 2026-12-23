@@ -64,6 +64,6 @@ export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]
 
 /** Takes the additions of schema v4 out of a database, for tests that open one of an older version. */
 export const UNDO_V4 = `DROP INDEX revisions_step; DROP INDEX revisions_undoes; ALTER TABLE revisions DROP COLUMN step; ALTER TABLE revisions DROP COLUMN step_actor;
-  ALTER TABLE revisions DROP COLUMN undoes; ALTER TABLE media DROP COLUMN replaced; UPDATE meta SET value='3' WHERE key='schema_version';`;
+  ALTER TABLE revisions DROP COLUMN undoes; ALTER TABLE media DROP COLUMN replaced; UPDATE meta SET value='3' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps';`;
 
 export const hero = (id: string, h1: string, extra = '') => `<section data-kz-section="${id}" class="kz-section kz-hero">\n  <div class="kz-container kz-stack">\n    <h1>${h1}</h1>${extra}\n  </div>\n</section>\n`;

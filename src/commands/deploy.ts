@@ -63,7 +63,7 @@ define({
 });
 
 define({
-  name: 'deploy.cloudflare.publish', title: 'Publish the live site to Cloudflare Workers', scope: 'admin', write: true, available: canDeploy,
+  name: 'deploy.cloudflare.publish', title: 'Publish the live site to Cloudflare Workers', scope: 'admin', write: true, openWorld: true, available: canDeploy,
   description: 'Exports the PUBLISHED snapshot, bundles the forms Worker, writes wrangler.jsonc, creates the D1 database when missing and deploys with wrangler (new version goes live only after upload). dryRun:true writes the files and validates them without touching Cloudflare. Credentials come only from the server env. Only deploy when the site owner asked for it.',
   input: o({
     dryRun: z.boolean().default(false),
@@ -78,7 +78,7 @@ define({
 });
 
 define({
-  name: 'deploy.cloudflare.rollback', title: 'Roll the Cloudflare Worker back to a version', scope: 'admin', write: true, destructive: true, available: canDeploy,
+  name: 'deploy.cloudflare.rollback', title: 'Roll the Cloudflare Worker back to a version', scope: 'admin', write: true, openWorld: true, available: canDeploy,
   description: 'Makes an earlier Worker version (with its static assets) live again via wrangler rollback. Version ids are printed by publish and listed by `npx wrangler versions list --name <worker>`.',
   input: o({ version: z.string().regex(/^[0-9a-f-]{8,64}$/), message: z.string().max(200).optional() }),
   run(ctx, input) {
@@ -87,7 +87,7 @@ define({
 });
 
 define({
-  name: 'deploy.cloudflare.preflight', title: 'Check the Cloudflare account before go-live', scope: 'admin', available: canDeploy,
+  name: 'deploy.cloudflare.preflight', title: 'Check the Cloudflare account before go-live', scope: 'admin', openWorld: true, available: canDeploy,
   description: 'Read-only API checks: token, account, D1, each custom domain (zone, conflicting DNS), Email Routing enabled on the sender zone and recipients verified. Reports each check with a fix. accountId / workerName / domains check those values instead of the saved settings (for a first deploy); they are not saved.',
   input: o(target),
   example: { domains: ['example.com', 'www.example.com'] },
@@ -97,7 +97,7 @@ define({
 });
 
 define({
-  name: 'leads.pull', title: 'Pull new leads from Cloudflare D1', scope: 'admin', write: true, available: canDeploy,
+  name: 'leads.pull', title: 'Pull new leads from Cloudflare D1', scope: 'admin', write: true, additive: true, openWorld: true, available: canDeploy,
   description: 'Copies leads stored by the Cloudflare Worker into this site (idempotent by id, resumes from the last pulled row). Needs CLOUDFLARE_API_TOKEN (D1 Read) in the server env.',
   input: o({ from: z.enum(['cloudflare']).default('cloudflare') }),
   run(ctx) {

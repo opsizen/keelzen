@@ -1,0 +1,16 @@
+import type { Topic } from './topic.js';
+
+export const restore: Topic = {
+  id: 'restore',
+  title: 'Taking back more than your last commands',
+  before: 'take back an older change, the live version or the whole draft',
+  text: () => `Take the smallest tool that does it. The first and the last change the draft only: publish afterwards.
+
+- \`revisions_revert\` with an \`id\` from \`revisions_list\`: one record of any change, also old, somebody else's, or an undo. It refuses
+  when the record was changed again later; \`"force":true\` loses those later changes, so ask first.
+- \`rollback {"snapshot":2}\` (numbers: \`history_list\`): the live site shows something wrong and must be right at once. Take the mistake
+  out of the draft too, or the next publish brings it back.
+- \`history_restore {"snapshot":2}\`: the whole draft back to a snapshot. It drops everybody's edits since, but keeps pages and entries with
+  status draft, the entries they name, the notification settings and who gets the leads. The answer lists what it kept, moved and removed.
+`,
+};

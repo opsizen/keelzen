@@ -30,9 +30,9 @@ export function sitemapXml(d: SiteData, origin: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${multi ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : ''}>\n${rows.join('\n')}\n</urlset>\n`;
 }
 
+/** A site that is hidden from search engines may be read all the same: only on its pages do they find the noindex. */
 export function robotsTxt(d: SiteData, origin: string): string {
-  if (d.settings.seo.noindex) return 'User-agent: *\nDisallow: /\n';
-  return `User-agent: *\nAllow: /\nDisallow: /_kz/preview/\n\nSitemap: ${origin}/sitemap.xml\n`;
+  return `User-agent: *\nAllow: /\nDisallow: /_kz/preview/\n${d.settings.seo.noindex ? '' : `\nSitemap: ${origin}/sitemap.xml\n`}`;
 }
 
 /** llms.txt (llmstxt.org): what the business is and where the important pages are, in Markdown. */

@@ -17,12 +17,13 @@ export const LEAD_LIMITS = { perVisitor: { max: 5, windowMs: 10 * 60_000 }, perS
  * Fixed-window counters in the site database (table rate_limits), so every process serving the site and every restart
  * share one count. One upsert per key: a window that has ended starts again at 1, otherwise the count goes up (requests
  * over the limit still count, like the Worker's D1 counter). True when every key is within its limit.
+ * `table`: the one of the instance database, for limits that belong to no site.
  */
-export function takeRate(db: SiteDb, keys: { key: string; max: number; windowMs: number }[], now: number): boolean {
-  const sql = 'INSERT INTO rate_limits(key, until, n) VALUES(?, ?, 1) ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until <= ? THEN 1 ELSE n + 1 END, until = CASE WHEN until <= ? THEN excluded.until ELSE until END RETURNING n';
+export function takeRate(db: SiteDb, keys: { key: string; max: number; windowMs: number }[], now: number, table = 'rate_limits'): boolean {
+  const sql = `INSERT INTO ${table}(key, until, n) VALUES(?, ?, 1) ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until <= ? THEN 1 ELSE n + 1 END, until = CASE WHEN until <= ? THEN excluded.until ELSE until END RETURNING n`;
   const counts = db.transaction(() => keys.map((k) => db.get<{ n: number }>(sql, k.key, now + k.windowMs, now, now)?.n ?? 0));
   // Expired rows are dropped now and then; a hit on an expired row resets it anyway.
-  if (Math.random() < 0.02) db.run('DELETE FROM rate_limits WHERE until <= ?', now);
+  if (Math.random() < 0.02) db.run(`DELETE FROM ${table} WHERE until <= ?`, now);
   return counts.every((n, i) => n <= keys[i]!.max);
 }
 

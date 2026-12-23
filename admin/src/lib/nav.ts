@@ -5,6 +5,7 @@ interface NavItem { id: string; icon: string; cmd: string }
 
 const NAV: NavItem[] = [
   { id: '', icon: 'home', cmd: 'site.get' },
+  { id: 'business', icon: 'store', cmd: 'site.update' },
   { id: 'pages', icon: 'page', cmd: 'pages.list' },
   { id: 'blog', icon: 'news', cmd: 'entries.list' },
   { id: 'design', icon: 'palette', cmd: 'tokens.get' },

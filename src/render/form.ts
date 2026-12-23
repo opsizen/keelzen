@@ -3,9 +3,9 @@
 // /_kz/site.js enhances it: fetch submit, inline field errors, booking date/time limits computed in the site time zone.
 // Layout never jumps: field errors sit in the label row, the status line keeps its height.
 import { getAttr } from '../core/html/ops.js';
-import { escAttr, escHtml } from '../core/util.js';
+import { escAttr, escHtml, htmlPattern } from '../core/util.js';
 import { formatTime, pick, t } from '../i18n/index.js';
-import { dateLimits, resolveFormDef, slotTimes, WIRE, type FormDef, type FormField } from '../core/forms.js';
+import { dateLimits, resolveFormDef, slotTimes, WIRE, type FormField, type ResolvedForm } from '../core/forms.js';
 import { formEntries } from '../core/form-data.js';
 import type { RenderCtx } from './expand.js';
 
@@ -30,7 +30,7 @@ function autocompleteOf(f: FormField): string {
 }
 
 /** Booking data for site.js: time zone, lead time, days ahead, slot grid, opening rows, closed-day message. */
-function bookingAttr(def: FormDef, L: string, defaultLocale: string): string {
+function bookingAttr(def: ResolvedForm, L: string, defaultLocale: string): string {
   const b = def.booking;
   if (!b) return '';
   const cfg = {
@@ -114,7 +114,7 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
       }
       if (group !== undefined) opts.push('</optgroup>');
       ctl = `<select${common}${ac}>${opts.join('')}</select>`;
-    } else if (f.type === 'time' && def.booking?.openHours?.length) {
+    } else if (f.type === 'time' && def.booking?.openHours) {
       const slots = slotTimes(def);
       ctl = `<select${common} data-kz-slots><option value="">${escHtml(ph || t(L, 'form.choose_time'))}</option>${slots.map((s) => `<option value="${s}">${escHtml(formatTime(s, L))}</option>`).join('')}</select>`;
     } else {
@@ -132,7 +132,7 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
         if (f.type === 'number') extra += ' inputmode="decimal"';
       } else if (f.type === 'tel') extra += ' inputmode="tel"';
       else if (f.type === 'email') extra += ' inputmode="email" spellcheck="false" autocapitalize="off"';
-      if (f.pattern) extra += ` pattern="${escAttr(f.pattern)}"`;
+      if (f.pattern) extra += ` pattern="${escAttr(htmlPattern(f.pattern))}"`;
       ctl = `<input type="${type}"${common}${phAttr}${maxLen}${ac}${extra}>`;
     }
     out.push(`<div class="kz-fld${width}">${head(id)}${ctl}</div>`);

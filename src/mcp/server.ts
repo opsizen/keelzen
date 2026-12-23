@@ -38,21 +38,33 @@ export function toolList(ctx: Ctx) {
       title: c.title,
       description: [c.title + '.', describe(c, ctx.platform), c.example !== undefined ? `Example input: ${JSON.stringify(c.example)}` : '', `(scope: ${c.scope}${c.write ? ', writes draft' : ''})`].filter(Boolean).join(' '),
       inputSchema: inputJsonSchema(c.name),
-      annotations: { readOnlyHint: !c.write, destructiveHint: !!c.destructive, idempotentHint: !c.write, openWorldHint: c.name === 'media.upload' },
+      annotations: { readOnlyHint: !c.write, destructiveHint: !!c.write && !c.additive, idempotentHint: !c.write, openWorldHint: !!c.openWorld },
     }));
+}
+
+/**
+ * What a model reads first. ChatGPT may use only the first 512 characters, so the whole text stays below that and says the
+ * most important things in full, also with a long site name.
+ */
+export function instructions(siteName: string, actor: Ctx['actor']): string {
+  const name = [...siteName].length > 60 ? [...siteName].slice(0, 59).join('') + '…' : siteName;
+  const publish = !hasScope(actor.scopes, 'publish') ? 'You cannot publish: ask the owner to look at the draft and publish it in the admin.'
+    : 'Publish only when the site owner asks (a task that asks for a published site does).';
+  return `Tools to build and run the website "${name}" on Keelzen. Call site_guide first for rules and workflow. All edits go to the draft; run validate before reporting done. ${publish} Style with tokens and classes, never inline styles or scripts.`;
 }
 
 function buildServer(ctx: Ctx): Server {
   let siteName = 'Keelzen';
   try {
-    if (ctx.siteSlug) siteName = ctx.platform.site(ctx.siteSlug).settings().name;
+    // The site is the one that a header names; a token of another site must not learn its name.
+    if (ctx.siteSlug && (ctx.actor.site ?? ctx.siteSlug) === ctx.siteSlug) siteName = ctx.platform.site(ctx.siteSlug).settings().name;
   } catch { /* instance-level session */ }
   const server = new Server(
     { name: 'keelzen', title: `Keelzen — ${siteName}`, version: VERSION },
     {
       capabilities: { tools: {} },
       jsonSchemaValidator: noElicitation,
-      instructions: `Tools to build and run the website "${siteName}" on Keelzen. Call site_guide first for rules and workflow. All edits go to the draft; run validate before reporting done; publish only when the site owner asks (a task that asks for a published site does). Style with tokens and classes, never inline styles or scripts.`,
+      instructions: instructions(siteName, ctx.actor),
     },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolList(ctx) }));

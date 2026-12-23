@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - run: git fetch --tags --depth 1 origin # tests/upgrade-releases.test.ts opens the data of every earlier release
       - uses: actions/setup-node@v7
         with:
           node-version: 24

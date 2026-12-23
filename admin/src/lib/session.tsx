@@ -1,17 +1,17 @@
 // Session: who the token is, which commands exist (and which this token may run), the current site and its settings.
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ItemType } from '../screens/shared';
-import { api, hasScope, openPreview, type CommandInfo, type Me } from './api';
+import { api, hasScope, isSignedOut, openPreview, type CommandInfo, type Me } from './api';
 
 export interface SiteSettings {
   name: string;
   locales: string[];
   defaultLocale: string;
-  currency: string;
+  currency?: string;
   timezone: string;
   [k: string]: unknown;
 }
-export interface SiteInfo { slug: string; settings: SiteSettings; domains: string[]; published: number | null; cssBytes?: number }
+export interface SiteInfo { slug: string; settings: SiteSettings; version?: string; domains: string[]; published: number | null; cssBytes?: number }
 
 export interface Session {
   me: Me;
@@ -60,6 +60,8 @@ export function SiteProvider({ slug, children }: { slug: string; children: React
   const [info, setInfo] = useState<SiteInfo>();
   const [types, setTypes] = useState<ItemType[]>();
   const [error, setError] = useState<unknown>();
+  const infoRef = useRef(info); // what is shown stays while somebody signs in again
+  infoRef.current = info;
   const [n, setN] = useState(0);
   const [locale, setLocaleState] = useState<string>('');
   const call = useCallback(<T,>(name: string, input: Record<string, unknown> = {}) => api.call<T>(name, input, slug), [slug]);
@@ -71,7 +73,7 @@ export function SiteProvider({ slug, children }: { slug: string; children: React
       if (!live) return;
       setInfo(x);
       setLocaleState((cur) => (cur && x.settings.locales.includes(cur) ? cur : x.settings.defaultLocale));
-    }, (e) => live && setError(e));
+    }, (e) => { if (live && !(infoRef.current && isSignedOut(e))) setError(e); });
     call<{ types: ItemType[] }>('types.list').then((x) => live && setTypes(x.types), () => live && setTypes((cur) => cur ?? []));
     return () => { live = false; };
   }, [call, slug, n]);

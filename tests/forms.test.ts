@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeFormDef, resolveFormDef, validateSubmission, type FormDef } from '../src/core/forms.js';
+import { normalizeFormDef, resolveFormDef, validateSubmission, type FormDef, type ResolvedForm } from '../src/core/forms.js';
 import { leadEmail, redact, resendMailer, webhookMailer, autoReplyEmail } from '../src/core/notify.js';
 import { KzError } from '../src/core/errors.js';
+import { htmlPattern } from '../src/core/util.js';
+import { makeEnv } from './helpers.js';
 
 // Wednesday 2027-01-06 09:00 in Chicago (UTC-6).
 const NOW = new Date('2027-01-06T15:00:00Z');
 const opts = (now = NOW) => ({ now, locales: ['en', 'vi'], defaultLocale: 'en' });
 
-const booking: FormDef = {
+const booking: ResolvedForm = {
   id: 'booking', kind: 'booking',
   booking: { timezone: 'America/Chicago', openHours: [1, 2, 3, 4, 5, 6].map((day) => ({ day: day as 1, open: '10:00', close: '19:00' })), slotMinutes: 30, leadTimeMinutes: 60, maxDaysAhead: 30 },
   fields: [
@@ -61,7 +63,7 @@ describe('validateSubmission', () => {
     expect(r.fields.extras).toEqual(['paraffin', 'art']);
     expect(r.fields.agree).toBe('yes');
     expect(errorOf(() => validateSubmission(booking, { ...good, extras: ['paraffin', 'gold'] }, opts())).fields).toHaveProperty('extras');
-    const req: FormDef = { ...booking, fields: booking.fields.map((f) => (f.name === 'extras' || f.name === 'agree' ? { ...f, required: true } : f)) };
+    const req: ResolvedForm = { ...booking, fields: booking.fields.map((f) => (f.name === 'extras' || f.name === 'agree' ? { ...f, required: true } : f)) };
     expect(Object.keys(errorOf(() => validateSubmission(req, good, opts())).fields!).sort()).toEqual(['agree', 'extras']);
   });
 
@@ -95,12 +97,12 @@ describe('validateSubmission', () => {
     const r = validateSubmission(booking, { ...good, _kz_locale: 'fr', _kz_page: '//evil.example/x' }, opts());
     expect(r.locale).toBe('en');
     expect(r.page).toBeNull();
-    const contact: FormDef = { id: 'c', fields: [{ name: 'message', type: 'textarea', label: 'Message' }] };
+    const contact: ResolvedForm = { id: 'c', fields: [{ name: 'message', type: 'textarea', label: 'Message' }] };
     expect(errorOf(() => validateSubmission(contact, {}, opts())).code).toBe('lead_empty');
   });
 
   it('date/time/datetime plain fields with min and max', () => {
-    const def: FormDef = { id: 'x', fields: [
+    const def: ResolvedForm = { id: 'x', fields: [
       { name: 'd', type: 'date', label: 'D', min: 0, max: 7 },
       { name: 't', type: 'time', label: 'T', min: '08:00', max: '12:00' },
       { name: 'dt', type: 'datetime', label: 'DT', min: '2027-01-01T00:00' },
@@ -186,5 +188,32 @@ describe('notifications', () => {
 
   it('redact removes secrets and their URL-encoded form', () => {
     expect(redact('failed https://x.test/hook?token=abc/def+1 abc%2Fdef%2B1', ['abc/def+1'])).toBe('failed https://x.test/hook?token=[redacted] [redacted]');
+  });
+});
+
+describe('patterns', () => {
+  it('reach the browser in the way it reads them, with the same meaning', () => {
+    const values = ['', '5', '-', '5-5', '55 5', '(5)', 'a|b', 'a/b', '^', '[', ']', '\\', '.', 'a-'];
+    for (const pattern of ['[0-9 -]+', '[-a-z]*', '[^-x]+', '[()]?[0-9][()|/{}]?.*', '[\\w-]+', '[a-z\\-]+', '[+-.]', 'a|b', '\\[', '\\d{1,3}-?\\d*', '[\\]\\\\[]']) {
+      const [ours, browser] = [new RegExp(`^(?:${pattern})$`, 'u'), new RegExp(`^(?:${htmlPattern(pattern)})$`, 'v')];
+      expect(values.filter((v) => browser.test(v)), pattern).toEqual(values.filter((v) => ours.test(v)));
+    }
+    expect(htmlPattern('[0-9]{5}')).toBe('[0-9]{5}');
+    expect(htmlPattern('[a-z0-9][a-z0-9-]{0,47}')).toBe('[a-z0-9][a-z0-9\\-]{0,47}');
+  });
+
+  it('are valid on the setup page and in a form', async () => {
+    const patterns = (html: string) => [...html.matchAll(/ pattern="([^"]*)"/g)].map((m) => m[1]!);
+    const empty = await makeEnv({ site: false });
+    empty.platform.opts.setupKey = 'secret';
+    const setup = patterns(await (await empty.get('/_kz/setup?key=secret')).text());
+    empty.close();
+    const env = await makeEnv();
+    await env.ok('forms.create', { id: 'order', kind: 'custom', fields: [{ name: 'phone', type: 'tel', label: 'Phone', pattern: '[0-9 -]+' }] });
+    const form = patterns((await env.ok('sections.update', { id: 'home-hero', html: '<section class="kz-section"><h1>Order</h1><kz-form name="order"></kz-form></section>' }), (await env.ok('preview.render')).html));
+    env.close();
+    expect([setup.length, form]).toEqual([1, ['[0-9 \\-]+']]);
+    for (const p of [...setup, ...form]) expect(() => new RegExp(p, 'v'), p).not.toThrow();
+    expect(new RegExp(`^(?:${setup[0]})$`, 'v').test('my-shop-2')).toBe(true);
   });
 });

@@ -39,8 +39,13 @@ export interface Command<S extends z.ZodType = z.ZodType> {
   atomic?: boolean;
   /** Instance commands do not need a site (site.create, site.list, tokens.*). */
   instance?: boolean;
-  /** Destructive (MCP annotation). */
-  destructive?: boolean;
+  /**
+   * For writes: only adds something new and changes, replaces, removes or sends nothing that is there. Every other write is
+   * announced as destructive (MCP annotation destructiveHint), because apps ask the person before those.
+   */
+  additive?: boolean;
+  /** Reaches the public internet or people outside (MCP annotation openWorldHint). */
+  openWorld?: boolean;
   /** False hides the command from every list (HTTP, MCP, admin, guide) on a runtime that cannot run it. */
   available?: () => boolean;
   run(ctx: RunCtx, input: z.infer<S>): unknown | Promise<unknown>;
@@ -84,6 +89,13 @@ export function summarize(v: unknown, depth = 0): unknown {
   return v;
 }
 
+/** How a caller without the scope `need` gets on. An app that somebody connected has no token to exchange. */
+export function widerScope(actor: Actor, need: Scope): string {
+  if (!actor.app) return `Ask an admin for a token with scope "${need}" (auth.tokens.create).`;
+  if (need === 'admin') return 'Connected apps never get this. The owner does it in the admin.';
+  return need === 'publish' ? 'Ask the owner to do it in the admin (publish there), or to connect the app again and choose "Change and publish".' : 'Ask the owner to do it in the admin, or to connect the app again and allow more.';
+}
+
 export async function execute(ctx: Ctx, name: string, rawInput: unknown): Promise<Result> {
   return executeInternal(ctx, name, rawInput, false);
 }
@@ -93,7 +105,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
   const failed = (e: KzError): Result => ({ ok: false, error: e.toJSON() });
   if (!cmd) return failed(new KzError('unknown_command', `Unknown command "${name}".`, 'List commands with GET /api/commands, MCP tools/list, or `keelzen help`.'));
   if (!hasScope(ctx.actor.scopes, cmd.scope))
-    return failed(new KzError('forbidden', `${cmd.name} needs scope "${cmd.scope}"; ${ctx.actor.name} has [${ctx.actor.scopes.join(', ')}].`, `Ask an admin for a token with scope "${cmd.scope}" (auth.tokens.create).`));
+    return failed(new KzError('forbidden', `${cmd.name} needs scope "${cmd.scope}"; ${ctx.actor.name} has [${ctx.actor.scopes.join(', ')}].`, widerScope(ctx.actor, cmd.scope)));
   let site: Site | undefined;
   if (!cmd.instance) {
     const slug = ctx.siteSlug ?? ctx.actor.site ?? undefined;
@@ -142,7 +154,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
 }
 
 define({
-  name: 'batch', title: 'Run several commands in order', scope: 'read', write: true,
+  name: 'batch', title: 'Run several commands in order', scope: 'read', write: true, openWorld: true,
   description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes.',
   input: o({
     ops: z.array(o({ cmd: z.string().min(1), input: z.unknown().optional() })).min(1).max(200),
@@ -153,7 +165,7 @@ define({
     for (const op of input.ops) {
       const child = getCommand(op.cmd);
       if (child?.name === 'batch') throw new KzError('batch_nested', 'Batches cannot be nested.', 'Put all commands in one ops array.', 'ops');
-      if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
+      if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, ctx.actor.app ? widerScope(ctx.actor, child.scope) : `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
     }
     const results: ({ cmd: string } & Result)[] = [];
     const batch = { steps: [] };

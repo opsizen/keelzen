@@ -120,6 +120,6 @@ export function tokensCss(t: Tokens): string {
   v.push(`--kz-r-card:var(--kz-r-${t.shape.card})`, `--kz-r-btn:var(--kz-r-${t.shape.button})`, `--kz-r-input:var(--kz-r-${t.shape.input})`);
   for (const [k, s] of Object.entries(t.shadow)) v.push(`--kz-sh-${k}:${s}`);
   v.push(`--kz-container:${t.layout.container}px`, `--kz-gutter:${t.layout.gutter}px`);
-  v.push('--kz-fg:var(--kz-ink)', '--kz-fg-soft:var(--kz-ink-soft)', '--kz-fg-muted:var(--kz-muted)', '--kz-line:var(--kz-border)', '--kz-hl:var(--kz-accent-text)');
+  v.push('--kz-fg:var(--kz-ink)', '--kz-fg-soft:var(--kz-ink-soft)', '--kz-fg-muted:var(--kz-muted)', '--kz-line:var(--kz-border)', '--kz-hl:var(--kz-accent-text)', '--kz-ground:var(--kz-surface)');
   return `:root{${v.join(';')}}`;
 }

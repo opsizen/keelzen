@@ -52,6 +52,46 @@ describe('sanitizer: script vectors', () => {
     expect((await env.run('redirects.set', { from: '/old', to: 'javascript:alert(1)' })).ok).toBe(false);
   });
 
+  it('the canonical address of a page is a path or a web address', async () => {
+    env = await makeEnv();
+    const set = (canonical: string | null) => env!.run('seo.set', { page: 'home', patch: { canonical } });
+    for (const bad of ['javascript:alert(1)', '//example.com/', 'services', 'data:text/html,x']) expect((await set(bad)).error, bad).toMatchObject({ code: 'invalid_link', field: 'patch.canonical', fix: expect.stringContaining('https://') });
+    for (const good of ['/services', 'https://example.com/roses', null]) expect((await set(good)).ok, String(good)).toBe(true);
+  });
+
+  it('links in the settings refuse javascript: and other schemes at save time; those from before stay, and an undo brings them back', async () => {
+    env = await makeEnv();
+    const bad: [string, (href: string) => unknown, string[]][] = [
+      ['business.sameAs', (x) => ({ business: { sameAs: ['https://example.com/rose', x] } }), ['javascript:alert(1)', 'JavaScript:alert(1)', 'java\nscript:alert(1)', 'data:text/html,x', 'ftp://example.com/', 'mailto:ann@example.com', 'vbscript:x']],
+      ['logo.src', (x) => ({ logo: { src: x } }), ['javascript:alert(1)', ' javascript:alert(1)', 'data:text/html,x', 'file:///a.png']],
+      ['seo.image', (x) => ({ seo: { image: x } }), ['javascript:alert(1)', 'data:image/png;base64,AA==', 'ftp://example.com/a.png']],
+      ['header.cta.href', (x) => ({ header: { cta: { label: 'Book', href: x } } }), ['javascript:alert(1)', 'data:text/html,x']],
+      ['dock.cta.href', (x) => ({ dock: { cta: { label: 'Book', href: x } } }), ['javascript:alert(1)']],
+      ['announcement.href', (x) => ({ announcement: { text: 'New', href: x } }), ['javascript:alert(1)']],
+      ['business.directionsUrl', (x) => ({ business: { directionsUrl: x } }), ['javascript:alert(1)']],
+      ['business.mapEmbed', (x) => ({ business: { mapEmbed: x } }), ['javascript:alert(1)', 'http://example.com/map']],
+    ];
+    const before = JSON.stringify((await env.ok('site.get')).settings);
+    for (const [field, patch, values] of bad) for (const value of values) {
+      const r = await env.run('site.update', { patch: patch(value) });
+      expect(r.ok, `${field} ${value}`).toBe(false);
+      expect(r.error.issues?.[0]?.field ?? r.error.field, `${field} ${value}`).toContain(field);
+      expect(r.error.fix.length).toBeGreaterThan(5);
+    }
+    expect(JSON.stringify((await env.ok('site.get')).settings)).toBe(before);
+    await env.ok('site.update', { patch: { business: { sameAs: ['https://example.com/rose', 'http://example.com/'] }, logo: { src: '/media/logo.svg' }, seo: { image: 'https://example.com/share.png' } } });
+
+    // Stored by an older version.
+    const site = env.platform.site('demo');
+    const old = { ...site.settings(), business: { type: 'LocalBusiness', sameAs: ['javascript:alert(1)'] } };
+    site.db.run("UPDATE meta SET value=? WHERE key='settings'", JSON.stringify(old));
+    await env.ok('site.update', { patch: { tagline: 'Roses' } });
+    expect((await env.run('site.update', { patch: { business: { sameAs: ['javascript:alert(1)', 'javascript:alert(2)'] } } })).ok).toBe(false);
+    await env.ok('site.update', { patch: { business: { sameAs: null } } });
+    await env.ok('undo');
+    expect((await env.ok('site.get')).settings.business.sameAs).toEqual(['javascript:alert(1)']);
+  });
+
   it('theme CSS cannot break out of <style>', async () => {
     env = await makeEnv();
     await env.ok('theme.setCss', { css: '.x{color:red}</style><script>alert(1)</script>' }).catch(() => undefined);
@@ -65,6 +105,13 @@ describe('sanitizer: script vectors', () => {
     await env.ok('media.upload', { path: 'a.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>').toString('base64') });
     const good = ['/media/a.svg', '"/media/a.svg"', "'/media/a.svg'", ' "/media/a.svg" ', ' /media/a.svg ', '"data:image/png;base64,AA=="', "'#dots'"];
     for (const address of good) expect(await env.run('theme.setCss', { css: `.x{background:url(${address})}` }), address).toMatchObject({ ok: true });
+    // A picture written into the stylesheet can hold brackets, quotes and addresses of its own, all of them inside its string.
+    const drawn = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='url(%23g)' transform='rotate(45)' d='M0 0h8v8'/%3E%3C/svg%3E";
+    for (const [q, address] of [['"', drawn], ["'", drawn.replaceAll("'", '"')], ['"', drawn.replaceAll('%3C', '<').replaceAll('%3E', '>').replaceAll('%23', '#')]] as const) {
+      expect(await env.run('theme.setCss', { css: `.x{mask:url(${q}${address}${q}) center/contain no-repeat}` }), address).toMatchObject({ ok: true });
+      const r = await env.run('theme.setCss', { css: `.x{background:url(${q}${address}${q}),url(${q}https://example.com/a.jpg${q})}` });
+      expect(r.error, address).toMatchObject({ code: 'unsafe_css', message: 'The stylesheet loads "https://example.com/a.jpg", which is not under /media/.' });
+    }
     const foreign = ['https://example.com/a.jpg', '//example.com/a.jpg', 'media/a.svg', '/other/a.svg', 'data:text/html,x', 'https://example.com/media/a.svg'];
     for (const address of foreign) {
       for (const q of ['', '"', "'", ' ', '" ', ' "']) {
@@ -72,6 +119,18 @@ describe('sanitizer: script vectors', () => {
         expect(r.error, q + address).toMatchObject({ code: 'unsafe_css', message: `The stylesheet loads "${address}", which is not under /media/.`, fix: expect.stringContaining('url("/media/a.jpg")') });
       }
     }
+    // image-set() takes an address as a string as well.
+    const sets = [
+      'image-set("https://example.com/a.jpg" 1x)', "image-set('https://example.com/a.jpg' 1x, '/media/a.svg' 2x)", '-webkit-image-set("https://example.com/a.jpg" 1x)', 'IMAGE-SET( "https://example.com/a.jpg" type("image/avif") 1x )',
+      'image-set("/media/a.svg" 1x,/* 2x */"https://example.com/a.jpg" 2x)', 'image-set(url("https://example.com/a.jpg") 1x)', 'image-set("https:\\2f\\2f example.com/a.jpg" 1x)', 'im\\61ge-set("https://example.com/a.jpg" 1x)',
+      'cross-fade(image-set("https://example.com/a.jpg" 1x), url("/media/a.svg"))', '-webkit-image-set(var(--a) 1x, "https://example.com/a.jpg" 2x)',
+    ];
+    for (const set of sets) {
+      const r = await env.run('theme.setCss', { css: `.a{content:"https://example.com/"}.x{background-image:${set}}` });
+      expect(r.error, set).toMatchObject({ code: 'unsafe_css', message: 'The stylesheet loads "https://example.com/a.jpg", which is not under /media/.', fix: expect.stringContaining('url("/media/a.jpg")') });
+    }
+    await env.ok('theme.setCss', { css: '.x{background:image-set("/media/a.svg" type("image/svg+xml") 1x,url("/media/a.svg") 2x)}.y::before{content:"image-set(\\"https://example.com/a.jpg\\" 1x)"}/* image-set("https://example.com/a.jpg" 1x) */' });
+
     await env.ok('theme.setCss', { css: '.x{background:url("/media/a.svg")}.y{background:url(\'/media/a.svg\')}' });
     await env.ok('publish', {});
     expect(await (await env.get('/')).text()).toContain('.x{background:url("/media/a.svg")}.y{background:url(\'/media/a.svg\')}');

@@ -37,9 +37,30 @@ describe('the setup pages', () => {
     }
   });
 
+  it('after an error the form still holds what was typed, but no wrong key', async () => {
+    env.platform.opts.setupKey = 'secret';
+    const typed = { name: 'Ann & "Bob"', slug: 'ann-bob', domain: 'example.com' };
+    const value = (html: string, field: string) => /value="([^"]*)"/.exec(new RegExp(`<input name="${field}"[^>]*>`).exec(html)![0])?.[1];
+    const cases: [Record<string, string>, number, string | undefined][] = [
+      [{ ...typed, key: 'guess' }, 403, undefined], [typed, 403, undefined],
+      [{ ...typed, slug: 'Ann Bob', key: 'secret' }, 400, 'secret'], [{ ...typed, domain: 'not a domain', key: 'secret' }, 400, 'secret'],
+    ];
+    for (const [form, status, key] of cases) {
+      const res = await post(form);
+      expect(res.status).toBe(status);
+      const html = await res.text();
+      expect([value(html, 'name'), value(html, 'domain'), value(html, 'key')]).toEqual(['Ann &amp; &quot;Bob&quot;', form.domain, key]);
+      expect(value(html, 'slug')).toBe(form.slug);
+      expect(html).toContain('role="alert"');
+    }
+    expect(env.platform.instance.sites()).toEqual([]);
+    expect((await post({ ...typed, key: 'secret' })).status).toBe(200);
+  });
+
   it('a site without an icon of its own does not get that of the platform', async () => {
     env.platform.opts.setupKey = 'secret';
     await post({ name: 'Demo', slug: 'demo', key: 'secret', domain: 'demo.test' });
+    await env.ok('publish');
     expect((await env.get('/favicon.ico')).status).toBe(404);
     expect(await (await env.get('/')).text()).not.toContain('rel="icon"');
   });

@@ -135,7 +135,7 @@ function namedEntries(ctx: RunCtx, type: 'category' | 'author', name: z.infer<ty
 }
 
 define({
-  name: 'blog.setup', title: 'Set up a blog', scope: 'design', write: true,
+  name: 'blog.setup', title: 'Set up a blog', scope: 'design', write: true, additive: true,
   description: `Creates what a blog needs: item types article, category and author, their card and page components, and a page /blog in every site language with ${PER_PAGE} articles per page. Optional: categories and authors by name (a text for the default language, or {"en":"News","vi":"Tin tức"}). Run it again after adding a language: it adds only what is missing and never changes what is there. A blog page that is there without a list of articles keeps its content and gets the list at its end. Answers with the next steps. Draft until publish.`,
   input: o({ categories: z.array(localized).max(50).default([]), authors: z.array(localized).max(50).default([]) }),
   example: { categories: ['News', 'Guides'], authors: [EXAMPLE_AUTHOR] },

@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 /** Everything that ends up in the build. src/generated is left out: the build writes it. */
-const SOURCES = [
+export const SOURCES = [
   'src', 'scripts', 'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.build.json',
   'admin/src', 'admin/public', 'admin/index.html', 'admin/package.json', 'admin/package-lock.json', 'admin/tsconfig.json', 'admin/vite.config.ts',
 ];

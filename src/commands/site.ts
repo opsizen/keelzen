@@ -1,14 +1,17 @@
 // Site and instance commands: create/list sites, settings, locales, domains, access tokens, journal.
 import { z } from 'zod';
-import { define, o } from './registry.js';
+import { define, o, widerScope, type Ctx } from './registry.js';
 import { SCOPES, hasScope, type Scope } from '../core/instance.js';
-import { SettingsSchema, localeStr } from '../core/schema.js';
+import { SettingsSchema, localeStr, type Settings } from '../core/schema.js';
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
+import { sha256Hex } from '../core/sha256.js';
 import { approveBusinessEmail, leadEmailWarnings } from '../core/form-data.js';
+import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
 import { VERSION, type Platform } from '../core/platform.js';
 import { newStep, type Site } from '../core/site.js';
+import type { ConnectedApp } from '../core/oauth.js';
 import { EXAMPLES, starterSection } from '../core/starter.js';
 
 /** Create a site with a starter home page per locale. Shared by site.create, the setup page and `keelzen init`. */
@@ -24,7 +27,7 @@ export function createSite(platform: Platform, by: string, input: { slug: string
   try {
     for (const d of input.domains ?? []) inst.addDomain(input.slug, d);
     const site = platform.createSiteDb(input.slug);
-    site.init({ name: input.name, locales, defaultLocale: def, currency: input.currency ?? 'USD', timezone: input.timezone ?? 'UTC' }, input.preset);
+    site.init({ name: input.name, locales, defaultLocale: def, ...(input.currency ? { currency: input.currency } : {}), timezone: input.timezone ?? 'UTC' }, input.preset);
     const now = site.iso();
     // Nobody's step: an undo must not take the home page of a new site away.
     site.marked(newStep(), () => locales.forEach((L) => {
@@ -43,14 +46,14 @@ export function createSite(platform: Platform, by: string, input: { slug: string
 }
 
 define({
-  name: 'site.create', title: 'Create a site', scope: 'admin', write: true, instance: true,
-  description: 'Creates an empty site with a starter home page in each locale. Map domains now or later (site.domains.add).',
+  name: 'site.create', title: 'Create a site', scope: 'admin', write: true, additive: true, instance: true,
+  description: 'Creates an empty site with a starter home page in each locale. Visitors see that it is not published yet until the first publish. Map domains now or later (site.domains.add).',
   input: o({
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
     name: z.string().min(1).max(120),
     locales: z.array(localeStr).max(12).optional(),
     defaultLocale: localeStr.optional(),
-    currency: z.string().regex(/^[A-Z]{3}$/).optional(),
+    currency: z.string().regex(/^[A-Z]{3}$/).optional().describe('ISO 4217 code of the prices, when the owner named one. Without it prices are shown in USD.'),
     timezone: z.string().optional(),
     preset: z.enum(PRESETS.map((p) => p.id) as [string, ...string[]]).optional(),
     domains: z.array(z.string()).max(10).optional(),
@@ -69,7 +72,7 @@ define({
 });
 
 define({
-  name: 'site.delete', title: 'Delete a site and all its data', scope: 'admin', write: true, instance: true, destructive: true,
+  name: 'site.delete', title: 'Delete a site and all its data', scope: 'admin', write: true, instance: true,
   description: 'Irreversible: removes the database, media and domains. Requires confirm equal to the slug.',
   input: o({ slug: z.string(), confirm: z.string() }),
   async run(ctx, input) {
@@ -83,25 +86,40 @@ define({
   },
 });
 
+/** Stands for exactly these settings, without the stylesheet and the notifications: those have commands of their own. */
+const versionOf = ({ css: _css, notifications: _notifications, ...rest }: Partial<Settings>) => sha256Hex(stableJson(rest)).slice(0, 16);
+
+/** Who saved the settings last, and when. */
+function lastSaved(site: Site): { by: string; at: string } | undefined {
+  const version = (raw: string | null) => raw && versionOf(JSON.parse(raw));
+  const r = site.db.all<{ at: string; actor: string; before: string | null; after: string | null }>("SELECT at, actor, before, after FROM revisions WHERE entity='settings' ORDER BY id DESC LIMIT 50")
+    .find((x) => version(x.before) !== version(x.after));
+  return r && { by: r.actor, at: r.at };
+}
+
 define({
   name: 'site.get', title: 'Read site settings', scope: 'read',
-  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state.',
+  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. version stands for exactly these settings: send it as ifVersion with your change.',
   input: o({}),
   run(ctx) {
     const s = ctx.site.settings();
     const { css, ...rest } = s;
-    return { slug: ctx.site.slug, settings: rest, cssBytes: css.length, domains: ctx.platform.instance.sites().find((x) => x.slug === ctx.site.slug)?.domains ?? [], published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
+    return { slug: ctx.site.slug, settings: rest, version: versionOf(s), cssBytes: css.length, domains: ctx.platform.instance.sites().find((x) => x.slug === ctx.site.slug)?.domains ?? [], published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
   },
 });
 
 define({
-  name: 'site.update', title: 'Update site settings', scope: 'design', write: true, atomic: true,
-  description: 'JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Locales: send the full list; defaultLocale must be in it. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, seo.image (share picture of every page without its own), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ.',
-  input: o({ patch: z.record(z.string(), z.unknown()) }),
+  name: 'site.update', title: 'Update site settings', scope: 'content', write: true, atomic: true,
+  description: `JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Scope "content" changes only ${CONTENT_SETTINGS}; every other setting needs "design". Locales: send the full list; defaultLocale must be in it. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, seo.image (share picture of every page without its own), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), notFound (title, text and button of the 404 page), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ. Links are web addresses or /media/… paths; javascript: and other schemes are refused (invalid_link). ifVersion: the version you read (site.get); refused (settings_changed, with who and when in data) when somebody saved the settings since.`,
+  input: o({ patch: z.record(z.string(), z.unknown()), ifVersion: z.string().max(40).optional() }),
   example: { patch: { business: { type: 'AutoRepair', phone: '+15555550123', hours: [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr'], opens: '08:00', closes: '17:30' }] }, header: { cta: { label: 'Get a quote', href: '/contact' } } } },
   run(ctx, input) {
     if ('css' in input.patch) fail('use_theme_css', 'The site stylesheet is changed with theme.setCss.', 'Call theme.setCss {css}.', 'patch.css');
     const cur = ctx.site.settings();
+    if (input.ifVersion !== undefined && input.ifVersion !== versionOf(cur)) {
+      const last = lastSaved(ctx.site);
+      fail('settings_changed', `The settings were saved again since you read them${last ? `, by ${last.by} at ${last.at}` : ''}. Nothing was changed.`, 'Read them with site.get, check what is new, and send the version of that answer.', 'ifVersion', last);
+    }
     const next = SettingsSchema.parse(mergePatch(cur, input.patch));
     if (!next.locales.includes(next.defaultLocale)) fail('invalid_locales', `defaultLocale "${next.defaultLocale}" is not in locales.`, 'Include the default locale in the locales list.', 'patch.locales');
     const admin = hasScope(ctx.actor.scopes, 'admin');
@@ -109,18 +127,20 @@ define({
       if (!admin) fail('forbidden', 'Changing the notification settings needs scope "admin": they decide at once who gets the leads.', 'Leave notifications out of the patch, and ask an admin to call notifications.set.', 'patch.notifications');
       fail('use_notifications_set', 'The notification settings are changed with notifications.set.', 'Call notifications.set {provider, from, to, secret}.', 'patch.notifications');
     }
+    const beyond = beyondContent(cur, next);
+    if (beyond && !hasScope(ctx.actor.scopes, 'design')) fail('forbidden', `Changing ${beyond} needs scope "design"; scope "content" changes only ${CONTENT_SETTINGS}.`, widerScope(ctx.actor, 'design'), `patch.${beyond}`);
     ctx.site.setSettings(ctx.actor.name, next);
     const sent = isPlainObject(input.patch.business) && 'email' in input.patch.business;
     if (admin && (sent || next.business?.email !== cur.business?.email)) approveBusinessEmail(ctx.site);
     const warnings = sent || next.business?.email !== cur.business?.email ? leadEmailWarnings(ctx.site) : [];
     if (next.name !== cur.name) ctx.platform.instance.renameSite(ctx.site.slug, next.name);
     const { css: _css, ...rest } = next;
-    return { settings: rest, ...(warnings.length ? { warnings } : {}) };
+    return { settings: rest, version: versionOf(next), ...(warnings.length ? { warnings } : {}) };
   },
 });
 
 define({
-  name: 'site.domains.add', title: 'Map a domain to this site', scope: 'admin', write: true,
+  name: 'site.domains.add', title: 'Map a domain to this site', scope: 'admin', write: true, additive: true,
   description: 'Requests whose Host header equals this domain are served by this site. Add both apex and www if needed.',
   input: o({ domain: z.string().min(3).max(253) }),
   example: { domain: 'example.com' },
@@ -142,7 +162,7 @@ define({
 const scopeEnum = z.enum(SCOPES as unknown as [Scope, ...Scope[]]);
 
 define({
-  name: 'auth.tokens.create', title: 'Create an access token', scope: 'admin', write: true, instance: true,
+  name: 'auth.tokens.create', title: 'Create an access token', scope: 'admin', write: true, additive: true, instance: true,
   description: 'Bearer token for MCP/HTTP. Bind agent tokens to one site and give the narrowest scope that works (content for writers, publish to go live). The token is shown ONCE.',
   input: o({ name: z.string().min(1).max(80), scopes: z.array(scopeEnum).min(1), site: z.string().optional() }),
   example: { name: 'claude-builder', scopes: ['publish'], site: EXAMPLES.bakery.slug },
@@ -167,10 +187,32 @@ define({
 
 define({
   name: 'auth.tokens.revoke', title: 'Revoke an access token', scope: 'admin', write: true, instance: true,
+  description: 'Agents that use it stop at once, and so do the apps that somebody connected with it (auth.apps.list).',
   input: o({ id: z.string() }),
   run(ctx, input) {
     if (!ctx.platform.instance.revokeToken(input.id)) fail('token_not_found', `No active token "${input.id}".`, 'List tokens with auth.tokens.list.', 'id');
     return { revoked: input.id };
+  },
+});
+
+/** Who may see an app and end its access: an admin, whoever has the token it was connected with, and the app itself. */
+const ownApp = ({ actor }: Ctx) => (a: ConnectedApp) => hasScope(actor.scopes, 'admin') || actor.id === a.keyId || actor.id === a.id;
+
+define({
+  name: 'auth.apps.list', title: 'List connected apps', scope: 'read',
+  description: 'Apps like ChatGPT or Claude that somebody connected to this site by signing in: name, scope, the access token it was connected with (key) and last use. An admin token sees all of them, another one those that were connected with it.',
+  input: o({}),
+  run: (ctx) => ({ apps: ctx.platform.oauth.apps(ctx.site.slug).filter(ownApp(ctx)) }),
+});
+
+define({
+  name: 'auth.apps.revoke', title: 'End the access of a connected app', scope: 'read', write: true,
+  description: 'The app stops at once; to use it again, somebody signs in again. Same rights as auth.apps.list.',
+  input: o({ id: z.string() }),
+  run(ctx, input) {
+    const app = ctx.platform.oauth.apps(ctx.site.slug).filter(ownApp(ctx)).find((a) => a.id === input.id) ?? fail('app_not_found', `No connected app "${input.id}".`, 'List them with auth.apps.list.', 'id');
+    ctx.platform.oauth.end(app.id);
+    return { revoked: app.id, name: app.name };
   },
 });
 

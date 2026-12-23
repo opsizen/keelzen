@@ -229,11 +229,11 @@ describe('per-locale media alt text', () => {
     env = await makeEnv();
     const db = env.platform.site('demo').db;
     // Turn the fresh database back into a v2 one with a media row.
-    db.exec(`${UNDO_V4} DROP TABLE rate_limits; ALTER TABLE media DROP COLUMN alts; UPDATE meta SET value='2' WHERE key='schema_version';`);
+    db.exec(`${UNDO_V4} DROP TABLE rate_limits; ALTER TABLE media DROP COLUMN alts; UPDATE meta SET value='2' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps';`);
     db.run("INSERT INTO media(path, mime, size, width, height, alt, sha, created_at) VALUES('old.png','image/png',10,8,6,'Old alt','abc','2026-01-01T00:00:00.000Z')");
     env.platform.close('demo');
     const site = env.platform.site('demo');
-    expect(site.db.get<{ value: string }>("SELECT value FROM meta WHERE key='schema_version'")!.value).toBe(String(SITE_SCHEMA_VERSION));
+    expect(site.db.get<{ value: string }>("SELECT value FROM meta WHERE key='schema_steps'")!.value).toBe(String(SITE_SCHEMA_VERSION));
     expect(site.media('old.png')).toMatchObject({ alt: 'Old alt' });
     expect(site.media('old.png')!.alts).toBeUndefined();
     expect(site.db.all('SELECT * FROM rate_limits')).toEqual([]);

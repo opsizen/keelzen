@@ -1,6 +1,7 @@
 // Ports: the only way portable code (core, render, commands, mcp, http, i18n) reaches the outside world.
 // Adapters live in src/adapters/<runtime>/: Node (disk + node:sqlite) and Cloudflare Workers (one SQLite-backed Durable
 // Object) implement the same interfaces, so nothing here may assume Node.
+import type { Mailer } from './notify.js';
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 
@@ -101,6 +102,8 @@ export interface SafeFetchOptions {
   timeoutMs?: number;
   maxBytes?: number;
   maxRedirects?: number;
+  /** Never a private address, also where KEELZEN_ALLOW_PRIVATE_FETCH allows them: for addresses that a stranger names. */
+  publicOnly?: boolean;
   /** Field name used in error envelopes. */
   field?: string;
 }
@@ -111,6 +114,14 @@ export interface SafeFetchOptions {
  */
 export interface Fetcher {
   safeFetch(url: string, opts?: SafeFetchOptions): Promise<FetchedResponse>;
+}
+
+/** Email that the host sends by itself, without an account elsewhere: the notification provider "cloudflare" on Workers. */
+export interface HostMail {
+  /** Always there; while the host cannot send yet it fails with `todo`, and what waits is tried again. */
+  mailer: Mailer;
+  /** What to do before this host can send; undefined: it can. */
+  todo?: string;
 }
 
 /** Static files that ship with Keelzen itself (self-hosted fonts, the built admin UI). */
@@ -132,6 +143,8 @@ export interface Ports {
   runner: Runner;
   fetcher: Fetcher;
   assets: Assets;
+  /** Undefined: this host sends no email itself (Node). */
+  email?: HostMail;
   /** Largest request body of /api/cmd and /mcp in bytes. Default: MAX_API_BODY. */
   maxApiBody?: number;
   /** Wall clock; tests inject a fixed one. */

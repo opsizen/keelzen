@@ -1,6 +1,6 @@
 // Shared UI: icons, buttons, cards, toasts, confirm and modal dialogs, empty/loading states, data loading hook.
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ApiError, errText } from '../lib/api';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ApiError, errText, isSignedOut } from '../lib/api';
 import { focused, inPlace } from '../lib/focus';
 import { useT } from '../i18n';
 
@@ -46,6 +46,7 @@ const P: Record<string, string> = {
   quote: 'M10 7H5v6h4c0 2-1 3-3 4M20 7h-5v6h4c0 2-1 3-3 4',
   sites: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01',
   phone: 'M7 3h10v18H7zM11 18h2',
+  store: 'M5 11v9h14v-9M3 9l2-5h14l2 5a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-6 0M10 20v-5h4v5',
   monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
 };
 
@@ -143,7 +144,8 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | u
   useEffect(() => {
     let live = true;
     setState((s) => ({ ...s, loading: true }));
-    fnRef.current().then((data) => live && setState({ data, loading: false }), (error) => live && setState({ error, loading: false }));
+    // When the key ran out, the sign-in opens over the screen (App.tsx), which must not go away with what somebody typed in it.
+    fnRef.current().then((data) => live && setState({ data, loading: false }), (error) => live && setState((s) => (s.data !== undefined && isSignedOut(error) ? { data: s.data, loading: false } : { error, loading: false })));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, n]);
@@ -154,6 +156,7 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | u
 interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info' }
 const ToastCtx = createContext<(text: string, kind?: Toast['kind']) => void>(() => {});
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const t = useT();
   const [list, setList] = useState<Toast[]>([]);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => { const all = timers.current; return () => all.forEach(clearTimeout); }, []);
@@ -171,7 +174,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div key={x.id} className={'toast ' + x.kind}>
             <Icon name={x.kind === 'bad' ? 'warn' : x.kind === 'info' ? 'info' : 'check'} />
             <span className="grow">{x.text}</span>
-            <button type="button" className="x" aria-label="×" onClick={() => setList((l) => l.filter((y) => y.id !== x.id))}><Icon name="x" size={14} /></button>
+            <button type="button" className="x" aria-label={t('common.close')} onClick={() => setList((l) => l.filter((y) => y.id !== x.id))}><Icon name="x" size={14} /></button>
           </div>
         ))}
       </div>
@@ -234,38 +237,63 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
 }
 
 export function Modal({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const t = useT();
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const open = useOpenDialog(ref, onClose);
   return (
     <dialog ref={ref} className={'modal' + (wide ? ' wide' : '')} aria-labelledby={id}>
-      <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="x" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>
+      <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="x" aria-label={t('common.close')} onClick={onClose}><Icon name="x" /></button></header>
       {open && <div className="modal-b">{children}</div>}
       {open && footer && <footer className="modal-f">{footer}</footer>}
     </dialog>
   );
 }
 
-/** `danger`: something gets lost. The title then names it, so the question reads differently from an ordinary one. */
-interface ConfirmReq { text: string; danger?: boolean; ok?: string; resolve: (v: boolean) => void }
-const ConfirmCtx = createContext<(text: string, o?: { danger?: boolean; ok?: string }) => Promise<boolean>>(async () => false);
+/** `danger`: something gets lost, stored or only typed. The title then names it, so the question reads differently from an ordinary one, and
+ *  the focus is on Cancel: Enter, pressed without reading, loses nothing. */
+interface Question { danger?: boolean; ok?: string }
+interface ConfirmReq extends Question { id: number; owner: string; text: string; resolve: (v: boolean) => void }
+const ConfirmCtx = createContext<{ ask(owner: string, text: string, o?: Question): Promise<boolean>; drop(owner: string): void }>({ ask: async () => false, drop: () => {} });
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const [req, setReq] = useState<ConfirmReq | null>(null);
+  /** The open questions, each over the one before: a new one, like that of the browser's Back button, must not take away the answer to another. */
+  const [reqs, setReqs] = useState<ConfirmReq[]>([]);
+  const open = useRef(reqs);
+  const count = useRef(0);
   const t = useT();
-  const ask = useCallback((text: string, o: { danger?: boolean; ok?: string } = {}) => new Promise<boolean>((resolve) => setReq({ text, ...o, resolve })), []);
-  const close = (v: boolean) => { req?.resolve(v); setReq(null); };
+  const ctx = useMemo(() => {
+    const show = (next: ConfirmReq[]) => { open.current = next; setReqs(next); };
+    const answer = (which: (r: ConfirmReq) => boolean, v: boolean) => {
+      const done = open.current.filter(which);
+      if (!done.length) return;
+      show(open.current.filter((r) => !done.includes(r)));
+      for (const r of done) r.resolve(v);
+    };
+    return {
+      answer,
+      ask: (owner: string, text: string, o: Question = {}) => new Promise<boolean>((resolve) => show([...open.current, { id: ++count.current, owner, text, ...o, resolve }])),
+      drop: (owner: string) => answer((r) => r.owner === owner, false),
+    };
+  }, []);
   return (
-    <ConfirmCtx.Provider value={ask}>
+    <ConfirmCtx.Provider value={ctx}>
       {children}
-      {req && (
-        <Modal title={req.danger ? t('common.confirmDanger', { action: req.ok ?? t('common.ok') }) : t('common.confirm')} onClose={() => close(false)} footer={<><Btn onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
+      {reqs.map((req) => {
+        const close = (v: boolean) => ctx.answer((r) => r === req, v);
+        return <Modal key={req.id} title={req.danger ? t('common.confirmDanger', { action: req.ok ?? t('common.ok') }) : t('common.confirm')} onClose={() => close(false)} footer={<><Btn autoFocus={!!req.danger} onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus={!req.danger} onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
           <p>{req.text}</p>
-        </Modal>
-      )}
+        </Modal>;
+      })}
     </ConfirmCtx.Provider>
   );
 }
-export const useConfirm = () => useContext(ConfirmCtx);
+/** Asks in a dialog; false: cancelled, or the screen that asked is gone. */
+export function useConfirm(): (text: string, o?: Question) => Promise<boolean> {
+  const { ask, drop } = useContext(ConfirmCtx);
+  const owner = useId();
+  useEffect(() => () => drop(owner), [drop, owner]);
+  return useCallback((text, o) => ask(owner, text, o), [ask, owner]);
+}
 
 export function Field({ label, hint, error, children, wide }: { label: ReactNode; hint?: ReactNode; error?: string; children: ReactNode; wide?: boolean }) {
   return (

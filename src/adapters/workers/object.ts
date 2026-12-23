@@ -10,6 +10,7 @@ import type { Ports } from '../../core/ports.js';
 import { PassthroughImages } from '../passthrough-images.js';
 import { BindingAssets } from './assets.js';
 import { SqliteBlob } from './blob-sqlite.js';
+import { hostMail } from './email.js';
 import { BindingImages } from './images.js';
 import { WorkersFetcher } from './fetch.js';
 import { INSTANCE_PREFIX, ObjectRegistry } from './registry.js';
@@ -48,6 +49,7 @@ export class KeelzenObject {
       runner: this.runner,
       fetcher: new WorkersFetcher(),
       assets: new BindingAssets(env.ASSETS),
+      email: hostMail(env.EMAIL),
       log,
     }, { analytics: analyticsOf(env.KEELZEN_ANALYTICS, 'cloudflare'), ...(env.KEELZEN_SETUP_KEY ? { setupKey: env.KEELZEN_SETUP_KEY } : { setupRefused: NO_SETUP_KEY }) });
     this.app = createApp(this.platform);

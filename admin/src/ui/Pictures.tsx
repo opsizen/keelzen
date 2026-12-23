@@ -6,8 +6,8 @@ import { MAX_MEDIA_BYTES, uploadNew } from '../lib/upload';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { draftSrc, type MediaItem } from '../screens/shared';
-import { FormModal } from './FormModal';
-import { Btn, Empty, ErrorBox, Field, Icon, Loading, useAction, useLoad, useToast } from './kit';
+import { FormModal, useCreate } from './FormModal';
+import { Btn, Empty, ErrorBox, Field, Icon, Loading, useLoad } from './kit';
 
 export interface Picked { src: string; alt: string }
 
@@ -16,12 +16,10 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale }: { onPick
   const t = useT();
   const s = useSession();
   const site = useSite();
-  const run = useAction();
-  const toast = useToast();
+  const { errs, busy, create, refuse } = useCreate();
   const [q, setQ] = useState('');
   const [chosen, setChosen] = useState<MediaItem | null>(null);
   const [alt, setAlt] = useState('');
-  const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useLoad(() => site.call<{ media: MediaItem[] }>('media.list', { limit: 1000 }), [site.slug]);
   const fits = (m: MediaItem) => (types ? types.includes(m.mime) : m.mime.startsWith('image/'));
@@ -32,18 +30,16 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale }: { onPick
     setAlt(altOf(m));
   };
   const upload = async (file: File) => {
-    if (file.size > MAX_MEDIA_BYTES) return toast(t('media.tooLarge', { name: file.name }), 'bad');
-    setBusy(true);
-    const m = await run(() => uploadNew<MediaItem>(site.call, file), t('media.uploaded', { n: 1 }));
-    setBusy(false);
+    if (file.size > MAX_MEDIA_BYTES) return refuse(t('media.tooLarge', { name: file.name }));
+    const m = await create(() => uploadNew<MediaItem>(site.call, file), t('media.uploaded', { n: 1 }));
     if (!m) return;
     list.reload();
-    if (fits(m)) pick(m); else toast(t('pic.wrongType'), 'bad');
+    if (fits(m)) pick(m); else refuse(t('pic.wrongType'));
   };
   const shown = (list.data?.media ?? []).filter((m) => fits(m) && (!q || `${m.path} ${m.alt ?? ''}`.toLowerCase().includes(q.toLowerCase())));
   // In the body, not in the form that holds the field: Enter in the search must not send that form.
   return createPortal(
-    <FormModal wide dirty={!!askAlt && !!chosen && alt !== altOf(chosen)} title={t('pic.title')} onClose={onClose} footer={askAlt && chosen && <Btn kind="pri" onClick={() => onPick({ src: chosen.src, alt: alt.trim() })}>{t('pic.insert')}</Btn>}>
+    <FormModal wide dirty={!!askAlt && !!chosen && alt !== altOf(chosen)} title={t('pic.title')} onClose={onClose} errs={errs} footer={askAlt && chosen && <Btn kind="pri" onClick={() => onPick({ src: chosen.src, alt: alt.trim() })}>{t('pic.insert')}</Btn>}>
       <div className="stack">
         <div className="row wrap">
           <input className="inp sm grow" type="search" placeholder={t('common.filter')} aria-label={t('common.filter')} value={q} onChange={(e) => setQ(e.target.value)} />

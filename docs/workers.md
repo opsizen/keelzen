@@ -7,11 +7,12 @@ nothing that asks for a payment card.
 1. [Try it on your computer](#try-it-on-your-computer)
 2. [Go live](#go-live)
 3. [Use your own domain](#use-your-own-domain)
-4. [Upgrade](#upgrade)
-5. [Pictures](#pictures)
-6. [Web Analytics](#web-analytics)
-7. [Limits of the free plan](#limits-of-the-free-plan)
-8. [Backup](#backup)
+4. [Email for every request](#email-for-every-request)
+5. [Upgrade](#upgrade)
+6. [Pictures](#pictures)
+7. [Web Analytics](#web-analytics)
+8. [Limits of the free plan](#limits-of-the-free-plan)
+9. [Backup](#backup)
 
 ## This or a static copy?
 
@@ -43,12 +44,14 @@ npm run start:workers
 The first start writes a random setup key to `.dev.vars` and prints an address like
 `http://localhost:8787/_kz/setup?key=...`. Open it, name your site and keep the token it shows: it is shown once. Then:
 
-- the site is on `http://localhost:8787/`
+- the site is on `http://localhost:8787/`; visitors see only that it is not published yet, until its first publish
 - the admin UI is on `http://localhost:8787/admin/` (paste the token)
-- agents connect to `http://localhost:8787/mcp` with the header `Authorization: Bearer <token>`
+- agents connect to `http://localhost:8787/mcp` with the header `Authorization: Bearer <token>`; ChatGPT and Claude can connect only
+  after you [go live](#go-live)
 
 Stop it with Ctrl+C. The data stays in `.data/workers` and is there again at the next start; delete that folder to begin anew.
-The variable `PORT` picks another port. This local installation is for trying: its content does not move to Cloudflare.
+The variable `PORT` picks another port. With `npm run start:workers -- --email` you can also try the
+[emails about requests](#email-for-every-request): each one is written to the terminal, and nothing is sent. This local installation is for trying: its content does not move to Cloudflare.
 
 ## Go live
 
@@ -79,9 +82,11 @@ npm run deploy:workers -- --name my-site
   the end it prints the address, like `https://my-site.<your subdomain>.workers.dev`.
 
 Open that address with `/_kz/setup` behind it, enter the setup key, name your site and keep the token it shows. The admin UI is at
-`/admin/`, agents connect to `/mcp`. Your website is live.
+`/admin/`, agents connect to `/mcp`, ChatGPT and Claude [by signing in](assistants.md). Visitors and search engines see only that the
+website is not published yet, until you or an agent publish it for the first time.
 
-Your name, key and domain are in no file of the download, so `git status` stays clean and an upgrade never meets a conflict.
+Your name, key, domain and choices are in no file of the download, so `git status` stays clean and an upgrade never meets a conflict. Keep it
+that way: [one source for every site](upgrade.md#one-source-for-every-site).
 
 ## Use your own domain
 
@@ -102,20 +107,108 @@ A later deploy leaves domains that you added in the dashboard alone. Do not pass
 The address on `workers.dev` keeps working. On your own domain pictures are also kept in Cloudflare's cache (see
 [Pictures](#pictures)), so give visitors that one.
 
-## Upgrade
+## Email for every request
 
-In the folder you downloaded:
+When somebody sends a form of your website, Keelzen stores the request and lists it in the admin under **Forms & leads**. So that you hear
+of it at once, Cloudflare can also send you an email. That costs nothing and needs no key and no other account. You need:
+
+- **your own domain** in the same Cloudflare account, see [above](#use-your-own-domain). An address on `workers.dev` cannot send.
+- **an address where you read email**, at any provider.
+
+### 1. Let the Worker send
+
+Deploy once with `--email`:
 
 ```sh
-git pull
-npm install
-npm run deploy:workers -- --name my-site
+npm run deploy:workers -- --name my-site --email
 ```
 
-Content, media, leads, tokens, the setup key and your domains stay. Make a [backup](#backup) first.
+It adds the [email binding](https://developers.cloudflare.com/email-service/configuration/send-bindings/) `EMAIL` to your Worker and prints
+the steps that are left. Later deploys need no option: they ask Cloudflare whether the Worker has the binding, and keep it. When Cloudflare
+does not answer, for example because you are not logged in, nothing is deployed. `--no-email` takes the binding away again.
 
-If the new version does not work for you, `npx wrangler rollback --name my-site` puts the program of the deploy before back. It does
-not change your data.
+### 2. Set up the domain that sends
+
+1. Open the [dashboard](https://dash.cloudflare.com/), select your account, and in the menu **Compute** → **Email Service** →
+   **Email Sending**.
+2. Select **Onboard Domain**, choose the domain of your website, and select **Done**.
+
+Cloudflare adds the DNS records itself. It is ready after 5 to 15 minutes, at the latest after 24 hours. The email you get on this domain
+is not touched: the records for sending are on the name `cf-bounce` below it.
+
+**Do other services send email from this domain,** such as Google Workspace, Microsoft 365 or a newsletter? Then look at the record
+`_dmarc` under **DNS** → **Records**. When there was none, Cloudflare added one with `p=reject`, and email from those services can be refused
+when it is not signed for your domain. Change it to `p=none` until you know that it is;
+[Cloudflare explains how to choose](https://developers.cloudflare.com/email-service/configuration/domains/#sending-records).
+
+If Email Routing is on for the domain already, you can skip this step: Cloudflare also takes email to confirmed addresses from such a
+domain. It calls that the older way and recommends Email Sending.
+
+### 3. Confirm the address that gets the requests
+
+1. In the same menu open **Email Routing** → **Destination Addresses**.
+2. Enter the address where you want to read the requests and submit it.
+3. Cloudflare writes to that address. Open the email and select **Verify email address**.
+
+Do this once for everybody who is to get the requests. The list belongs to your account, not to one domain.
+
+### 4. Switch it on in Keelzen
+
+1. Sign in to the admin with an admin token, open **Forms & leads** and select **Set up email**.
+2. Choose **Cloudflare**. As sender enter a name and an address on the domain of step 2, like `Example Studio <website@example.com>`. It
+   needs no mailbox: when the visitor left an email address, your answer goes there.
+3. Enter who gets the requests, one address per line, and save.
+4. Select **Send a test** and look into your mailbox, also in the spam folder.
+
+Agents with an admin token do the same with `notifications.set`, then `notifications.test`:
+
+```json
+{"provider":"cloudflare","from":"Example Studio <website@example.com>","to":["owner@example.com"]}
+```
+
+### When an email does not arrive
+
+The card **Email about new requests** on that screen says **On**, **Off** or **Failed**, shows how the last email went, and warns when a form
+is on the site and nobody is told. A request is never lost: it is stored before anything is sent. A failed email is tried again after 1
+minute, 5 minutes, 30 minutes, 2 hours and 6 hours. After that the request is marked **Alert failed**, and **Re-send failed** sends all of
+those again once the cause is gone.
+
+| The error contains | What to do |
+|---|---|
+| `E_RECIPIENT_NOT_ALLOWED`, `E_RECIPIENT_PLAN_RESTRICTED` | An address is not confirmed yet: step 3. The other addresses got the email. |
+| `E_SENDER_DOMAIN_NOT_AVAILABLE`, `E_SENDER_DOMAIN_NOT_CONFIGURED` | The domain of the sender is not set up in this account: step 2. |
+| `E_EMAIL_SENDING_NOT_READY` | Cloudflare is still setting up the domain. Wait. |
+| `E_RECIPIENT_SUPPRESSED` | Earlier emails to this address came back. Take it off the list under **Email Sending** → **Suppressions**. |
+| `no email binding` | The Worker was deployed without it: step 1. |
+
+All other codes are in [Cloudflare's list](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/#error-codes).
+
+### What it costs and its limits
+
+The rules belong to Cloudflare and change; the links have the current ones. Cloudflare calls Email Sending a beta.
+
+- Email to confirmed addresses is [free on every plan](https://developers.cloudflare.com/email-service/platform/pricing/) and counts toward
+  no monthly or daily [limit](https://developers.cloudflare.com/email-service/platform/limits/). An account can have 200 such addresses.
+- On the free plan Cloudflare sends **only** to confirmed addresses. An automatic answer to the visitor (`notify.autoReply` of a form) goes to
+  an address that nobody confirmed, so it needs the Workers Paid plan and the domain of step 2. The request reaches you either way.
+
+You can use [Resend](https://resend.com/) with an API key, or a webhook, instead: choose it in the same window. Neither needs steps 1 to 3.
+
+## Upgrade
+
+In the folder you downloaded, with the number of the [newest release](https://github.com/opsizen/keelzen/releases) and a key of your website in
+`KEELZEN_TOKEN`:
+
+```sh
+git fetch --tags
+git checkout v1.0.2
+npm ci
+npm run deploy:workers -- --name my-site --upgrade
+```
+
+It keeps everything your site has of its own, says what is new, looks at the site afterwards and puts the version before back when something
+does not work. `--rollback` instead of `--upgrade` goes back by hand. [docs/upgrade.md](upgrade.md) has the details, also for many sites from
+one folder. Make a [backup](#backup) first.
 
 ## Pictures
 
@@ -133,8 +226,8 @@ not change your data.
 - **Replaced pictures** are kept, so that undo and rollback bring them back. They count toward the storage of your installation.
 - An SVG site icon is served as it is, not as PNG. Upload a square PNG of 512×512 if you want icons for every device.
 
-To switch Cloudflare Images off, delete the line `"images"` from `wrangler.jsonc` and deploy again. That is a change to a tracked file,
-which you then have to keep over upgrades.
+To switch Cloudflare Images off, deploy with `npm run deploy:workers -- --name my-site --no-images`. Later deploys and upgrades leave it off;
+`--images` switches it on again.
 
 ## Web Analytics
 
@@ -234,6 +327,8 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
   to add R2 before the first file, also for its free part.
 - The admin UI and the fonts are static assets of the Worker, built into `dist/workers/assets`. The Worker runs before them, so
   the admin keeps its Content Security Policy.
+- Emails go through the binding `EMAIL`. It is not in `wrangler.jsonc`: a deploy that sends email writes a copy of that file with the
+  binding to `dist/workers/wrangler.json` and uses it.
 - A lead notification that fails or is cut off is tried again by an alarm of the Durable Object, set to the time of the earliest
   waiting one. It also runs when the object was no longer in memory.
 - `npm run build` prints the compressed size of the Worker and fails above 3 MB.
@@ -248,4 +343,4 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
 - **No `keelzen` command line** against the Worker. Use MCP, the admin UI or `POST /api/cmd/<name>`.
 - **No static copy from here.** The `deploy.cloudflare.*` commands and `leads.pull` need Node; they are not listed, and the admin
   UI hides their panel.
-- **Notifications** go out through Resend or a webhook (`notifications.set`), as on Node.
+- **Notifications** can go out through [Cloudflare itself](#email-for-every-request), and through Resend or a webhook as on Node.

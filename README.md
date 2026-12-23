@@ -15,6 +15,8 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
 - **Undo**: every change can be taken back on its own, by the agent or the person who made it, without losing the others.
 - **Fast pages by default**: server-rendered HTML, inline CSS, self-hosted fonts, responsive AVIF/WebP images, no client framework.
 - **Safe content**: no scripts in content, CSP on every page, SSRF-guarded media fetches, scoped tokens, an action journal.
+- **Edit with your own assistant**: connect ChatGPT or Claude by signing in on your site, and decide whether it may publish:
+  [docs/assistants.md](docs/assistants.md).
 - **A blog** with categories, authors, paged lists, an RSS feed and structured data, set up with one command: [docs/blog.md](docs/blog.md).
 - **Multilingual**: English by default; extra locales live under `/vi/...` style prefixes with hreflang and sitemap alternates.
 - **Many sites** on one Node or Docker host, chosen by the domain of the request.
@@ -48,7 +50,8 @@ http://localhost:8080/_kz/setup?key=...
 ```
 
 Open it and name your site. The next page shows your **admin token** once, so store it, and with it the address for AI agents and the link
-to the admin. Your site is live at `http://localhost:8080/`.
+to the admin. Your site is at `http://localhost:8080/`. Visitors and search engines see only that it is not published yet, until you
+publish it for the first time: in the admin on the **Publish** screen, or through an agent. The preview in the admin shows it before that.
 
 The key in the address keeps strangers from setting up your installation before you do. It is printed at every start until the setup is
 done. On a server, open the same address with the name of your server instead of `localhost`.
@@ -56,7 +59,7 @@ done. On a server, open the same address with the name of your server instead of
 Stop Keelzen with Ctrl+C and start it again with `npm start`; it builds only when the source has changed. Everything you create is in the
 folder `.data`.
 
-If you prefer a command to the setup page, this creates the first site and prints the admin token:
+If you prefer a command to the setup page, this creates the first site, not published yet, and prints the admin token:
 
 ```sh
 npm run keelzen -- init --site my-site --name "My Site" --locales "en,vi"
@@ -75,7 +78,7 @@ Keelzen has no settings file. It reads environment variables, and works without 
 | `KEELZEN_DATA` | `./.data` (`/data` in Docker) | Folder with all data. |
 | `KEELZEN_SETUP_KEY` | made at the first start, kept in the data folder | Key that the first-run setup page asks for. |
 | `KEELZEN_DEFAULT_SITE` | the only site | Id of the site that answers requests for an unknown domain. |
-| `KEELZEN_TRUST_PROXY` | none | IP addresses of your reverse proxies, separated by commas, or `*` for any. Only they may tell the visitor's address (`X-Forwarded-For`), which limits form posts per visitor. |
+| `KEELZEN_TRUST_PROXY` | none | IP addresses of your reverse proxies, separated by commas, or `*` for any. Only they may tell the visitor's address (`X-Forwarded-For`), which limits form posts and sign-in tries per visitor. |
 | `KEELZEN_IMAGES` | `sharp` | `none` switches off the smaller AVIF/WebP sizes of pictures. They are also off when the optional package `sharp` is not installed; the server says so at start. |
 | `KEELZEN_ANALYTICS` | `none` | `cloudflare` lets public pages load the counter that [Cloudflare Web Analytics](docs/workers.md#web-analytics) adds when your domain runs through Cloudflare. On Workers this is the default. |
 | `KEELZEN_ALLOW_PRIVATE_FETCH` | off | `1` lets media imports and webhooks reach private network addresses. Leave it off on a public host. |
@@ -110,8 +113,11 @@ Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front o
 
 ## Connect an agent
 
-The address for agents is `http://localhost:8080/mcp`, on your domain `https://example.com/mcp`. An agent signs in with a token. Use the
-admin token of the setup, or better, make one that can change and publish only one site:
+**ChatGPT and Claude** connect by signing in on your site, without a token to copy. They need your site on a public https address:
+[docs/assistants.md](docs/assistants.md) has the steps.
+
+**Coding agents and other clients** take a token. The address for agents is `http://localhost:8080/mcp`, on your domain
+`https://example.com/mcp`. Use the admin token of the setup, or better, make one that can change and publish only one site:
 
 ```sh
 npm run keelzen -- token create --name claude --scopes publish --site my-site
@@ -134,8 +140,9 @@ business, then build and publish the website."* The guide leads it from the empt
 contact form, search engines, checks, publishing and later changes. Before it goes live, `validate` reports sample text that is still on a page,
 and pages without a picture for shared links.
 The guide is the tool `site_guide`, and also a page:
-`http://localhost:8080/_kz/agent/SKILL.md`. The same commands are there without MCP: over HTTP (`POST /api/cmd/<name>`, list at
-`GET /api/commands`) and in the shell:
+`http://localhost:8080/_kz/agent/SKILL.md`. What only some sites need, like a blog or a booking form, is in topics that the guide names at
+its end; an agent reads one when it gets there (`site_guide {"topic":"blog"}`, or `/_kz/agent/blog.md`). The same commands are there without
+MCP: over HTTP (`POST /api/cmd/<name>`, list at `GET /api/commands`) and in the shell:
 
 ```sh
 npm run keelzen -- commands
@@ -152,7 +159,7 @@ article and publish. How to write, translate and restyle: **[docs/blog.md](docs/
 
 Open `http://localhost:8080/admin/` and paste a token (kept for the tab; tick "remember" to keep it on the device). Admin tokens
 manage every site; site tokens manage one site, and actions the token's scopes do not allow are hidden. Screens: sites and domains,
-dashboard, pages per language with a section editor and live draft preview, blog, design tokens and presets, media, menus, redirects,
+dashboard, business (opening hours, contact, the line at the top), pages per language with a section editor and live draft preview, blog, design tokens and presets, media, menus, redirects,
 SEO, item types and entries, forms and leads, publish/rollback/restore, agents and tokens, and settings. The admin speaks English and
 Vietnamese; each browser picks its own language. Ctrl+K jumps to any page or section.
 
@@ -161,15 +168,32 @@ screen (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), a
 its cover. Without any of these a page shows its first picture that is at least 600 pixels wide.
 
 You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the preview,
-and what you do not touch stays as it is. The second tab has the HTML. On the **Blog** screen you set up a blog, write articles with
+and what you do not touch stays as it is. The second tab has the HTML. The preview also shows pages and items that are still drafts; **As a
+visitor** above it leaves them out and shows what a publish makes public. On the **Blog** screen you set up a blog, write articles with
 headings, lists, links and pictures, save them as a draft or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not save
 is not lost by accident: the admin asks before you leave a form or close a dialog. When somebody else saved the
-same section, page or article while you were writing, the admin never replaces their version unasked. A publish takes the whole draft
+same section, page, article or settings while you were writing, the admin never replaces their version unasked. A publish takes the whole draft
 live, so the admin first lists everything else that is waiting. Only what the list shows goes live: when somebody saves something while
 you look at it, in the admin, through an agent or in the shell, nothing is published yet, and you get the fresh list with that change
 marked. New pictures wait for the publish as well:
 until then only the admin and the preview show them. With several sites on one server you can edit all of them in the admin of one
 address: each site shows its own pictures there.
+
+### Opening hours, contact and the line at the top
+
+What a shop changes most has its own screen, **Business**: the opening hours of the seven days, phone, email, address, map link and the kind of
+business, and the line at the top of every page with a text per language, a link and a last day. The site shows them wherever it names
+them: footer, contact page, booking forms made from the preset, and the data for search engines.
+
+- A day is open with one or more periods, closed, or not listed; a day that is not listed does not show on the site. A period that ends after
+  midnight says so. **Same as above** takes over the hours of the day before.
+- Times show as visitors read them in the language of the site, in its time zone (**Settings**).
+- A mistake is named beside its field. **Save** changes the draft; **Check and publish** then leads to the list of what goes live.
+
+A key with the scope `content` is enough, so you can give one to the person at the desk: of the settings it can save only these, in the admin,
+over HTTP and as an agent (`announcement` and, in `business`, `type`, `phone`, `phoneDisplay`, `email`, `address`, `geo`, `directionsUrl`,
+`mapEmbed`, `hours` and `hoursUnlisted` of `site.update`). Every other setting needs `design`. Who gets the leads by email changes with `email` only
+when an admin saves it.
 
 ### Menus
 
@@ -201,6 +225,39 @@ Agents send both with `site.update`; `"note": null` brings the standard line bac
 
 ```json
 {"patch":{"footer":{"note":{"en":"© {year} Example Studio. Texts under CC BY 4.0.","es":"© {year} Example Studio. Textos bajo CC BY 4.0."}},"business":{"sameAs":["https://github.com/example","https://mastodon.social/@example"]}}}
+```
+
+### Hear of every request
+
+What visitors send with a form is stored and listed on the screen **Forms & leads**. The card **Email about new requests** there also sends it
+to you: with an admin token select **Set up email**, choose how it is sent, enter who gets it, save, and select **Send a test**.
+
+| Sent through | What it needs |
+|---|---|
+| Cloudflare | Keelzen on Cloudflare Workers and your own domain there; free, no key: [the steps](docs/workers.md#email-for-every-request) |
+| Resend | an account at [resend.com](https://resend.com/) with your domain, and its API key |
+| Webhook | an `https` address that takes the request as JSON, for example of Zapier or n8n |
+
+The card says whether email is on, off or failed, shows how the last one went, and warns when a form is on the site and nobody is told. A
+failed email is tried again five times within nine hours; the request stays in the list whatever happens. A stored key is never shown again.
+
+The visitor reads "Thank you. Your message has been sent." When you want to promise more, such as a call the same day, write it yourself:
+ask your agent, or send `forms.update` and publish.
+
+```json
+{"id":"contact","patch":{"success":"Thank you. We call you back today before 6 pm."}}
+```
+
+A booking form that an older version of Keelzen made keeps the promise of a call it was given; change it the same way.
+
+### Page not found
+
+An address that does not exist shows "Page not found", a short text and a button to the home page. On the **Settings** screen you can write
+your own heading, text and button for each language of the site. A field that you leave empty keeps the standard text, in the language of
+the page. Agents send the same with `site.update`, and `"notFound": null` brings all the standard texts back:
+
+```json
+{"patch":{"notFound":{"title":{"en":"This page is gone","es":"Esta página ya no existe"},"text":{"en":"Call us, or start again from the home page."},"button":{"en":"Home"}}}}
 ```
 
 ### Take a change back
@@ -287,7 +344,10 @@ With Docker: `docker pull ghcr.io/opsizen/keelzen`, remove the old container wit
 same `docker run` command. The data stays in the volume ([docs/docker.md](docs/docker.md#upgrade)).
 
 With the ready-made package: replace the program and keep the data folder, [step by step](docs/small-hosts.md#upgrade). On
-Cloudflare Workers: [docs/workers.md](docs/workers.md#upgrade).
+Cloudflare Workers one command upgrades, checks and goes back when something fails: [docs/upgrade.md](docs/upgrade.md).
+
+**One source for every site:** all websites run the same released files and differ only in their data and settings. Nothing of a site lives in
+the source, so any site can go to a new release at any time.
 
 ## Backup
 

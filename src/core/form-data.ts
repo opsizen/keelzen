@@ -1,6 +1,7 @@
 // Glue between stored site data and the pure form functions (forms.ts): entries as option sources, the live definition of
 // a form, and the effective notification recipients.
-import { resolveFormDef, type EntryCtx, type FormDef } from './forms.js';
+import { resolveFormDef, type EntryCtx, type FormDef, type ResolvedForm } from './forms.js';
+import { bookingHours } from './hours.js';
 import { loadPublished } from './publish.js';
 import type { Site, SiteData } from './site.js';
 import type { Localized } from './schema.js';
@@ -11,10 +12,12 @@ import type { Localized } from './schema.js';
  * (reserved field names) are kept for valueField/labelField, and group/order/locale are filled from meta only when the type
  * has no field with that name. Select fields are replaced by their option name in the entry's locale. Published entries only
  * (drafts too in a draft view), ordered by order/title with the default-locale record first in each translation group.
+ * With them the opening hours of that view, which a form with openHours "business" follows.
  */
 export function formEntries(d: SiteData): EntryCtx {
   const def = d.settings.defaultLocale;
   return {
+    hours: bookingHours(d.settings.business),
     entries(type: string) {
       const t = d.types.get(type);
       const list = d.entries
@@ -42,13 +45,25 @@ function pickName(v: Localized, locale: string, def: string): string {
   return v[locale] ?? v[def] ?? Object.values(v)[0] ?? '';
 }
 
-/** A form as visitors see it: from the published snapshot (draft when the form was never published), options resolved. */
-export function liveForm(site: Site, id: string): FormDef | undefined {
+/** A form as visitors see it: from the published snapshot (draft when the form was never published), options and opening hours resolved. */
+export function liveForm(site: Site, id: string): ResolvedForm | undefined {
   const live = loadPublished(site);
   const fromLive = live?.forms.get(id);
   if (fromLive && live) return resolveFormDef(fromLive, formEntries(live));
   const draft = site.forms().get(id);
   return draft ? resolveFormDef(draft, formEntries(site.loadDraft())) : undefined;
+}
+
+/** Ids of the forms that a piece of HTML places. */
+export const formsIn = (html: string): string[] => [...html.matchAll(/<kz-form\b[^>]*?\sname\s*=\s*["']?([a-z0-9-]+)/gi)].map((m) => m[1]!);
+
+/** The forms on the site: placed in a section or component of the live version or of the draft. */
+export function placedForms(site: Site): FormDef[] {
+  const live = loadPublished(site);
+  const draft = site.db.all<{ html: string }>('SELECT html FROM sections').map((r) => r.html).concat([...site.components().values()].map((c) => c.html));
+  const ids = new Set([...draft, ...(live ? [...live.sections.values(), ...[...live.components.values()].map((c) => c.html)] : [])].flatMap(formsIn));
+  const forms = site.forms();
+  return [...ids].flatMap((id) => forms.get(id) ?? live?.forms.get(id) ?? []);
 }
 
 /** Site meta: the business email that an admin approved as recipient of leads; "" = none. */
@@ -127,8 +142,8 @@ export function recipientsFor(def: FormDef, site: Site, settings = site.settings
   return own.length ? own : defaultRecipients(site, settings);
 }
 
-/** A form with optionsFrom resolved and effective recipients filled in (static export, forms.json). */
-export function exportForm(def: FormDef, site: Site, d: SiteData, warnings?: string[]): FormDef {
+/** A form with optionsFrom and opening hours resolved and effective recipients filled in (static export, forms.json). */
+export function exportForm(def: FormDef, site: Site, d: SiteData, warnings?: string[]): ResolvedForm {
   const r = resolveFormDef(def, formEntries(d), warnings);
   const to = recipientsFor(r, site, d.settings);
   if (!to.length && !r.notify) return r;

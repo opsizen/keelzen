@@ -7,7 +7,7 @@ import { MAX_TABS } from '../core/css.js';
 import { icon } from '../core/icons.js';
 import { formatDate, formatMoney, formatTime, pick, t } from '../i18n/index.js';
 import { isRaster, isShareable, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
-import type { Entry, ItemType, MediaItem } from '../core/schema.js';
+import { currencyOf, type Entry, type ItemType, type MediaItem } from '../core/schema.js';
 import { weekHours } from '../core/hours.js';
 import { formHtml } from './form.js';
 import type { SiteData } from '../core/site.js';
@@ -18,6 +18,7 @@ import { refGroups, refTargets, resolveRef } from '../core/refs.js';
 type Node = any;
 export interface Crumb { name: string; path: string }
 export interface Warning { code: string; message: string }
+interface Tag { name: string; classes: string[] }
 
 export interface RenderCtx {
   data: SiteData;
@@ -28,6 +29,8 @@ export interface RenderCtx {
   canTransform: boolean;
   crumbs: Crumb[];
   imgSeen: number;
+  /** Set while rendering: the tag that is being expanded and those around it, from the inside out, also across components and cards. */
+  around?: Tag[];
   /** Set while rendering: the first picture that is big enough to be the share picture (share.ts). */
   picture?: { src: string; alt?: string };
   formSeen: number;
@@ -66,9 +69,48 @@ const lc = (ctx: RenderCtx) => ctx.data.settings.defaultLocale;
 /** Alt text of a media item in `locale`: its own text for that locale, else the default-locale `alt`. */
 export const mediaAlt = (m: MediaItem, locale: string): string | undefined => m.alts?.[locale] || m.alt;
 
-export const DEFAULT_SIZES = '(max-width: 640px) 100vw, (max-width: 1200px) 50vw, 600px';
+/** The width that a picture is taken to have when nothing says more: up to a window of so many pixels, then in any wider one. */
+const GUESS: [number, string][] = [[640, '100vw'], [1200, '50vw']];
+const GUESS_WIDE = '600px';
+const guessedSizes = (crop: number) => {
+  const width = (w: string) => (crop === 1 ? w : `calc(${w} / ${crop})`);
+  return [...GUESS.map(([px, w]) => `(max-width: ${px}px) ${width(w)}`), width(GUESS_WIDE)].join(', ');
+};
+/**
+ * With sizes="auto" a browser lays a picture out before it knows the file, so one with width:auto in the site's CSS has no width of its
+ * own. This gives it the one that the other sizes would. --kz-r: its height for each pixel of width.
+ */
+const AUTO_CSS = `:root{--kz-w:${GUESS_WIDE}}${GUESS.toReversed().map(([px, w]) => `@media (max-width:${px}px){:root{--kz-w:${w}}}`).join('')}img[sizes^=auto i]{contain-intrinsic-size:var(--kz-w) calc(var(--kz-w)*var(--kz-r))}`;
 
-/** <img> → <picture> AVIF/WebP + srcset + width/height; the first image loads with high priority, the rest lazily. */
+/** Classes that leave what is in them as wide as the container, or as the window where there is no container. */
+const FULL_WIDTH = /^(?:kz-(?:section|hero|container|stack|media|prose)|alt|dark|primary|tight|flush-top|defer|cover|narrow|center|flat|ring|shadow|block|w-full|mx-auto|ratio-\w+|(?:c|bg|fs|fw|ff|r|sh|p|px|py|mt|mb|gap|text|items)-[\w-]+)$/;
+/**
+ * Sizes of the first picture of a page. It loads before the layout is known, so "auto" is not for it: the platform's classes around it
+ * say how wide it is. Among classes of the site's own it is a guess, and the author can write `sizes`.
+ */
+function firstSizes(ctx: RenderCtx, own: number): string {
+  const around = ctx.around ?? [];
+  const within = (c: string) => around.some((x) => x.classes.includes(c));
+  if (within('kz-cover-bg')) return '100vw';
+  if (!around.every((x) => !/^(?:kz-slot|table|ul|ol)$/.test(x.name) && x.classes.every((c) => FULL_WIDTH.test(c)))) return guessedSizes(1);
+  const room = Math.min(within('kz-container') ? ctx.data.tokens.layout.container : Infinity, within('narrow') ? 832 : Infinity, within('kz-prose') ? 736 : Infinity);
+  const px = within('kz-media') ? room : Math.min(room, own); // kz-media stretches a small picture
+  return px === Infinity ? '100vw' : `(max-width: ${px}px) 100vw, ${px}px`;
+}
+
+/**
+ * How many times wider than its box a picture is drawn: more than 1 when the box cuts its sides off (object-fit: cover). Browsers
+ * measure the box for "auto", so srcset then has the width of the part that is seen.
+ */
+function cropOf(ctx: RenderCtx, ratio: number): number {
+  for (const c of (ctx.around ?? []).flatMap((x) => x.classes)) {
+    const box = c === 'kz-gallery' || c === 'kz-avatar' ? ['', '1', '1'] : /^ratio-(\d+)x(\d+)$/.exec(c);
+    if (box) return Math.max(1, Math.round((ratio * Number(box[2]) * 100) / Number(box[1])) / 100);
+  }
+  return 1;
+}
+
+/** <img> → <picture> AVIF/WebP + srcset + sizes + width/height; the first image loads with high priority, the rest lazily. */
 export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }[]): string {
   const a = new Map(attrsIn.map((x) => [x.name, x.value]));
   const src = a.get('src') ?? '';
@@ -95,15 +137,21 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
     a.delete('fetchpriority');
   }
   a.set('decoding', 'async');
-  const sizes = a.get('sizes') ?? DEFAULT_SIZES;
+  const own = a.get('sizes')?.trim();
   a.delete('sizes');
   a.delete('srcset');
-  const img = `<img${attrsStr([...a])}>`;
-  if (!meta || !ctx.canTransform || !isRaster(meta.mime)) return img;
-  const widths = variantWidths(meta.width);
-  if (!widths.length) return img;
-  const sources = VARIANT_FORMATS.map((fmt) => `<source type="image/${fmt}" srcset="${widths.map((w) => `${variantUrl(meta.sha, w, fmt)} ${w}w`).join(', ')}" sizes="${escAttr(sizes)}">`).join('');
-  return `<picture>${sources}${img}</picture>`;
+  const widths = meta && ctx.canTransform && isRaster(meta.mime) ? variantWidths(meta.width) : [];
+  if (!meta || !widths.length) return `<img${attrsStr([...a])}>`;
+  const ratio = meta.width! / (meta.height || meta.width!);
+  const crop = own || first ? 1 : cropOf(ctx, ratio);
+  const sizes = own || (first ? firstSizes(ctx, Number(a.get('width')) || meta.width!) : `auto, ${guessedSizes(crop)}`);
+  if (!first && /^auto\s*(?:,|$)/i.test(sizes)) {
+    a.set('sizes', sizes); // a <source> may say auto only when its <img> does
+    a.set('style', `--kz-r:${Math.round(10_000 / ratio) / 10_000}`);
+    (ctx.css ??= new Set()).add(AUTO_CSS);
+  }
+  const sources = VARIANT_FORMATS.map((fmt) => `<source type="image/${fmt}" srcset="${widths.map((w) => `${variantUrl(meta.sha, w, fmt)} ${Math.round(w / crop)}w`).join(', ')}" sizes="${escAttr(sizes)}">`).join('');
+  return `<picture>${sources}<img${attrsStr([...a])}></picture>`;
 }
 
 export function breadcrumbHtml(ctx: RenderCtx): string {
@@ -213,7 +261,7 @@ export function fieldText(ctx: RenderCtx, e: Entry, name: string): string {
   const v = e.fields[name];
   if (!f || v === undefined || v === null || v === '') return '';
   switch (f.type) {
-    case 'money': return formatMoney(Number(v), ctx.data.settings.currency, L);
+    case 'money': return formatMoney(Number(v), currencyOf(ctx.data.settings), L);
     case 'number': return new Intl.NumberFormat(L).format(Number(v));
     case 'bool': return v ? '✓' : '';
     case 'date': return formatDate(String(v), L);
@@ -245,16 +293,11 @@ const BIND_ATTR = /^(id|href|for|title|alt|name|value|aria-[a-z-]+|data-[a-z0-9-
 const SAFE_URL = /^(?:https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/;
 
 /**
- * Start tag with {field} placeholders filled from the current entry, or undefined when nothing changes.
+ * Attributes of a start tag with {field} placeholders filled from the current entry, or undefined when nothing changes.
  * id / for / name and placeholders inside a longer href become slugs ("Brakes & Tires" → "brakes-tires"), so anchors line
  * up with `/services#{category}`; an href that is only "{field}" takes the field value as a URL and is dropped unless it is
- * http(s), tel:, mailto:, a site path or #anchor. Other attributes get the field text. Everything is attribute-escaped.
+ * http(s), tel:, mailto:, a site path or #anchor. Other attributes get the field text.
  */
-function boundStartTag(ctx: RenderCtx, el: Node, e: Entry): string | undefined {
-  const attrs = boundAttrs(ctx, el, e);
-  return attrs && `<${el.tagName}${attrs.map((a) => ` ${a.name}="${escAttr(a.value)}"`).join('')}>`;
-}
-
 function boundAttrs(ctx: RenderCtx, el: Node, e: Entry): { name: string; value: string }[] | undefined {
   const attrs: { name: string; value: string }[] = el.attrs ?? [];
   if (!attrs.some((a) => BIND_ATTR.test(a.name) && /\{[a-z][a-z0-9_]*\}/.test(a.value))) return undefined;
@@ -306,12 +349,12 @@ export function fieldHtml(ctx: RenderCtx, el: Node, depth = 0): string {
   }
   if (v === undefined || v === null || v === '') return '';
   switch (f.type) {
-    case 'money': return escHtml(formatMoney(Number(v), ctx.data.settings.currency, L));
+    case 'money': return escHtml(formatMoney(Number(v), currencyOf(ctx.data.settings), L));
     case 'number': return escHtml(new Intl.NumberFormat(L).format(Number(v)));
     case 'bool': return v ? '✓' : '';
     case 'date': return escHtml(formatDate(String(v), L));
     case 'select': return escHtml(pick(f.options?.find((o) => o.slug === v)?.name, L, lc(ctx)) || String(v));
-    case 'image': return /^\/media\//.test(String(v)) ? imgHtml(ctx, [{ name: 'src', value: String(v) }, { name: 'alt', value: getAttr(el, 'alt') ?? e.title }, { name: 'sizes', value: getAttr(el, 'sizes') ?? DEFAULT_SIZES }]) : '';
+    case 'image': return /^\/media\//.test(String(v)) ? imgHtml(ctx, [{ name: 'src', value: String(v) }, { name: 'alt', value: getAttr(el, 'alt') ?? e.title }, { name: 'sizes', value: getAttr(el, 'sizes') ?? '' }]) : '';
     case 'url': return escHtml(String(v));
     case 'richtext': { // sanitized when the entry is saved
       if (depth >= 6) return '';
@@ -393,11 +436,11 @@ function pagesHtml(ctx: RenderCtx, base: string, page: number, pages: number): s
 }
 
 export const SLOT_DOCS = [
-  { name: 'list', desc: 'Entries of an item type. Without card: a dotted price list (title … price; the price is the field named by price=, else the first money field, else a field named "price" — text prices like "$7 / $13" or "$55 & up" work). With card: renders the card component per entry; <kz-field> inside prints fields and {field} placeholders fill id/href/aria-*/title/alt/data-* attributes.', attrs: { of: 'item type id (required)', where: '"field=value; field!=value"; a ref field matches the slug or id of its target; "{id}", "{slug}" or "{field}" as value is the one of the entry whose page or card it is on: on a category page "categories={id}", under an article "categories={categories}; id!={id}"', sort: '"order" | "title" | "-date" | field name (default: type.sort)', limit: 'max entries', 'per-page': 'entries per page; further pages are at <path>/page/2 with links under the list', card: 'component name (default: type.card)', cols: 'grid columns with a card (default 3)', price: 'field shown on the right of the price list (any type)', desc: 'field shown as a small line under the title' } },
+  { name: 'list', desc: 'Entries of an item type. Without card: a dotted price list (title … price: the field named by price=, else the first money field, else one named "price", also a text like "$55 & up"). With card: that component per entry.', attrs: { of: 'item type id (required)', where: '"field=value; field!=value"; a ref field matches the slug or id of its target; "{id}", "{slug}" or "{field}" as value is the one of the entry whose page or card it is on: on a category page "categories={id}", under an article "categories={categories}; id!={id}"', sort: '"order" | "title" | "-date" | field name (default: type.sort)', limit: 'max entries', 'per-page': 'entries per page; further pages are at <path>/page/2 with links under the list', card: 'component name (default: type.card)', cols: 'grid columns with a card (default 3)', price: 'field shown on the right of the price list (any type)', desc: 'field shown as a small line under the title' } },
   { name: 'breadcrumb', desc: 'Breadcrumb of the current page.', attrs: {} },
   { name: 'contact', desc: 'Address, phone, email list from site.business.', attrs: {} },
-  { name: 'hours', desc: 'Opening hours table from site.business.hours, localized day names and clock. Days no row names show "Closed", or are left out with business.hoursUnlisted "unknown".', attrs: {} },
-  { name: 'map', desc: 'Map from site.business: an iframe of mapEmbed, or (mode="link", or no mapEmbed) the address with a "Get directions" button to directionsUrl or Google Maps — no third-party frame, works in screenshots and static exports.', attrs: { ratio: '16x9 (default), 4x3, 1x1', mode: '"embed" (default when mapEmbed is set) or "link"' } },
+  { name: 'hours', desc: 'Table of business.hours, day names and clock in the page language.', attrs: {} },
+  { name: 'map', desc: 'The iframe of business.mapEmbed, else the address with a "Get directions" button to directionsUrl or Google Maps, without a third-party frame.', attrs: { ratio: '16x9 (default), 4x3, 1x1', mode: '"embed" (default when mapEmbed is set) or "link"' } },
   { name: 'business', desc: 'One business value.', attrs: { field: 'name | phone | phone-link | email | address' } },
   { name: 'languages', desc: 'Links to this page in the other site locales.', attrs: {} },
   { name: 'year', desc: 'The current year.', attrs: {} },
@@ -543,10 +586,34 @@ function pageTabsHtml(ctx: RenderCtx, el: Node): string {
   return `<div class="${escAttr(cls)}" id="kz-tabs-${n}" data-kz-default="all" data-kz-tabs><nav class="kz-tab-list"${label ? ` aria-label="${escAttr(label)}"` : ''}>${allChip}${chips}</nav></div>`;
 }
 
+/** A tag of a fragment and those around it, from the inside out. */
+function tagsFrom(el: Node): Tag[] {
+  const out: Tag[] = [];
+  for (let p = el; p?.tagName; p = p.parentNode) out.push({ name: p.tagName, classes: (getAttr(p, 'class') ?? '').split(/\s+/).filter(Boolean) });
+  return out;
+}
+
+/** The first <caption> below a node. */
+const captionIn = (n: Node): Node => childEls(n).map((c: Node) => (c.tagName === 'caption' ? c : captionIn(c))).find(Boolean);
+/**
+ * A box in which a wide table scrolls (kz-table-wrap shows that it goes on). It takes the focus, so that the arrow keys scroll it;
+ * site.js takes it out of the tab order while the whole table fits.
+ */
+const scrollBox = (ctx: RenderCtx, el: Node) => {
+  const caption = captionIn(el);
+  return [{ name: 'tabindex', value: '0' }, { name: 'role', value: 'group' }, { name: 'aria-label', value: (caption && clean(textOf(caption))) || t(ctx.locale, 'table') }];
+};
+/** A table of an article, or one with the platform's class, that has no such box yet. */
+function needsScrollBox(ctx: RenderCtx, table: Node): boolean {
+  const around = [...tagsFrom(table.parentNode), ...(ctx.around ?? [])];
+  return (hasClass(table, 'kz-table') || around.some((x) => x.name === 'kz-field' || x.classes.includes('kz-prose')))
+    && !around.some((x) => x.name === 'table' || x.classes.includes('kz-table-wrap'));
+}
+
 /** Expand render-time tags in an HTML fragment. Pure and synchronous (runs the same on every runtime). */
 export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
   const frag = parse(html);
-  const tasks: { start: number; end: number; make: () => string }[] = [];
+  const tasks: { start: number; end: number; el?: Node; make: () => string }[] = [];
   const visit = (n: Node) => {
     for (const el of childEls(n.tagName === 'template' ? n.content : n)) {
       const loc = el.sourceCodeLocation;
@@ -555,7 +622,7 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
         visit(el);
         continue;
       }
-      const whole = { start: loc.startOffset, end: loc.endOffset };
+      const whole = { start: loc.startOffset, end: loc.endOffset, el };
       if (tag === 'kz-icon') {
         tasks.push({ ...whole, make: () => {
           const name = getAttr(el, 'name') ?? '';
@@ -586,7 +653,7 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
       } else if (tag === 'kz-money') {
         tasks.push({ ...whole, make: () => {
           const v = Number(getAttr(el, 'value'));
-          return Number.isFinite(v) ? escHtml(formatMoney(v, ctx.data.settings.currency, ctx.locale)) : '';
+          return Number.isFinite(v) ? escHtml(formatMoney(v, currencyOf(ctx.data.settings), ctx.locale)) : '';
         } });
       } else if (tag === 'img') {
         const bindEntry = ctx.cardEntry ?? ctx.entry;
@@ -594,10 +661,17 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
         tasks.push({ ...whole, make: () => imgHtml(ctx, attrs) });
       } else {
         const bindEntry = ctx.cardEntry ?? ctx.entry;
-        if (bindEntry && loc.startTag) {
+        const attrsHtml = (list: { name: string; value: string }[]) => list.map((a) => ` ${a.name}="${escAttr(a.value)}"`).join('');
+        const boxed = tag === 'table' && loc.endTag && needsScrollBox(ctx, el);
+        if (boxed) tasks.push({ start: loc.startOffset, end: loc.startOffset, make: () => `<div class="kz-table-wrap"${attrsHtml(scrollBox(ctx, el))}>` });
+        if (loc.startTag) {
           const st = loc.startTag;
-          const bound = boundStartTag(ctx, el, bindEntry);
-          if (bound !== undefined) tasks.push({ start: st.startOffset, end: st.endOffset, make: () => bound });
+          let attrs = bindEntry && boundAttrs(ctx, el, bindEntry);
+          if (hasClass(el, 'kz-table-wrap')) {
+            const has: { name: string }[] = attrs ?? el.attrs;
+            attrs = [...(attrs ?? el.attrs), ...scrollBox(ctx, el).filter((a) => !has.some((x) => x.name === a.name))];
+          }
+          if (attrs) tasks.push({ start: st.startOffset, end: st.endOffset, make: () => `<${tag}${attrsHtml(attrs)}>` });
         }
         if (tag === 'details') {
           let p = el.parentNode;
@@ -610,17 +684,21 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
           }
         }
         visit(el);
+        if (boxed) tasks.push({ start: loc.endOffset, end: loc.endOffset, make: () => '</div>' }); // after the tasks inside the table
       }
     }
   };
   visit(frag);
   if (!tasks.length) return html;
   const parts: string[] = [];
+  const outer = ctx.around ?? [];
   let pos = 0;
   for (const tk of tasks.sort((a, b) => a.start - b.start)) {
+    if (tk.el) ctx.around = [...tagsFrom(tk.el), ...outer];
     parts.push(html.slice(pos, tk.start), tk.make());
     pos = tk.end;
   }
+  ctx.around = outer;
   parts.push(html.slice(pos));
   return parts.join('');
 }

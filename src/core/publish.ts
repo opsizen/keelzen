@@ -109,6 +109,18 @@ export function loadPublished(site: Site): SiteData | null {
 
 /** Redirects that a publish of `draft` adds or changes, because pages moved. */
 const movedRedirects = (prev: SiteData | null, draft: SiteData): Redirect[] => autoRedirects(prev ? buildUrlTable(prev) : undefined, buildUrlTable(draft), draft.redirects);
+/** The draft with those redirects, without writing them. */
+const withMoved = (prev: SiteData | null, draft: SiteData): SiteData => {
+  const moved = movedRedirects(prev, draft);
+  return moved.length ? { ...draft, redirects: [...new Map([...draft.redirects, ...moved].map((r) => [r.from, r])).values()] } : draft;
+};
+
+/** The draft as visitors will see it after a publish: without the pages and entries that are drafts, with the redirects of moved pages. */
+export function visitorDraft(site: Site): SiteData {
+  const draft = withMoved(loadPublished(site), site.loadDraft());
+  const live = <T extends Page | Entry>(list: T[]) => list.filter((x) => x.status === 'published');
+  return { ...draft, pages: live(draft.pages), entries: live(draft.entries) };
+}
 
 export interface PendingRecord {
   kind: 'settings' | 'tokens' | 'page' | 'section' | 'entry' | 'component' | 'menu' | 'form' | 'type' | 'media' | 'redirect';
@@ -168,9 +180,7 @@ export function pending(site: Site): Pending {
   const last = site.db.get<{ id: number | null }>('SELECT MAX(id) AS id FROM revisions')!.id ?? 0;
   const liveId = publishedId(site);
   const live = liveId === null ? null : loadSnapshot(site, liveId);
-  let draft = site.loadDraft();
-  const moved = movedRedirects(live, draft);
-  if (moved.length) draft = { ...draft, redirects: [...new Map([...draft.redirects, ...moved].map((r) => [r.from, r])).values()] };
+  const draft = withMoved(live, site.loadDraft());
   const now = singleRecords(draft);
   const was = live ? singleRecords(live) : new Map<string, unknown>();
   const out: Pending = { live: liveId, added: [], changed: [], removed: [], review: '' };

@@ -8,7 +8,12 @@
   in the Workers simulator.
 - Every new command goes through `define()` in `src/commands/` so it is available on MCP, HTTP and the CLI at once. Errors use
   `fail(code, message, fix)` with a fix an agent can act on.
+- What agents must know about a feature that only some sites need goes into a topic of the guide: one file in `src/mcp/guide/` and one line in
+  its `index.ts`. Agents read all of the main guide (`src/mcp/skill.ts`) each time, so it only names the topic where the matter comes up.
 - Interface text goes through `src/i18n/locales/*.json`; add the key to `en.json` first.
+- Nothing of one website lives in the source ([docs/upgrade.md](docs/upgrade.md)): what a site needs becomes data, a setting or an option of the deploy.
+- The database goes forward only: append a step to the lists at the end of `src/core/db-schema.ts`, never edit a released one. Older releases must go on
+  working with it, or the step says `breaks` and `CHANGELOG.md` names the release. `tests/upgrade-releases.test.ts` takes the data of every tagged release up and back.
 - Add or update tests in `tests/` and run `npm test` and `npm run typecheck` before opening a pull request.
 
 ## The same checks at home

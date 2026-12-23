@@ -142,7 +142,8 @@ describe('first run on Node', () => {
     const csp = async (at: string) => (await fetch(`http://localhost:${port}${at}`)).headers.get('content-security-policy')!;
     const plain = await serve(data, port);
     const key = /\?key=([a-f0-9]{32})/.exec(plain.out)![1]!;
-    await fetch(`http://localhost:${port}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo Studio', slug: 'demo', key }) });
+    const done = await (await fetch(`http://localhost:${port}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo Studio', slug: 'demo', key }) })).text();
+    await fetch(`http://localhost:${port}/api/cmd/publish`, { method: 'POST', headers: { authorization: `Bearer ${/kz_[A-Za-z0-9_-]{20,}/.exec(done)![0]}` } });
     expect(await csp('/')).toContain("script-src 'self';");
     expect(await csp('/')).not.toContain('cloudflareinsights');
     await plain.stop();
@@ -244,7 +245,7 @@ describe('one version number', () => {
 describe('the README works in a source checkout', () => {
   const blocks = (text: string) => [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map((m) => m[1]!).join('\n');
 
-  it.each(['README.md', 'docs/deploy-cloudflare.md', 'docs/docker.md', 'docs/small-hosts.md', 'docs/workers.md'])('%s: every npm script exists and no command needs keelzen on the path', (file) => {
+  it.each(['README.md', 'docs/deploy-cloudflare.md', 'docs/docker.md', 'docs/small-hosts.md', 'docs/upgrade.md', 'docs/workers.md'])('%s: every npm script exists and no command needs keelzen on the path', (file) => {
     const code = blocks(read(file));
     for (const [, name] of code.matchAll(/npm run ([\w:]+)/g)) expect(Object.keys(pkg.scripts)).toContain(name);
     expect(code).not.toMatch(/^\s*keelzen /m);

@@ -325,7 +325,7 @@ describe('dates', () => {
     // types.set refuses a field with a built-in name, so no error may send there for one.
     for (const k of ['title', 'slug', 'url', 'date', 'id', 'status', 'locale']) expect((await env.run('entries.create', { type: 'article', title: 'Y', fields: { body, [k]: 'x' } })).error.fix, k).not.toContain('types.set');
     expect((await env.run('entries.create', { type: 'article', title: 'Y', fields: { body, price: 3 } })).error.fix).toContain('Add it with types.set');
-    expect((await env.ok('site.guide')).skill).toMatch(/entries_create \{"type":"article","title":"[^"]+","date":"\d{4}-\d\d-\d\d","fields":/);
+    expect((await env.ok('site.guide', { topic: 'blog' })).skill).toMatch(/entries_create \{"type":"article","title":"[^"]+","date":"\d{4}-\d\d-\d\d","fields":/);
   });
 
   it('a new article gets today\'s date in the site time zone; other entries get none', async () => {

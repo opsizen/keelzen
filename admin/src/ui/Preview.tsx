@@ -1,4 +1,5 @@
-// Live draft preview in a sandboxed iframe (/_kz/preview/*) at a real 1440 or 390 px viewport, scaled to fit the panel.
+// Live draft preview in a sandboxed iframe (/_kz/preview/*) at a real 1440 or 390 px viewport, scaled to fit the panel. The switch
+// "As a visitor" leaves out what is still a draft.
 import { useEffect, useRef, useState } from 'react';
 import { openPreview, previewUrl } from '../lib/api';
 import { useT } from '../i18n';
@@ -7,6 +8,7 @@ import { Icon } from './kit';
 export function Preview({ site, path, version, anchor }: { site: string; path: string; version: number; anchor?: string }) {
   const t = useT();
   const [width, setWidth] = useState<1440 | 390>(() => (window.innerWidth < 700 ? 390 : 1440));
+  const [visitor, setVisitor] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [scale, setScale] = useState(1);
@@ -34,8 +36,8 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
     f.style.height = `${Math.round(760 / scale)}px`;
     f.style.transform = `scale(${scale})`;
     if (box.current) box.current.style.height = `${760}px`;
-  }, [width, scale, version]);
-  const src = previewUrl(path, site) + `&v=${version}` + (anchor ? `#${anchor}` : '');
+  }, [width, scale, version, visitor]);
+  const src = previewUrl(path, site, visitor) + `&v=${version}` + (anchor ? `#${anchor}` : '');
   return (
     <div className="preview">
       <div className="preview-bar">
@@ -43,11 +45,12 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
           <button type="button" className={width === 1440 ? 'on' : ''} aria-pressed={width === 1440} onClick={() => setWidth(1440)}><Icon name="monitor" size={15} />1440</button>
           <button type="button" className={width === 390 ? 'on' : ''} aria-pressed={width === 390} onClick={() => setWidth(390)}><Icon name="phone" size={15} />390</button>
         </div>
+        <div className="seg"><button type="button" className={visitor ? 'on' : ''} aria-pressed={visitor} title={t('preview.visitorHint')} onClick={() => setVisitor(!visitor)}><Icon name="eye" size={15} />{t('preview.visitor')}</button></div>
         <span className="sub mono grow ellipsis">{path}</span>
         <a className="btn sm ghost" href={src} target="_blank" rel="noopener noreferrer" aria-label={t('preview.open')}><Icon name="ext" size={15} /></a>
       </div>
       <div className="preview-box" ref={box}>
-        <iframe ref={frame} key={version} title={t('preview.title')} src={ready === site ? src : 'about:blank'} sandbox="allow-same-origin" loading="lazy" referrerPolicy="no-referrer" />
+        <iframe ref={frame} key={`${version}${visitor}`} title={t('preview.title')} src={ready === site ? src : 'about:blank'} sandbox="allow-same-origin" loading="lazy" referrerPolicy="no-referrer" />
       </div>
     </div>
   );

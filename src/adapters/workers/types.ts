@@ -32,6 +32,12 @@ export interface ImageTransformer {
   transform(o: { width: number; height?: number; fit: 'scale-down' | 'pad'; background?: string }): ImageTransformer;
   output(o: { format: string; quality?: number }): Promise<{ response(): Response }>;
 }
+export interface EmailAddress { email: string; name: string }
+/** Email binding (`send_email`): https://developers.cloudflare.com/email-service/api/send-emails/workers-api/ */
+export interface EmailBinding {
+  /** Rejects with an Error that has a `code` like E_RECIPIENT_NOT_ALLOWED. */
+  send(message: { from: string | EmailAddress; to: string[]; subject: string; text: string; html?: string; replyTo?: string }): Promise<{ messageId: string }>;
+}
 export interface DurableNamespace {
   idFromName(name: string): unknown;
   get(id: unknown): FetchBinding;
@@ -45,6 +51,8 @@ export interface WorkerEnv {
   ASSETS: FetchBinding;
   /** Cloudflare Images; without it pictures are served as uploaded. */
   IMAGES?: ImagesBinding;
+  /** Email about new leads; there after a deploy with --email (scripts/email-binding.mjs). */
+  EMAIL?: EmailBinding;
   /** Secret asked for on the first-run setup page. */
   KEELZEN_SETUP_KEY?: string;
   /** cloudflare (default): public pages allow the Cloudflare Web Analytics beacon; none: they do not. */

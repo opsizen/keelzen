@@ -1,14 +1,18 @@
 // npm run start:workers — builds Keelzen for Cloudflare Workers and runs it in the local simulator (wrangler dev) on port
-// 8787, with its data under .data/workers. Needs no Cloudflare account. PORT=<port> picks another port.
+// 8787, with its data under .data/workers. Needs no Cloudflare account. PORT=<port> picks another port. With --email the Worker has the
+// binding for email too: the simulator writes each message to the terminal and sends nothing.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { parseArgs } from 'node:util';
 import { buildForWorkers, quietWrangler } from './build-platform-worker.mjs';
+import { configWithEmail, emailOption, wranglerBin } from './email-binding.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const port = Number(process.env.PORT ?? 8787);
 const base = `http://localhost:${port}`;
+const email = emailOption(parseArgs({ strict: false, options: { email: { type: 'boolean' }, 'no-email': { type: 'boolean' } } }).values);
 
 // ---- setup key: the simulator reads secrets from .dev.vars ----
 const varsFile = path.join(root, '.dev.vars');
@@ -19,11 +23,12 @@ if (!fs.existsSync(varsFile)) {
 const setupKey = /^\s*KEELZEN_SETUP_KEY\s*=\s*["']?([^"'\r\n]*)/m.exec(fs.readFileSync(varsFile, 'utf8'))?.[1]?.trim();
 
 buildForWorkers();
+const config = email ? await configWithEmail() : path.join(root, 'wrangler.jsonc');
 
 // ---- run: no terminal input, no telemetry, no update check, so nothing is ever asked ----
 // --ip localhost listens on 127.0.0.1 and ::1; without it only 127.0.0.1 answers, and "localhost" may mean ::1.
 const child = spawn(process.execPath, [
-  path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--config', path.join(root, 'wrangler.jsonc'), '--local', '--ip', 'localhost', '--port', String(port),
+  wranglerBin, 'dev', '--config', config, ...(email ? ['--env-file', varsFile] : []), '--local', '--ip', 'localhost', '--port', String(port),
   '--persist-to', path.join(root, '.data', 'workers'), '--show-interactive-dev-session=false',
 ], {
   cwd: root, stdio: ['ignore', 'inherit', 'inherit'],

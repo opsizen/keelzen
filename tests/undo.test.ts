@@ -786,7 +786,7 @@ describe('a database of the version before', () => {
     site().db.exec(UNDO_V4);
     env.platform.close('demo');
 
-    expect(site().meta('schema_version')).toBe(String(SITE_SCHEMA_VERSION));
+    expect(site().meta('schema_steps')).toBe(String(SITE_SCHEMA_VERSION));
     expect(site().db.all('SELECT id, at, actor, entity, entity_id, before, after FROM revisions')).toEqual(before);
     await call('sections_create', { id: 'new', page: 'home', html: hero('new', 'New') });
     expect((await call('undo')).data.undone[0].records).toHaveLength(2);

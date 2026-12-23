@@ -9,8 +9,8 @@ export interface MediaItem { path: string; mime: string; size: number; width?: n
 export interface MenuItem { label: string; href?: string; children?: MenuItem[] }
 export type Localized = string | Record<string, string>;
 
-/** Journal actors are written as "name (tok_id)"; show the name. */
-export const actorName = (a: string) => a.replace(/\s*\([^)]*\)\s*$/, '') || a;
+/** Journal actors are written as "name (id)", for a connected app as "ChatGPT (owner) (app_id)"; show the name. */
+export const actorName = (a: string) => a.replace(/\s*\((?:cli|(?:tok|app)_[^)]*)\)\s*$/, '') || a;
 
 /** Group pages by translation group: one row per group, one cell per locale. */
 export function translationMatrix(pages: PageSummary[], locales: string[]): { group: string; byLocale: Record<string, PageSummary | undefined>; missing: string[] }[] {

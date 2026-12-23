@@ -45,6 +45,7 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
   const calls: [string, any][] = [];
   let stamp = 1;
   const db = {
+    version: 'v1',
     settings: { name: 'Demo', tagline: { en: 'Nails', vi: 'Salon' }, locales: ['en', 'vi'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', seo: {} } as any,
     page: { id: 'about', locale: 'en', slug: 'about', title: 'About', status: 'published', path: null, group: 'about', seo: { title: 'SEO about' }, sections: ['a', 'b'], translations: [], sectionOutlines: [], updatedAt: 'v1' } as any,
     entry: { id: 'cut', type: 'service', locale: 'en', group: 'cut', slug: 'cut', title: 'Cut', status: 'published', order: 0, path: null, date: '2027-01-31T08:00:00Z', fields: { note: 'Short' }, updatedAt: 'v1' } as any,
@@ -60,7 +61,8 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
         const { ifUpdatedAt: _known, seo, ...rest } = input;
         return (db.page = { ...db.page, ...rest, seo: { ...db.page.seo, ...seo }, updatedAt: `v${++stamp}` });
       }
-      case 'site.update': db.settings = { ...db.settings, ...input.patch }; show(); return {};
+      case 'site.get': return { slug: 'demo', settings: db.settings, version: db.version, domains: [], published: 1 };
+      case 'site.update': db.settings = { ...db.settings, ...input.patch }; show(); return { version: db.version };
       case 'types.list': return { types: [service, article] };
       case 'entries.list': return { entries: [db.entry] };
       case 'entries.get': return db.entry;
@@ -83,7 +85,7 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
   const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: 'demo' }, ['pages.create', 'pages.update', 'site.update', 'entries.create', 'entries.update', 'menus.set', 'media.update', 'redirects.set', 'tokens.update', 'sections.update', 'sections.patch', 'publish'].map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   let locale = 'en';
   const tree = () => {
-    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(db.settings), domains: [], published: 1 }, types: [service, article], error: undefined, reload: () => {}, locale, setLocale: () => {}, call };
+    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(db.settings), version: db.version, domains: [], published: 1 }, types: [service, article], error: undefined, reload: () => show(), locale, setLocale: () => {}, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
   const view = render(tree());
@@ -107,6 +109,25 @@ describe('focus of a dialog', () => {
     render(<ConfirmProvider><Ask /></ConfirmProvider>);
     fireEvent.click(screen.getByText('Ask'));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Yes' }));
+  });
+  it('a question whose yes loses something: Cancel, so that Enter loses nothing', async () => {
+    const answers: boolean[] = [];
+    const Ask = () => { const confirm = useConfirm(); return <button type="button" onClick={async () => { answers.push(await confirm('Delete it?', { danger: true, ok: 'Delete' })); }}>Ask</button>; };
+    render(<ConfirmProvider><Ask /></ConfirmProvider>);
+    fireEvent.click(screen.getByText('Ask'));
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(answers).toEqual([false]));
+  });
+  it('a question before typed text is lost: Cancel', async () => {
+    open(<Design />);
+    fireEvent.change(await screen.findByLabelText('ink hex'), { target: { value: '#222222' } });
+    const left = mayLeave();
+    await question();
+    expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'Cancel' }).at(-1));
+    await answer('Cancel');
+    expect(await left).toBe(false);
   });
   it('without such an element: the first button', () => {
     render(<Modal title="Info" onClose={() => {}} footer={<button type="button">OK</button>}>Text</Modal>);
@@ -281,6 +302,51 @@ describe('typed text stays', () => {
     expect(screen.getByDisplayValue('Nails and more')).toBeTruthy();
     fireEvent.submit(document.querySelector('form')!);
     await waitFor(() => expect(db.settings.tagline).toEqual({ en: 'Nails and more', vi: 'Salon' }));
+  });
+});
+
+describe('settings that somebody else saved meanwhile', () => {
+  const clash = (more: object = {}) => new ApiError({ code: 'settings_changed', message: 'The settings were saved again.', field: 'ifVersion', data: { by: 'ann (t1)', at: '2027-01-31T08:00:00Z' }, ...more });
+  /** A server that compares the version. Ann saves when the first save arrives. */
+  const withAnn = (ui: React.ReactNode, theirs: object, error = clash()) => {
+    let ann = false;
+    const known: unknown[] = [];
+    const site = open(ui, (name, db) => {
+      if (name !== 'site.update') return;
+      if (!ann) { ann = true; db.settings = { ...db.settings, ...theirs }; db.version = 'v2'; }
+      known.push(site.sent('site.update').at(-1).ifVersion);
+      if (known.at(-1) !== db.version) throw error;
+      db.version = `v${Number(db.version.slice(1)) + 1}`;
+    });
+    return { ...site, known };
+  };
+  it.each<[string, React.ReactNode, string, string, (s: any) => unknown]>([
+    ['the settings', <Settings />, 'Demo', 'Mine', (s) => s.name], ['SEO', <Seo />, '%s | %site', 'Mine %s', (s) => s.seo.titleTemplate],
+  ])('%s: the question says who and when; Cancel saves nothing and keeps the text, Overwrite saves', async (_name, ui, was, mine, read) => {
+    const { db, known } = withAnn(ui, { name: 'By Ann', seo: { titleTemplate: 'By Ann' } });
+    await type(was, mine);
+    fireEvent.submit(document.querySelector('form')!);
+    const asked = await screen.findByText(/changed the settings on .*2027.*, after you opened them/);
+    expect(asked.textContent).toMatch(/^ann /);
+    expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'Cancel' }).at(-1));
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(screen.queryByText(/changed the settings on/)).toBe(null));
+    expect(read(db.settings)).toBe('By Ann');
+    expect(screen.getByDisplayValue(mine)).toBeTruthy();
+    expect(screen.queryByText('Saved')).toBe(null);
+
+    fireEvent.submit(document.querySelector('form')!);
+    await screen.findByText(/changed the settings on/);
+    await press('Overwrite');
+    await screen.findByText('Saved');
+    expect(read(db.settings)).toBe(mine);
+    expect(known).toEqual(['v1', 'v1', 'v2']);
+  });
+  it('without a name in the answer it says somebody else', async () => {
+    withAnn(<Settings />, { name: 'By Ann' }, clash({ data: undefined }));
+    await type('Demo', 'Mine');
+    fireEvent.submit(document.querySelector('form')!);
+    await screen.findByText(/^Somebody else changed the settings/);
   });
 });
 

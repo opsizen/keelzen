@@ -64,7 +64,7 @@ export async function storeMedia(platform: Platform, site: Site, body: Uint8Arra
 }
 
 define({
-  name: 'media.upload', title: 'Upload a media file', scope: 'content', write: true,
+  name: 'media.upload', title: 'Upload a media file', scope: 'content', write: true, openWorld: true,
   description: (platform) => {
     const { bodyMB, fileMB } = uploadLimits(platform.maxApiBody);
     return `From a public https URL (internal addresses are blocked) or base64 data (one request carries up to ${bodyMB} MB of JSON, so base64 works for files up to ${fileMB} MB). Files from your own machine that are bigger, or when your client limits request size: media.uploadChunk. Then use <img src="/media/<path>" alt="…">: the platform adds width/height and AVIF/WebP srcset. Visitors get the file after the next publish; until then its address answers 404 except in the draft preview or with your Authorization header. Max 15 MB per file (PNG, JPEG, GIF, WebP, AVIF, SVG, ICO, PDF). overwrite:true replaces a file (needs publish scope); the live site keeps the old picture until publish, and undo or rollback bring it back.`;
@@ -194,7 +194,7 @@ define({
 });
 
 define({
-  name: 'media.delete', title: 'Delete a media file', scope: 'publish', write: true, destructive: true,
+  name: 'media.delete', title: 'Delete a media file', scope: 'publish', write: true,
   description: 'Removes the record from the draft. The file stays in storage, because a published snapshot or an undo may need it.',
   input: o({ path: z.string() }),
   run(ctx, input) {

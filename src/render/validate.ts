@@ -10,7 +10,7 @@ import { KzError } from '../core/errors.js';
 import { tryDecode } from '../core/util.js';
 import { sampleTexts } from '../core/starter.js';
 import type { SiteData } from '../core/site.js';
-import { buildUrlTable, hiddenRoutes, normPath, separateFix, type UrlTable } from '../core/urls.js';
+import { buildUrlTable, hiddenRoutes, normPath, routesOf, separateFix, serverUse, type UrlTable } from '../core/urls.js';
 import { KZ_TAGS, textOf } from './expand.js';
 import { pagedRoute, renderRoute } from './page.js';
 import { shareProblem } from './share.js';
@@ -79,6 +79,8 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   errors.push(...hidden.map((h) => shared(h)));
   // With a draft on one side it is no fault of the live site yet.
   warnings.push(...hiddenRoutes(draft, { drafts: true }).filter(({ route: r }) => !live.has(`${r.kind}:${r.id}`)).map((h) => shared(h, ' One of them is a draft: the two cannot be published together.')));
+  // From before such addresses were refused: no error, so that the rest of the site can still be published.
+  for (const r of routesOf(d)) if (serverUse(r.path)) warnings.push({ code: 'address_reserved', message: `The ${r.kind} "${r.id}" ("${r.title}") has the address ${r.path}, but ${serverUse(r.path)}.`, fix: `Give it another slug: ${r.kind === 'page' ? 'pages' : 'entries'}.update {"id":"${r.id}","slug":"…"}.`, where: `${r.kind}:${r.id}` });
   for (const p of d.pages.filter((x) => x.status === 'published')) {
     if (!s.locales.includes(p.locale)) warnings.push({ code: 'locale_not_enabled', message: `Page "${p.id}" is in locale "${p.locale}", which the site does not enable.`, fix: 'Add the locale with site.update {locales} or delete the page.', where: 'page:' + p.id });
   }

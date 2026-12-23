@@ -147,10 +147,8 @@ describe('the smoke test on a broken installation', () => {
   };
 
   it('names the step when no page can be added after the first publish', async () => {
-    let atSetup: number | null | undefined;
     broken('pages.create', (real, ctx, input) => {
-      atSetup ??= publishedId(ctx.site);
-      if (publishedId(ctx.site) !== atSetup) throw new Error('pages are closed');
+      if (publishedId(ctx.site) !== null) throw new Error('pages are closed');
       return real(ctx, input);
     });
     expect(await lastLine()).toMatch(/^FAIL add a page to the published site: pages_create: .*pages are closed/);

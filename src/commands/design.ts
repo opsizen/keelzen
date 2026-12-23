@@ -91,7 +91,7 @@ define({
 
 define({
   name: 'theme.setCss', title: 'Replace the site stylesheet', scope: 'design', write: true,
-  description: 'Site-specific CSS appended after the platform CSS (inlined, so keep it small). Use var(--kz-*) tokens, not raw colors. No @import. Pictures come from the media of the site, with or without quotes: url("/media/a.jpg"); other addresses are refused. Sections then use these classes. Give them names of your own: a rule on a platform modifier alone, like .top{…}, also changes every .kz-split.top, and warnings names it.',
+  description: 'Site-specific CSS appended after the platform CSS (inlined, so keep it small). Use var(--kz-*) tokens, not raw colors. No @import. Pictures come from the media of the site, with or without quotes: url("/media/a.jpg"), image-set("/media/a.webp" 1x); other addresses are refused. Sections then use these classes. Give them names of your own: a rule on a platform modifier alone, like .top{…}, also changes every .kz-split.top, and warnings names it.',
   input: o({ css: z.string().max(200_000) }),
   example: { css: '.photo-ring{border:3px solid var(--kz-accent);border-radius:50%}' },
   run(ctx, input) {
@@ -134,7 +134,7 @@ define({
 });
 
 define({
-  name: 'components.delete', title: 'Delete a component', scope: 'design', write: true, destructive: true,
+  name: 'components.delete', title: 'Delete a component', scope: 'design', write: true,
   input: o({ name: idStr }),
   run(ctx, input) {
     ctx.site.deleteComponent(ctx.actor.name, input.name);

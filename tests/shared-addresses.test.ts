@@ -1,6 +1,8 @@
 // One address, one page or entry: no change of the draft gives a page or entry the address of another one, because only one of the two
-// could be opened. Sites that have such a pair from before are reported by validate and can still be edited.
+// could be opened, nor one that the server uses itself. Sites that have such an address from before are reported by validate and can still
+// be edited.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SERVER_PATHS, serverUse } from '../src/core/urls.js';
 import { hero, makeEnv, type Env } from './helpers.js';
 
 let env: Env;
@@ -114,6 +116,62 @@ describe('an address in use', () => {
     const blog = site().page('blog')!;
     expect(() => site().putPage('test', { ...blog, id: 'x', group: 'x', slug: 'spring', parent: 'blog' })).toThrow('spring-article');
     expect(site().page('x')).toBeUndefined();
+  });
+});
+
+describe('an address of the server', () => {
+  const state = () => JSON.stringify([site().pages(), site().entries(), [...site().types()], site().settings(), site().redirects()]);
+  /** The command is refused, says what the address is for, and stores nothing. */
+  async function reserved(cmd: string, input: unknown, at: string, field: string) {
+    const before = state();
+    const { ok, error } = await env.run(cmd, input);
+    expect(ok, `${cmd} ${JSON.stringify(input)}`).toBe(false);
+    expect(error).toMatchObject({ code: 'address_reserved', field, fix: expect.stringMatching(/./) });
+    expect(error.message).toContain(`${at}: ${serverUse(at)}.`);
+    expect(state()).toBe(before);
+  }
+
+  it('is one of the list: every route of the server that a page could have', () => {
+    const firsts = new Set(env.app.routes.map((r) => r.path.split('/')[1]!).filter((x) => x && !/[*:]/.test(x)));
+    expect([...firsts]).toEqual(expect.arrayContaining(['admin', 'api', 'mcp', 'media', '_kz']));
+    // A slug has no dot; the files of the site icon can still be the start of a redirect.
+    expect([...firsts].filter((x) => !x.includes('.') && !Object.hasOwn(SERVER_PATHS, x))).toEqual([]);
+    // The sign-in of apps has its own addresses below /.well-known/, where a redirect can be otherwise.
+    const wellKnown = env.app.routes.map((r) => r.path).filter((x) => x.startsWith('/.well-known/'));
+    expect(wellKnown.length).toBeGreaterThan(1);
+    expect(wellKnown.filter((x) => !serverUse(x))).toEqual([]);
+  });
+
+  it('is not given to a page: created, renamed, moved to the top, or left there by the languages of the site', async () => {
+    for (const slug of ['admin', 'api', 'mcp', 'media', 'healthz']) await reserved('pages.create', { slug, title: 'Taken' }, `/${slug}`, 'slug');
+    for (const slug of ['_kz', '.well-known']) expect((await env.run('pages.create', { slug, title: 'Taken' })).error, slug).toMatchObject({ code: 'invalid_input', field: 'slug' });
+    await reserved('pages.update', { id: 'blog', slug: 'media' }, '/media', 'slug');
+    // Below another page and in another language the word is free, and so is one that only starts like it.
+    await env.ok('pages.create', { id: 'admin', slug: 'admin', title: 'Office', parent: 'blog' });
+    await env.ok('pages.create', { slug: 'admin', title: 'Office', locale: 'vi' });
+    await env.ok('pages.create', { slug: 'media-kit', title: 'For the press' });
+    await reserved('pages.update', { id: 'admin', parent: null }, '/admin', 'slug');
+    const before = state();
+    expect((await env.run('site.update', { patch: { defaultLocale: 'vi' } })).error).toMatchObject({ code: 'address_reserved', message: expect.stringContaining('/admin is for the admin') });
+    expect(state()).toBe(before);
+  });
+
+  it('is not given to the entries of a type, nor to a redirect', async () => {
+    await reserved('types.set', { id: 'photo', def: { name: 'Photo', fields: [], url: '/media/{slug}' } }, '/media/{slug}', 'def.url');
+    for (const from of ['/admin', '/media', '/api/v1', '/robots.txt', '/_kz/setup', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource']) await reserved('redirects.set', { from, to: '/blog' }, from, 'from');
+    await env.ok('redirects.set', { from: '/media/old.png', to: '/blog' }); // read when no file is there
+    await env.ok('redirects.set', { from: '/administration', to: '/blog' });
+    await env.ok('redirects.set', { from: '/.well-known/change-password', to: '/blog' });
+  });
+
+  it('that a page has from before is a warning; the page can be edited and the site published', async () => {
+    site().db.run("UPDATE pages SET slug='media' WHERE id='blog'");
+    const report = await env.ok('validate');
+    expect(report.ok).toBe(true);
+    expect(report.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'address_reserved', where: 'page:blog', message: expect.stringContaining('/media is for pictures and files') })]));
+    await env.ok('pages.update', { id: 'blog', title: 'Our blog' });
+    await env.ok('publish');
+    expect((await env.ok('pages.update', { id: 'blog', slug: 'news' })).path).toBe('/news');
   });
 });
 

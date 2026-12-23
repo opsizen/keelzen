@@ -1,8 +1,10 @@
 // Opening hours of a business as one answer per weekday: open (one or more time ranges), closed, or unknown.
-// Every reader (hours slot, footer, schema.org, llms.txt, booking preset) goes through this, so a day that no hours row
+// Every reader (hours slot, footer, schema.org, llms.txt, booking forms) goes through this, so a day that no hours row
 // names is shown the same way everywhere: "Closed" by default, or left out when business.hoursUnlisted is "unknown".
-import { DAY_CODES, type HoursRow } from './schema.js';
+import type { OpenHours } from './forms.js';
+import type { HoursRow } from './schema.js';
 
+export const DAY_CODES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 export type DayCode = (typeof DAY_CODES)[number];
 export type DayHours = { day: DayCode; state: 'open'; ranges: { opens: string; closes: string }[] } | { day: DayCode; state: 'closed' | 'unknown' };
 
@@ -21,5 +23,28 @@ export function weekHours(b: HoursSource): DayHours[] {
   });
 }
 
-/** Rows that carry times (for schema.org and the booking preset). */
+/** The rows that say this week, days with the same hours together, a closed day too; none when nothing is known. `weekHours` reads them back. */
+export function hoursRows(week: DayHours[]): HoursRow[] {
+  const alike = new Map<string, DayHours[]>();
+  for (const d of week) if (d.state !== 'unknown') {
+    const key = d.state === 'open' ? JSON.stringify(d.ranges.map((r) => [r.opens, r.closes])) : '';
+    alike.set(key, [...(alike.get(key) ?? []), d]);
+  }
+  return [...alike.values()].flatMap((same): HoursRow[] => {
+    const days = same.map((d) => d.day), [first] = same;
+    return first?.state === 'open' ? first.ranges.map(({ opens, closes }) => ({ days, opens, closes })) : [{ days, closed: true }];
+  });
+}
+
+/** Rows that carry times (for schema.org and booking forms). */
 export const openRows = (b: HoursSource) => (b.hours ?? []).filter((r): r is HoursRow & { opens: string; closes: string } => !r.closed && !!r.opens && !!r.closes);
+
+/** The hours as rows of a booking form, 0 = Sunday; undefined when the business names none. Hours past midnight go on in a row of the next day. */
+export function bookingHours(b: HoursSource): OpenHours[] | undefined {
+  if (!b.hours?.length) return undefined;
+  return openRows(b).flatMap(({ days, opens: open, closes: close }) => days.flatMap((d): OpenHours[] => {
+    const day = (i: number) => ((DAY_CODES.indexOf(d) + i) % 7) as OpenHours['day'];
+    if (open <= close) return [{ day: day(1), open, close }];
+    return [{ day: day(1), open, close: '24:00' }, { day: day(2), open: '00:00', close }];
+  }));
+}

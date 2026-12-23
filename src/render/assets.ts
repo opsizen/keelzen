@@ -2,6 +2,7 @@
 // Pages work without it: forms post and redirect back to #kz-sent-<form> (CSS :target shows the success text); the menu is a <details> element.
 // Forms: fetch submit with inline field errors (text goes into reserved slots, so nothing moves), and booking limits —
 // date min/max and the time slots of the chosen day, computed in the business time zone (data-kz-booking).
+// Wide tables (.kz-table-wrap): the box is a stop of the Tab key only while there is something to scroll; without JS it always is one.
 // Tabs (<kz-tabs>): switching a tab keeps the scroll position and marks the chip aria-current; the CSS works without it.
 import { sha256Hex } from '../core/sha256.js';
 
@@ -55,6 +56,9 @@ if(btn)btn.disabled=false;f.removeAttribute('aria-busy');
 });
 }
 document.addEventListener('click',(e)=>{const a=e.target.closest&&e.target.closest('.kzh-menu a[href]');if(a){const d=a.closest('details');if(d)d.open=false}});
+const boxes=[...document.querySelectorAll('.kz-table-wrap')];
+const fit=new ResizeObserver(()=>{for(const b of boxes)if(b.scrollWidth>b.clientWidth)b.tabIndex=0;else b.removeAttribute('tabindex')});
+for(const b of boxes)for(const x of [b,...b.children])fit.observe(x);
 const tabs=[...document.querySelectorAll('[data-kz-tabs]')];
 const syncTabs=()=>{const h=decodeURIComponent(location.hash.slice(1));for(const t of tabs){const chips=[...t.querySelectorAll('.kz-tab')];let on=chips.find(a=>a.getAttribute('href')==='#'+h);if(!on)on=chips.find(a=>a.dataset.kzTab===(t.dataset.kzDefault==='all'?'all':'1'));for(const a of chips){if(a===on)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')}}};
 for(const t of tabs)t.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('.kz-tab');if(!a)return;e.preventDefault();const x=scrollX,y=scrollY;location.replace(a.getAttribute('href'));scrollTo(x,y);syncTabs()});

@@ -1,4 +1,5 @@
 // The whole platform in the real Workers runtime (local simulator).
+import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../src/core/sha256.js';
 import { SETUP_KEY, script, setUp, simDir, startSim, type Sim } from './workers-sim.js';
@@ -28,6 +29,43 @@ const postLead = async (url: string, fields: Record<string, string>) =>
   (await fetch(`${url}/_kz/lead`, { method: 'POST', headers: { accept: 'application/json' }, body: new URLSearchParams({ _form: 'contact', ...fields }) })).json() as Promise<any>;
 
 describe('Keelzen on Workers', () => {
+  it('shows visitors only that the website is not published yet until somebody publishes it, over a restart too', async () => {
+    const dir = fresh();
+    const hidden = async (url: string) => {
+      const page = await fetch(url);
+      expect(page.status).toBe(503);
+      expect(page.headers.get('x-robots-tag')).toBe('noindex');
+      const html = await page.text();
+      expect(html).toContain('This website is not published yet');
+      expect(html).not.toContain('Demo Studio');
+      expect((await fetch(`${url}/sitemap.xml`)).status).toBe(404);
+    };
+    const a = await start(dir);
+    const token = await setUp(a.url);
+    await hidden(a.url);
+    const preview = await fetch(`${a.url}/_kz/preview/`, { headers: { authorization: `Bearer ${token}` } });
+    expect([preview.status, (await preview.text()).includes('Demo Studio')]).toEqual([200, true]);
+    await a.stop();
+    running.pop();
+
+    const b = await start(dir);
+    await hidden(b.url);
+    expect((await b.cmd(token, 'publish')).ok).toBe(true);
+    const page = await fetch(b.url);
+    expect([page.status, page.headers.get('x-robots-tag')]).toEqual([200, null]);
+    const html = await page.text();
+    expect(html).toContain('Demo Studio');
+    expect(html).not.toContain('currenciesAccepted');
+    expect(await (await fetch(`${b.url}/robots.txt`)).text()).toContain(`Sitemap: ${b.url}/sitemap.xml`);
+
+    // Hidden from search engines: they may read the pages, because there they find the noindex.
+    await b.cmd(token, 'site.update', { patch: { seo: { noindex: true } } });
+    await b.cmd(token, 'publish');
+    expect(await (await fetch(`${b.url}/robots.txt`)).text()).toBe('User-agent: *\nAllow: /\nDisallow: /_kz/preview/\n');
+    expect(await (await fetch(b.url)).text()).toMatch(/<meta name="robots" content="noindex/);
+    for (const slug of ['admin', 'media']) expect((await b.cmd(token, 'pages.create', { slug, title: 'Taken' })).error.code).toBe('address_reserved');
+  });
+
   it('passes the smoke test, and keeps site, leads and keys over a restart', async () => {
     const dir = fresh();
     const a = await start(dir);
@@ -78,9 +116,41 @@ describe('Keelzen on Workers', () => {
     expect((await ok('leads.get', { id })).notify.attempts).toBe(2);
   });
 
+  it('sends a request of a form through the Email binding, with sender, recipient, subject and answers', async () => {
+    const calls: string[] = [];
+    const s = await start(fresh(), { email: (line) => calls.push(line) });
+    const token = await setUp(s.url);
+    const ok = async (name: string, input: unknown = {}) => {
+      const r = await s.cmd(token, name, input);
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+      return r.data;
+    };
+    await ok('forms.set', CONTACT);
+    await ok('publish');
+    expect((await ok('notifications.get')).cloudflare).toEqual({ ready: true, todo: null });
+    await ok('notifications.set', { provider: 'cloudflare', from: 'Demo Studio <website@example.com>', to: ['owner@example.com', 'front@example.com'] });
+    const { id } = await postLead(s.url, { name: 'Ann', message: 'Is Saturday free?' });
+    await until('the binding is called', () => calls.length === 1);
+    for (const part of ['website@example.com', 'Demo Studio', 'owner@example.com', 'front@example.com', 'New message from Ann']) expect(calls[0]).toContain(part);
+    // The simulator keeps the text of a message in a file and names it.
+    const text = fs.readFileSync(/Text: (.+)/.exec(calls[0]!)![1]!.trim(), 'utf8');
+    for (const answer of ['Name: Ann', 'Message: Is Saturday free?']) expect(text).toContain(answer);
+    await until('the lead is marked as sent', async () => (await ok('leads.get', { id })).notify.status === 'sent');
+    expect((await ok('notifications.test')).to).toEqual(['owner@example.com', 'front@example.com']);
+    expect(await ok('notifications.get')).toMatchObject({ state: 'on', last: { kind: 'test', ok: true } });
+  });
+
+  it('without the Email binding says what is missing instead of taking the provider', async () => {
+    const s = await start(fresh());
+    const token = await setUp(s.url);
+    expect((await s.cmd(token, 'notifications.get')).data).toMatchObject({ state: 'off', cloudflare: { ready: false, todo: expect.stringContaining('--email') } });
+    expect((await s.cmd(token, 'notifications.set', { provider: 'cloudflare', from: 'website@example.com', to: ['owner@example.com'] })).error.code).toBe('provider_not_ready');
+  });
+
   it('holds one site: a second is refused with the reason, and deleting the site makes room without losing the token', async () => {
     const s = await start(fresh());
     const token = await setUp(s.url);
+    await s.cmd(token, 'publish');
     const second = await s.cmd(token, 'site.create', { slug: 'second', name: 'Second' });
     expect(second.error.code).toBe('site_limit');
     expect(second.error.message).toContain('one site');
@@ -123,6 +193,20 @@ describe('Keelzen on Workers', () => {
     expect((await fetch(`${s.url}/fonts/inter-latin-400-normal.woff2`)).status).toBe(404);
   });
 
+  it('sends the old address of a file where the site says, until a file is there', async () => {
+    const s = await start(fresh());
+    const token = await setUp(s.url);
+    const ok = async (name: string, input?: unknown) => { const r = await s.cmd(token, name, input); expect(r.ok, JSON.stringify(r)).toBe(true); };
+    const answer = async (path: string) => { const r = await fetch(s.url + path, { redirect: 'manual' }); await r.arrayBuffer(); return [r.status, r.headers.get('location')]; };
+    await ok('redirects.set', { from: '/media/prices.pdf', to: '/' });
+    await ok('publish');
+    expect(await answer('/media/prices.pdf')).toEqual([301, '/']);
+    expect(await answer('/media/other.pdf')).toEqual([404, null]);
+    await ok('media.upload', { path: 'prices.pdf', data: Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64') });
+    await ok('publish');
+    expect(await answer('/media/prices.pdf')).toEqual([200, null]);
+  });
+
   it('public pages allow the counter of Cloudflare Web Analytics unless it is switched off; admin, setup and previews never do', async () => {
     const dir = fresh();
     const csp = async (at: string, headers = {}) => (await fetch(at, { headers })).headers.get('content-security-policy');
@@ -130,6 +214,7 @@ describe('Keelzen on Workers', () => {
     const on = await start(dir);
     expect(await csp(`${on.url}/_kz/setup`)).toMatch(/^(?!.*cloudflareinsights).+$/);
     const token = await setUp(on.url);
+    await on.cmd(token, 'publish');
     for (const at of ['/', '/no-such-page']) {
       const page = await csp(on.url + at);
       expect(page, at).toContain("script-src 'self' https://static.cloudflareinsights.com;");

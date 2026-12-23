@@ -2,6 +2,7 @@
 export type { FormDef } from './forms.js';
 // Settings and tokens use looseObject so later versions can add keys without losing data.
 import { z } from 'zod';
+import { DAY_CODES } from './hours.js';
 import { EXAMPLES } from './starter.js';
 
 export const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color must be a 6-digit hex code, for example "#8a6624".');
@@ -82,11 +83,12 @@ export const FormFieldSchema = z.object({
 
 export const BookingSchema = z.object({
   timezone: z.string().min(1).max(64).describe('IANA time zone, for example "America/Chicago". Defaults to the site time zone.'),
-  openHours: z.array(z.object({ day: z.number().int().min(0).max(6).describe('0 = Sunday … 6 = Saturday'), open: hhmm, close: hhmm })).max(28).optional(),
+  openHours: z.union([z.literal('business'), z.array(z.object({ day: z.number().int().min(0).max(6).describe('0 = Sunday … 6 = Saturday'), open: hhmm, close: hhmm })).max(28)]).optional()
+    .describe('When a visit can start. "business" = the opening hours of the site (settings.business.hours), also after they change; rows = hours of its own.'),
   slotMinutes: z.number().int().min(5).max(480).optional().describe('Time grid of the time select (default 30).'),
   leadTimeMinutes: z.number().int().min(0).max(43_200).optional().describe('Earliest booking = now + this.'),
   maxDaysAhead: z.number().int().min(1).max(730).optional(),
-  closedMessage: localized.optional().describe('Visitor message when the chosen date has no openHours row (default "We are closed on this day…"). Use it when those days are not known, e.g. "Please call us to book on weekends."'),
+  closedMessage: localized.optional().describe('Visitor message when the form is closed on the chosen date (default "We are closed on this day…"). Use it when those days are not known, e.g. "Please call us to book on weekends."'),
 });
 
 export const NotifySchema = z.object({
@@ -108,13 +110,12 @@ export const FormDefSchema = z.object({
 });
 
 export const NotificationsSchema = z.looseObject({
-  provider: z.enum(['none', 'resend', 'webhook', 'log']).default('none'),
-  from: z.string().max(200).optional().describe(`Sender, for example "${EXAMPLES.bakery.name} <orders@example.com>" (Resend: a verified domain).`),
+  provider: z.enum(['none', 'cloudflare', 'resend', 'webhook', 'log']).default('none'),
+  from: z.string().max(200).optional().describe(`Sender, for example "${EXAMPLES.bakery.name} <orders@example.com>" (Cloudflare: a domain set up in Email Service; Resend: a verified domain).`),
   to: z.array(emailStr).max(10).optional().describe('Default recipients when a form has no notify.to.'),
 });
 export type NotificationSettings = z.infer<typeof NotificationsSchema>;
 
-export const DAY_CODES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 const hoursRow = z.object({
   days: z.array(z.enum(DAY_CODES)).min(1),
   opens: z.string().regex(/^\d{2}:\d{2}$/).optional(),
@@ -151,7 +152,7 @@ export const SettingsSchema = z.looseObject({
   description: localized.optional(),
   locales: z.array(localeStr).min(1).default(['en']),
   defaultLocale: localeStr.default('en'),
-  currency: z.string().regex(/^[A-Z]{3}$/).default('USD'),
+  currency: z.string().regex(/^[A-Z]{3}$/, 'A currency code of three capital letters, like "USD" or "EUR".').optional().describe('ISO 4217 code of the prices, for example "EUR"; without it they are shown in USD. It is stated as the accepted currency in the schema.org data: set it only when the owner named it.'),
   timezone: z.string().default('UTC').describe('IANA time zone of the business, for example "America/Chicago".'),
   home: z.string().optional().describe('Page translation group shown at "/" (defaults to the page with slug "").'),
   primaryDomain: hostStr.optional().describe('The one public host name (for example "example.com"): canonical URLs, og:url, JSON-LD, sitemap, robots, llms.txt and the static export use https://<primaryDomain>. Default: the first mapped domain.'),
@@ -170,6 +171,11 @@ export const SettingsSchema = z.looseObject({
     text: localized.optional(),
     note: localized.optional().describe('Closing line, printed instead of "© <year> <name>. All rights reserved.": {year} is the current year, "" prints no line.'),
   }).default({ menu: 'footer' }),
+  notFound: z.looseObject({
+    title: localized.optional().describe('Heading, for example {"en":"This page is gone"}.'),
+    text: localized.optional(),
+    button: localized.optional().describe('Label of the button, which leads to the home page.'),
+  }).optional().describe('Texts of the 404 page, for all locales or each its own. A text that is left out or empty is the standard one in the language of the page.'),
   dock: z.looseObject({
     enabled: z.boolean().default(false),
     call: z.boolean().default(true),
@@ -189,6 +195,8 @@ export const SettingsSchema = z.looseObject({
   notifications: NotificationsSchema.optional().describe('Lead notifications (notifications.set). The provider secret is stored apart and never shown.'),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
+/** The currency that prices are shown in. */
+export const currencyOf = (s: Pick<Settings, 'currency'>): string => s.currency ?? 'USD';
 
 export const SeoSchema = z.looseObject({
   title: z.string().max(200).optional(),

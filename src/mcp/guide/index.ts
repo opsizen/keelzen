@@ -1,0 +1,8 @@
+// The topics of the agent guide: one file and one line here for each. The main guide lists them by itself; where it speaks of the
+// matter, name the topic too, like «read topic `price-list`».
+export { blog } from './blog.js';
+export { forms } from './forms.js';
+export { languages } from './languages.js';
+export { mail } from './mail.js';
+export { priceList } from './price-list.js';
+export { restore } from './restore.js';

@@ -79,6 +79,7 @@ export function Dashboard() {
             </Card>
             <Card title={t('dash.quick')}>
               <div className="quick">
+                {s.can('site.update') && <a href={siteHref(site.slug, 'business')}><Icon name="store" />{t('dash.business')}</a>}
                 <a href={siteHref(site.slug, 'pages')}><Icon name="page" />{t('nav.pages')}</a>
                 {(articleTypes(site.types).length > 0 || s.can('blog.setup')) && <a href={siteHref(site.slug, 'blog')}><Icon name="news" />{articleTypes(site.types).length > 0 ? t('nav.blog') : t('blog.setUp')}</a>}
                 <a href={siteHref(site.slug, 'design')}><Icon name="palette" />{t('nav.design')}</a>

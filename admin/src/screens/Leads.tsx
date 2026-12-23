@@ -1,5 +1,5 @@
 // Forms & leads: forms list, leads table with server-side filters and paging, lead detail with status and notes,
-// CSV export, delete, notification summary. Every optional command is discovered first (older servers degrade to read-only).
+// CSV export, delete, email about new requests (LeadMail). Every optional command is discovered first (older servers degrade to read-only).
 import { useEffect, useState } from 'react';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
@@ -7,6 +7,7 @@ import { go, siteHref } from '../lib/router';
 import { useT } from '../i18n';
 import { FormModal } from '../ui/FormModal';
 import { Btn, Card, Empty, ErrorBox, Field, Loading, PageHead, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { LeadMail, type Notifications } from './LeadMail';
 import { loc, type Localized } from './shared';
 
 /** forms.list returns field descriptors as objects (wave 1) or "name:type*" strings (wave 2). */
@@ -15,7 +16,6 @@ interface FormDef { id: string; kind?: string; title?: Localized; fields: FieldD
 interface Lead { id: string; form: string; fields: Record<string, unknown>; locale: string; page: string | null; source: Record<string, unknown>; createdAt: string; status?: string; notes?: string; notify?: { status: string; error?: string | null } }
 interface LeadPage { leads: Lead[]; total?: number; next?: number | null }
 interface LeadDetail extends Lead { rows?: { name: string; label: string; value: string }[] }
-interface Notifications { provider: string; to: string[]; deliveries: { sent: number; pending: number; failed: number } }
 interface Renotify { summary: { total: number; sent: number; retry: number; failed: number; skipped: number } }
 
 const PAGE = 50;
@@ -48,7 +48,7 @@ export default function Leads({ form }: { form?: string }) {
   const [open, setOpen] = useState<string | null>(null);
   useEffect(() => setOffset(0), [form, status, query]);
   const forms = useLoad(() => site.call<{ forms: FormDef[] }>('forms.list'), [site.slug]);
-  const notify = useLoad(() => (s.can('notifications.get') ? site.call<Notifications>('notifications.get').catch(() => null) : Promise.resolve(null)), [site.slug]);
+  const notify = useLoad(() => (s.can('notifications.get') ? site.call<Notifications>('notifications.get') : Promise.resolve(null)), [site.slug]);
   const leads = useLoad<LeadPage>(() => {
     if (!canLeads) return Promise.resolve({ leads: [] });
     const input: Record<string, unknown> = { limit: PAGE, ...(form ? { form } : {}) };
@@ -97,15 +97,8 @@ export default function Leads({ form }: { form?: string }) {
   return (
     <>
       <PageHead title={t('nav.leads')} sub={t('leads.sub')} actions={rows.length > 0 && <Btn icon="down" onClick={exportCsv}>{t('leads.export')}</Btn>} />
-      {notify.data && (
-        <div className="row wrap notify-bar">
-          <Tag kind={notify.data.provider === 'none' ? 'warn' : 'ok'}>{notify.data.provider === 'none' ? `⚠ ${t('leads.notifyOff')}` : `▲ ${t('leads.notifyOn', { provider: notify.data.provider })}`}</Tag>
-          {notify.data.to.length > 0 && <span className="sub">{notify.data.to.join(', ')}</span>}
-          <span className="sub">{t('leads.deliveries', notify.data.deliveries)}</span>
-          {notify.data.deliveries.failed > 0 && <Tag kind="bad">▼ {t('leads.failedN', { n: notify.data.deliveries.failed })}</Tag>}
-          {canResend && notify.data.deliveries.failed + notify.data.deliveries.pending > 0 && <Btn small icon="send" onClick={resendFailed}>{t('leads.resendAll')}</Btn>}
-        </div>
-      )}
+      {notify.error ? <ErrorBox error={notify.error} onRetry={notify.reload} /> : notify.data && <LeadMail data={notify.data} reload={() => { notify.reload(); leads.reload(); }}
+        actions={canResend && notify.data.deliveries.failed + notify.data.deliveries.pending > 0 && <Btn small icon="send" onClick={resendFailed}>{t('leads.resendAll')}</Btn>} />}
       <Card title={t('leads.forms')} pad={false}>
         {forms.error ? <ErrorBox error={forms.error} /> : !forms.data ? <Loading /> : forms.data.forms.length === 0 ? <Empty icon="inbox" title={t('leads.noForms')}>{t('leads.noFormsHint')}</Empty> : (
           <ul className="simple">
@@ -139,7 +132,7 @@ export default function Leads({ form }: { form?: string }) {
                   <tbody>
                     {rows.map((l) => (
                       <tr key={l.id}>
-                        <td className="nowrap"><button type="button" className="link" onClick={() => setOpen(l.id)}>{fmt.date(l.createdAt)}</button>{l.notify?.status === 'failed' && <div><Tag kind="bad">⚠ {t('leads.notifyFailed')}</Tag></div>}</td>
+                        <td className="nowrap"><button type="button" className="link" onClick={() => setOpen(l.id)}>{fmt.date(l.createdAt)}</button>{l.notify?.error && <div><Tag kind={l.notify.status === 'failed' ? 'bad' : 'warn'}>⚠ {t(l.notify.status === 'failed' ? 'leads.notifyFailed' : l.notify.status === 'sent' ? 'leads.notifyPartly' : 'leads.notifyWaiting')}</Tag></div>}</td>
                         <td><code>{l.form}</code> <span className="sub">{l.locale}</span></td>
                         <td className="clamp2">{Object.entries(l.fields).slice(0, 3).map(([k, v]) => <span key={k} className="kv"><span className="sub">{k}:</span> {valueText(v)}</span>)}{l.notes ? <span className="sub"> · {t('leads.hasNotes')}</span> : null}</td>
                         {showStatus && (
@@ -214,7 +207,7 @@ function LeadModal({ id, fallback, statuses, statusLabel, onClose, onChanged, on
             {l.page && <><dt>{t('leads.page')}</dt><dd className="mono">{l.page}</dd></>}
             {Object.keys(l.source ?? {}).length > 0 && <><dt>{t('leads.source')}</dt><dd className="mono">{Object.entries(l.source).map(([k, v]) => `${k}=${v}`).join(' · ')}</dd></>}
             {l.notify && <><dt>{t('leads.notification')}</dt><dd>
-              <span className={l.notify.error && l.notify.status !== 'sent' ? 'warn-t' : undefined}>{l.notify.status}{l.notify.error ? ` — ${l.notify.error}` : ''}</span>
+              <span className={l.notify.error ? 'warn-t' : undefined}>{l.notify.status}{l.notify.error ? ` — ${l.notify.error}` : ''}</span>
               {canResend && l.notify.status !== 'off' && <> <Btn small icon="send" onClick={resend}>{t('leads.resend')}</Btn></>}
             </dd></>}
           </dl>

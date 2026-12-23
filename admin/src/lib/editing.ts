@@ -1,12 +1,14 @@
 // What every text editor of the admin does: warn before unsaved text is lost, save with Ctrl+S, and never save over somebody else's
 // version unasked.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { clashes, mergeTyped, same, type Entry } from '../screens/shared';
+import { actorName, clashes, mergeTyped, same, type Entry } from '../screens/shared';
 import { useT } from '../i18n';
 import { useConfirm } from '../ui/kit';
 import { ApiError } from './api';
+import { useSiteFmt } from './fmt';
 import { focused, inPlace } from './focus';
 import { setGuard } from './router';
+import { useSite, type SiteInfo } from './session';
 
 interface Saving<Now, Saved> {
   /** The version that the person knows. */
@@ -16,7 +18,7 @@ interface Saving<Now, Saved> {
   write: (known: string | undefined) => Promise<Saved>;
   read: () => Promise<Now>;
   versionOf: (now: Now) => string | undefined;
-  mayOverwrite: (now: Now) => boolean | Promise<boolean>;
+  mayOverwrite: (now: Now, refused: ApiError) => boolean | Promise<boolean>;
 }
 
 /**
@@ -30,7 +32,7 @@ export async function saveOver<Now, Saved>({ known, changed, write, read, versio
     } catch (e) {
       if (!(e instanceof ApiError) || e.code !== changed) throw e;
       const now = await read();
-      if (!(await mayOverwrite(now))) return null;
+      if (!(await mayOverwrite(now, e))) return null;
       known = versionOf(now);
     }
   }
@@ -43,6 +45,37 @@ export function updateEntry(call: <T>(name: string, input: Record<string, unknow
     write: (ifUpdatedAt) => call('entries.update', { id, ifUpdatedAt, ...input }),
     read: () => call('entries.get', { id }),
   });
+}
+
+/**
+ * Saves a patch of the site settings over the version that the form is based on; when somebody else saved since, it says who and asks.
+ * `clash`: from useTyped. The version stays the older one then, so that saving asks. null: the person chose not to save.
+ */
+export function useSaveSettings(clash: boolean): (patch: Record<string, unknown>) => Promise<unknown> {
+  const t = useT();
+  const site = useSite();
+  const fmt = useSiteFmt();
+  const confirm = useConfirm();
+  const version = site.info!.version;
+  const read = useRef(version), known = useRef(version);
+  if (version !== read.current) {
+    read.current = version;
+    if (!clash) known.current = version;
+  }
+  return async (patch) => {
+    const r = await saveOver<SiteInfo, { version?: string }>({
+      known: known.current, changed: 'settings_changed', versionOf: (now) => now.version,
+      read: () => site.call('site.get'),
+      write: (ifVersion) => site.call('site.update', { patch, ifVersion }),
+      mayOverwrite: (_now, e) => {
+        const { by, at } = (e.data ?? {}) as { by?: string; at?: string };
+        return confirm(by && at ? t('settings.confirmOverwrite', { who: actorName(by), when: fmt.date(at) }) : t('settings.confirmOverwriteSome'), { danger: true, ok: t('common.overwrite') });
+      },
+    });
+    if (r) known.current = r.version;
+    else site.reload(); // shows their version in the fields that were not changed here
+    return r;
+  };
 }
 
 /**

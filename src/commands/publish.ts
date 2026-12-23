@@ -5,7 +5,7 @@ import { changeOf, decode, isUndone, laterThan, revertRevision, revision, sameSt
 import { hasOriginal } from '../core/originals.js';
 import { fail } from '../core/errors.js';
 import { formRecipientWarnings, leadEmailWarnings } from '../core/form-data.js';
-import { checkReview, pending, publish, publishedId, restoreDraft, rollback, snapshots } from '../core/publish.js';
+import { checkReview, pending, publish, publishedId, restoreDraft, rollback, snapshots, visitorDraft } from '../core/publish.js';
 import { validate } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
 import { canonicalOrigin } from '../core/origin.js';
@@ -26,11 +26,11 @@ define({
 
 define({
   name: 'preview.render', title: 'Render a draft page', scope: 'read',
-  description: 'Renders a path from the DRAFT (drafts included). Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
-  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false) }),
+  description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; asVisitor:true leaves these out and shows what visitors get after a publish. Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
+  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), asVisitor: z.boolean().default(false) }),
   example: { path: '/services' },
   run(ctx, input) {
-    const res = renderPath(ctx.site.loadDraft(), input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
+    const res = renderPath(input.asVisitor ? visitorDraft(ctx.site) : ctx.site.loadDraft(), input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
     if (res.type === 'redirect') return { status: res.status, location: res.location };
     if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };
     const html = input.full ? res.html : (/<main id="main">([\s\S]*)<\/main>/.exec(res.html)?.[1] ?? '');
@@ -53,7 +53,7 @@ define({
 });
 
 define({
-  name: 'publish', title: 'Publish the draft', scope: 'publish', write: true,
+  name: 'publish', title: 'Publish the draft', scope: 'publish', write: true, openWorld: true,
   description: 'Validates, then stores an immutable snapshot and makes it live. Paths that changed get automatic 301s. Validation errors block publishing (force:true needs admin). With the review of publish.pending it is refused (draft_changed) when anything was saved after that list was made; the error holds the fresh list. To save something yourself in between, send a batch: publish.pending with the review, your changes, publish; it is refused the same way when somebody else saved anything meanwhile. Only publish when the site owner asked for it.',
   input: o({ message: z.string().max(300).default(''), force: z.boolean().default(false), review: reviewStr.optional() }),
   example: { message: 'Launch home, services and contact pages' },
@@ -80,7 +80,7 @@ define({
 });
 
 define({
-  name: 'rollback', title: 'Make an older snapshot live', scope: 'publish', write: true,
+  name: 'rollback', title: 'Make an older snapshot live', scope: 'publish', write: true, openWorld: true,
   description: 'Points the live site at another snapshot (history.list), pictures included. The draft is unchanged and still holds the newer state, so the next publish brings that back: take the mistake out of the draft with undo or revisions.revert, or bring the whole draft back with history.restore.',
   input: o({ snapshot: z.number().int().positive() }),
   example: { snapshot: 3 },
@@ -99,7 +99,7 @@ define({
 });
 
 define({
-  name: 'history.restore', title: 'Restore the draft from a snapshot', scope: 'publish', write: true, destructive: true,
+  name: 'history.restore', title: 'Restore the draft from a snapshot', scope: 'publish', write: true,
   description: 'Replaces the draft with the content of a snapshot, undoing every edit since. Pages and entries with status draft are kept with their text, also those that the snapshot has as published; one whose address a restored page or entry needs, also a page and an article at the same address, gets a new slug (slug in the answer), and a section it shares with a restored page is copied under a new id. Entries that a ref field still needs, like the category of a draft article, are kept with their status when the snapshot does not have them. A locale that such a draft is written in stays enabled when the snapshot does not have it (locales in the answer), and a draft page whose parent is gone, or is below it in the snapshot, becomes a top-level page (parent in the answer). The notification settings (notifications.set) and who gets the leads, of the site and of each form, stay as they are. Answers with what it kept and removed. One undo takes the whole restore back. Publish afterwards to make it live.',
   input: o({ snapshot: z.number().int().positive() }),
   async run(ctx, input) {

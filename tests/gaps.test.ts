@@ -143,13 +143,13 @@ describe('G5 opening hours with unknown days', () => {
     expect((await env.run('site.update', { patch: { business: { hours: [{ days: ['Mo'], opens: '09:00' }] } } })).error.code).toBe('invalid_input');
   });
 
-  it('the booking preset copies only known days, warns about the closed-day message, and uses booking.closedMessage', async () => {
+  it('the booking preset is open on the known days only, warns about the closed-day message, and uses booking.closedMessage', async () => {
     env = await makeEnv({ now: () => new Date('2027-01-06T15:00:00Z') });
     await env.ok('site.update', { patch: { timezone: 'America/Chicago', business: { hoursUnlisted: 'unknown', hours: [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr'], opens: '10:00', closes: '19:00' }] } } });
     const a = await env.ok('forms.create', { preset: 'booking' });
-    expect(a.form.booking.openHours.map((r: any) => r.day)).toEqual([1, 2, 3, 4, 5]);
+    expect(a.form.booking.openHours).toBe('business');
     expect(a.warnings.join(' ')).toContain('booking.closedMessage');
-    expect(a.warnings.join(' ')).not.toContain('business.hours is empty');
+    expect(a.warnings.join(' ')).not.toContain('any day and time is accepted');
     const b = await env.ok('forms.create', { preset: 'booking', id: 'b2', booking: { openHours: [{ day: 1, open: '10:00', close: '19:00' }], closedMessage: 'Please call us to book on this day.' } });
     expect(b.warnings.join(' ')).not.toMatch(/openHours is empty|closedMessage/);
     await page(env, 'book', '<kz-form name="b2"></kz-form>');

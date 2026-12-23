@@ -5,6 +5,7 @@ import { normalizeFormDef, type FormDef } from './forms.js';
 import { hasScope, type Actor, type Scope } from './instance.js';
 import { checkUnused } from './refs.js';
 import { SettingsSchema, TokensSchema, type Entry, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
+import { beyondContent } from './settings-scope.js';
 import type { ComponentRec, Site } from './site.js';
 import { inLoop } from './urls.js';
 import { stableJson } from './util.js';
@@ -21,7 +22,7 @@ const menuKey = (id: string) => id.split(':') as [string, string];
 
 /** How each kind of record is read, written and removed. Pages and entries are written together (settle). */
 const KINDS: Record<string, { get(s: Site, id: string): unknown; put?(s: Site, by: string, id: string, v: any): void; del?(s: Site, by: string, id: string): void }> = {
-  settings: { get: (s) => s.settings(), put: (s, by, _id, v: Settings) => s.setSettings(by, v) },
+  settings: { get: (s) => s.settings(), put: (s, by, _id, v: Settings) => s.setSettings(by, v, { stored: true }) },
   tokens: { get: (s) => s.tokens(), put: (s, by, _id, v: Tokens) => s.setTokens(by, v) },
   page: { get: (s, id) => s.page(id), del: (s, by, id) => s.deletePage(by, id) },
   entry: { get: (s, id) => s.entry(id), del: (s, by, id) => s.deleteEntry(by, id) },
@@ -87,7 +88,11 @@ export function settle(site: Site, by: string, targets: Target[]): void {
 /** The scope that the command needed which made this change. */
 export function scopeFor(entity: string, before: any, after: any): Scope {
   switch (entity) {
-    case 'settings': return stableJson(before?.notifications) === stableJson(after?.notifications) ? 'design' : 'admin';
+    case 'settings': {
+      if (stableJson(before?.notifications) !== stableJson(after?.notifications)) return 'admin';
+      const [was, is] = [before, after].map((x) => SettingsSchema.safeParse(x).data);
+      return was && is && !beyondContent(was, is) ? 'content' : 'design';
+    }
     case 'tokens': case 'component': case 'type': return 'design';
     case 'media': return before && before.sha !== after?.sha ? 'publish' : 'content';
     default: return 'content';

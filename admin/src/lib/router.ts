@@ -1,11 +1,14 @@
 // Hash router: #/sites, #/s/<site>/<screen>/<arg>/<arg2>?q=… — the server only serves index.html and hashed assets.
+// Any other hash, like the #main of a link inside the page, is no screen and leaves the open one as it is.
 // A screen with unsaved text sets a guard; the address then changes only after the person agreed to leave.
 import { useEffect, useState } from 'react';
 
 export interface Route { parts: string[]; query: URLSearchParams }
 
+const isScreen = (hash: string) => hash === '' || hash.startsWith('#/');
+
 export function parseHash(hash: string): Route {
-  const raw = hash.replace(/^#\/?/, '');
+  const raw = isScreen(hash) ? hash.slice(2) : '';
   const [path, qs] = raw.split('?');
   return { parts: (path ?? '').split('/').filter(Boolean).map((p) => decodeURIComponent(p)), query: new URLSearchParams(qs ?? '') };
 }
@@ -28,6 +31,9 @@ export function setGuard(g: Guard): () => void {
   return () => { guards = guards.filter((x) => x !== g); };
 }
 
+/** Whether a form with unsaved text is open. */
+export const hasUnsaved = () => guards.length > 0;
+
 /** True when nothing is unsaved, or the person agreed to lose it. */
 export async function mayLeave(): Promise<boolean> {
   const ask = guards.at(-1);
@@ -44,9 +50,9 @@ export async function mayLeave(): Promise<boolean> {
 window.addEventListener('hashchange', () => {
   const to = location.hash;
   if (to === shown) return;
-  if (!guards.length) return show(to);
+  if (isScreen(to) && !guards.length) return show(to);
   history.replaceState(null, '', shown || location.pathname);
-  void mayLeave().then((ok) => { if (ok) go(to); });
+  if (isScreen(to)) void mayLeave().then((ok) => { if (ok) go(to); });
 });
 
 /** Open another screen after the work of this one is stored: there is nothing left to ask. */

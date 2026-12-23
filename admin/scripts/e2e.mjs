@@ -1,11 +1,15 @@
 // Admin smoke test: starts a Keelzen server on a temp data dir, signs in with a token, creates a page and a section,
-// edits the section as HTML and as texts, leaves forms with typed text, publishes, checks the live page, sets up the blog, types on
-// right after dialogs while the page is busy, marks words of a long article with the mouse, writes an article without HTML, undoes a
-// change, rolls back and restores the draft, and takes screenshots at 1440 and 390 px (failed.png: the moment when a step failed).
+// edits the section as HTML and as texts, leaves forms with typed text, creates what the server refuses, saves settings that somebody
+// else changed, publishes, checks the live page, sets up the blog, types on right after dialogs while the page is busy, marks words of a
+// long article with the mouse, writes an article without HTML, undoes a change, rolls back and restores the draft, changes the opening
+// hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, and takes screenshots at 1440
+// and 390 px (failed.png: the moment when a step failed).
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
 // npx playwright-core install webkit. Exits non-zero on the first failed step.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -110,6 +114,22 @@ try {
     await page.locator('.kpi .v').first().waitFor();
     await shot('03-dashboard-1440');
   });
+  await inChromium('before the first publish visitors and search engines see only that the website is not published', async () => {
+    for (const at of ['/', '/services']) {
+      const r = await fetch(base + at);
+      const html = await r.text();
+      check(r.status === 503 && r.headers.get('x-robots-tag') === 'noindex' && html.includes('This website is not published yet') && !html.includes('Demo Nails'), `GET ${at} -> ${r.status} ${html}`);
+    }
+    check((await fetch(base + '/sitemap.xml')).status === 404, 'there is a sitemap');
+    check((await apiCall('preview.render', { path: '/' })).html.includes('Demo Nails'), 'the preview does not show the draft');
+    const visitor = await browser.newPage();
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await visitor.setViewportSize({ width, height });
+      await visitor.goto(base);
+      await visitor.screenshot({ path: path.join(out, `03b-not-published-${width}.png`) });
+    }
+    await visitor.close();
+  });
   if (engine === webkit) {
     await step('agent makes a page and publishes it (API)', async () => {
       await apiCall('pages.create', { slug: 'services', title: 'Services', status: 'published' });
@@ -181,12 +201,13 @@ try {
     await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
   });
   const leave = page.getByText('Leave without saving? Your changes will be lost.');
+  const focused = (control) => control.evaluate((x) => x === document.activeElement);
   /** Goes somewhere else, stays when asked, and goes there again. */
   const asks = async (field, text, go) => {
     await field.fill(text);
     await go();
     await leave.waitFor();
-    check(await button('Leave', dialog).evaluate((b) => b === document.activeElement), 'the button that says yes has no focus');
+    check(await focused(button('Cancel', dialog.last())), 'the focus is not on Cancel');
     await button('Cancel', dialog.last()).click();
     await leave.waitFor({ state: 'detached' });
     check((await field.inputValue()) === text, `"${text}" is gone`);
@@ -270,6 +291,71 @@ try {
     await apiCall('types.delete', { id: 'team' });
     await page.reload();
   });
+  await inChromium('what a dialog cannot create is said inside it, at the field, in words for a person', async () => {
+    await apiCall('types.set', { id: 'team', def: { name: 'Team', fields: [], url: '/team/{slug}' } });
+    const robin = await apiCall('entries.create', { type: 'team', title: 'Robin', slug: 'robin' });
+    const translated = await apiCall('pages.create', { slug: 'dich-vu', locale: 'vi', title: 'Dịch vụ của tiệm' });
+    const input = (label) => dialog.first().locator('.field', { hasText: new RegExp(`^${label}`) }).locator('input');
+    const CASES = [
+      ['page', 's/demo/pages', () => button('New page').click(), { Title: 'What we do', Slug: 'services' }, 'Create', 'The page “Services” has this address already.'],
+      ['server', 's/demo/pages', () => button('New page').click(), { Title: 'For the staff', Slug: 'admin' }, 'Create', 'Keelzen uses this address itself.'],
+      ['translation', 's/demo/pages', () => page.locator('tr', { hasText: 'Services' }).getByRole('button', { name: 'Translate' }).click(), { Title: 'Dịch vụ', Slug: 'dich-vu' }, 'Translate', 'The page “Dịch vụ của tiệm” has this address already.'],
+      ['entry', 's/demo/items/team', () => button('New entry').click(), { Title: 'Another Robin', Slug: 'robin' }, 'Save', 'The entry “Robin” has this address already.'],
+      ['site', '', () => button('New site').click(), { Name: 'Another shop', 'Site id': 'demo' }, 'Create', 'Another site has this id already.'],
+      ['domain', '', () => page.getByRole('button', { name: 'Domain' }).first().click(), { Domain: 'not a domain' }, 'Add', 'This is not a domain.'],
+    ];
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const [name, hash, open, fill, send, says] of CASES) {
+        await page.goto(`${base}/admin/#/${hash}`);
+        await open();
+        for (const [label, text] of Object.entries(fill)) await input(label).fill(text);
+        await button(send, dialog).click();
+        await dialog.locator('.field.has-err', { hasText: says }).waitFor({ timeout: 10000 });
+        const field = input(Object.keys(fill).at(-1));
+        check(await focused(field), `${name}: the focus is not in the field`);
+        check((await page.locator('.toast.bad').count()) === 0, `${name}: the message is behind the dialog too`);
+        const [right, wide] = await dialog.evaluate((d) => [d.getBoundingClientRect().right, d.scrollWidth - d.clientWidth]);
+        check(right <= width && wide <= 0, `${name}: the dialog is too wide at ${width}`);
+        await shot(`04e-refused-${name}-${width}`);
+        // A question whose yes loses the typed text starts on Cancel.
+        await button('Cancel', dialog).click();
+        await leave.waitFor();
+        check(await focused(button('Cancel', dialog.last())), `${name}: the question does not start on Cancel`);
+        if (name === 'page') await shot(`04f-question-${width}`);
+        await button('Leave', dialog).click();
+        await leave.waitFor({ state: 'detached' });
+      }
+    }
+    await apiCall('pages.delete', { id: translated.id });
+    await apiCall('entries.delete', { id: robin.id });
+    await apiCall('types.delete', { id: 'team' });
+    await page.goto(`${base}/admin/#/s/demo/settings`);
+    await page.reload();
+  });
+  await inChromium('saving the settings asks before it overwrites what somebody else saved, and says who', async () => {
+    const tagline = async () => (await apiCall('site.get')).settings.tagline;
+    const asked = dialog.getByText(/ changed the settings on .+, after you opened them/);
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      const [mine, theirs] = [`Mine at ${width}`, `Theirs at ${width}`];
+      await page.getByLabel('Tagline').fill(mine);
+      await apiCall('site.update', { patch: { tagline: theirs } });
+      await button('Save').click();
+      await asked.waitFor();
+      check(await focused(button('Cancel', dialog)), 'the question does not start on Cancel');
+      await shot(`04g-settings-ask-${width}`);
+      await button('Cancel', dialog).click();
+      check((await tagline()) === theirs, 'it was saved without asking');
+      check((await page.getByLabel('Tagline').inputValue()) === mine, 'the typed text is gone');
+      await button('Save').click();
+      await button('Overwrite', dialog).click();
+      for (let i = 0; (await tagline()) !== mine; i++) {
+        check(i < 50, 'it was not saved');
+        await page.waitForTimeout(100);
+      }
+    }
+  });
   await inChromium('agent adds a contact form (API)', async () => {
     await apiCall('forms.set', { id: 'contact', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'phone', label: 'Phone', type: 'tel', required: true }, { name: 'message', label: 'Message', type: 'textarea' }] });
   });
@@ -282,14 +368,14 @@ try {
     await apiCall('pages.create', { slug: 'later', title: 'Saved later' });
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     await page.locator('.pending li', { hasText: 'just saved' }).getByText('Saved later').waitFor();
-    check((await fetch(base + '/later')).status === 404, 'a change that nobody saw is live');
+    check((await fetch(base + '/later')).status === 503, 'a change that nobody saw is live');
     await shot('05a-publish-again-1440');
     await apiCall('pages.delete', { id: 'later' });
     await page.reload();
     await page.getByText('Ready to publish').waitFor({ timeout: 15000 });
     await page.getByLabel('Message').fill('Add services page');
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await toast(/Published snapshot #2/);
+    await toast(/Published snapshot #1/);
     await shot('05-publish-1440');
   });
   await inChromium('Cloudflare panel shows preflight results (no credentials here)', async () => {
@@ -318,6 +404,41 @@ try {
     }
     await shot('05b-leads-1440');
   });
+  await inChromium('email about requests: a warning while nobody is told, then settings, and a test that fails and one that works', async () => {
+    const card = page.locator('.card', { hasText: 'Email about new requests' });
+    /** Pictures of this state at both widths; nothing is wider than the phone. */
+    const both = async (name) => {
+      await shot(`${name}-1440`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(400); // the menu slides away
+      const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('dialog[open], main .card')].filter((el) => el.getBoundingClientRect().right > 391 || (!el.querySelector('table') && el.scrollWidth > el.clientWidth + 1)).map((el) => el.className || el.localName));
+      check(!wide.length, `${name}: ${wide.join(', ')} is wider than the phone`);
+      await shot(`${name}-390`);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    const { id } = await apiCall('sections.create', { page: 'services', html: '<section class="kz-section"><div class="kz-container"><kz-form name="contact"></kz-form></div></section>' });
+    await page.reload();
+    await card.getByText('Nobody is told when somebody sends this form: contact.').waitFor();
+    await both('05d-email-off');
+    await card.getByRole('button', { name: 'Set up email' }).click();
+    await dialog.getByLabel('Sent through').selectOption('webhook');
+    await dialog.getByLabel('Who gets it').fill('owner@example.com');
+    await dialog.getByLabel('Webhook address').fill('https://hooks.invalid/requests'); // ".invalid" never exists: the test fails without the internet
+    await both('05e-email-settings');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await card.getByText('▲ On').waitFor();
+    await both('05f-email-on');
+    await card.getByRole('button', { name: 'Send a test' }).click();
+    await card.getByText('▼ Test not sent').waitFor();
+    check(!(await page.content()).includes('hooks.invalid'), 'the stored webhook address is shown again');
+    await both('05g-email-failed');
+    await apiCall('notifications.set', { provider: 'log' });
+    await page.reload();
+    await card.getByRole('button', { name: 'Send a test' }).click();
+    await page.getByText('Test written to the server log').waitFor();
+    await apiCall('sections.delete', { id });
+    await page.reload();
+  });
   await inChromium('design, media, agents screens render', async () => {
     for (const [nav, marker, file] of [['Design', 'Contrast', '06-design-1440'], ['Media', 'No media yet', '07-media-1440'], ['Agents & tokens', 'Connect an AI agent', '08-agents-1440'], ['Settings', 'Default language', '09-settings-1440']]) {
       await page.locator('nav.side').getByRole('link', { name: nav }).click();
@@ -329,8 +450,10 @@ try {
     await apiCall('site.domains.add', { domain: 'example.com' });
     await page.goto(`${base}/admin/#/s/demo/agents`);
     await page.reload();
-    await page.getByRole('radio', { name: 'https://example.com/mcp' }).waitFor();
+    // ChatGPT cannot open the address of this computer, so it is offered the domain.
+    await page.locator('pre.code', { hasText: 'https://example.com/mcp' }).waitFor();
     await page.getByRole('tab', { name: 'Other MCP clients' }).click();
+    await page.getByRole('radio', { name: 'https://example.com/mcp' }).waitFor();
     await page.getByRole('button', { name: 'Fill in my token' }).click();
     const cfg = JSON.parse(await page.locator('pre.code').innerText());
     const r = await fetch(cfg.url, { method: 'POST', headers: { ...cfg.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'site_get', arguments: {} } }) });
@@ -339,6 +462,67 @@ try {
     await page.getByRole('button', { name: 'Hide token' }).click();
     await shot('08b-agents-domain-1440');
     await apiCall('site.domains.remove', { domain: 'example.com' });
+  });
+  await inChromium('an app gets access on the approval page without JavaScript, stands in the admin, and loses it there', async () => {
+    // The app: a program on this computer that waits for the answer.
+    const answers = [];
+    const app = http.createServer((req, res) => { answers.push(req.url); res.end('Back in the app'); }).listen(0, '127.0.0.1');
+    await new Promise((r) => app.once('listening', r));
+    const noScript = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
+    try {
+      const redirect = `http://127.0.0.1:${app.address().port}/callback`;
+      const client = await (await fetch(`${base}/_kz/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Example Assistant', redirect_uris: [redirect] }) })).json();
+      const verifier = 'v'.repeat(43);
+      const ask = `${base}/_kz/oauth/authorize?` + new URLSearchParams({ client_id: client.client_id, redirect_uri: redirect, response_type: 'code', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', scope: 'read content design publish', state: 'e2e' });
+      const approval = await noScript.newPage();
+      const errors = [];
+      approval.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      for (const [lang, title] of [['vi', 'Example Assistant xin quyền vào website của bạn'], ['en', 'Example Assistant asks for access to your website']]) {
+        for (const width of [1440, 390]) {
+          await approval.setViewportSize({ width, height: 900 });
+          await approval.goto(`${ask}&ui_locales=${lang}`);
+          await approval.getByRole('heading', { name: title }).waitFor();
+          const w = await approval.evaluate(() => document.documentElement.scrollWidth);
+          check(w <= width, `the approval page overflows: ${w}px at ${width}`);
+          await approval.screenshot({ path: path.join(out, `31-approval-${lang}-${width}.png`), fullPage: true });
+        }
+      }
+      check(await approval.getByRole('radio', { name: 'Prepare changes, I publish them myself' }).isChecked(), 'the smaller choice is not the one that is made');
+      await approval.getByLabel('Access key of this website').fill('kz_' + 'x'.repeat(32));
+      await approval.keyboard.press('Enter');
+      await approval.getByRole('alert').getByText('This access key is wrong').waitFor();
+      await approval.screenshot({ path: path.join(out, '32-approval-wrong-key-390.png'), fullPage: true });
+      await approval.getByLabel('Access key of this website').fill(token);
+      await approval.getByRole('button', { name: 'Allow' }).click();
+      await approval.getByText('Back in the app').waitFor();
+      const back = new URLSearchParams(answers[0].split('?')[1]);
+      check(back.get('state') === 'e2e' && back.get('iss') === base, `the app got ${answers[0]}`);
+      const got = await (await fetch(`${base}/_kz/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: back.get('code'), code_verifier: verifier, client_id: client.client_id, redirect_uri: redirect }) })).json();
+      const use = () => fetch(`${base}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${got.access_token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tokens_applyPreset', arguments: { preset: 'luxe' } } }) });
+      check((await use()).status === 200, 'the app cannot use its access');
+
+      await page.goto(`${base}/admin/#/s/demo/agents`);
+      await page.reload();
+      const row = page.locator('tr', { hasText: 'Example Assistant' }).filter({ hasText: 'connected with the token' });
+      await row.getByText('Prepare changes').waitFor();
+      check((await page.locator('main').innerText()).includes('Example Assistant (admin)'), 'the journal does not name the app');
+      await shot('33-connected-apps-1440');
+      await page.getByRole('tab', { name: 'Claude', exact: true }).click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(300);
+      const w = await page.evaluate(() => document.documentElement.scrollWidth);
+      check(w <= 392, `the agents screen overflows: ${w}px`);
+      await shot('34-connected-apps-390');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await row.getByRole('button', { name: 'End access' }).click();
+      await dialog.getByRole('button', { name: 'End access' }).click();
+      await page.getByText('No connected apps').waitFor();
+      check((await use()).status === 401, 'the app still has access');
+      check(!errors.filter((e) => !/status of 403/.test(e)).length, errors.join(' | '));
+    } finally {
+      await noScript.close();
+      app.close();
+    }
   });
   await inChromium('upload a picture that is bigger than one request takes', async () => {
     await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
@@ -745,13 +929,13 @@ try {
     await page.getByText('Bản đang chạy').waitFor();
     await shot('10-dashboard-vi-1440');
     const { entries } = await apiCall('entries.list', { type: 'article' });
-    for (const [hash, marker, file] of [['blog', 'Bài viết của blog|Các bài viết', '20-blog-vi-1440'], [`blog/edit/${entries[0].id}`, 'Địa chỉ và tìm kiếm', '21-article-vi-1440'], ['pages/services/sections/services-1', 'Địa chỉ liên kết|Nội dung', '22-section-vi-1440'], ['publish', 'Những gì sẽ lên site', '23-publish-vi-1440'], ['settings', 'Biểu tượng site', '24-settings-vi-1440']]) {
+    for (const [hash, marker, file] of [['blog', 'Bài viết của blog|Các bài viết', '20-blog-vi-1440'], [`blog/edit/${entries[0].id}`, 'Địa chỉ và tìm kiếm', '21-article-vi-1440'], ['pages/services/sections/services-1', 'Địa chỉ liên kết|Nội dung', '22-section-vi-1440'], ['publish', 'Những gì sẽ lên site', '23-publish-vi-1440'], ['settings', 'Biểu tượng site', '24-settings-vi-1440'], ['business', 'Giờ mở cửa', '25-business-vi-1440']]) {
       await page.goto(`${base}/admin/#/s/demo/${hash}`);
       await page.getByText(new RegExp(marker)).first().waitFor();
       await page.waitForTimeout(300);
       // The list of warnings names places like settings.icon.
       const text = await page.locator('main').evaluate((m) => { const c = m.cloneNode(true); for (const x of c.querySelectorAll('.issues')) x.remove(); return c.textContent; });
-      const raw = text.match(/\b(blog|body|common|kind|pending|pic|publish|sections|settings|text)\.[a-z]\w*/i);
+      const raw = text.match(/\b(blog|body|business|common|kind|pending|pic|publish|sections|settings|text)\.[a-z]\w*/i);
       check(!raw, `${hash} shows the key ${raw?.[0]}`);
       await shot(file);
     }
@@ -760,7 +944,7 @@ try {
   await inChromium('phone width (390): no horizontal overflow, menu works', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { entries } = await apiCall('entries.list', { type: 'article' });
-    for (const [hash, file] of [['blog', '16-blog-390'], ['blog/new', '17-article-new-390'], ...entries.map((e, i) => [`blog/edit/${e.id}`, `18-article-${i + 1}-390`]), ['settings', '19-settings-390'], ['seo', '20-seo-390'], ['', '11-dashboard-390'], ['pages', '12-pages-390'], ['pages/services/sections/services-1', '13-editor-390'], ['publish', '14-publish-390'], ['leads', '15-leads-390']]) {
+    for (const [hash, file] of [['blog', '16-blog-390'], ['blog/new', '17-article-new-390'], ...entries.map((e, i) => [`blog/edit/${e.id}`, `18-article-${i + 1}-390`]), ['settings', '19-settings-390'], ['business', '19b-business-390'], ['seo', '20-seo-390'], ['', '11-dashboard-390'], ['pages', '12-pages-390'], ['pages/services/sections/services-1', '13-editor-390'], ['publish', '14-publish-390'], ['leads', '15-leads-390']]) {
       await page.goto(`${base}/admin/#/s/demo/${hash}`);
       await page.locator('.page-h h1').waitFor();
       await page.waitForTimeout(300);
@@ -841,6 +1025,76 @@ try {
       const r = await apiCall('preview.render', { path: at });
       check(r.status === 200 && r.html.includes(text), `the preview of ${at} does not show "${text}"`);
     }
+  });
+  await inChromium('with a key for content the owner changes Sunday and the phone by keyboard; footer, page and structured data show it after the publish', async () => {
+    const hours = [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'], opens: '09:30', closes: '19:30' }, { days: ['Su'], opens: '11:00', closes: '18:00' }];
+    await apiCall('site.update', { patch: { timezone: 'America/Chicago', business: { type: 'NailSalon', phone: '+15555550123', hours } } });
+    await apiCall('pages.create', { id: 'visit', slug: 'visit', title: 'Visit us' });
+    await apiCall('sections.create', { page: 'visit', html: '<section class="kz-section"><div class="kz-container"><h1>Visit us</h1><kz-slot name="hours"></kz-slot></div></section>' });
+    const key = (await apiCall('auth.tokens.create', { name: 'desk', scopes: ['content'], site: 'demo' })).token;
+    const theirs = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const desk = await theirs.newPage();
+    desk.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    await desk.addInitScript((k) => sessionStorage.setItem('kz.token', k), key);
+    await desk.goto(`${base}/admin/#/s/demo`);
+    await desk.locator('.quick').getByRole('link', { name: 'Hours, phone, address' }).click();
+    const field = (name) => desk.getByLabel(name);
+    /** Tab until the field has the focus; it must not lie under the header or the bar with the button. */
+    const reach = async (what) => {
+      for (let i = 0; !(await focused(what)); i++) { check(i < 60, 'the Tab key does not lead there'); await desk.keyboard.press('Tab'); }
+      check(await what.evaluate((el) => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), 'the field with the focus is covered');
+    };
+    await field('Monday: opens').focus();
+    await reach(field('Sunday: closes'));
+    await desk.keyboard.type('5:00 P');
+    await reach(field(/^Phone(?! as)/));
+    await desk.keyboard.press('Control+A');
+    await desk.keyboard.type('call us');
+    await desk.keyboard.press('Enter');
+    await desk.getByText('A number has digits, spaces').waitFor();
+    check(await focused(field(/^Phone(?! as)/)), 'the focus is not in the wrong field');
+    await desk.screenshot({ path: path.join(out, '31-business-wrong-390.png') });
+    await desk.keyboard.press('Control+A');
+    await desk.keyboard.type('+1 555 555 0199');
+    await desk.keyboard.press('Enter');
+    await desk.getByText('Saved as a draft').waitFor();
+    await desk.screenshot({ path: path.join(out, '32-business-saved-390.png') });
+    await theirs.close();
+    await apiCall('publish', { message: 'New hours on Sunday' });
+    const html = await live('/visit');
+    const row = '<th scope="row">Sunday</th><td>11:00 AM – 5:00 PM</td>';
+    check(html.split(row).length === 3, 'the page and the footer do not both show the new hours');
+    check(html.includes('"dayOfWeek":["https://schema.org/Sunday"],"opens":"11:00","closes":"17:00"') && html.includes('"telephone":"+1 555 555 0199"'), 'the structured data is not new');
+    await page.goto(`${base}/admin/#/s/demo/business`);
+    await page.getByLabel('Sunday: closes').waitFor();
+    check((await page.getByLabel('Sunday: closes').inputValue()) === '17:00', 'the screen shows other hours');
+    await shot('33-business-1440');
+  });
+  await step('when the key ends while somebody types, the text is still there after signing in again', async () => {
+    const make = async () => apiCall('auth.tokens.create', { name: 'desk', scopes: ['content'], site: 'demo' });
+    const [first, second] = [await make(), await make()];
+    const theirs = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const desk = await theirs.newPage();
+    await desk.goto(`${base}/admin/#/s/demo/business`);
+    const signIn = async (key) => { await desk.getByLabel('Access token').fill(key); await desk.keyboard.press('Enter'); };
+    await signIn(first.token);
+    const email = desk.getByLabel('Email', { exact: true });
+    await email.fill('desk@example.com');
+    await apiCall('auth.tokens.revoke', { id: first.id });
+    await desk.getByRole('button', { name: 'Save' }).click();
+    const over = desk.locator('dialog.over');
+    await over.getByText('what you typed is still here').waitFor();
+    await desk.screenshot({ path: path.join(out, '34-sign-in-again-390.png') });
+    await desk.keyboard.press('Escape');
+    await desk.getByText('Your changes will be lost').waitFor();
+    await desk.getByRole('button', { name: 'Cancel' }).click();
+    await signIn(second.token);
+    await over.waitFor({ state: 'detached' });
+    check((await email.inputValue()) === 'desk@example.com', 'the text is gone');
+    await desk.getByRole('button', { name: 'Save' }).click();
+    await desk.getByText('Saved as a draft').waitFor();
+    await theirs.close();
+    check((await apiCall('site.get')).settings.business.email === 'desk@example.com', 'the text was not saved');
   });
   // Expected noise: the sandboxed preview frame may not run scripts; the unsafe-HTML step gets a 400 on purpose.
   const relevant = consoleErrors.filter((e) => !/favicon|frame is sandboxed|status of 400/.test(e));

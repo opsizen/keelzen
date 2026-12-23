@@ -26,6 +26,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The key does not work any more; the app asks for another one. */
+export const isSignedOut = (e: unknown) => e instanceof ApiError && e.status === 401;
+
 export function errText(e: unknown): string {
   if (e instanceof ApiError) return e.fix ? `${e.message} ${e.fix}` : e.message;
   return e instanceof Error ? e.message : String(e);
@@ -81,7 +84,8 @@ async function request<T>(method: string, path: string, body?: unknown, site?: s
   try {
     return unwrap<T>(res.status, json);
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) onUnauthorized();
+    // Not for a key that somebody tries on the sign-in page, nor for the late answer to one that was replaced.
+    if (isSignedOut(e) && token && token === currentToken()) onUnauthorized();
     throw e;
   }
 }
@@ -105,10 +109,10 @@ export const api = {
   token: currentToken,
 };
 
-/** Draft preview URL for an <iframe>. Frames cannot send headers: call openPreview(site) first, which sets the cookie. */
-export function previewUrl(path: string, site: string): string {
+/** Draft preview URL for an <iframe>. Frames cannot send headers: call openPreview(site) first, which sets the cookie. `visitor`: without the pages and entries that are drafts. */
+export function previewUrl(path: string, site: string, visitor = false): string {
   const p = path.startsWith('/') ? path : '/' + path;
-  return `/_kz/preview${p}?site=${encodeURIComponent(site)}` + (legacyPreview.has(site) ? `&token=${encodeURIComponent(currentToken() ?? '')}` : '');
+  return `/_kz/preview${p}?site=${encodeURIComponent(site)}${visitor ? '&as=visitor' : ''}` + (legacyPreview.has(site) ? `&token=${encodeURIComponent(currentToken() ?? '')}` : '');
 }
 
 /** Sites whose server has no /_kz/preview-entry (older builds): the token goes in the preview URL as before. */

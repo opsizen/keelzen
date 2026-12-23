@@ -1,0 +1,142 @@
+// A dialog that creates something says a refusal of the server itself: at the field it is about, in words for a person. The words of the
+// server are for agents, and a message on the page would lie behind the dialog.
+import { useLayoutEffect, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { api, ApiError, type ErrorBody } from '../src/lib/api';
+import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
+import Agents from '../src/screens/Agents';
+import Items from '../src/screens/Items';
+import Pages from '../src/screens/Pages';
+import Sites from '../src/screens/Sites';
+import type { ItemType } from '../src/screens/shared';
+import { FormModal } from '../src/ui/FormModal';
+import { MediaPicker } from '../src/ui/Pictures';
+import { ConfirmProvider, Field, ToastProvider } from '../src/ui/kit';
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const team = { id: 'team', name: 'Team', fields: [{ name: 'role', label: 'Role', type: 'text', required: true }] } as ItemType;
+const services = { id: 'services', locale: 'en', slug: 'services', title: 'Services', status: 'published', path: '/services', group: 'services', seo: {}, sections: [], translations: [], updatedAt: 'v1' };
+
+/** A screen on a server that refuses `command` with `error` until `allow()`. */
+function open(ui: React.ReactNode, command: string, error: ErrorBody) {
+  let refused = true;
+  const sent: any[] = [];
+  const call = async (name: string, input?: unknown): Promise<any> => {
+    if (name === command) {
+      sent.push(input);
+      if (refused) throw new ApiError(error);
+      return { id: 'new', token: 'kz_new' };
+    }
+    return { pages: [services], entries: [], tokens: [], types: [team], media: [], sites: [{ slug: 'demo', name: 'Demo', createdAt: '2027-01-31T00:00:00Z', domains: [] }] };
+  };
+  vi.spyOn(api, 'call').mockImplementation(call as typeof api.call);
+  const commands = ['pages.create', 'pages.translate', 'entries.create', 'site.create', 'site.domains.add', 'auth.tokens.create', 'media.upload'];
+  const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: null }, commands.map((name) => ({ name, title: '', scope: 'admin' as const, write: true })), () => {});
+  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: { name: 'Demo', locales: ['en', 'vi'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, types: [team], error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call };
+  render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
+  return { sent, allow: () => { refused = false; } };
+}
+const press = async (name: string | RegExp) => fireEvent.click((await screen.findAllByRole('button', { name }))[0]!);
+const dialog = () => within(document.querySelector<HTMLElement>('dialog')!);
+const field = (label: string) => dialog().getByLabelText(new RegExp(`^${label}`)) as HTMLInputElement;
+const write = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+const send = () => fireEvent.submit(document.querySelector('dialog form')!);
+
+const holder = (kind: 'page' | 'entry', title: string) => ({ holder: { kind, id: 'x', title } });
+const FOR_AGENTS = { message: 'Words for agents.', fix: 'Call a.command {json}.' };
+const newPage = async () => { await press('New page'); write('Title', 'What we do'); write('Slug', 'services'); };
+const newEntry = async () => { await press('New entry'); write('Title', 'Robin'); write('Role', 'Gardener'); };
+const newSite = async () => { await press('New site'); write('Name', 'Another shop'); };
+const newDomain = async () => { await press('Domain'); write('Domain', 'example.com'); };
+
+describe('a refusal is said at the field of the dialog', () => {
+  it.each<[string, React.ReactNode, () => Promise<void>, string, Partial<ErrorBody> & { code: string }, string, string]>([
+    ['New page, the address of a page', <Pages />, newPage, 'pages.create', { code: 'slug_taken', field: 'slug', data: holder('page', 'Services') }, 'Slug', 'The page “Services” has this address already.'],
+    ['New page, the address of an article', <Pages />, newPage, 'pages.create', { code: 'address_taken', field: 'slug', data: { path: '/services', ...holder('entry', 'Our services') } }, 'Slug', 'The entry “Our services” has this address already.'],
+    ['New page, an address of the server', <Pages />, newPage, 'pages.create', { code: 'address_reserved', field: 'slug' }, 'Slug', 'Keelzen uses this address itself.'],
+    ['New page, a slug with a wrong letter', <Pages />, newPage, 'pages.create', { code: 'invalid_input', field: 'slug', data: [{ field: 'slug', message: 'Slug: lowercase …' }] }, 'Slug', 'Use only small letters without accents, digits and hyphens'],
+    ['a translation', <Pages />, async () => { await press('Translate'); write('Slug', 'dich-vu'); }, 'pages.translate', { code: 'slug_taken', field: 'slug', data: holder('page', 'Dịch vụ') }, 'Slug', 'The page “Dịch vụ” has this address already.'],
+    ['New entry, the address of an entry', <Items type="team" />, newEntry, 'entries.create', { code: 'slug_taken', field: 'slug', data: holder('entry', 'Robin R.') }, 'Slug', 'The entry “Robin R.” has this address already.'],
+    ['New entry, a required field', <Items type="team" />, newEntry, 'entries.create', { code: 'field_required', field: 'fields.role' }, 'Role', 'Fill in this field.'],
+    ['New site, the id of a site', <Sites />, newSite, 'site.create', { code: 'site_exists', field: 'slug' }, 'Site id', 'Another site has this id already.'],
+    ['New site, the domain of a site', <Sites />, newSite, 'site.create', { code: 'domain_taken', field: 'domain', data: { site: 'demo' } }, 'Domain', 'The site “demo” has this domain already.'],
+    ['New site, a wrong currency', <Sites />, newSite, 'site.create', { code: 'invalid_input', field: 'currency', data: [{ field: 'currency', message: 'Invalid string' }] }, 'Currency', 'Use a code of three letters'],
+    ['New site, a wrong language', <Sites />, newSite, 'site.create', { code: 'invalid_input', field: 'locales.0', data: [{ field: 'locales.0', message: 'Locale: a BCP 47 …' }] }, 'Languages', 'Use language codes like en, vi or es-MX'],
+    ['a domain that another site has', <Sites />, newDomain, 'site.domains.add', { code: 'domain_taken', field: 'domain', data: { site: 'rose' } }, 'Domain', 'The site “rose” has this domain already.'],
+    ['a domain that is none', <Sites />, newDomain, 'site.domains.add', { code: 'invalid_domain', field: 'domain' }, 'Domain', 'This is not a domain.'],
+  ])('%s', async (_name, ui, fill, command, error, label, says) => {
+    const { sent, allow } = open(ui, command, { ...FOR_AGENTS, ...error });
+    await fill();
+    send();
+    const text = await dialog().findByText((t) => t.startsWith(says));
+    const at = text.closest('.field')!;
+    expect(at.classList.contains('has-err')).toBe(true);
+    expect(at.contains(field(label))).toBe(true);
+    expect(document.activeElement).toBe(field(label));
+    expect(document.querySelectorAll('.has-err')).toHaveLength(1);
+    // Nowhere the words for agents, nor a second message behind the dialog.
+    expect(document.body.textContent).not.toMatch(/Words for agents|a\.command/);
+    expect(document.querySelector('.toast')).toBe(null);
+
+    allow();
+    send();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(document.querySelector('dialog form')).toBe(null));
+  });
+});
+
+it('the focus is at the field in the same step as the message, so a slow computer sends no key elsewhere', async () => {
+  const fields: unknown[] = [];
+  const Form = () => {
+    const [errs, setErrs] = useState<Record<string, string>>({});
+    // Runs before the page can change again, and before every plain effect.
+    useLayoutEffect(() => { if (errs.slug) fields.push(document.activeElement?.id); }, [errs]);
+    return <FormModal title="New" dirty={false} onClose={() => {}} errs={errs} footer={<button type="button" onClick={() => setErrs({ slug: 'Taken.' })}>Create</button>}><Field label="Title"><input autoFocus /></Field><Field label="Slug" error={errs.slug}><input id="slug" /></Field></FormModal>;
+  };
+  render(<ConfirmProvider><Form /></ConfirmProvider>);
+  await press('Create');
+  expect(fields).toEqual(['slug']);
+});
+
+describe('a refusal that belongs to no field is said at the top of the dialog', () => {
+  it.each<[string, React.ReactNode, () => Promise<void>, string]>([
+    ['New page', <Pages />, newPage, 'pages.create'], ['New entry', <Items type="team" />, newEntry, 'entries.create'], ['New site', <Sites />, newSite, 'site.create'],
+    ['Domain', <Sites />, newDomain, 'site.domains.add'], ['New token', <Agents />, async () => { await press('New token'); write('Name', 'claude'); }, 'auth.tokens.create'],
+  ])('%s', async (_name, ui, fill, command) => {
+    open(ui, command, { code: 'network', message: 'Could not reach the server.', fix: 'Check the connection and try again.' });
+    await fill();
+    send();
+    const alert = await dialog().findByRole('alert');
+    expect(alert.textContent).toContain('Could not reach the server. Check the connection and try again.');
+    expect(document.activeElement).toBe(alert);
+    expect(document.querySelector('.toast')).toBe(null);
+  });
+
+  it('a picture that cannot be uploaded, or is of a kind that does not fit here', async () => {
+    const file = (name: string, size = 10) => { const f = new File(['x'], name, { type: 'image/png' }); Object.defineProperty(f, 'size', { value: size }); return f; };
+    const { allow } = open(<MediaPicker onPick={() => {}} onClose={() => {}} types={['image/jpeg']} />, 'media.upload', { code: 'invalid_media', message: 'The file is damaged.' });
+    const choose = async (f: File) => { await screen.findByText(/^Choose a picture/); fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [f] } }); };
+    await choose(file('big.png', 1e9));
+    expect((await dialog().findByRole('alert')).textContent).toContain('big.png');
+    await choose(file('a.png'));
+    await waitFor(() => expect(dialog().getByRole('alert').textContent).toContain('The file is damaged.'));
+    expect(document.querySelector('.toast.bad')).toBe(null);
+    allow();
+  });
+});
+
+it('a site is created without a currency unless the person names one', async () => {
+  const { sent, allow } = open(<Sites />, 'site.create', { code: 'network', message: 'No.' });
+  await newSite();
+  send();
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).not.toHaveProperty('currency');
+  await dialog().findByRole('alert');
+  write('Currency', 'eur');
+  allow();
+  send();
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1].currency).toBe('EUR');
+});

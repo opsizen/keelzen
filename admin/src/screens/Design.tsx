@@ -58,7 +58,7 @@ export default function Design() {
     if (r) { data.set({ ...data.data!, tokens: r.tokens, contrast: r.contrast }); }
   };
   const applyPreset = async (p: Preset) => {
-    if (!(await confirm(t('design.confirmPreset', { name: p.name }), { ok: t('design.apply') }))) return;
+    if (!(await confirm(t('design.confirmPreset', { name: p.name }), { danger: dirty, ok: t('design.apply') }))) return;
     const r = await run(() => site.call<{ tokens: Tokens; contrast: Contrast[] }>('tokens.applyPreset', { preset: p.id }), t('design.presetApplied'));
     if (r) data.set({ ...data.data!, tokens: r.tokens, contrast: r.contrast });
   };

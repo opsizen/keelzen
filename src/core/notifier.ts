@@ -1,11 +1,11 @@
 // Lead notification queue (server side). A stored lead is handed to the Runner port; delivery never blocks or fails the
 // submission. Failures that can heal (network, 429, 5xx) retry with backoff; the lead row records notified_at,
-// notify_error (secrets redacted), attempts and the next try. A lead is waiting from the moment it is stored until an outcome
+// notify_error (secrets redacted), attempts and the next try, and the site keeps the last result for the admin. A lead is waiting from the moment it is stored until an outcome
 // is recorded, so a restart loses none. The rows are the queue: every run of the timer reads what is due from the database,
 // and memory only holds which sites have something waiting.
 import { KzError } from './errors.js';
 import { leadEmail, autoReplyEmail, redact, resendMailer, webhookMailer, type Mailer, type MailMessage } from './notify.js';
-import { defaultRecipients, liveForm, recipientsFor } from './form-data.js';
+import { defaultRecipients, liveForm, placedForms, recipientsFor } from './form-data.js';
 import type { FormDef } from './forms.js';
 import type { Fetcher } from './ports.js';
 import type { Platform } from './platform.js';
@@ -35,6 +35,14 @@ export function fetchViaPort(fetcher: Fetcher): typeof fetch {
   return f as typeof fetch;
 }
 
+/** How the last mail of a site went, a test or the mail about a lead. */
+export interface LastMail { at: string; kind: 'test' | 'lead'; ok: boolean; to: string[]; error: string | null; fix: string | null }
+/** Site meta: LastMail as JSON; "" = none since the settings were changed. */
+const LAST_MAIL = 'notify.last';
+
+/** Why nobody hears of the leads of a form: notifications are off, only write to the server log, cannot send, or have no recipient. */
+export type Unheard = 'off' | 'log' | 'cannot_send' | 'no_recipients';
+
 export type DeliveryResult = 'sent' | 'off' | 'retry' | 'failed' | 'missing';
 
 export class Notifier {
@@ -62,9 +70,41 @@ export class Notifier {
     if (provider === 'log') {
       return { from, mailer: { send: async (m: MailMessage) => { this.platform.log('info', 'lead notification (log provider)', { site: site.slug, to: m.to.join(', ') || '(no recipients)', subject: m.subject, text: m.text.slice(0, 2000) }); } } };
     }
+    if (provider === 'cloudflare') {
+      const host = this.platform.ports.email;
+      return host ? { mailer: host.mailer, from } : { mailer: null, from, reason: 'Provider "cloudflare" works only where Keelzen runs on Cloudflare Workers; choose another with notifications.set.' };
+    }
     if (!secret) return { mailer: null, from, reason: `Provider "${provider}" has no secret; set it with notifications.set {secret}.` };
     if (provider === 'resend') return { mailer: resendMailer(secret, this.fetch()), from, secret };
     return { mailer: webhookMailer(secret, this.fetch()), from, secret };
+  }
+
+  /** What stands in the way of every mail of this site; undefined: nothing that is known before one is sent. */
+  obstacle(site: Site): string | undefined {
+    return site.settings().notifications?.provider === 'cloudflare' && this.platform.ports.email?.todo || this.mailerFor(site).reason;
+  }
+
+  /** The forms on the site whose leads nobody hears of, and why. */
+  unheard(site: Site): { form: string; why: Unheard }[] {
+    const provider = site.settings().notifications?.provider ?? 'none';
+    const all: Unheard | undefined = provider === 'none' ? 'off' : provider === 'log' ? 'log' : this.obstacle(site) ? 'cannot_send' : undefined;
+    return placedForms(site).flatMap((def) => {
+      const why = all ?? (recipientsFor(def, site).length ? undefined : 'no_recipients');
+      return why ? [{ form: def.id, why }] : [];
+    });
+  }
+
+  lastMail(site: Site): LastMail | null {
+    return JSON.parse(site.meta(LAST_MAIL) || 'null') as LastMail | null;
+  }
+
+  /** The settings changed: how a mail went before says nothing about them. */
+  forgetLastMail(site: Site): void {
+    if (site.meta(LAST_MAIL)) site.setMeta(LAST_MAIL, '');
+  }
+
+  private remember(site: Site, kind: LastMail['kind'], to: string[], error?: { message: string; fix?: string }): void {
+    site.setMeta(LAST_MAIL, JSON.stringify({ at: site.iso(), kind, ok: !error, to, error: error?.message ?? null, fix: error?.fix ?? null } satisfies LastMail));
   }
 
   /** notify_next_at of a lead whose delivery starts now: the queue takes it up at this time if nothing was recorded until then. */
@@ -137,7 +177,9 @@ export class Notifier {
     } catch (e) {
       const msg = String((e as Error)?.message ?? e).slice(0, 500);
       this.platform.log('error', 'lead notification failed', { site: slug, lead: id, error: msg });
-      this.platform.site(slug).db.run('UPDATE leads SET notify_error=?, notify_next_at=NULL WHERE id=? AND notified_at IS NULL', msg, id);
+      const site = this.platform.site(slug);
+      site.db.run('UPDATE leads SET notify_error=?, notify_next_at=NULL WHERE id=? AND notified_at IS NULL', msg, id);
+      this.remember(site, 'lead', [], { message: msg });
       return 'failed';
     }
   }
@@ -160,20 +202,28 @@ export class Notifier {
       if (row.notify_next_at) record({ notify_error: row.notify_error }, false);
       return 'off';
     }
-    if (!mailer) { record({ notify_error: reason ?? 'Notifications are not configured.' }, false); return 'failed'; }
     const def = liveForm(site, row.form_id) ?? ({ id: row.form_id, fields: [] } as FormDef);
     const to = recipientsFor(def, site);
+    const result = (error?: { message: string; fix?: string }) => this.remember(this.platform.site(slug), 'lead', to, error);
+    const refuse = (message: string): DeliveryResult => {
+      record({ notify_error: message }, false);
+      result({ message });
+      return 'failed';
+    };
+    if (!mailer) return refuse(reason ?? 'Notifications are not configured.');
     // The log provider writes the would-be message to the server log, so it needs nobody to send to.
-    if (!to.length && settings.notifications?.provider !== 'log') { record({ notify_error: 'No recipients: set them with an admin token, notifications.set {to}, or notify.to on the form.' }, false); return 'failed'; }
+    if (!to.length && settings.notifications?.provider !== 'log') return refuse('No recipients: set them with an admin token, notifications.set {to}, or notify.to on the form.');
     const lead = { fields: JSON.parse(row.fields) as Record<string, string | string[]>, locale: row.locale, page: row.page, createdAt: row.created_at };
     const siteInfo = { name: settings.name, defaultLocale: settings.defaultLocale, timezone: settings.timezone, origin: this.originOf(slug) };
     const mail = leadEmail(def, lead, siteInfo);
     const replyField = def.notify?.replyToField ?? def.fields.find((f) => f.type === 'email')?.name;
     const replyTo = replyField && typeof lead.fields[replyField] === 'string' ? (lead.fields[replyField] as string) : undefined;
+    let missed: string | undefined;
     try {
-      await mailer.send({ to, from, ...(replyTo ? { replyTo } : {}), ...mail });
+      missed = (await mailer.send({ to, from, ...(replyTo ? { replyTo } : {}), ...mail }))?.missed.slice(0, 500);
     } catch (e) {
       const msg = redact(String((e as Error)?.message ?? e), [secret]).slice(0, 500);
+      result({ message: msg, fix: (e as KzError).fix });
       const retryable = !(e instanceof KzError) || (e.data as { retryable?: boolean } | undefined)?.retryable !== false;
       const delay = RETRY_BACKOFF_MS[attempts - 1];
       if (retryable && delay !== undefined) {
@@ -185,7 +235,9 @@ export class Notifier {
       record({ notify_error: retryable ? `Gave up after ${attempts} attempts: ${msg}` : msg });
       return 'failed';
     }
-    record({ notified_at: site.iso() });
+    // Sent with an error: it went out, but not to everybody.
+    record({ notified_at: site.iso(), notify_error: missed });
+    result(missed ? { message: missed } : undefined);
     const reply = autoReplyEmail(def, lead, siteInfo);
     if (reply) {
       try {
@@ -213,8 +265,8 @@ export class Notifier {
     return { id, result, error: result === 'sent' ? null : after?.notify_error ?? null, attempts: after?.notify_attempts ?? 0 };
   }
 
-  /** Send a sample notification now (notifications.test). Throws KzError notify_failed with the secret redacted. */
-  async sendTest(site: Site, opts: { to?: string[]; cfg?: NotificationSettings } = {}): Promise<{ to: string[]; subject: string; provider: string }> {
+  /** Send a sample notification now (notifications.test). `missed`: who did not get it although others did. Throws KzError notify_failed with the secret redacted. */
+  async sendTest(site: Site, opts: { to?: string[]; cfg?: NotificationSettings } = {}): Promise<{ to: string[]; subject: string; provider: string; missed?: string }> {
     const settings = site.settings();
     const cfg = opts.cfg ?? settings.notifications;
     const { mailer, from, secret, reason } = this.mailerFor(site, cfg);
@@ -227,13 +279,17 @@ export class Notifier {
     const mail = leadEmail(def, { fields: { name: 'Test Visitor', phone: '+1 555 0100', message: 'This is a test notification from Keelzen.' }, locale: settings.defaultLocale, page: '/', createdAt: site.iso() },
       { name: settings.name, defaultLocale: settings.defaultLocale, timezone: settings.timezone, origin: this.originOf(site.slug) });
     const subject = `[Test] ${mail.subject}`;
+    let missed: string | undefined;
     try {
-      await mailer.send({ to, from, subject, text: mail.text, html: mail.html });
+      missed = (await mailer.send({ to, from, subject, text: mail.text, html: mail.html }))?.missed;
     } catch (e) {
       const err = e instanceof KzError ? e : new KzError('notify_failed', String((e as Error)?.message ?? e), 'Check the notification settings.');
-      throw new KzError(err.code, redact(err.message, [secret]), err.fix, undefined, err.data);
+      const shown = new KzError(err.code, redact(err.message, [secret]), err.fix, undefined, err.data);
+      this.remember(site, 'test', to, shown);
+      throw shown;
     }
-    return { to, subject, provider: cfg?.provider ?? 'none' };
+    this.remember(site, 'test', to, missed ? { message: missed } : undefined);
+    return { to, subject, provider: cfg?.provider ?? 'none', ...(missed ? { missed } : {}) };
   }
 
   private originOf(slug: string): string | undefined {

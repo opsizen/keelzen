@@ -37,7 +37,7 @@ kbd{font:600 11px/1 var(--f);border:1px solid var(--line-2);border-bottom-width:
 .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .hint{color:var(--muted);font-size:12.5px;margin:0}.err{color:var(--bad);font-size:12.5px;margin:0;display:flex;gap:6px;align-items:center}
-.fix{color:var(--muted)}
+.fix{color:var(--muted)}.mail-error{overflow-wrap:anywhere}
 .warn-t{color:var(--warn)}
 
 /* shell */
@@ -157,6 +157,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 /* The lines of a change: what kind of text it is, then the text. */
 .changed{list-style:none;margin:8px 0;padding:0;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2)}
 .changed li{display:flex;flex-direction:column;gap:2px;padding:8px 12px;overflow-wrap:anywhere}.changed li+li{border-top:1px solid var(--line)}
+.steps{margin:12px 0;padding-left:1.4em;display:grid;gap:4px}
 pre.code{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;overflow:auto;font:12.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;margin:8px 0}
 code.token{padding:8px;font-size:13px;word-break:break-all}
 
@@ -183,6 +184,15 @@ code.token{padding:8px;font-size:13px;word-break:break-all}
 /* menus */
 .menu-edit{display:flex;flex-direction:column;gap:6px;margin:10px 0}
 .menu-row{display:flex;gap:6px;align-items:center}.menu-row .inp{flex:1}.menu-row.child{padding-left:28px}
+
+/* business */
+.day{display:grid;grid-template-columns:80px 100px minmax(0,1fr) auto;gap:8px;align-items:start;padding:10px 16px;border-bottom:1px solid var(--line)}
+.day:last-child{border-bottom:0}.day b{line-height:36px;font-weight:600}.day .btn.sm{margin-top:3px}
+.periods{display:flex;flex-direction:column;gap:8px;min-width:0}
+.period{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}.period .inp{width:100px;flex:none}.period .icon-btn{width:24px}.period .err,.period .hint{flex-basis:100%}
+.save-bar{position:sticky;bottom:0;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);box-shadow:var(--sh-l)}
+/* A field that gets the focus does not stop under the bar. */
+.with-bar :is(input,select,button){scroll-margin-block:72px 96px}
 
 /* preview + editor */
 .preview-bar .seg{flex:none}
@@ -238,6 +248,7 @@ dialog.modal::backdrop{background:rgba(11,30,45,.45)}
 .toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:200;max-width:min(420px,calc(100vw - 32px))}
 .toast{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--r-sm);background:var(--ink);color:var(--surface);box-shadow:var(--sh-l);font-size:13.5px}
 .toast.bad{background:var(--bad)}.toast .x{border:0;background:none;color:inherit;opacity:.7;cursor:pointer;padding:0}
+dialog.over{border:0;padding:0;width:100vw;max-width:none;height:100dvh;max-height:none;background:var(--bg);color:var(--ink)}
 dialog.palette{width:min(640px,calc(100vw - 24px));margin-top:12vh}
 .pal-in{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .pal-in input{flex:1;border:0;outline:0;background:transparent;font:400 16px var(--f);color:var(--ink)}
@@ -261,6 +272,7 @@ dialog.palette{width:min(640px,calc(100vw - 24px));margin-top:12vh}
   .content{padding:16px 14px 24px}.foot{padding:14px}
   .top{padding:0 10px;gap:8px}
   .hide-sm{display:none!important}
+  .card-h .row{flex-wrap:wrap;min-width:0}.card-h .inp.sm{max-width:100%}
   /* a table whose rows become blocks */
   .tbl.fold thead{display:none}.tbl.fold tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:12px 14px;border-bottom:1px solid var(--line)}.tbl.fold tr:last-child{border-bottom:0}
   .tbl.fold td{padding:0;border:0;min-width:0;overflow-wrap:anywhere}.tbl.fold td:first-child{flex:1 0 100%}.tbl.fold td.num{margin-left:auto}
@@ -270,6 +282,8 @@ dialog.palette{width:min(640px,calc(100vw - 24px));margin-top:12vh}
   .site-name{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.site-sel{max-width:120px}
   .media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .media-edit{grid-template-columns:minmax(0,1fr)}
+  .day{grid-template-columns:minmax(0,1fr) auto 104px;gap:8px}.day>.inp{grid-column:3}.day .btn.sm{grid-area:1/2;padding:0 6px}.periods{grid-column:1/-1}.periods:empty{display:none}.period .inp{width:116px}.period .icon-btn{width:30px}
+  .save-bar .grow{order:-1;flex-basis:100%}.save-bar .grow:empty{position:absolute}
   .menu-row{flex-wrap:wrap}.menu-row .inp{flex:1 1 40%}
   .who{padding-left:6px;border:0}
   .side-lang{display:flex}

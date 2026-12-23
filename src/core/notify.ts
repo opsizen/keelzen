@@ -6,15 +6,18 @@ import { formatTime, pick, t } from '../i18n/index.js';
 import { EMAIL_RE, optionLabel, type FormDef, type FormField } from './forms.js';
 
 export interface MailMessage { to: string[]; from: string; replyTo?: string; subject: string; text: string; html?: string }
-export interface Mailer { send(msg: MailMessage): Promise<void> }
+export interface Mailer {
+  /** `missed`: the message went out, but not to everybody; it names who is left out and why. Throws when nobody got it. */
+  send(msg: MailMessage): Promise<{ missed: string } | void>;
+}
 
 const TIMEOUT_MS = 15_000;
 
 /** A failed send. `data.retryable` says whether trying again later can help (network error, 429, 5xx). */
-function sendError(provider: string, status: number | null, detail: string, canRetry?: boolean): KzError {
+export function sendError(provider: string, status: number | null, detail: string, canRetry?: boolean, fix?: string): KzError {
   const retryable = canRetry ?? (status === null || status === 429 || status >= 500);
   return new KzError('notify_failed', `${provider} did not accept the message${status ? ` (HTTP ${status})` : ''}: ${detail.slice(0, 300)}`,
-    retryable ? 'It is retried automatically; check the provider status if it keeps failing.' : 'Check the notification settings (notifications.set) and the provider account.', undefined, { status, retryable });
+    fix ?? (retryable ? 'Try again in a while; a lead that waits is sent again automatically. Check the status of the provider if it keeps failing.' : 'Check the notification settings (notifications.set) and the provider account.'), undefined, { status, retryable });
 }
 
 async function post(provider: string, fetchImpl: typeof fetch, url: string, headers: Record<string, string>, body: unknown): Promise<void> {

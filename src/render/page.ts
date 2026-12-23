@@ -7,8 +7,8 @@ import { openRows } from '../core/hours.js';
 import { mediaCss, mediaSrc } from '../core/media.js';
 import { iconLinks } from '../core/site-icon.js';
 import { tokensCss } from '../core/tokens.js';
-import { pick, t } from '../i18n/index.js';
-import type { Entry, Page } from '../core/schema.js';
+import { pick, t, textFor } from '../i18n/index.js';
+import { currencyOf, type Entry, type Page } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { buildUrlTable, normPath, pagedPath, parsePaged, type Route, type UrlTable } from '../core/urls.js';
 import { articleMeta, articleOf, blogPostingLd, feedOf, feedTitle, feedXml, summaryOf } from './blog.js';
@@ -67,6 +67,19 @@ export function urlTableOf(d: SiteData, drafts = false): UrlTable {
 const ld = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
 const DAY_URL: Record<string, string> = { Mo: 'Monday', Tu: 'Tuesday', We: 'Wednesday', Th: 'Thursday', Fr: 'Friday', Sa: 'Saturday', Su: 'Sunday' };
 
+const pricedCache = new WeakMap<SiteData, boolean>();
+/** Whether a price is on the site: in a money field of a published entry, or written with <kz-money>. */
+function hasPrices(d: SiteData): boolean {
+  let priced = pricedCache.get(d);
+  if (priced === undefined) {
+    const written = (html: unknown) => typeof html === 'string' && /<kz-money[^>]*\svalue\s*=\s*["']?[\d.]/i.test(html);
+    const inEntry = (e: Entry) => Object.entries(e.fields).some(([name, v]) => written(v) || (typeof v === 'number' && d.types.get(e.type)?.fields.some((f) => f.name === name && f.type === 'money')));
+    priced = d.entries.some((e) => e.status === 'published' && inEntry(e)) || [...d.sections.values(), ...[...d.components.values()].map((c) => c.html)].some(written);
+    pricedCache.set(d, priced);
+  }
+  return priced;
+}
+
 export function businessLd(d: SiteData, origin: string, locale: string) {
   const s = d.settings;
   const b = s.business;
@@ -84,7 +97,7 @@ export function businessLd(d: SiteData, origin: string, locale: string) {
     telephone: b.phone,
     email: b.email,
     priceRange: b.priceRange,
-    currenciesAccepted: s.currency,
+    currenciesAccepted: s.currency ?? (hasPrices(d) ? currencyOf(s) : undefined),
     address: a ? prune({ '@type': 'PostalAddress', streetAddress: a.street, addressLocality: a.locality, addressRegion: a.region, postalCode: a.postalCode, addressCountry: a.country }) : undefined,
     geo: b.geo ? { '@type': 'GeoCoordinates', latitude: b.geo.lat, longitude: b.geo.lng } : undefined,
     openingHoursSpecification: openRows(b).map((h) => ({ '@type': 'OpeningHoursSpecification', dayOfWeek: h.days.map((x) => `https://schema.org/${DAY_URL[x]}`), opens: h.opens, closes: h.closes })),
@@ -257,15 +270,17 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
   return { type: 'page', status: 200, html, warnings: ctx.warnings, route, pages };
 }
 
-/** Localized 404 page (locale from the path prefix). */
+/** 404 page in the locale of the path prefix, with the site's own texts (settings.notFound) or the standard ones. */
 export function renderNotFound(d: SiteData, table: UrlTable, path: string, opts: RenderOpts): RenderResult {
   const s = d.settings;
   const seg = normPath(path).split('/')[1] ?? '';
   const locale = s.locales.includes(seg) ? seg : s.defaultLocale;
   const ctx = newCtx(d, table, null, locale, opts, path);
   const home = locale === s.defaultLocale ? '/' : `/${locale}`;
-  const main = `<section class="kz-section"><div class="kz-container narrow kz-stack text-center items-center"><h1>${escHtml(t(locale, 'not_found.title'))}</h1><p class="kz-lead">${escHtml(t(locale, 'not_found.body'))}</p><a class="kz-btn primary" href="${home}">${escHtml(t(locale, 'not_found.back'))}</a></div></section>`;
-  const html = documentHtml(ctx, { title: `${t(locale, 'not_found.title')} | ${s.name}`, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin });
+  const own = (key: 'title' | 'text' | 'button') => textFor(s.notFound?.[key], locale).trim();
+  const title = own('title') || t(locale, 'not_found.title');
+  const main = `<section class="kz-section"><div class="kz-container narrow kz-stack text-center items-center"><h1>${escHtml(title)}</h1><p class="kz-lead">${escHtml(own('text') || t(locale, 'not_found.body'))}</p><a class="kz-btn primary" href="${home}">${escHtml(own('button') || t(locale, 'not_found.back'))}</a></div></section>`;
+  const html = documentHtml(ctx, { title: `${title} | ${s.name}`, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin });
   return { type: 'page', status: 404, html, warnings: [], route: null, pages: 1 };
 }
 

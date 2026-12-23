@@ -8,7 +8,7 @@ import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
 import { mergePatch, slugify } from '../core/util.js';
-import { buildUrlTable, inLoop, normPath, safePath } from '../core/urls.js';
+import { buildUrlTable, inLoop, normPath, safePath, serverUse } from '../core/urls.js';
 import { EXAMPLES } from '../core/starter.js';
 
 const statusEnum = z.enum(['draft', 'published']);
@@ -24,6 +24,13 @@ function mustPage(ctx: RunCtx, id: string): Page {
   const p = ctx.site.page(id);
   if (!p) fail('page_not_found', `No page "${id}".`, 'List pages with pages.list.', 'id');
   return p!;
+}
+
+/** An id for a new page that nobody chose. A page that moved keeps its id, so the one made of a free slug can be taken. */
+function freeId(ctx: RunCtx, base: string): string {
+  let id = base.slice(0, 80);
+  for (let i = 2; ctx.site.page(id); i++) id = `${base.slice(0, 76)}-${i}`;
+  return id;
 }
 
 /** A page that is about to be written with a parent: the parent exists and is not below the page itself. */
@@ -78,8 +85,8 @@ define({
 });
 
 define({
-  name: 'pages.create', title: 'Create a page', scope: 'content', write: true, atomic: true,
-  description: 'A page is an ordered list of sections. slug "" = home page of its locale. Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it). Sections can be listed now or added with sections.create {page}.',
+  name: 'pages.create', title: 'Create a page', scope: 'content', write: true, additive: true, atomic: true,
+  description: 'A page is an ordered list of sections. slug "" = home page of its locale. Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it), and for addresses of the server: /admin, /api, /healthz, /mcp, /media (address_reserved). Sections can be listed now or added with sections.create {page}.',
   input: o({
     id: idStr.optional(), slug: slugStr, title: z.string().min(1).max(200), locale: localeStr.optional(), parent: idStr.optional(),
     status: statusEnum.default('published'), sections: z.array(idStr).default([]), seo: SeoSchema.default({}), navTitle: z.string().max(60).optional(),
@@ -89,8 +96,8 @@ define({
   run(ctx, input) {
     const L = siteLocale(ctx, input.locale);
     const def = ctx.site.settings().defaultLocale;
-    const id = input.id ?? `${input.slug || 'home'}${L === def ? '' : '-' + L.toLowerCase()}`;
-    if (ctx.site.page(id)) fail('page_exists', `Page "${id}" already exists.`, 'Use pages.update, or pass another id.', 'id');
+    if (input.id && ctx.site.page(input.id)) fail('page_exists', `Page "${input.id}" already exists.`, 'Use pages.update, or pass another id.', 'id');
+    const id = input.id ?? freeId(ctx, `${input.slug || 'home'}${L === def ? '' : '-' + L.toLowerCase()}`);
     if (input.parent) checkParent(ctx, id, input.parent);
     const group = input.translationOf ? mustPage(ctx, input.translationOf).group : id;
     for (const s of input.sections) if (ctx.site.section(s) === undefined) fail('section_not_found', `No section "${s}".`, 'Create sections first (sections.create) or leave sections empty.', 'sections');
@@ -104,7 +111,7 @@ define({
 
 define({
   name: 'pages.update', title: 'Update a page', scope: 'content', write: true, atomic: true,
-  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. A move to an address that another page or an entry has is refused, also when a subpage would get it. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
+  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. A move to an address that another page or an entry has, or the server (/admin, /media …), is refused, also when a subpage would get it. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
   input: o({
     id: idStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), parent: idStr.nullable().optional(), status: statusEnum.optional(),
     sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), navTitle: z.string().max(60).nullable().optional(), order: z.number().int().optional(),
@@ -134,7 +141,7 @@ define({
 });
 
 define({
-  name: 'pages.delete', title: 'Delete a page', scope: 'content', write: true, atomic: true, destructive: true,
+  name: 'pages.delete', title: 'Delete a page', scope: 'content', write: true, atomic: true,
   description: 'Removes the page from the draft; sections used by no other page or entry are deleted too (keepSections:true keeps them). Its subpages move to the top level; refused when one would get an address in use there. Goes live at publish; undo can bring it back.',
   input: o({ id: idStr, keepSections: z.boolean().default(false) }),
   run(ctx, input) {
@@ -147,7 +154,7 @@ define({
 });
 
 define({
-  name: 'pages.translate', title: 'Create a translation of a page', scope: 'content', write: true, atomic: true,
+  name: 'pages.translate', title: 'Create a translation of a page', scope: 'content', write: true, additive: true, atomic: true,
   description: 'Copies the page and its sections into another locale (section ids get a "-<locale>" suffix) and links them as translations. Then rewrite the texts with sections.patch.',
   input: o({ id: idStr, locale: localeStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), newId: idStr.optional() }),
   example: { id: 'services', locale: 'vi', slug: 'dich-vu', title: 'Dịch vụ' },
@@ -156,8 +163,8 @@ define({
     const L = siteLocale(ctx, input.locale);
     if (ctx.site.pages().some((x) => x.group === src.group && x.locale === L)) fail('translation_exists', `Page group "${src.group}" already has a "${L}" version.`, 'Update that page instead.', 'locale');
     const suffix = '-' + L.toLowerCase();
-    const id = input.newId ?? `${src.id.replace(/-[a-z]{2,3}(-[a-z]{2})?$/, '')}${suffix}`;
-    if (ctx.site.page(id)) fail('page_exists', `Page "${id}" already exists.`, 'Pass newId.', 'newId');
+    if (input.newId && ctx.site.page(input.newId)) fail('page_exists', `Page "${input.newId}" already exists.`, 'Pass another newId, or none.', 'newId');
+    const id = input.newId ?? freeId(ctx, `${src.id.replace(/-[a-z]{2,3}(-[a-z]{2})?$/, '')}${suffix}`);
     const sections: string[] = [];
     for (const sid of src.sections) {
       const html = ctx.site.section(sid);
@@ -209,7 +216,7 @@ define({
 });
 
 define({
-  name: 'sections.create', title: 'Create a section', scope: 'content', write: true, atomic: true,
+  name: 'sections.create', title: 'Create a section', scope: 'content', write: true, additive: true, atomic: true,
   description: 'Real HTML with one root <section data-kz-section="<id>" class="kz-section">. Use token classes and kz-* primitives; no scripts, no style=. With "page", the section is inserted into that page (at "position", default end).',
   input: o({ id: idStr.optional(), html: z.string().min(1).max(200_000), page: idStr.optional(), position: z.number().int().min(0).optional() }),
   example: { id: 'home-offer', page: 'home', position: 1, html: `<section data-kz-section="home-offer" class="kz-section alt"><div class="kz-container kz-stack"><span class="kz-eyebrow">${EXAMPLES.bakery.name}</span><h2>Bread baked this morning</h2><p>Sourdough, rye and rolls from our own oven.</p><div class="kz-cluster"><a class="kz-btn primary" href="/contact">Order for tomorrow</a></div></div></section>` },
@@ -274,7 +281,7 @@ define({
 });
 
 define({
-  name: 'sections.delete', title: 'Delete a section', scope: 'content', write: true, atomic: true, destructive: true,
+  name: 'sections.delete', title: 'Delete a section', scope: 'content', write: true, atomic: true,
   description: 'Deletes the section and removes it from every page and entry that lists it.',
   input: o({ id: idStr }),
   run(ctx, input) {
@@ -306,7 +313,7 @@ define({
 });
 
 define({
-  name: 'menus.delete', title: 'Delete a menu', scope: 'content', write: true, destructive: true,
+  name: 'menus.delete', title: 'Delete a menu', scope: 'content', write: true,
   input: o({ name: idStr, locale: localeStr.optional() }),
   run(ctx, input) {
     const L = siteLocale(ctx, input.locale);
@@ -318,18 +325,21 @@ define({
 // ---- redirects ----
 define({
   name: 'redirects.list', title: 'List redirects', scope: 'read',
-  description: 'Manual and automatic (auto:true, added when a published path changes) redirects. Pages always win over redirects.',
+  description: 'Manual and automatic (auto:true, added when a published path changes) redirects. Pages and files always win over redirects.',
   input: o({}),
   run: (ctx) => ({ redirects: ctx.site.redirects() }),
 });
 
 define({
   name: 'redirects.set', title: 'Add or change a redirect', scope: 'content', write: true,
+  description: 'For an address of a former website. from: a site path, also that of an old file (/media/prices.pdf; read when no file is there), but not one of the server (/admin, /api … : address_reserved). to: a site path or an https URL.',
   input: o({ from: z.string().startsWith('/').max(500), to: safeHref, code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308)]).default(301) }),
   example: { from: '/old-prices', to: '/prices', code: 301 },
   run(ctx, input) {
     const from = normPath(input.from);
     if (!safePath(from)) fail('bad_path', `"${input.from}" is not a valid path.`, 'Use a plain site path like /old-page.', 'from');
+    // Files go first (http/app.ts), so below /media/ only an address without one is redirected.
+    if (serverUse(from) && !from.startsWith('/media/')) fail('address_reserved', `A redirect cannot start at ${from}: ${serverUse(from)}.`, 'Leave this redirect out.', 'from');
     if (input.to.startsWith('/') && normPath(input.to) === from) fail('redirect_loop', 'A redirect cannot point to itself.', 'Pick another target.', 'to');
     ctx.site.putRedirect(ctx.actor.name, { from, to: input.to, code: input.code, auto: false });
     return { from, to: input.to, code: input.code };
@@ -348,7 +358,7 @@ define({
 // ---- SEO ----
 define({
   name: 'seo.set', title: 'Set SEO of a page or entry', scope: 'content', write: true, atomic: true,
-  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (share picture, /media/… or https: PNG, JPEG, WebP or GIF, no SVG), noindex, canonical, schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
+  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (share picture, /media/… or https: PNG, JPEG, WebP or GIF, no SVG), noindex, canonical (a path or a web address), schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
   input: o({ page: idStr.optional(), entry: idStr.optional(), patch: z.record(z.string(), z.unknown()) }),
   example: { page: 'services', patch: { title: `Check-ups, fillings and crowns | ${EXAMPLES.dental.name}`, description: 'Dental care for adults and children: check-ups, cleanings, fillings and crowns.' } },
   run(ctx, input) {
@@ -356,6 +366,7 @@ define({
     const check = (seo: z.infer<typeof SeoSchema>) => {
       for (const b of seo.schema ?? []) if (typeof b['@type'] !== 'string') fail('invalid_schema', 'Every schema block needs "@type".', 'Add "@type", e.g. "Service" or "Offer".', 'patch.schema');
       if (seo.image && !/^(\/media\/|https:\/\/)/.test(seo.image)) fail('invalid_image', 'seo.image must be /media/… or an https URL.', 'Upload with media.upload and use its path.', 'patch.image');
+      if (input.patch.canonical && !/^(\/(?!\/)|https?:\/\/)/.test(seo.canonical ?? '')) fail('invalid_link', 'seo.canonical must be a path of the site or a web address.', 'Send a path like /services, or an address that starts with https://.', 'patch.canonical');
       return seo;
     };
     if (input.page) {

@@ -8,7 +8,8 @@ import { defaultTokens } from './tokens.js';
 import { fail } from './errors.js';
 import { normalizeFormDef } from './forms.js';
 import { checkRefTypes } from './refs.js';
-import { checkAddresses, type Addressed } from './urls.js';
+import { checkSettingsLinks } from './links.js';
+import { checkAddresses, type Addressed, type AddressHolder } from './urls.js';
 import { randomHex } from './util.js';
 
 export interface ComponentRec { html: string; description?: string }
@@ -167,9 +168,11 @@ export class Site {
     if (raw === undefined) fail('not_a_site', `Site "${this.slug}" is not set up yet.`, 'Create it with site.create (or `keelzen init`).');
     return SettingsSchema.parse(JSON.parse(raw!));
   }
-  setSettings(by: string, next: Settings): void {
+  /** `stored`: settings that were saved before and come back. Their links are taken as they are. */
+  setSettings(by: string, next: Settings, { stored = false }: { stored?: boolean } = {}): void {
     const before = this.meta('settings');
     const s = SettingsSchema.parse(next);
+    if (!stored) checkSettingsLinks(before === undefined ? undefined : this.settings(), s);
     const write = () => {
       this.setMeta('settings', JSON.stringify(s));
       this.revise(by, 'settings', 'site', before, JSON.stringify(s));
@@ -217,8 +220,8 @@ export class Site {
     if (list.length > 1) for (const { id } of list) this.db.run(`UPDATE ${table} SET slug='~' || id WHERE id=?`, id);
   }
   private writePage(by: string, p: Page, before: Page | undefined): void {
-    const clash = this.db.get<{ id: string }>('SELECT id FROM pages WHERE locale=? AND parent IS ? AND slug=? AND id<>?', p.locale, p.parent ?? null, p.slug, p.id);
-    if (clash) fail('slug_taken', `Slug "${p.slug}" is already used by page "${clash.id}" in locale "${p.locale}".`, 'Choose another slug or update that page.', 'slug');
+    const clash = this.db.get<{ id: string; title: string }>('SELECT id, title FROM pages WHERE locale=? AND parent IS ? AND slug=? AND id<>?', p.locale, p.parent ?? null, p.slug, p.id);
+    if (clash) fail('slug_taken', `Slug "${p.slug}" is already used by page "${clash.id}" ("${clash.title}") in locale "${p.locale}".`, 'Choose another slug or update that page.', 'slug', { holder: { kind: 'page', ...clash } satisfies AddressHolder });
     this.db.run(
       `INSERT INTO pages(id, locale, slug, title, parent, grp, status, sections, seo, nav_title, ord, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET locale=excluded.locale, slug=excluded.slug, title=excluded.title, parent=excluded.parent, grp=excluded.grp, status=excluded.status,
@@ -367,8 +370,8 @@ export class Site {
     });
   }
   private writeEntry(by: string, e: Entry, before: Entry | undefined): void {
-    const clash = this.db.get<{ id: string }>('SELECT id FROM entries WHERE type=? AND locale=? AND slug=? AND id<>?', e.type, e.locale, e.slug, e.id);
-    if (clash) fail('slug_taken', `Slug "${e.slug}" is already used by entry "${clash.id}".`, 'Choose another slug.', 'slug');
+    const clash = this.db.get<{ id: string; title: string }>('SELECT id, title FROM entries WHERE type=? AND locale=? AND slug=? AND id<>?', e.type, e.locale, e.slug, e.id);
+    if (clash) fail('slug_taken', `Slug "${e.slug}" is already used by entry "${clash.id}" ("${clash.title}").`, 'Choose another slug.', 'slug', { holder: { kind: 'entry', ...clash } satisfies AddressHolder });
     this.db.run(
       `INSERT INTO entries(id, type, locale, slug, title, grp, status, fields, sections, seo, date, ord, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET type=excluded.type, locale=excluded.locale, slug=excluded.slug, title=excluded.title, grp=excluded.grp, status=excluded.status,

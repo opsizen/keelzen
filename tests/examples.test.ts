@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { describe as describeCommand, listCommands } from '../src/commands/index.js';
 import '../src/adapters/node/deploy-cloudflare.js';
-import { connectPrompt } from '../src/mcp/skill.js';
+import { TOPICS, connectPrompt } from '../src/mcp/skill.js';
 import { inputJsonSchema, toolList } from '../src/mcp/server.js';
 import { ADMIN, makeEnv, type Env } from './helpers.js';
 
@@ -49,6 +49,7 @@ describe('examples', () => {
     env = await makeEnv();
     const guide = (await env.ok('site.guide', { origin: 'https://example.com' })).skill;
     expect(notReserved(guide)).toEqual([]);
+    for (const { id } of TOPICS) expect(notReserved((await env.ok('site.guide', { origin: 'https://example.com', topic: id })).skill), id).toEqual([]);
     expect(notReserved(connectPrompt('https://example.com', 'Demo'))).toEqual([]);
     expect(notReserved(toolList({ platform: env.platform, actor: ADMIN }).map((t) => t.description).join('\n'))).toEqual([]);
   });

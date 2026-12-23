@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const root = path.resolve(import.meta.dirname, '..');
 // The simulator that wrangler dev itself uses, so tests and npm run start:workers run on the same one.
 const fromWrangler = createRequire(createRequire(import.meta.url).resolve('wrangler/package.json'));
-const { Miniflare, convertV4MiniflareOptions } = fromWrangler('miniflare');
+export const { Log, Miniflare, convertV4MiniflareOptions } = fromWrangler('miniflare');
 /** The sharp behind the simulator's Images binding. Tests that use both must take this one: two versions in one process do not load. */
 export const sharp: typeof import('sharp').default = createRequire(fromWrangler.resolve('miniflare'))('sharp');
 export const script = (name: string): Promise<any> => import(new URL(`../scripts/${name}`, import.meta.url).href);
@@ -34,11 +34,14 @@ export function simDir(): { dir: string; clean: () => void } {
   return { dir, clean: () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold files briefly */ } } };
 }
 
-/** Start the Worker on the data in `dir`. `images: false`: without the Cloudflare Images binding. `entry`: a test entry instead of src/entry/worker.ts. `vars`: more settings of the Worker. `outbound` answers every request the Worker sends to the internet. */
-export async function startSim(dir: string, o: { setupKey?: string | null; entry?: string; images?: boolean; vars?: Record<string, string>; outbound?: (req: Request) => Response | Promise<Response> } = {}): Promise<Sim> {
+/** Start the Worker on the data in `dir`. `images: false`: without the Cloudflare Images binding. `entry`: a test entry instead of src/entry/worker.ts. `vars`: more settings of the Worker. `outbound` answers every request the Worker sends to the internet. `email`: with the binding EMAIL of the simulator, and what it says about each message goes there. */
+export async function startSim(dir: string, o: { setupKey?: string | null; entry?: string; images?: boolean; vars?: Record<string, string>; outbound?: (req: Request) => Response | Promise<Response>; email?: (line: string) => void } = {}): Promise<Sim> {
   if (!bundles.has(o.entry)) bundles.set(o.entry, script('build-platform-worker.mjs').then((m) => m.bundlePlatformWorker(o.entry && path.join(root, o.entry))));
   const key = o.setupKey === undefined ? SETUP_KEY : o.setupKey;
+  const { email } = o;
+  class EmailLog extends Log { logWithLevel(_level: unknown, line: string) { if (line.includes('send_email')) email!(line); } }
   const mf = new Miniflare(convertV4MiniflareOptions({
+    ...(email ? { email: { send_email: [{ name: 'EMAIL' }] }, log: new EmailLog() } : {}),
     name: 'keelzen', cf: false, port: 0, host: '127.0.0.1', compatibilityDate: '2026-06-01', resourcePersistencePath: path.join(dir, 'data'),
     modules: [{ type: 'ESModule', path: 'worker.js', contents: await bundles.get(o.entry) }],
     bindings: { ...(key ? { KEELZEN_SETUP_KEY: key } : {}), ...o.vars },

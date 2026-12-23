@@ -57,6 +57,17 @@ export function mergePatch<T>(base: T, patch: unknown): T {
   return out as T;
 }
 
+/**
+ * A regular expression as the attribute `pattern`. Browsers read it with the flag v, for which - ( ) [ { } / | need a backslash inside
+ * [ ], also where the flag u takes them as they are; without it they report an error and check nothing.
+ */
+export function htmlPattern(source: string): string {
+  try { new RegExp(source, 'v'); return source; } catch { /* below */ }
+  const esc = (c: string) => (/^[-()[\]{}/|]$/.test(c) ? '\\' + c : c);
+  return source.replace(/\\.|\[(\^?)((?:\\.|[^\]\\])*)\]/gsu, (all, not?: string, body?: string) => (body === undefined ? all
+    : `[${not}${body.replace(/(\\.|[^\\])-(\\.|[^\\])|\\.|[-()[{}/|]/gsu, (x, from?: string, to?: string) => (from ? `${esc(from)}-${esc(to!)}` : esc(x)))}]`));
+}
+
 /** Stable JSON (sorted keys) so equal content always hashes to the same snapshot object. */
 export function stableJson(v: unknown): string {
   if (Array.isArray(v)) return '[' + v.map(stableJson).join(',') + ']';

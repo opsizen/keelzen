@@ -6,7 +6,7 @@
 //   anything else    handed back to the assets binding, which answers with 404.html (not_found_handling: 404-page)
 // Bundled by esbuild into one ES module. Keep it light: the free plan allows 10 ms CPU per request.
 import { KzError } from '../../core/errors.js';
-import { validateSubmission, type FormDef } from '../../core/forms.js';
+import { validateSubmission, type ResolvedForm } from '../../core/forms.js';
 import { parseLeadBody } from '../../core/lead-body.js';
 import { leadEmail, resendMailer, webhookMailer, type MailMessage, type Mailer } from '../../core/notify.js';
 import { FORMS_GLOBAL, isoInZone, type FormsFile, type NotifyVar } from './shared.js';
@@ -46,7 +46,7 @@ export interface Deps {
 export const LIMITS = { perVisitor: { max: 5, windowMs: 10 * 60_000 }, perSite: { max: 300, windowMs: 60 * 60_000 }, maxBody: 32 * 1024 };
 const STRICT_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'";
 
-let formsCache: { file: FormsFile; byId: Map<string, FormDef> } | undefined;
+let formsCache: { file: FormsFile; byId: Map<string, ResolvedForm> } | undefined;
 let notifyCache: { raw: string | undefined; value: NotifyVar } | undefined;
 
 /** Forget cached forms (tests; each deploy starts a fresh isolate anyway). */
@@ -145,7 +145,7 @@ export function pickMailer(env: Env, n: NotifyVar, deps: Deps): { name: string; 
   return null;
 }
 
-async function notifyLead(env: Env, deps: Deps, file: FormsFile, def: FormDef, lead: { id: string; fields: Record<string, string | string[]>; locale: string; page: string | null; createdAt: string }) {
+async function notifyLead(env: Env, deps: Deps, file: FormsFile, def: ResolvedForm, lead: { id: string; fields: Record<string, string | string[]>; locale: string; page: string | null; createdAt: string }) {
   const n = notifyVar(env);
   const cfg = def.notify;
   const to = n.to.length ? n.to : cfg?.to ?? [];

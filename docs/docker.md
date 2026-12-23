@@ -22,7 +22,7 @@ The log ends with an address like `http://localhost:8080/_kz/setup?key=...`. The
 installation before you do. Open the address (on a server with the name of the server instead of `localhost`), name your site, and
 store the **admin token** that the next page shows once. Then:
 
-- the site is on `http://localhost:8080/`
+- the site is on `http://localhost:8080/`; visitors see only that it is not published yet, until its first publish
 - the admin is on `http://localhost:8080/admin/` (paste the token)
 - agents connect to `http://localhost:8080/mcp` with the header `Authorization: Bearer <token>`
 

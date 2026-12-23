@@ -46,7 +46,8 @@ Panels use different words for the same things. Those of **Setup Node.js App** i
 
 6. Install the packages (*Run NPM Install*) and start or restart the application.
 7. Open `https://example.com/_kz/setup` with your domain, enter your setup key and name your site. Store the **admin token** that the next
-   page shows once. The admin is at `/admin/`, agents connect to `/mcp`.
+   page shows once. The admin is at `/admin/`, agents connect to `/mcp`. Visitors see only that the website is not published yet, until
+   you or an agent publish it for the first time.
 
 Then add your domain on the **Sites** screen of the admin. The other settings are in the [README](../README.md#settings).
 

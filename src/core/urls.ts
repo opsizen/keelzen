@@ -114,6 +114,22 @@ function pagePath(p: Page, all: Map<string, Page>, def: string): string | undefi
   return normPath(localePrefix(p.locale, def) + '/' + parts.join('/'));
 }
 
+/**
+ * Starts of the addresses that belong to the server (http/app.ts, http/oauth.ts), and what for: pages and redirects cannot have them. The
+ * rest of /.well-known/ is free for redirects, like that of /.well-known/change-password.
+ */
+export const SERVER_PATHS: Record<string, string> = {
+  _kz: 'files, forms, previews and the sign-in of apps', admin: 'the admin', api: 'the commands over HTTP', healthz: 'the health check', mcp: 'the MCP address of AI agents',
+  media: 'pictures and files', 'llms.txt': 'the summary for AI agents', 'robots.txt': 'the rules for search engines', 'sitemap.xml': 'the sitemap',
+  '.well-known/oauth-authorization-server': 'the sign-in of apps', '.well-known/oauth-protected-resource': 'the sign-in of apps',
+};
+/** What the server uses this address for, "/admin/new" like "/admin"; undefined when a page can have it. */
+export const serverUse = (path: string): string | undefined => {
+  const parts = normPath(path).split('/').slice(1);
+  const start = parts[0] === '.well-known' ? parts.slice(0, 2).join('/') : parts[0]!;
+  return Object.hasOwn(SERVER_PATHS, start) ? `/${start} is for ${SERVER_PATHS[start]}` : undefined;
+};
+
 /** What the addresses of a site depend on. */
 export type Addressed = Pick<SiteData, 'settings' | 'pages' | 'entries' | 'types'>;
 
@@ -157,19 +173,26 @@ function moveCall(data: Addressed, r: Route): string | undefined {
   return can ? `${r.kind === 'page' ? 'pages' : 'entries'}.update {"id":"${r.id}","slug":"…"}` : undefined;
 }
 
+/** The data of an error about an address in use: which page or entry has it. */
+export interface AddressHolder { kind: RouteKind; id: string; title: string }
+
 /**
- * Refuse a change after which a page or entry, drafts too, has the address of another one: only one of the two could be opened. Those that
- * shared an address before the change may go on doing so, so that such a site can still be edited; validate names them.
+ * Refuse a change after which a page or entry, drafts too, has the address of another one or of the server: it could not be opened. Those
+ * that had such an address before the change may go on, so that such a site can still be edited; validate names them.
  */
 export function checkAddresses(before: Addressed, after: Addressed, field?: string): void {
   const was = new Map(routesOf(before, { drafts: true }).map((r) => [`${r.kind}:${r.id}`, r.path]));
   const oldPath = (r: Route) => was.get(`${r.kind}:${r.id}`);
+  for (const [id, { url }] of after.types) if (url && serverUse(url) && before.types.get(id)?.url !== url)
+    fail('address_reserved', `Entries of the item type "${id}" cannot have pages at ${url}: ${serverUse(url)}.`, 'Choose another url, like "/services/{slug}".', 'def.url');
+  const lost = routesOf(after, { drafts: true }).find((r) => serverUse(r.path) && oldPath(r) !== r.path);
+  if (lost) fail('address_reserved', `The ${lost.kind} "${lost.id}" ("${lost.title}") cannot have the address ${lost.path}: ${serverUse(lost.path)}.`, 'Choose another slug.', field, { path: lost.path });
   const clash = hiddenRoutes(after, { drafts: true }).find(({ route, by }) => oldPath(route) === undefined || oldPath(route) !== oldPath(by));
   if (!clash) return;
   const [comes, there] = oldPath(clash.route) === clash.route.path ? [clash.by, clash.route] : [clash.route, clash.by];
   const move = moveCall(after, there);
   fail('address_taken', `The address ${there.path} is in use by the ${there.kind} "${there.id}" ("${there.title}"); the ${comes.kind} "${comes.id}" ("${comes.title}") cannot have it too.`,
-    `Choose another address${move ? `, or give the ${there.kind} "${there.id}" another one first: ${move}` : ''}.`, field);
+    `Choose another address${move ? `, or give the ${there.kind} "${there.id}" another one first: ${move}` : ''}.`, field, { path: there.path, holder: { kind: there.kind, id: there.id, title: there.title } satisfies AddressHolder });
 }
 
 /** For validate: what to change when two of the site have one address already. */

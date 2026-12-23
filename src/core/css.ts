@@ -6,9 +6,9 @@ import { COLOR_ROLES, FONT_SIZES, RADII, SPACES } from './schema.js';
 export const MAX_TABS = 24;
 
 const CHECK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")`;
-const LIGHT = '--kz-fg:var(--kz-ink);--kz-fg-soft:var(--kz-ink-soft);--kz-fg-muted:var(--kz-muted);--kz-line:var(--kz-border);--kz-hl:var(--kz-accent-text);--kz-btn-ghost:var(--kz-primary-text)';
-const DARK = '--kz-fg:#fff;--kz-fg-soft:var(--kz-on-dark);--kz-fg-muted:var(--kz-on-dark-muted);--kz-line:var(--kz-line-dark);--kz-hl:var(--kz-accent-on-dark);--kz-btn-ghost:#fff';
-const ONPRI = '--kz-fg:var(--kz-primary-ink);--kz-fg-soft:var(--kz-primary-ink);--kz-fg-muted:var(--kz-primary-ink);--kz-line:color-mix(in srgb,var(--kz-primary-ink) 25%,transparent);--kz-hl:var(--kz-primary-ink);--kz-btn-ghost:var(--kz-primary-ink)';
+const LIGHT = '--kz-fg:var(--kz-ink);--kz-fg-soft:var(--kz-ink-soft);--kz-fg-muted:var(--kz-muted);--kz-line:var(--kz-border);--kz-hl:var(--kz-accent-text);--kz-btn-ghost:var(--kz-primary-text);--kz-ground:var(--kz-surface)';
+const DARK = '--kz-fg:#fff;--kz-fg-soft:var(--kz-on-dark);--kz-fg-muted:var(--kz-on-dark-muted);--kz-line:var(--kz-line-dark);--kz-hl:var(--kz-accent-on-dark);--kz-btn-ghost:#fff;--kz-ground:var(--kz-surface-dark)';
+const ONPRI = '--kz-fg:var(--kz-primary-ink);--kz-fg-soft:var(--kz-primary-ink);--kz-fg-muted:var(--kz-primary-ink);--kz-line:color-mix(in srgb,var(--kz-primary-ink) 25%,transparent);--kz-hl:var(--kz-primary-ink);--kz-btn-ghost:var(--kz-primary-ink);--kz-ground:var(--kz-primary)';
 
 /** Active chip of <kz-tabs>: the chip whose panel is the :target, for every panel index. */
 const TAB_ACTIVE = Array.from({ length: MAX_TABS }, (_, i) => `.kz-tabset:has(>[data-kz-panel="${i + 1}"]:target) .kz-tab[data-kz-tab="${i + 1}"]`).join(',');
@@ -38,7 +38,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .kz-section.dark,.bg-surface-dark{background:var(--kz-surface-dark);color:var(--kz-on-dark);${DARK}}
 .kz-section.primary,.bg-primary{background:var(--kz-primary);color:var(--kz-primary-ink);${ONPRI}}
 .bg-surface{background:var(--kz-surface)}
-.kz-card:not(.ghost),.kz-form,.kz-faq details,.bg-surface,.bg-surface-alt{${LIGHT};color:var(--kz-fg)}
+.kz-card:not(.ghost),.kz-form,.bg-surface,.bg-surface-alt{${LIGHT};color:var(--kz-fg)}
+.kz-section.alt,.bg-surface-alt{--kz-ground:var(--kz-surface-alt)}
 .kz-section.defer{content-visibility:auto;contain-intrinsic-size:auto 60rem}
 .kz-hero{padding-block:clamp(2.5rem,1.2rem + 5vw,5rem)}
 .kz-hero.cover{position:relative;isolation:isolate;display:grid;align-items:center;min-height:clamp(26rem,64vh,40rem);background:var(--kz-surface-dark);color:var(--kz-on-dark);${DARK}}
@@ -113,12 +114,12 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-stars .kz-i{width:1.05rem;height:1.05rem;fill:currentColor}
 .kz-faq{display:grid;gap:.75rem;max-width:54rem}
 .kz-faq.center{margin-inline:auto}
-.kz-faq details{border:1px solid var(--kz-border);border-radius:var(--kz-r-card);background:var(--kz-surface);padding:0 1.375rem}
+.kz-faq details{border:1px solid var(--kz-line);border-radius:var(--kz-r-card);padding:0 1.375rem}
 .kz-faq summary{list-style:none;cursor:pointer;font-weight:700;padding:1.1rem 0;min-height:3rem;display:flex;justify-content:space-between;gap:1rem}
 .kz-faq summary::-webkit-details-marker{display:none}
-.kz-faq summary::after{content:"+";font-weight:800;font-size:1.25rem;line-height:1.3;color:var(--kz-accent-text)}
+.kz-faq summary::after{content:"+";font-weight:800;font-size:1.25rem;line-height:1.3;color:var(--kz-hl)}
 .kz-faq details[open] summary::after{content:"–"}
-.kz-faq details>:not(summary){padding-bottom:1.1rem;color:var(--kz-muted)}
+.kz-faq details>:not(summary){padding-bottom:1.1rem;color:var(--kz-fg-muted)}
 .kz-price{font:800 clamp(1.75rem,1.6rem + .7vw,2.125rem)/1.1 var(--kz-ff-heading);color:var(--kz-fg)}
 .kz-price,.kz-amount,.kz-stat b,.kz-hours td,.nums{font-variant-numeric:lining-nums tabular-nums}
 .kz-price-list{list-style:none;padding:0;display:grid;gap:.85rem}
@@ -127,7 +128,10 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-price-row::after{content:"";order:1;flex:1;border-bottom:2px dotted var(--kz-line);transform:translateY(-.3em)}
 .kz-price-row>.kz-amount{order:2;font-weight:700;color:var(--kz-hl);white-space:nowrap}
 .kz-price-row small{display:block;font-weight:400;color:var(--kz-fg-muted)}
-.kz-table-wrap{overflow-x:auto;border-radius:var(--kz-r-card)}
+/* A shadow at each edge behind which the table goes on. Above it a patch of the ground scrolls with the table and covers it at the end. */
+.kz-table-wrap{--kz-edge:color-mix(in srgb,var(--kz-fg) 34%,transparent);overflow-x:auto;border-radius:var(--kz-r-card);background:linear-gradient(90deg,var(--kz-ground) 40%,transparent) 0 0/3rem 100% no-repeat local,linear-gradient(270deg,var(--kz-ground) 40%,transparent) 100% 0/3rem 100% no-repeat local,linear-gradient(90deg,var(--kz-edge),transparent) 0 0/1.1rem 100% no-repeat,linear-gradient(270deg,var(--kz-edge),transparent) 100% 0/1.1rem 100% no-repeat}
+.kz-table-wrap:has(>.kz-table){${LIGHT};background-color:var(--kz-surface)}
+.kz-table-wrap:has(>.kz-table)>.kz-table{background:transparent}
 .kz-table{width:100%;border-collapse:separate;border-spacing:0;background:var(--kz-surface);color:var(--kz-ink);border:1px solid var(--kz-border);border-radius:var(--kz-r-card);overflow:hidden;font-size:.95rem}
 .kz-table th,.kz-table td{padding:.875rem 1.125rem;text-align:left;border-bottom:1px solid var(--kz-border)}
 .kz-table tr:last-child td{border-bottom:0}
@@ -469,11 +473,38 @@ export function cssWarnings(css: string): string[] {
   return [...out, ...modifierWarnings(css)];
 }
 
+/** Text of CSS with its escapes read: "u\72l" is "url". */
+const cssText = (s: string) => s.replace(/\\(?:([0-9a-f]{1,6})\s?|(\n)|([\s\S]))/gi, (_, hex?: string, line?: string, char?: string) =>
+  (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : line ? '' : char!));
+
+/** The addresses that a stylesheet loads: those in url(), and the strings of image-set(), which need no url(). */
+function cssAddresses(source: string): string[] {
+  const css = source.replace(/\r\n?|\f/g, '\n');
+  // Comments, strings, names (with the bracket of a function), other brackets and escapes.
+  const token = /\/\*[\s\S]*?(?:\*\/|$)|"((?:[^"\\\n]|\\[\s\S])*)"?|'((?:[^'\\\n]|\\[\s\S])*)'?|((?:[\w-]|[^\0-\x7f]|\\[0-9a-f]{1,6}\s?|\\[^\n0-9a-f])+)(\(?)|[()]|\\[\s\S]/gi;
+  const out: string[] = [];
+  const open: string[] = []; // the functions around the current place
+  for (let m = token.exec(css); m; m = token.exec(css)) {
+    const text = m[1] ?? m[2];
+    if (text !== undefined) {
+      if (open.at(-1) === 'url' || (open.at(-1) !== 'type' && open.some((f) => /^(-webkit-)?image-set$/.test(f)))) out.push(cssText(text).trim());
+    } else if (m[4] || m[0] === '(') {
+      open.push(cssText(m[3] ?? '').toLowerCase());
+      if (open.at(-1) !== 'url') continue;
+      const bare = /\s*(?!["'\s])([^)]*)/y; // url(/media/a.png)
+      bare.lastIndex = token.lastIndex;
+      const address = bare.exec(css);
+      if (address) { out.push(cssText(address[1]!).trim()); token.lastIndex = bare.lastIndex; }
+    } else if (m[0] === ')') open.pop();
+  }
+  return out;
+}
+
 /** Safety checks for the site stylesheet (agents write it). Returns a problem or undefined. */
 export function cssProblem(css: string): string | undefined {
   if (/<\/?style|<\/?script|<!--/i.test(css)) return 'contains HTML tags';
   if (/expression\s*\(|javascript:|behavior\s*:|-moz-binding/i.test(css)) return 'contains script-like values';
   if (/@import/i.test(css)) return 'uses @import (load fonts through tokens instead)';
-  for (const [, address] of css.matchAll(/url\(\s*["']?\s*([^"')\s]*)/gi)) if (!/^(\/media\/|data:image\/|#)/i.test(address!)) return `loads "${address!.slice(0, 100)}", which is not under /media/`;
+  for (const address of cssAddresses(css)) if (!/^(\/media\/|data:image\/|#)/i.test(address)) return `loads "${address.slice(0, 100)}", which is not under /media/`;
   return undefined;
 }

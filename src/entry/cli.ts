@@ -9,7 +9,6 @@ import { createNodePlatform } from '../adapters/node/platform.js';
 import { execute, listCommands } from '../commands/index.js';
 import { createSite } from '../commands/site.js';
 import { analyticsOf } from '../core/csp.js';
-import { publish } from '../core/publish.js';
 import { exportSite } from '../export/static.js';
 import { SCOPES, type Actor, type Scope } from '../core/instance.js';
 import { VERSION } from '../core/platform.js';
@@ -96,9 +95,8 @@ async function main(argv: string[]): Promise<number> {
       if (!v.site || !v.name) { process.stderr.write('init needs --site <slug> --name <name>\n'); return 2; }
       const { platform } = await platformOnly();
       const site = createSite(platform, 'cli', { slug: v.site, name: v.name, domains: v.domain ? [v.domain] : [], locales: v.locales?.split(',').map((s) => s.trim()), preset: v.preset });
-      publish(site, 'cli', 'First publish');
       const { token, rec } = platform.instance.createToken('admin', ['admin'], null);
-      out({ site: site.slug, domains: v.domain ? [v.domain] : [], adminToken: token, tokenId: rec.id, note: 'Store the admin token now; it is not shown again.' });
+      out({ site: site.slug, domains: v.domain ? [v.domain] : [], adminToken: token, tokenId: rec.id, note: 'Store the admin token now; it is not shown again. Visitors see the site from its first publish on.' });
       platform.closeAll();
       return 0;
     }

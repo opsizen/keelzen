@@ -164,6 +164,13 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
     const p = await page(at);
     check(p.status === 404, `${why}: GET ${at} answered ${p.status} ${said(p.text)}`);
   };
+  /** Ask for an address of the site while nothing is published: visitors and search engines get the plain page and no word of the draft. */
+  const unpublished = async (at) => {
+    const p = await page(at);
+    check(p.status === 503 && p.text.includes('This website is not published yet'), `GET ${at} answered ${p.status} before the first publish: ${said(p.text)}`);
+    check(p.headers.get('x-robots-tag') === 'noindex', `GET ${at} lets search engines keep the page of an unpublished website`);
+    check(!p.text.includes('Smoke Test Studio'), `GET ${at} names the website before the first publish: ${said(p.text)}`);
+  };
   const setup = (key) => fetch(`${base}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Smoke Test Studio', slug: 'smoke', ...(key ? { key } : {}) }) });
 
   if (wait) {
@@ -196,7 +203,7 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
     const html = await r.text();
     const found = /kz_[A-Za-z0-9_-]{20,}/.exec(html)?.[0];
     check(r.status === 200 && found, `setup answered ${r.status}${r.status === 403 ? ' (wrong or missing --setup-key)' : ''}: ${said(html)}`);
-    await shows('/', ['Smoke Test Studio']);
+    await unpublished('/');
     return found;
   });
 
@@ -238,8 +245,8 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
       }
       await tool('menus_set', { name: 'main', items: PAGES.map(([href, label]) => ({ href, label })) });
       await tool('tokens_update', { patch: { colors: { primary: COLOR } } });
-      await shows('/', ['Smoke Test Studio'], [home, COLOR]);
-      for (const [href] of others) await gone(href, 'the draft page is public before publishing');
+      for (const [href] of PAGES) await unpublished(href);
+      await gone('/sitemap.xml', 'there is a sitemap before the first publish');
     });
     const first = await step('publish', () => tool('publish', { message: 'Smoke test: first version' }));
     await step('read the four live pages', async () => {

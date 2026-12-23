@@ -45,10 +45,13 @@ export interface FormDef {
   submitLabel?: LocalizedText;
   success?: LocalizedText;
   kind?: 'contact' | 'booking' | 'giftcard' | 'custom';
-  /** Booking rules: dates and times are checked in `timezone` (IANA). day: 0 = Sunday … 6 = Saturday. */
-  booking?: { timezone: string; openHours?: OpenHours[]; slotMinutes?: number; leadTimeMinutes?: number; maxDaysAhead?: number; closedMessage?: LocalizedText };
+  /** Booking rules: dates and times are checked in `timezone` (IANA). day: 0 = Sunday … 6 = Saturday. "business": the opening hours of the site. */
+  booking?: { timezone: string; openHours?: OpenHours[] | 'business'; slotMinutes?: number; leadTimeMinutes?: number; maxDaysAhead?: number; closedMessage?: LocalizedText };
   notify?: { to: string[]; subject?: LocalizedText; replyToField?: string; autoReply?: { field: string; subject: LocalizedText; body: LocalizedText } };
 }
+
+/** A form as visitors get it (resolveFormDef): with its options and opening rows. No rows: never open. No openHours: any time. */
+export type ResolvedForm = Omit<FormDef, 'booking'> & { booking?: Omit<NonNullable<FormDef['booking']>, 'openHours'> & { openHours?: OpenHours[] } };
 
 export interface Submission {
   fields: Record<string, string | string[]>;
@@ -135,7 +138,7 @@ export function bookingWindow(def: FormDef, now: Date): { today: string; minDate
 }
 
 /** Opening rows for a date (all rows when `date` is undefined). */
-export function hoursFor(def: FormDef, date?: string): OpenHours[] {
+export function hoursFor(def: ResolvedForm, date?: string): OpenHours[] {
   const rows = def.booking?.openHours ?? [];
   if (date === undefined) return rows;
   const d = weekday(date);
@@ -143,7 +146,7 @@ export function hoursFor(def: FormDef, date?: string): OpenHours[] {
 }
 
 /** Start times ("HH:MM") offered by a time select: every slot inside any opening row (union over the week). */
-export function slotTimes(def: FormDef, rows = hoursFor(def)): string[] {
+export function slotTimes(def: ResolvedForm, rows = hoursFor(def)): string[] {
   const step = def.booking?.slotMinutes ?? 30;
   const set = new Set<number>();
   for (const r of rows) for (let m = toMinutes(r.open); m < toMinutes(r.close); m += step) set.add(m);
@@ -199,7 +202,11 @@ export function normalizeFormDef(raw: unknown, id: string): FormDef {
  * Records given to resolveFormDef: the entry's fields plus meta under reserved keys (_id, _locale, _group = translation
  * group, _order; also id, slug, title). Fields named group/order/locale keep their own values.
  */
-export interface EntryCtx { entries(type: string): Record<string, unknown>[] }
+export interface EntryCtx {
+  entries(type: string): Record<string, unknown>[];
+  /** The opening hours of the site as booking rows; undefined when it has none. */
+  hours?: OpenHours[];
+}
 
 const str = (v: unknown): string => (v === undefined || v === null ? '' : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
 
@@ -217,17 +224,19 @@ function localizedOf(recs: Record<string, unknown>[], field: string): LocalizedT
 }
 
 /**
- * Fill `optionsFrom` into `options`. Entries of one translation group (same `_group`) become one option: the value comes
+ * Fill in what a form takes from the site: its opening hours (openHours "business") and `optionsFrom` into `options`. Entries of one translation group (same `_group`) become one option: the value comes
  * from the first record (the provider lists the default locale first), the label and group are localized per record.
  * Defaults: valueField "title", labelField "title". The result has no `optionsFrom`.
  * Options are never dropped silently: a value that repeats in another option group is qualified with its group
  * ("Solar ombré · Exotic shape", label unchanged); a value that repeats inside the same group is dropped with a warning.
  * Warnings are pushed to `warnings` when given.
  */
-export function resolveFormDef(def: FormDef, ctx: EntryCtx, warnings?: string[]): FormDef {
-  if (!def.fields.some((f) => f.optionsFrom)) return def;
+export function resolveFormDef(def: FormDef, ctx: EntryCtx, warnings?: string[]): ResolvedForm {
+  const { booking, ...form } = def;
+  const own = booking?.openHours;
   return {
-    ...def,
+    ...form,
+    ...(booking ? { booking: { ...booking, openHours: own === 'business' ? ctx.hours : own?.length ? own : undefined } } : {}),
     fields: def.fields.map((f) => {
       if (!f.optionsFrom) return f;
       const { optionsFrom: from, ...rest } = f;
@@ -288,7 +297,7 @@ const many = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : v === un
  * Throws KzError('spam') when the honeypot is filled, KzError('lead_invalid') with `fields` = { name: message } (messages
  * in the visitor's locale), or KzError('lead_empty').
  */
-export function validateSubmission(def: FormDef, body: Record<string, unknown>, opts: { now: Date; locales: string[]; defaultLocale: string }): Submission {
+export function validateSubmission(def: ResolvedForm, body: Record<string, unknown>, opts: { now: Date; locales: string[]; defaultLocale: string }): Submission {
   const reqLocale = first(body[WIRE.locale]).trim();
   const locale = opts.locales.includes(reqLocale) ? reqLocale : opts.defaultLocale;
   if (first(body[WIRE.honeypot]).trim()) throw new KzError('spam', t(locale, 'lead.spam'), 'Leave the hidden field empty.');
@@ -358,7 +367,7 @@ export function validateSubmission(def: FormDef, body: Record<string, unknown>, 
         const lim = dateLimits(def, f, opts.now);
         if (lim.min && v < lim.min) { err('lead.err.date_min', { date: lim.min }); continue; }
         if (lim.max && v > lim.max) { err('lead.err.date_max', { date: lim.max }); continue; }
-        if (def.booking?.openHours?.length && !hoursFor(def, v).length) { if (closedDay) errors[f.name] ??= closedDay; else err('lead.err.closed_day'); continue; }
+        if (def.booking?.openHours && !hoursFor(def, v).length) { if (closedDay) errors[f.name] ??= closedDay; else err('lead.err.closed_day'); continue; }
         break;
       }
       case 'time': {
@@ -407,8 +416,8 @@ export function validateSubmission(def: FormDef, body: Record<string, unknown>, 
       if (c.field.type === 'datetime' && c.date) {
         if (c.date < win.minDate || (win.maxDate && c.date > win.maxDate)) { set(c.date < win.minDate ? 'lead.err.date_min' : 'lead.err.date_max', { date: c.date < win.minDate ? win.minDate : win.maxDate! }); continue; }
       }
-      const rows = def.booking.openHours?.length ? hoursFor(def, c.date) : [];
-      if (def.booking.openHours?.length) {
+      if (def.booking.openHours) {
+        const rows = hoursFor(def, c.date);
         if (!rows.some((r) => mins >= toMinutes(r.open) && mins < toMinutes(r.close))) {
           if (c.date && !rows.length && closedDay) errors[c.field.name] = closedDay; else set(c.date && !rows.length ? 'lead.err.closed_day' : 'lead.err.closed_time');
           continue;

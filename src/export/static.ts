@@ -20,13 +20,13 @@ import { LEGACY_SITE_JS_PATH, SITE_JS, SITE_JS_PATH } from '../render/assets.js'
 import { canonicalOrigin } from '../core/origin.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
 import { exportForm } from '../core/form-data.js';
-import type { FormDef } from '../core/forms.js';
+import type { ResolvedForm } from '../core/forms.js';
 
 /** `_kz/forms.json`: what a Worker needs to validate and route submissions. No secrets (provider keys stay on the server). */
 export interface FormsManifest {
   version: 1;
   site: { slug: string; name: string; defaultLocale: string; locales: string[]; timezone: string };
-  forms: FormDef[];
+  forms: ResolvedForm[];
 }
 
 export function formsManifest(site: Site, d: SiteData): FormsManifest {

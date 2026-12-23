@@ -5,18 +5,16 @@ import { BookingSchema, FormDefSchema, FormFieldSchema, NotifySchema, Notificati
 import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
-import { normalizeFormDef, resolveFormDef, validTimeZone, type FormDef, type FormField, type OpenHours } from '../core/forms.js';
-import { approveBusinessEmail, approveFormRecipients, approveUndecidedForms, fallbackRecipient, formEntries, formRecipientWarnings, recipientsFor } from '../core/form-data.js';
+import { normalizeFormDef, resolveFormDef, validTimeZone, type FormDef, type FormField } from '../core/forms.js';
+import { approveBusinessEmail, approveFormRecipients, approveUndecidedForms, fallbackRecipient, formEntries, formRecipientWarnings, formsIn, recipientsFor } from '../core/form-data.js';
 import { leadRows } from '../core/notify.js';
-import { openRows } from '../core/hours.js';
+import { bookingHours } from '../core/hours.js';
 import { leadFromRow, LEAD_STATUSES, type LeadRow } from '../core/leads.js';
 import { NOTIFY_SECRET } from '../core/notifier.js';
 import { t, type MessageKey } from '../i18n/index.js';
 import { EXAMPLES } from '../core/starter.js';
 
 // ---------- forms ----------
-
-const DAY_INDEX: Record<string, OpenHours['day']> = { Su: 0, Mo: 1, Tu: 2, We: 3, Th: 4, Fr: 5, Sa: 6 };
 
 /** A UI string in every site locale: a plain string for one locale, else {locale: text}. */
 function loc(s: Settings, key: MessageKey): Localized {
@@ -49,11 +47,9 @@ function presetDef(ctx: RunCtx, preset: 'booking' | 'contact', id: string): { de
   const type = typeId ? types.get(typeId) : undefined;
   // Group options by a field named category or group, else by the first select field of the type.
   const groupField = (type?.fields.find((f) => f.name === 'category' || f.name === 'group') ?? type?.fields.find((f) => f.type === 'select'))?.name;
-  const openHours: OpenHours[] = [];
-  for (const row of openRows(s.business ?? {})) for (const d of row.days) openHours.push({ day: DAY_INDEX[d]!, open: row.opens, close: row.closes });
   const def: FormDef = {
-    id, kind: 'booking', submitLabel: L('preset.book'), success: L('preset.booked'),
-    booking: { timezone: s.timezone, ...(openHours.length ? { openHours } : {}), slotMinutes: 30, leadTimeMinutes: 60, maxDaysAhead: 60 },
+    id, kind: 'booking', submitLabel: L('preset.book'),
+    booking: { timezone: s.timezone, openHours: 'business', slotMinutes: 30, leadTimeMinutes: 60, maxDaysAhead: 60 },
     fields: [
       { name: 'name', type: 'text', label: L('preset.name'), required: true, width: 'half' },
       { name: 'phone', type: 'tel', label: L('preset.phone'), required: true, width: 'half' },
@@ -94,10 +90,14 @@ function checkFormDef(ctx: RunCtx, def: FormDef): string[] {
   });
   if (def.booking) {
     if (!validTimeZone(def.booking.timezone)) fail('invalid_timezone', `Unknown time zone "${def.booking.timezone}".`, 'Use an IANA name like "America/Chicago".', 'booking.timezone');
-    for (const [i, r] of (def.booking.openHours ?? []).entries()) if (r.open >= r.close) fail('invalid_hours', `openHours[${i}]: open ${r.open} must be before close ${r.close}.`, 'Split overnight hours into two rows.', `booking.openHours.${i}`);
+    const { openHours: own } = def.booking;
+    const { business } = ctx.site.settings();
+    const follows = own === 'business';
+    const limited = follows ? !!bookingHours(business) : !!own?.length;
+    if (!follows) for (const [i, r] of (own ?? []).entries()) if (r.open >= r.close) fail('invalid_hours', `openHours[${i}]: open ${r.open} must be before close ${r.close}.`, 'Split overnight hours into two rows.', `booking.openHours.${i}`);
     if (!def.fields.some((f) => f.type === 'date' || f.type === 'datetime')) warnings.push('Booking form without a date or datetime field: booking rules have nothing to check.');
-    if (!def.booking.openHours?.length && def.fields.some((f) => f.type === 'time' || f.type === 'datetime')) warnings.push('booking.openHours is empty: any day and time is accepted. Set settings.business.hours (site.update) before creating the form, or send booking.openHours.');
-    if (def.booking.openHours?.length && ctx.site.settings().business?.hoursUnlisted === 'unknown' && !def.booking.closedMessage) warnings.push('Some days have unknown hours (business.hoursUnlisted "unknown"), but visitors who pick such a day are told "We are closed on this day". Set booking.closedMessage, e.g. "Please call us to book this day."');
+    if (!limited && def.fields.some((f) => f.type === 'time' || f.type === 'datetime')) warnings.push(`${follows ? 'The site has no opening hours yet' : 'booking.openHours is empty'}: any day and time is accepted. Set settings.business.hours (site.update)${follows ? '' : ' and booking.openHours "business"'}, or send rows in booking.openHours.`);
+    if (limited && business.hoursUnlisted === 'unknown' && !def.booking.closedMessage) warnings.push('Some days have unknown hours (business.hoursUnlisted "unknown"), but visitors who pick such a day are told "We are closed on this day". Set booking.closedMessage, e.g. "Please call us to book this day."');
   }
   const emailField = (n: string | undefined, at: string) => {
     if (n && def.fields.find((f) => f.name === n)?.type !== 'email') fail('invalid_notify', `${at} must name an email field of this form ("${n}" is not one).`, 'Add an email field or fix the name.', at);
@@ -111,11 +111,12 @@ function checkFormDef(ctx: RunCtx, def: FormDef): string[] {
 const embed = (id: string) => `<kz-form name="${id}"></kz-form>`;
 
 function usedOn(ctx: RunCtx, id: string): string[] {
-  const re = new RegExp(`<kz-form[^>]*\\bname="${id}"`);
-  const ids = ctx.site.db.all<{ id: string; html: string }>('SELECT id, html FROM sections').filter((r) => re.test(r.html)).map((r) => r.id);
-  const comps = [...ctx.site.components()].filter(([, c]) => re.test(c.html)).map(([n]) => `component:${n}`);
+  const ids = ctx.site.db.all<{ id: string; html: string }>('SELECT id, html FROM sections').filter((r) => formsIn(r.html).includes(id)).map((r) => r.id);
+  const comps = [...ctx.site.components()].filter(([, c]) => formsIn(c.html).includes(id)).map(([n]) => `component:${n}`);
   return [...ids, ...comps];
 }
+
+const AUTO_REPLY_PLAN = 'Automatic answers to visitors (notify.autoReply) go out through Cloudflare only on the Workers Paid plan: the free plan sends to confirmed addresses alone. The leads reach the business either way.';
 
 /** `decides`: the call says who gets the leads of this form. That counts from an admin only; others get a warning. */
 function saveForm(ctx: RunCtx, raw: unknown, decides: boolean): { def: FormDef; warnings: string[] } {
@@ -127,6 +128,7 @@ function saveForm(ctx: RunCtx, raw: unknown, decides: boolean): { def: FormDef; 
   const provider = ctx.site.settings().notifications?.provider ?? 'none';
   if (provider === 'none') warnings.push('Notifications are off: leads are stored (leads.list) but nobody is emailed. Turn them on with notifications.set (admin).');
   else if (provider !== 'log' && !recipientsFor(def, ctx.site).length) warnings.push('No recipients: ask an admin to call notifications.set {to}, or to set notify.to on the form.');
+  if (provider === 'cloudflare' && def.notify?.autoReply) warnings.push(AUTO_REPLY_PLAN);
   warnings.push(...formRecipientWarnings(ctx.site, [def.id]));
   return { def, warnings };
 }
@@ -162,8 +164,8 @@ define({
 });
 
 define({
-  name: 'forms.create', title: 'Create a form', scope: 'content', write: true, atomic: true,
-  description: 'Create a form from a preset ("contact": name, phone, email, message; "booking": name, phone, email, service from item type "services", preferred date and time limited to business hours, notes) or from fields. Keys you send override the preset. Field types: text, email, tel, textarea, select, radio, checkbox, date, time, datetime, number, hidden. Labels may be localized {"en":"Name","vi":"Tên"}. booking.timezone defaults to the site time zone. booking.closedMessage replaces "We are closed on this day" (use it when some days have unknown hours). Place it with <kz-form name="<id>" title="Visible title"></kz-form> (the title is an attribute of the tag) and publish; leads arrive in leads.list and are emailed when notifications are on. notify.to (recipients of this form) counts at once from an admin token; from others the leads go to the default recipients until an admin sends it, and the answer warns.',
+  name: 'forms.create', title: 'Create a form', scope: 'content', write: true, additive: true, atomic: true,
+  description: 'Create a form from a preset ("contact": name, phone, email, message; "booking": name, phone, email, service from item type "services", preferred date and time within the opening hours of the site, also when these change later, notes) or from fields. Keys you send override the preset. Field types: text, email, tel, textarea, select, radio, checkbox, date, time, datetime, number, hidden. Labels may be localized {"en":"Name","vi":"Tên"}. booking.timezone defaults to the site time zone. booking.openHours: "business" (follows settings.business.hours) or rows of its own. booking.closedMessage replaces "We are closed on this day" (use it when some days have unknown hours). Place it with <kz-form name="<id>" title="Visible title"></kz-form> (the title is an attribute of the tag) and publish; leads arrive in leads.list and are emailed when notifications are on. Without `success` the visitor reads "Thank you. Your message has been sent."; promise a call or an answer there only when the owner wants it. notify.to (recipients of this form) counts at once from an admin token; from others the leads go to the default recipients until an admin sends it, and the answer warns.',
   input: o({ preset: z.enum(['booking', 'contact']).optional(), id: idStr.optional(), ...formBody }),
   example: { preset: 'contact', id: 'contact', notify: { to: ['owner@example.com'], replyToField: 'email' } },
   run(ctx, input) {
@@ -212,7 +214,7 @@ define({
 });
 
 define({
-  name: 'forms.delete', title: 'Delete a form', scope: 'content', write: true, destructive: true,
+  name: 'forms.delete', title: 'Delete a form', scope: 'content', write: true,
   description: 'Removes the definition from the draft (live until publish). Stored leads are kept. Remove <kz-form> tags first: validate reports missing forms.',
   input: o({ id: idStr }),
   run(ctx, input) {
@@ -321,7 +323,7 @@ define({
 });
 
 define({
-  name: 'leads.delete', title: 'Delete submissions', scope: 'content', write: true, destructive: true,
+  name: 'leads.delete', title: 'Delete submissions', scope: 'content', write: true,
   description: 'Permanently deletes leads by id (privacy requests, test data). There is no undo; mark junk as status "spam" instead when unsure.',
   input: o({ ids: z.array(z.string().min(1).max(40)).min(1).max(500) }),
   run(ctx, input) {
@@ -332,7 +334,7 @@ define({
 });
 
 define({
-  name: 'leads.renotify', title: 'Re-send lead notifications', scope: 'admin', write: true,
+  name: 'leads.renotify', title: 'Re-send lead notifications', scope: 'admin', write: true, openWorld: true,
   description: 'Send the notification of one lead again now (id; add force:true to re-send one that was already delivered), or of every lead whose delivery failed or is waiting for a retry, created since an ISO time (since; spam is skipped). Uses the current notification settings (notifications.set) — fix them first. Each attempt updates the lead (notify.status, error, attempts) and returns per-lead results: sent | retry (failed again, retried automatically) | failed | skipped (already sent).',
   input: o({
     id: z.string().min(1).max(40).optional(),
@@ -377,22 +379,28 @@ function notificationsView(ctx: RunCtx) {
   const counts = ctx.site.db.get<{ pending: number; failed: number; sent: number }>(
     "SELECT SUM(CASE WHEN notified_at IS NULL AND notify_next_at IS NOT NULL THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN notified_at IS NULL AND notify_next_at IS NULL AND notify_error IS NOT NULL THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN notified_at IS NOT NULL THEN 1 ELSE 0 END) AS sent FROM leads")!;
   const forms = [...ctx.site.forms()].map(([id, def]) => ({ form: id, to: recipientsFor(def, ctx.site) }));
+  const { notifier, ports } = ctx.platform;
+  const last = cfg.provider === 'none' ? null : notifier.lastMail(ctx.site);
+  const obstacle = cfg.provider === 'none' ? undefined : notifier.obstacle(ctx.site);
   return {
+    state: cfg.provider === 'none' || cfg.provider === 'log' ? 'off' as const : obstacle || last?.ok === false ? 'failed' as const : 'on' as const,
     provider: cfg.provider, from: cfg.from ?? null, to: cfg.to ?? [], fallback: fallbackRecipient(ctx.site) || null, secretSet: ctx.site.secret(NOTIFY_SECRET) !== undefined,
     recipients: forms, deliveries: { sent: counts.sent ?? 0, pending: counts.pending ?? 0, failed: counts.failed ?? 0 },
+    last, obstacle: obstacle ?? null, unheard: notifier.unheard(ctx.site),
+    cloudflare: ports.email ? { ready: !ports.email.todo, todo: ports.email.todo ?? null } : null,
   };
 }
 
 define({
   name: 'notifications.get', title: 'Read lead notification settings', scope: 'content',
-  description: 'Provider (none|resend|webhook|log), sender, default recipients (to), the business email that gets the leads when there are none (fallback), recipients per form, whether a secret is stored (the secret itself is never returned) and delivery counts.',
+  description: 'state (off: nobody gets an email, also with the provider log; on; failed: the last mail did not go out, or none can), provider (none|cloudflare|resend|webhook|log), sender, default recipients (to), the business email that gets the leads when there are none (fallback), recipients per form, whether a secret is stored (the secret itself is never returned), delivery counts, the last result (last: a test or a lead, with error and fix), obstacle (why nothing can be sent), unheard (forms on the site whose leads nobody hears of: off|log|cannot_send|no_recipients) and cloudflare (null where this installation does not run on Workers; ready, else todo says how to switch it on).',
   input: o({}),
   run: (ctx) => notificationsView(ctx),
 });
 
 define({
   name: 'notifications.set', title: 'Configure lead notifications', scope: 'admin', write: true, atomic: true,
-  description: 'Email each new lead to the business. provider "resend" (secret = Resend API key, from = sender on a verified domain), "webhook" (secret = https URL that receives the message as JSON, e.g. a Telegram bridge), "log" (writes the would-be message to the server log; needs no secret and no recipients — for testing) or "none". to = default recipients when a form has no notify.to; without them the business email gets the leads, as it is when this call turns notifications on or sends to:null. Turning notifications on also approves the notify.to that forms name then, where no admin has set it yet (see recipients in the answer). A later edit of business.email or of notify.to without an admin token does not move the leads. The secret is stored apart from settings: never returned, published, exported or journaled. Takes effect immediately (no publish). Then run notifications.test.',
+  description: 'Email each new lead to the business. provider "cloudflare" (only on Cloudflare Workers, no secret: from = sender on a domain set up in Cloudflare Email Service, to = addresses confirmed there; the Worker needs deploy:workers --email once, see notifications.get), "resend" (secret = Resend API key, from = sender on a verified domain), "webhook" (secret = https URL that receives the message as JSON, e.g. a Telegram bridge), "log" (writes the would-be message to the server log; needs no secret and no recipients — for testing) or "none". to = default recipients when a form has no notify.to; without them the business email gets the leads, as it is when this call turns notifications on or sends to:null. Turning notifications on also approves the notify.to that forms name then, where no admin has set it yet (see recipients in the answer). A later edit of business.email or of notify.to without an admin token does not move the leads. The secret is stored apart from settings: never returned, published, exported or journaled. Takes effect immediately (no publish). Then run notifications.test.',
   input: o({
     // Without the default of the settings: a call that leaves the provider out must not turn notifications off.
     provider: NotificationsSchema.shape.provider.unwrap().optional(),
@@ -411,6 +419,12 @@ define({
     const cfg = NotificationsSchema.parse(next);
     const secret = input.secret === undefined ? ctx.site.secret(NOTIFY_SECRET) : input.secret ?? undefined;
     if (cfg.from && !/^([^<>\r\n"]{0,120}<[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>|[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)$/.test(cfg.from.trim())) fail('invalid_from', `"${cfg.from}" is not a sender address.`, 'Use "Name <bookings@example.com>" or "bookings@example.com".', 'from');
+    if (input.provider === 'cloudflare') {
+      const host = ctx.platform.ports.email;
+      if (!host) fail('provider_unavailable', 'The provider "cloudflare" works only where Keelzen itself runs on Cloudflare Workers.', 'Use "resend" or "webhook" here.', 'provider');
+      if (host!.todo) fail('provider_not_ready', 'This Worker cannot send email yet.', host!.todo, 'provider');
+    }
+    if (cfg.provider === 'cloudflare' && !cfg.from) fail('from_required', 'Cloudflare needs a sender address on your own domain.', 'Send from: "Business <website@example.com>" with a domain that is set up in Cloudflare under Compute > Email Service.', 'from');
     if (cfg.provider === 'resend') {
       if (!secret) fail('secret_required', 'Resend needs an API key.', 'Send secret: "re_…" (resend.com → API Keys).', 'secret');
       if (!cfg.from) fail('from_required', 'Resend needs a sender address on a verified domain.', 'Send from: "Business <hello@example.com>" with your own domain.', 'from');
@@ -423,10 +437,12 @@ define({
     if ((cur.provider === 'none' && cfg.provider !== 'none') || (input.to !== undefined && !input.to?.length)) approveBusinessEmail(ctx.site);
     if (cur.provider === 'none' && cfg.provider !== 'none') approveUndecidedForms(ctx.site);
     if (input.secret !== undefined) ctx.site.setSecret(NOTIFY_SECRET, input.secret);
+    ctx.platform.notifier.forgetLastMail(ctx.site);
     const view = notificationsView(ctx);
     const warnings: string[] = [];
     const missing = view.recipients.filter((r) => !r.to.length).map((r) => r.form);
-    if (cfg.provider === 'resend' || cfg.provider === 'webhook') {
+    if (cfg.provider === 'cloudflare' && [...ctx.site.forms().values()].some((f) => f.notify?.autoReply)) warnings.push(AUTO_REPLY_PLAN);
+    if (cfg.provider !== 'none' && cfg.provider !== 'log') {
       if (!cfg.to?.length && missing.length) warnings.push(`No recipients for form(s) ${missing.join(', ')}: their leads are stored but not sent. Set to, or notify.to on the form.`);
     }
     return { ...view, warnings };
@@ -434,8 +450,8 @@ define({
 });
 
 define({
-  name: 'notifications.test', title: 'Send a test notification', scope: 'publish', write: true,
-  description: 'Sends a sample lead email now through the configured provider, to `to` or the default recipients. Returns the error from the provider (secret redacted) when it fails.',
+  name: 'notifications.test', title: 'Send a test notification', scope: 'publish', write: true, openWorld: true,
+  description: 'Sends a sample lead email now through the configured provider, to `to` or the default recipients. Returns the error from the provider (secret redacted) when it fails; `missed` names recipients who did not get it although others did. The admin and notifications.get show the result as the last one.',
   input: o({ to: z.array(emailStr).min(1).max(5).optional() }),
   async run(ctx, input) {
     const r = await ctx.platform.notifier.sendTest(ctx.site, { to: input.to });

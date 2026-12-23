@@ -1,6 +1,6 @@
 // Shared between the Cloudflare Worker and the Node deploy driver: D1 schema, the exported forms file and the notify
 // settings the deploy passes to the Worker. Keep it dependency-free: it is bundled into the Worker.
-import type { FormDef } from '../../core/forms.js';
+import type { ResolvedForm } from '../../core/forms.js';
 
 /** D1 schema. Idempotent: applied on every deploy. */
 export const D1_SCHEMA: string[] = [
@@ -28,7 +28,7 @@ export const D1_SCHEMA: string[] = [
 export interface FormsFile {
   version: 1;
   site: { slug: string; name: string; defaultLocale: string; locales: string[]; timezone: string };
-  forms: FormDef[];
+  forms: ResolvedForm[];
 }
 
 export type MailProvider = 'send_email' | 'resend' | 'webhook' | 'none';

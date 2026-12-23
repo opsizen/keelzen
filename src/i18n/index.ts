@@ -23,6 +23,9 @@ export function pick(v: Localized | undefined, locale: string, fallback: string)
   return v[locale] ?? v[locale.split('-')[0]!] ?? v[fallback] ?? Object.values(v)[0] ?? '';
 }
 
+/** The text written for `locale`; '' when a localized value has none, where `pick` takes that of another language. */
+export const textFor = (v: Localized | undefined, locale: string): string => (typeof v === 'string' ? v : v?.[locale] ?? v?.[locale.split('-')[0]!] ?? '');
+
 /** Money in the site currency, formatted for the page locale. */
 export function formatMoney(amount: number, currency: string, locale: string): string {
   try {

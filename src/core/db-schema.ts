@@ -1,9 +1,11 @@
 // SQL schema of a site database (one SQLite per site) and of the instance database. Plain SQLite dialect that runs
-// unchanged on node:sqlite and on Cloudflare Durable Object SQLite. Bump SITE_SCHEMA_VERSION and append a migration step
-// when the schema changes; never edit a released step.
+// unchanged on node:sqlite and on Cloudflare Durable Object SQLite. When the schema changes, append a step to SITE_STEPS and bump
+// SITE_SCHEMA_VERSION; never edit a released step, and say `breaks` when older releases cannot use the database after it.
 import type { SiteDb } from './ports.js';
+import { sha256Hex } from './sha256.js';
+import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 6;
+export const SITE_SCHEMA_VERSION = 7;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -164,6 +166,30 @@ INSERT OR IGNORE INTO meta(key, value)
 INSERT OR IGNORE INTO meta(key, value) SELECT 'notify.form:' || id, COALESCE(json_extract(def, '$.notify.to'), '[]') FROM forms;
 `;
 
+/**
+ * v7: settings.currency is there only when somebody set it. Until now every site started with USD, and stated it to search engines. Where
+ * no revision shows that somebody changed the currency, that USD goes out of the draft, the revisions and the snapshots alike, so nothing
+ * looks changed or waits for a publish. Prices are shown in USD as before.
+ */
+function siteV7(db: SiteDb): void {
+  if (!db.get("SELECT 1 FROM meta WHERE key='settings' AND json_extract(value, '$.currency')='USD'")) return;
+  if (db.get("SELECT 1 FROM revisions WHERE entity='settings' AND json_extract(before, '$.currency') IS NOT json_extract(after, '$.currency')")) return;
+  db.run("UPDATE meta SET value=json_remove(value, '$.currency') WHERE key='settings'");
+  db.run("UPDATE revisions SET before=json_remove(before, '$.currency'), after=json_remove(after, '$.currency') WHERE entity='settings'");
+  const without = new Map<string, string>();
+  for (const { id, manifest } of db.all<{ id: number; manifest: string }>('SELECT id, manifest FROM snapshots')) {
+    const keys = JSON.parse(manifest) as Record<string, string>;
+    const old = keys.settings!;
+    if (!without.has(old)) {
+      const { currency: _, ...settings } = JSON.parse(db.get<{ body: string }>('SELECT body FROM objects WHERE hash=?', old)?.body ?? '{}') as Record<string, unknown>;
+      const body = stableJson(settings);
+      without.set(old, sha256Hex(body));
+      db.run('INSERT OR IGNORE INTO objects(hash, body) VALUES(?, ?)', without.get(old)!, body);
+    }
+    db.run('UPDATE snapshots SET manifest=? WHERE id=?', JSON.stringify({ ...keys, settings: without.get(old) }), id);
+  }
+}
+
 const instanceV1 = (p: string) => `
 CREATE TABLE IF NOT EXISTS ${p}meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ${p}sites(slug TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -190,18 +216,79 @@ CREATE TABLE IF NOT EXISTS ${p}journal(
 );
 `;
 
-function migrate(db: SiteDb, steps: string[], meta = 'meta'): void {
+/**
+ * v2 (additive): the apps that somebody connected by signing in (oauth.ts). Codes and tokens are stored as sha256 hashes only.
+ * A grant is what one person gave one app on one site; when the access ends, its rows go and the journal keeps what happened.
+ * `rate_limits` is the table of the same name in a site database, for limits that belong to the installation.
+ */
+const instanceV2 = (p: string) => `
+CREATE TABLE IF NOT EXISTS ${p}oauth_clients(id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT);
+CREATE TABLE IF NOT EXISTS ${p}oauth_codes(
+  hash TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  site TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  grant_id TEXT
+);
+CREATE TABLE IF NOT EXISTS ${p}oauth_grants(
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  site TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ${p}oauth_tokens(hash TEXT PRIMARY KEY, kind TEXT NOT NULL, grant_id TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT);
+CREATE INDEX IF NOT EXISTS ${p}oauth_tokens_grant ON ${p}oauth_tokens(grant_id);
+CREATE TABLE IF NOT EXISTS ${p}rate_limits(key TEXT PRIMARY KEY, until INTEGER NOT NULL, n INTEGER NOT NULL);
+`;
+
+/** One change of the database. `breaks`: programs older than this release cannot use the database after it. Leave it out for what they do not notice: a new table, a new column, a value that has a default. */
+interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
+
+/** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
+const FIRST = { release: '1.0.0', site: 6, instance: 1 };
+
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }];
+const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }];
+
+/** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */
+export const oldestStep = (steps: Step[], first: number): number => Math.max(first, steps.findLastIndex((s) => s.breaks) + 1);
+/** The oldest release that can use the database of this one: an upgrade can be taken back as far as this (docs/upgrade.md). */
+export const oldestRelease = (...lists: Step[][]): string => lists.flat().map((s) => s.breaks).filter((r) => r !== undefined)
+  .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0] ?? FIRST.release;
+export const OLDEST_RELEASE = oldestRelease(SITE_STEPS, instanceSteps(''));
+
+/**
+ * Changes go forward only. `schema_steps` counts the steps that were done. `schema_version` is the number that a program compares with its own and
+ * refuses when it is higher, 1.0.0 already did: it names the oldest program that can still use the database, so an older release works again
+ * after an upgrade and finds nothing to do, and the next upgrade goes on where the last one stopped. All steps are done or none.
+ */
+export function migrate(db: SiteDb, steps: Step[], first: number, meta = 'meta'): void {
   db.exec(`CREATE TABLE IF NOT EXISTS ${meta}(key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-  const cur = Number(db.get<{ value: string }>(`SELECT value FROM ${meta} WHERE key='schema_version'`)?.value ?? 0);
-  if (cur > steps.length) throw new Error(`Database schema version ${cur} is newer than this Keelzen build (${steps.length}). Upgrade Keelzen.`);
-  for (let v = cur; v < steps.length; v++) {
-    db.transaction(() => {
-      db.exec(steps[v]!);
-      db.run(`INSERT INTO ${meta}(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, String(v + 1));
-    });
-  }
+  const read = (key: string) => { const v = db.get<{ value: string }>(`SELECT value FROM ${meta} WHERE key=?`, key)?.value; return v === undefined ? undefined : Number(v); };
+  const oldest = read('schema_version') ?? 0;
+  if (oldest > steps.length) throw new Error(`Database schema version ${oldest} is newer than this Keelzen build (${steps.length}). Upgrade Keelzen.`);
+  const done = read('schema_steps') ?? oldest;
+  const now = oldestStep(steps, first);
+  if (done > steps.length || (done === steps.length && oldest === now)) return;
+  db.transaction(() => {
+    for (const { up } of steps.slice(done)) if (typeof up === 'string') db.exec(up); else up(db);
+    for (const [key, value] of [['schema_steps', steps.length], ['schema_version', now]] as const) {
+      db.run(`INSERT INTO ${meta}(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, String(value));
+    }
+  });
 }
 
-export const migrateSite = (db: SiteDb) => migrate(db, [SITE_V1, SITE_V2, SITE_V3, SITE_V4, SITE_V5, SITE_V6]);
+export const migrateSite = (db: SiteDb) => migrate(db, SITE_STEPS, FIRST.site);
 /** `prefix` goes before every instance table name, for an instance that shares its database with a site (both have `meta` and `journal`). */
-export const migrateInstance = (db: SiteDb, prefix = '') => migrate(db, [instanceV1(prefix)], `${prefix}meta`);
+export const migrateInstance = (db: SiteDb, prefix = '') => migrate(db, instanceSteps(prefix), FIRST.instance, `${prefix}meta`);

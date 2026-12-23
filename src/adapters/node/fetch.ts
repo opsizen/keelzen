@@ -21,14 +21,14 @@ export class NodeFetcher implements Fetcher {
     return (await dns.promises.lookup(host, { all: true, verbatim: true })).map((a) => ({ address: a.address, family: a.family }));
   }
 
-  private async vet(u: URL, field?: string): Promise<Resolved> {
+  private async vet(u: URL, allowPrivate: boolean, field?: string): Promise<Resolved> {
     const h = u.hostname.replace(/^\[|\]$/g, '');
     const fam = net.isIP(h);
     if (fam) return { address: h, family: fam };
     let addrs: Resolved[] = [];
     try { addrs = await this.resolve(h); } catch { fetchFailed(field); }
     if (!addrs.length) fetchFailed(field);
-    if (!this.opts.allowPrivate && addrs.some((a) => isPrivateAddress(a.address))) forbiddenUrl(field);
+    if (!allowPrivate && addrs.some((a) => isPrivateAddress(a.address))) forbiddenUrl(field);
     return addrs[0]!;
   }
 
@@ -80,11 +80,12 @@ export class NodeFetcher implements Fetcher {
     const maxBytes = opts.maxBytes ?? 5 * 1024 * 1024;
     const maxRedirects = opts.maxRedirects ?? 5;
     const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
-    let u = assertPublicHttpUrl(raw, opts.field, { allowPrivate: this.opts.allowPrivate });
+    const allowPrivate = !!this.opts.allowPrivate && !opts.publicOnly;
+    let u = assertPublicHttpUrl(raw, opts.field, { allowPrivate });
     let method = opts.method ?? 'GET';
     let body = opts.body;
     for (let hop = 0; ; hop++) {
-      const addr = await this.vet(u, opts.field);
+      const addr = await this.vet(u, allowPrivate, opts.field);
       let res: FetchedResponse;
       try {
         res = await this.once(u, addr, { method, headers: opts.headers ?? {}, body, maxBytes, field: opts.field }, deadline);
@@ -96,7 +97,7 @@ export class NodeFetcher implements Fetcher {
       if (hop >= maxRedirects) return fetchFailed(opts.field, 'too many redirects');
       let next: URL;
       try { next = new URL(res.headers.location, u); } catch { return fetchFailed(opts.field); }
-      u = assertPublicHttpUrl(next, opts.field, { allowPrivate: this.opts.allowPrivate });
+      u = assertPublicHttpUrl(next, opts.field, { allowPrivate });
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';
         body = undefined;

@@ -5,7 +5,7 @@ import { ItemTypeSchema, SeoSchema, idStr, localeStr, slugStr, type Entry, type 
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { mergePatch, slugify } from '../core/util.js';
-import { buildUrlTable } from '../core/urls.js';
+import { buildUrlTable, type AddressHolder } from '../core/urls.js';
 import { isEntryDate, today } from '../core/dates.js';
 import { checkUnused, refGroups, resolveRef } from '../core/refs.js';
 
@@ -24,12 +24,15 @@ function mustType(ctx: RunCtx, id: string): ItemType {
 }
 
 /**
- * Check entry fields against the type declaration; returns the cleaned field map. Refs come as id, slug or group and are stored as group.
- * `had`: the fields as they are stored; none for a new entry. A ref that is there already may name an entry that is gone, so the other fields can still be edited.
+ * Check the fields that somebody sends against the type declaration; returns all fields of the entry as they are to be stored. Refs come as
+ * id, slug or group and are stored as group. `had`: the fields as they are stored; none for a new entry. They stay unless they are sent, also
+ * those that the type no longer has, and a ref to an entry that is gone.
  */
 export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Record<string, unknown>, had?: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = { ...had };
   for (const [k, v] of Object.entries(fields)) {
+    if (v === null || v === '') delete out[k];
+    if (v === null && had) continue;
     const f = t.fields.find((x) => x.name === k);
     if (!f && (BESIDE_FIELDS.includes(k) || (!had && AT_CREATE.includes(k)))) {
       fail('field_unknown', `"${k}" is no field of type "${t.name}": every entry has it, and it belongs next to "title", not in "fields".`,
@@ -52,7 +55,7 @@ export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Re
         const groups = [...new Set((Array.isArray(v) ? v as string[] : [v as string]).map((x) => resolveRef(targets, f!.to!, x, locale)
           ?? (refGroups(had?.[k]).includes(x) ? x : undefined)
           ?? fail('ref_not_found', `Field "${k}": there is no ${f!.to} entry "${x}".`, `Use a slug or id${targets.length ? ` (${[...new Set(targets.map((e) => e.slug))].slice(0, 20).join(', ')})` : ''}, or create it first: entries.create {"type":"${f!.to}","title":"…"}.`, `fields.${k}`)))];
-        if (groups.length) out[k] = f!.many ? groups : groups[0];
+        if (groups.length) out[k] = f!.many ? groups : groups[0]; else delete out[k];
         continue;
       }
       case 'richtext': {
@@ -65,7 +68,7 @@ export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Re
     }
     out[k] = v;
   }
-  for (const f of t.fields) if (f.required && (out[f.name] === undefined || out[f.name] === '')) fail('field_required', `Field "${f.name}" is required for ${t.name}.`, `Send fields.${f.name}.`, `fields.${f.name}`);
+  for (const f of t.fields) if (f.required && (!had || f.name in fields) && (out[f.name] === undefined || out[f.name] === '')) fail('field_required', `Field "${f.name}" is required for ${t.name}.`, `Send fields.${f.name}.`, `fields.${f.name}`);
   return out;
 }
 
@@ -102,7 +105,7 @@ define({
 });
 
 define({
-  name: 'types.delete', title: 'Delete an item type', scope: 'design', write: true, destructive: true,
+  name: 'types.delete', title: 'Delete an item type', scope: 'design', write: true,
   description: 'Only when it has no entries (delete them first) and no ref field of another type points to it; the error names type and field.',
   input: o({ id: idStr }),
   run(ctx, input) {
@@ -162,7 +165,7 @@ export function createEntry(ctx: RunCtx, input: z.infer<typeof createInput>) {
   let slug = base;
   if (taken(slug) && (input.slug === undefined || !t.url)) for (let i = 2; taken(slug); i++) slug = `${base.slice(0, 76)}-${i}`;
   const other = taken(slug);
-  if (other) fail('slug_taken', `Slug "${slug}" is already used by the ${input.type} entry "${other.id}" ("${other.title}") in locale "${L}"; entries of this type have pages at ${t.url}, so the URL must be unique.`, 'Choose another slug, or leave slug out to get a free one.', 'slug');
+  if (other) fail('slug_taken', `Slug "${slug}" is already used by the ${input.type} entry "${other.id}" ("${other.title}") in locale "${L}"; entries of this type have pages at ${t.url}, so the URL must be unique.`, 'Choose another slug, or leave slug out to get a free one.', 'slug', { holder: { kind: 'entry', id: other.id, title: other.title } satisfies AddressHolder });
   let id = input.id ?? `${input.type}-${slug}${L === def ? '' : '-' + L.toLowerCase()}`.slice(0, 80);
   if (!input.id) for (let i = 2; ctx.site.entry(id); i++) id = `${input.type}-${slug}-${i}`.slice(0, 80);
   if (ctx.site.entry(id)) fail('entry_exists', `Entry "${id}" already exists.`, 'Use entries.update.', 'id');
@@ -180,7 +183,7 @@ export function createEntry(ctx: RunCtx, input: z.infer<typeof createInput>) {
 }
 
 define({
-  name: 'entries.create', title: 'Create an entry', scope: 'content', write: true, atomic: true,
+  name: 'entries.create', title: 'Create an entry', scope: 'content', write: true, additive: true, atomic: true,
   description: 'Fields are checked against the type. A ref field takes slugs or ids of entries. date stands next to title, not in fields; an article without it gets today\'s date. Link translations with translationOf. sections: optional extra sections on the entry page. Slugs are unique per type and locale: a slug made from the title gets "-2", "-3"… when taken; an explicit slug that is taken is an error only for types with entry pages (url), list-only types get the suffix too (see slugAdjusted in the answer). Refused (address_taken) when a page or an entry of another type has the address; the error names it.',
   input: createInput,
   example: { type: 'service', title: 'Brake check', fields: { category: 'brakes', price: 45, duration: 30 }, order: 2 },
@@ -189,7 +192,7 @@ define({
 
 define({
   name: 'entries.update', title: 'Update an entry', scope: 'content', write: true, atomic: true,
-  description: 'fields and seo merge (null deletes a field). date, slug and status stand next to title, not in fields. A slug that leads to an address in use is refused. ifUpdatedAt: the updatedAt of the version you read (entries.get); refused (entry_changed) when the entry was saved again since.',
+  description: 'fields and seo merge (null deletes a field). Only the fields you send are checked: the value of a field that the type no longer has stays until you send it as null. date, slug and status stand next to title, not in fields. A slug that leads to an address in use is refused. ifUpdatedAt: the updatedAt of the version you read (entries.get); refused (entry_changed) when the entry was saved again since.',
   input: o({
     id: idStr, title: z.string().min(1).max(200).optional(), slug: slugStr.optional(), status: statusEnum.optional(), fields: z.record(z.string(), z.unknown()).optional(),
     sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), date: entryDate.nullable().optional(), order: z.number().int().optional(),
@@ -201,7 +204,7 @@ define({
     if (!e) fail('entry_not_found', `No entry "${input.id}".`, 'List entries with entries.list.', 'id');
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== e!.updatedAt) fail('entry_changed', `Entry "${input.id}" was saved again at ${e!.updatedAt}. Nothing was changed.`, 'Read it with entries.get, check what is new, and send the updatedAt of that version.', 'ifUpdatedAt');
     const t = mustType(ctx, e!.type);
-    const fields = input.fields ? checkFields(ctx, t, e!.locale, mergePatch(e!.fields, input.fields) as Record<string, unknown>, e!.fields) : e!.fields;
+    const fields = input.fields ? checkFields(ctx, t, e!.locale, input.fields, e!.fields) : e!.fields;
     const next: Entry = {
       ...e!, fields,
       ...(input.title !== undefined ? { title: input.title } : {}),
@@ -219,7 +222,7 @@ define({
 });
 
 define({
-  name: 'entries.delete', title: 'Delete an entry', scope: 'content', write: true, atomic: true, destructive: true,
+  name: 'entries.delete', title: 'Delete an entry', scope: 'content', write: true, atomic: true,
   description: 'Refused while other entries refer to it with a ref field (articles of a category); the error names them.',
   input: o({ id: idStr }),
   run(ctx, input) {

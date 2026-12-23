@@ -95,7 +95,9 @@ the admin names it.
 - `cover` is on the card, on top of the article, in the feed, and the picture that is shown when somebody shares the link.
   Apps show no SVG or AVIF there: such an article is shared with the share image of the site, which is set on the **SEO** screen or with
   `site.update {"patch":{"seo":{"image":"/media/share.jpg"}}}`.
-- `body` is HTML. Pictures in it get their size and smaller AVIF/WebP versions like everywhere else; a missing file blocks publishing.
+- `body` is HTML. Pictures in it get their size and smaller AVIF/WebP versions like everywhere else, and each is loaded in the size it is
+  drawn at; `sizes` on an `<img>` overrides that. A missing file blocks publishing. A table that is wider than the screen scrolls by
+  itself, also with the arrow keys, and a shadow shows at which edge it goes on.
 - `categories` and `author` take the slug or id of the entries.
 - `date` stands next to `title`, not in `fields`, and so do `slug` and `status`. It is a day (`2027-01-31`) or a full time with its offset
   (`2027-01-31T08:00:00-06:00`). Without it the article gets today's date in the time zone of the site. Articles are sorted by it. **A date
