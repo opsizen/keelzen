@@ -1,6 +1,6 @@
 // Section and page editor against a server where somebody else saves in the same moment.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { applyOps } from '../../src/core/html/ops';
 import { ApiError } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
@@ -62,14 +62,14 @@ describe('section editor', () => {
     await screen.findByDisplayValue('By Kim');
     await type('By Kim', 'Agreed');
     await press(/^Save/);
-    await vi.waitFor(() => expect(db.html).toBe(section('Agreed', 'Text')));
+    await waitFor(() => expect(db.html).toBe(section('Agreed', 'Text')));
   });
 
   it('puts an edit into the version of somebody who changed another text, each time one arrives', async () => {
     const db = open(editor, (n) => { if (n <= 2) db.html = section('Title', `Kim ${n}`); });
     await type('Title', 'Mine');
     await press(/^Save/);
-    await vi.waitFor(() => expect(db.html).toBe(section('Mine', 'Kim 2')));
+    await waitFor(() => expect(db.html).toBe(section('Mine', 'Kim 2')));
     await screen.findByDisplayValue('Kim 2');
   });
 
@@ -81,10 +81,10 @@ describe('section editor', () => {
     await screen.findByText(/Overwrite their version/);
     expect(db.html).toBe(section('Kim 1', 'Text'));
     await press('Overwrite');
-    await vi.waitFor(() => expect(db.html).toBe(section('Kim 2', 'Text')));
+    await waitFor(() => expect(db.html).toBe(section('Kim 2', 'Text')));
     await screen.findByText(/Overwrite their version/);
     await press('Overwrite');
-    await vi.waitFor(() => expect(db.html).toBe(section('Mine', 'Text')));
+    await waitFor(() => expect(db.html).toBe(section('Mine', 'Text')));
   });
 });
 
@@ -103,7 +103,7 @@ describe('page editor', () => {
     fireEvent.submit(document.querySelector('form')!);
     await screen.findByText(/Somebody else changed this page/);
     await press('Overwrite');
-    await vi.waitFor(() => expect(db.page.title).toBe('Mine'));
+    await waitFor(() => expect(db.page.title).toBe('Mine'));
   });
 
   it('moving a section never drops one that somebody added meanwhile, and shows it', async () => {
@@ -113,6 +113,6 @@ describe('page editor', () => {
     await screen.findByText('new');
     expect(db.page.sections).toEqual(['s', 'b', 'new']);
     await down();
-    await vi.waitFor(() => expect(db.page.sections).toEqual(['b', 's', 'new']));
+    await waitFor(() => expect(db.page.sections).toEqual(['b', 's', 'new']));
   });
 });

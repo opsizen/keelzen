@@ -12,5 +12,6 @@ export default defineConfig({
   resolve: { alias: { '@inter': fileURLToPath(new URL('./node_modules/@fontsource-variable/inter/files', import.meta.url)) } },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022', assetsInlineLimit: 0, modulePreload: { polyfill: false }, reportCompressedSize: true },
   server: { port: 5183, strictPort: true, proxy: Object.fromEntries(['/api', '/_kz', '/media', '/mcp'].map((p) => [p, { target: api, changeOrigin: false }])) },
-  test: { environment: 'happy-dom', include: ['tests/**/*.test.{ts,tsx}'] },
+  // The time limit ends a test that hangs. It leaves room for several of the waits that tests/setup.ts allows.
+  test: { environment: 'happy-dom', include: ['tests/**/*.test.{ts,tsx}'], setupFiles: ['tests/setup.ts'], testTimeout: 180_000 },
 } as never);

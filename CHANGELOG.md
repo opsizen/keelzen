@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can work in the admin on a slow or busy computer without a key or click going to the wrong place: a dialog and the command palette are open from the moment they are on the page, where the page behind could still take them before. `npm run test:admin` no longer fails by chance on such a machine.
+
 ## 1.0.0 — 2026-12-23
 
 - You can run the whole of Keelzen (site, admin, MCP, publishing and forms) on Cloudflare Workers: try it with `npm run start:workers`, no Cloudflare account needed; see `docs/workers.md`.

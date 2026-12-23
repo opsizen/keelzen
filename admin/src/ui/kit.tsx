@@ -1,5 +1,5 @@
 // Shared UI: icons, buttons, cards, toasts, confirm and modal dialogs, empty/loading states, data loading hook.
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ApiError, errText } from '../lib/api';
 import { useT } from '../i18n';
 
@@ -190,13 +190,21 @@ export function useAction() {
 }
 
 // ---- dialogs ----
+/**
+ * Opens a <dialog> in the same step that puts it on the page. In a plain effect a busy machine leaves it there closed for a while:
+ * nobody sees it, and keys and clicks still go to the page behind it.
+ */
+export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>): void {
+  useLayoutEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } }
+  }, [ref]);
+}
+
 export function Modal({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } }
-  }, []);
+  useOpenDialog(ref);
   return (
     <dialog ref={ref} className={'modal' + (wide ? ' wide' : '')} onCancel={(e) => { e.preventDefault(); onClose(); }} aria-labelledby={id}>
       <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="x" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>

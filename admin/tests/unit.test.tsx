@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { useLayoutEffect } from 'react';
 import { describe, expect, it, afterEach, vi as vitest } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import en from '../src/i18n/en.json';
 import vi from '../src/i18n/vi.json';
 import { loadDict, makeFmt, translate } from '../src/i18n';
@@ -18,11 +19,12 @@ import Agents from '../src/screens/Agents';
 import ArticleEditor from '../src/screens/ArticleEditor';
 import Items from '../src/screens/Items';
 import Media from '../src/screens/Media';
+import Palette from '../src/screens/Palette';
 import Publish from '../src/screens/Publish';
 import { actorName, changedText, coerceField, contrastRatio, dayIn, loc, mcpConfigs, moveItem, translationMatrix, type Entry, type ItemType, type MediaItem, type PageSummary } from '../src/screens/shared';
 import BodyEditor from '../src/ui/BodyEditor';
 import { PictureInput } from '../src/ui/Pictures';
-import { ConfirmProvider, ErrorBox, ToastProvider } from '../src/ui/kit';
+import { ConfirmProvider, ErrorBox, Modal, ToastProvider } from '../src/ui/kit';
 import { Login } from '../src/screens/Login';
 
 afterEach(cleanup);
@@ -340,7 +342,7 @@ describe('article editor', () => {
     await screen.findByText(/Somebody else changed this article/);
     expect(s.now().title).toBe('Kim 2');
     await press('Overwrite');
-    await vitest.waitFor(() => expect(s.now().title).toBe('Mine'));
+    await waitFor(() => expect(s.now().title).toBe('Mine'));
   });
   it('the form of an entry asks too before it replaces a newer version', async () => {
     const def = { id: 'service', name: 'Service', fields: [{ name: 'note', label: 'Note', type: 'text' }] } as ItemType;
@@ -355,7 +357,7 @@ describe('article editor', () => {
     fireEvent.submit(document.querySelector('#entry-form')!);
     await screen.findByText(/Somebody else changed this entry/);
     await press('Overwrite');
-    await vitest.waitFor(() => expect(document.querySelector('#entry-form')).toBe(null));
+    await waitFor(() => expect(document.querySelector('#entry-form')).toBe(null));
     expect(s.now().fields).toEqual({ note: 'Old' });
   });
   it('the menu shows the blog when the site has a type for articles', () => {
@@ -509,6 +511,16 @@ describe('components', () => {
     expect(screen.getByRole('alert').textContent).toContain('Section HTML is not allowed');
     expect(screen.getByText(/Remove the script/)).toBeTruthy();
     expect(screen.getByText(/Unsafe <script>/)).toBeTruthy();
+  });
+  it.each([
+    ['a dialog', <Modal title="Confirm" onClose={() => {}}>Sure?</Modal>],
+    ['the command palette', <SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: ['read'], site: null }, [], () => {})}><Palette onClose={() => {}} /></SessionCtx.Provider>],
+  ])('%s is open in the same step that puts it on the page, so nothing meets it closed on a busy machine', (_name, ui) => {
+    const open: boolean[] = [];
+    // Runs before the page can change again, and before every plain effect.
+    const Look = () => { useLayoutEffect(() => { open.push(document.querySelector('dialog')!.open); }, []); return null; };
+    render(<>{ui}<Look /></>);
+    expect(open).toEqual([true]);
   });
   it('Login submits the trimmed token and shows server errors', async () => {
     let got = '';

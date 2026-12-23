@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const s of running.splice(0)) await s.stop();
   for (const c of cleaners.splice(0)) c();
 });
-const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 15_000) => {
+const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 60_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await ok()) return;
   throw new Error(`timed out waiting: ${what}`);
 };

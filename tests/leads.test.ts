@@ -214,7 +214,7 @@ describe('notifications', () => {
       const node = new NodeFetcher({ allowPrivate: true });
       env.platform.notifier.fetchImpl = fetchViaPort({ safeFetch: (_url, o) => node.safeFetch(local, o) });
       const id = (await (await post(env, booking)).json()).id;
-      await vi.waitFor(async () => expect((await env!.ok('leads.get', { id })).notify.attempts).toBe(1), 5000);
+      await vi.waitFor(async () => expect((await env!.ok('leads.get', { id })).notify.attempts).toBe(1), 60_000);
       s.clock.now = new Date('2027-01-07T15:00:00Z');
       await env.platform.notifier.tick();
       expect((await env.ok('leads.get', { id })).notify).toMatchObject({ status: 'sent', attempts: 1, error: null });

@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { useSession } from '../lib/session';
 import { go, href, siteHref } from '../lib/router';
 import { useT } from '../i18n';
-import { Icon } from '../ui/kit';
+import { Icon, useOpenDialog } from '../ui/kit';
 import { navItems } from '../lib/nav';
 import type { ItemType, PageSummary } from './shared';
 
@@ -18,9 +18,8 @@ export default function Palette({ site, types, onClose }: { site?: string; types
   const [pages, setPages] = useState<PageSummary[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const ref = useRef<HTMLDialogElement>(null);
+  useOpenDialog(ref);
   useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } }
     input.current?.focus();
     if (site && s.can('pages.list')) api.call<{ pages: PageSummary[] }>('pages.list', {}, site).then((r) => setPages(r.pages), () => undefined);
   }, [site, s]);
