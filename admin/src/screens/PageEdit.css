@@ -1,0 +1,24 @@
+/* A page beside what can be changed on it. */
+.pe{display:grid;gap:20px;align-items:start}.pe.two{grid-template-columns:minmax(0,1fr) minmax(360px,.52fr);gap:28px}.two>.pe-a{position:sticky;top:84px}
+.pe .page-h h1{font-size:24px}.pe-t{display:flex}.pe-t button{flex:1 1 auto;justify-content:center;min-height:42px;padding-inline:8px}
+
+/* the page as it will look: over it a frame for each section, with its name, and the mark of the field that is being typed in */
+.pv-box{position:relative;height:calc(100dvh - 330px);min-height:400px;overflow:auto;background:var(--surface-2);scrollbar-width:thin}.pv.full .pv-box{height:auto;min-height:300px;overflow:visible}
+.pv-page{position:relative;margin-inline:auto;overflow:hidden}
+.pv-over{position:absolute;inset:0;overflow:hidden;pointer-events:none}.pv-s{position:absolute;inset-inline:0;pointer-events:auto}.pv-s::after{content:"";position:absolute;inset:2px;border:2px solid transparent;border-radius:4px}
+.pv-s:is(:hover,.hint)::after{border-color:color-mix(in srgb,var(--info) 55%,transparent)}.pv-s.on::after{border-color:var(--info)}.pv-n{position:absolute;inset-block-start:2px;inset-inline-start:2px;max-width:min(70%,340px);padding:3px 10px;border-radius:4px 0;background:var(--info);color:var(--surface);font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pv-s:not(:hover,.hint,.on) .pv-n{opacity:0}
+.pv-m{position:absolute;border:2px solid var(--info);border-radius:5px;background:color-mix(in srgb,var(--info) 12%,transparent)}
+
+/* the list of the sections */
+.secs>li{gap:6px;padding:4px 8px 4px 4px}.secs>li:hover{background:var(--surface-2);border-radius:var(--r-l)}.secs .grow{display:grid;gap:4px;padding:10px 4px}.secs b{line-height:1.35}.secs .off b{color:var(--muted)}
+.secs.dragging{display:flex;flex-direction:column;cursor:grabbing;user-select:none}.secs .held{z-index:1;box-shadow:var(--sh-l)}
+.secs-f{padding:12px 16px 16px;border-top:1px solid var(--line)}.dot{flex:none;width:32px;height:32px;padding:11px;background:var(--keel) content-box}
+
+/* one section, and the details of the page */
+.sec{padding:18px 20px 22px}.sec h3{margin-top:8px}.sec-h{gap:0 2px}.flip .ic{transform:scaleY(-1)}.sec-h>:is(h2,p){flex:1 0 100%;margin-top:8px;overflow-wrap:anywhere}.sec-h>p{gap:4px 12px}
+.fields{gap:18px}.fg:not(.first,.f-picture){margin-top:-10px}.f-heading .inp{font-weight:620}.fields .inp{min-height:44px}.fields .link-pick{color:var(--ink-2)}
+
+/* what a new section starts with */
+.lay{--w:130px;gap:12px}.lay .choice{flex-direction:column}
+.lay svg{border-radius:var(--r-s);background:var(--surface-2);fill:none;stroke:var(--line-2);stroke-width:4;stroke-linecap:round}.lay .sk-h{stroke:var(--ink-2);stroke-width:5}.lay .sk-p{stroke:var(--muted);stroke-width:1.5;stroke-linejoin:round}.lay .sk-b{stroke:var(--ink);stroke-width:9}
+@media (max-width:760px){.pe{gap:14px}.pv-bar .seg button{padding-inline:16px;min-height:40px}.one .pv-box{height:34dvh;min-height:200px}.one :is(.pv-bar,.page-h){display:none}.sec{padding:14px 16px 20px}.secs .grow{padding-block:12px}.secs .grab{width:40px}}

@@ -44,7 +44,7 @@ export function RefPicker({ field, label, value, onChange, locale, readOnly }: {
       {!readOnly && s.can('entries.create') && (
         <div className="row">
           <input className="inp sm grow" aria-label={t('blog.newName', { field: label })} placeholder={t('blog.newName', { field: label })} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void add(); } }} />
-          <Btn small icon="plus" busy={busy} disabled={!name.trim()} aria-label={`${t('common.add')}: ${label}`} onClick={add}>{t('common.add')}</Btn>
+          <Btn small icon="plus" busy={busy} disabled={!name.trim()} aria-label={t('common.addTo', { name: label })} onClick={add}>{t('common.add')}</Btn>
         </div>
       )}
     </>

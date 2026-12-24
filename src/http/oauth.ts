@@ -13,7 +13,7 @@ import type { Platform } from '../core/platform.js';
 import { hmacSha256Hex, safeEqual, sha256Hex } from '../core/sha256.js';
 import { escAttr, escHtml, randomHex } from '../core/util.js';
 import { t } from '../i18n/access.js';
-import { uiLocales } from '../i18n/index.js';
+import { langTag, uiLocales } from '../i18n/index.js';
 import type { PeopleRoutes } from './people.js';
 import { pageLocale, platformPage } from './platform-page.js';
 
@@ -157,7 +157,7 @@ export function mountOAuth(app: Hono, platform: Platform, h: Helpers, people: Pi
     return `<p class="langs">${uiLocales().filter((L) => L !== now).map((L) => {
       const q = new URL(c.req.url).searchParams;
       q.set('ui_locales', L);
-      return `<a href="?${escAttr(q.toString())}" lang="${L}" hreflang="${L}">${escHtml(t(L, 'connect.this_language'))}</a>`;
+      return `<a href="?${escAttr(q.toString())}" lang="${langTag(L)}" hreflang="${langTag(L)}">${escHtml(t(L, 'connect.this_language'))}</a>`;
     }).join(' ')}</p>`;
   };
   /** A request that must not be answered to its address: only the person hears about it. */

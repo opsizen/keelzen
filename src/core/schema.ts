@@ -9,7 +9,7 @@ import { EASE } from './motion.js';
 export const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color must be a 6-digit hex code, for example "#8a6624".');
 export const idStr = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/, 'Lowercase letters, digits and hyphens, starting with a letter or digit.');
 export const slugStr = z.string().regex(/^([a-z0-9][a-z0-9-]{0,79})?$/, 'Slug: lowercase letters, digits and hyphens ("" = locale home page).');
-export const localeStr = z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/, 'Locale: a BCP 47 language tag like "en", "vi" or "es-MX".');
+export const localeStr = z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/, 'Locale: a BCP 47 language tag like "en", "vi" or "es-MX"; Chinese is "zh" or "zh-CN" in simplified characters and "zh-TW" or "zh-HK" in traditional ones.');
 /** Links written by configuration: http(s), tel:, mailto:, a site path or #anchor — never javascript: or data:. */
 export const safeHref = z.string().max(2000).regex(/^(?:https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/, 'A link must start with https://, http://, tel:, mailto:, / or #.');
 
@@ -139,7 +139,7 @@ export const BusinessSchema = z.looseObject({
   email: z.string().optional(),
   address: z.looseObject({
     street: z.string().optional(), locality: z.string().optional(), region: z.string().optional(),
-    postalCode: z.string().optional(), country: z.string().optional(),
+    postalCode: z.string().optional(), country: z.string().optional().describe('Code like "US" or "JP". The site writes the parts of the address in the order of this country.'),
   }).optional(),
   geo: z.object({ lat: z.number(), lng: z.number() }).optional(),
   hours: z.array(hoursRow).optional().describe('Opening hours; rendered by <kz-slot name="hours">, the footer and schema.org. Several rows may name the same day (split shifts). A row {days, closed:true} marks closed days.'),
@@ -171,7 +171,10 @@ export const SettingsSchema = z.looseObject({
   primaryDomain: hostStr.optional().describe('The one public host name (for example "example.com"): canonical URLs, og:url, JSON-LD, sitemap, robots, llms.txt and the static export use https://<primaryDomain>. Default: the first mapped domain.'),
   redirectToPrimary: z.boolean().default(false).describe('Node server: 301-redirect page requests on other mapped domains (www, old domains) to primaryDomain. Never applies to localhost, IP addresses, /mcp, /api or /_kz.'),
   icon: z.string().regex(/^\/media\/[^\s"<>?#]+\.(png|svg)$/, 'icon must be a /media/… path to a PNG or SVG file (media.upload).').optional().describe('Site icon: a square PNG (at least 512×512) or SVG from media.upload. Serves /favicon.ico, /apple-touch-icon.png, /_kz/icon-192.png, /_kz/icon-512.png and /site.webmanifest, and adds the <link> tags.'),
-  logo: z.looseObject({ src: z.string().optional(), alt: z.string().optional(), text: z.string().optional() }).default({}),
+  logo: z.looseObject({
+    src: z.string().optional(), alt: z.string().optional(), text: z.string().optional(),
+    element: z.string().max(60).optional().describe('A custom element that a script of the site defines (scripts.list), like "my-logo": it stands in the header in place of the picture. Needs src: the picture stands inside it, people see it without JavaScript, and its shape keeps the room.'),
+  }).default({}),
   business: BusinessSchema.default({ type: 'LocalBusiness' }),
   header: z.looseObject({
     menu: z.string().default('main'),
@@ -244,6 +247,7 @@ export const ItemTypeSchema = z.object({
   template: z.string().optional().describe('Component rendered for each entry page; <kz-field name="…"> prints fields.'),
   card: z.string().optional().describe('Component rendered for each entry in <kz-slot name="list">.'),
   sort: z.string().optional().describe('Default order: "order", "title", "-date", or a field name (prefix "-" = descending). Without it: "order", and "-date" for articles.'),
+  order: z.number().int().optional().describe('Place of the type in types.list and the menu of the admin: lower first, equal ones by id; 0 until somebody sets one. Left out: it stays as it is.'),
 });
 export type ItemType = z.infer<typeof ItemTypeSchema>;
 

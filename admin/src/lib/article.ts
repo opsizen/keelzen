@@ -1,5 +1,4 @@
 // The form of an article: entry → form, form → input of entries.create and entries.update with only what changed.
-import { tryDecode } from '../../../src/core/util';
 import { coerceField, dayIn, mergeTyped, refValues, same, today, type Entry, type ItemType } from '../screens/shared';
 
 export interface ArticleForm {
@@ -49,22 +48,6 @@ export function articleInput(type: ItemType, f: ArticleForm, base: ArticleForm |
   }
   if (Object.keys(fields).length) out.fields = fields;
   return out;
-}
-
-/**
- * Paths of the media files that the article uses: in its picture and address fields, and the pictures and links of its text. Whole
- * addresses only: "cover.svg.png" is not "cover.svg", and an address that is only mentioned in a text is no use of the file.
- */
-export function articleFiles(type: ItemType, f: ArticleForm): Set<string> {
-  const addresses = type.fields.flatMap((t) => {
-    const v = String(f.fields[t.name] ?? '');
-    if (t.type === 'image' || t.type === 'url') return [v];
-    if (t.type !== 'richtext') return [];
-    const tpl = document.createElement('template');
-    tpl.innerHTML = v;
-    return [...tpl.content.querySelectorAll('img[src], a[href]')].map((el) => el.getAttribute(el.localName === 'img' ? 'src' : 'href')!);
-  });
-  return new Set(addresses.flatMap((a) => tryDecode(/^\/media\/([^?#]+)/.exec(a)?.[1] ?? '') || []));
 }
 
 /** After saving `sent`, the form shows what the server stored, except where somebody typed on while it was saved. */

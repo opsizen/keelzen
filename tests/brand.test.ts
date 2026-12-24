@@ -24,14 +24,15 @@ describe('the setup pages', () => {
       ['Site "Demo" is ready', 200, await post({ name: 'Demo', slug: 'demo', key: 'secret' })],
     );
     const icon = `data:image/svg+xml,${encodeURIComponent(PLATFORM_ICON)}`;
-    const brand = /--brand:(#[0-9a-f]{6});.*--brand-ink:(#[0-9a-f]{6});/.exec(read('admin/src/styles.css'))!;
+    const token = (name: string) => new RegExp(`--${name}:(#[0-9a-f]{3,6});`).exec(read('admin/src/styles/tokens.css'))![1]!;
     for (const [text, status, res] of pages) {
       const html = await res.text();
       expect(res.status, text).toBe(status);
       expect(html).toContain(text);
       expect(html).toContain(`<link rel="icon" href="${icon}" type="image/svg+xml">`);
       expect(html).toContain(`<img src="${icon}" alt=""`);
-      expect(html).toContain(`background:${brand[1]};color:${brand[2]};`);
+      expect(html).toContain(`body{margin:0;padding:2.5rem 1rem;background:${token('bg')};color:${token('ink')};`);
+      expect(html).toContain(`background:${token('ink')};color:${token('surface')};cursor`); // the main button
       // The pages load nothing, so the CSP has to allow a picture that is part of the page.
       expect(res.headers.get('content-security-policy')).toMatch(/img-src [^;]*data:/);
     }
@@ -47,7 +48,7 @@ describe('the setup pages', () => {
     expect(page).toMatch(/<html lang="vi">[^]*Tên website<input name="name"[^]*Tạo website<\/button>/);
     // Every text is there in Vietnamese: nothing is left of the English page but what is the same in both.
     const texts = (html: string) => html.replace(/<style>[^]*?<\/style>/, '').split(/<[^>]*>/).map((x) => x.trim()).filter((x) => /[a-z]{3}/i.test(x));
-    const english = texts(await get({ host: 'demo.test', 'accept-language': 'fr' }));
+    const english = texts(await get({ host: 'demo.test', 'accept-language': 'pt' }));
     expect(english).toContain('Create site');
     expect(texts(page).filter((x) => english.includes(x))).toEqual(['Keelzen', 'Email']);
 

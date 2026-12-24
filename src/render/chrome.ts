@@ -2,6 +2,8 @@
 // and the fixed bottom dock on phones (call + main action, ≥ 44 px targets).
 import { escAttr, escHtml } from '../core/util.js';
 import { icon, socialIcon } from '../core/icons.js';
+import { mediaItem } from '../core/media.js';
+import { logoElement } from '../core/scripts.js';
 import { pick, t } from '../i18n/index.js';
 import type { MenuItem } from '../core/schema.js';
 import { addressLine, hoursHtml, imgHtml, languagesHtml, telHref, type RenderCtx } from './expand.js';
@@ -32,13 +34,20 @@ function brand(ctx: RenderCtx): string {
   const s = ctx.data.settings;
   const href = ctx.locale !== s.defaultLocale && ctx.table.route(`/${ctx.locale}`) ? `/${ctx.locale}` : '/';
   const tagline = pick(s.tagline, ctx.locale, s.defaultLocale);
-  let inner: string;
+  let inner: string, label = '';
   if (s.logo.src) {
     const saved = ctx.imgSeen;
     inner = imgHtml(ctx, [{ name: 'src', value: s.logo.src }, { name: 'alt', value: s.logo.alt ?? s.name }, { name: 'sizes', value: '160px' }, { name: 'data-kz-priority', value: 'high' }]);
     ctx.imgSeen = saved; // the logo does not take the "first image" slot of the page content
+    const element = logoElement(ctx.data);
+    if (element) {
+      // The script may put something else in place of the picture: the shape stays on the element, and the name on the link.
+      const item = mediaItem(ctx.data, s.logo.src);
+      inner = `<${element} class="kzh-logo"${item?.width && item.height ? ` style="--kz-logo:${item.width}/${item.height}"` : ''}>${inner}</${element}>`;
+      label = ` aria-label="${escAttr(s.logo.alt || s.name)}"`;
+    }
   } else inner = `<span>${escHtml(s.logo.text ?? s.name)}${tagline ? `<small>${escHtml(tagline)}</small>` : ''}</span>`;
-  return `<a class="kzh-brand" href="${escAttr(href)}">${inner}</a>`;
+  return `<a class="kzh-brand" href="${escAttr(href)}"${label}>${inner}</a>`;
 }
 
 export function headerHtml(ctx: RenderCtx): string {

@@ -41,6 +41,8 @@ ask the owner; \`scripts_list\` shows which there are.
   the script fails: every page has to be readable like that.
 
   \`${calls.section}\`
+- As the logo of the header: \`site_update\` with \`logo\` \`{"src":"/media/logo.svg","element":"my-logo"}\`. The picture stands inside the element, is seen
+  without the script and keeps the room, so draw in its shape.
 - It loads only on pages that have one of its elements. \`everywhere: true\`, or a script without elements, is for every page. When the code computes the
   names of its elements, name them in \`elements\`.
 - Reserve the room of what it draws in the stylesheet (\`theme_setCss\`: height, \`aspect-ratio\`), so nothing moves when it starts. Stop motion for

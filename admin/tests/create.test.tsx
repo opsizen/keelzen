@@ -5,12 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { api, ApiError, type ErrorBody } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
-import Agents from '../src/screens/Agents';
 import ArticleEditor from '../src/screens/ArticleEditor';
-import Items from '../src/screens/Items';
+import Records from '../src/screens/Records';
 import PageEdit from '../src/screens/PageEdit';
 import Pages from '../src/screens/Pages';
-import Publish from '../src/screens/Publish';
 import Sites from '../src/screens/Sites';
 import type { ItemType } from '../src/screens/shared';
 import { FormModal } from '../src/ui/FormModal';
@@ -21,7 +19,7 @@ vi.mock('../src/ui/BodyEditor', () => ({ default: ({ label }: { label: string })
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const team = { id: 'team', name: 'Team', fields: [{ name: 'role', label: 'Role', type: 'text', required: true }] } as ItemType;
+const team = { id: 'team', name: 'Team', url: '/team/{slug}', fields: [{ name: 'role', label: 'Role', type: 'text', required: true }] } as ItemType;
 const posts = { id: 'posts', name: 'Article', kind: 'article', url: '/blog/{slug}', fields: [{ name: 'body', label: 'Text', type: 'richtext', required: true }] } as ItemType;
 const services = { id: 'services', locale: 'en', slug: 'services', title: 'Services', status: 'published', path: '/services', group: 'services', seo: {}, sections: [], translations: [], updatedAt: 'v1' };
 
@@ -47,7 +45,7 @@ function open(ui: React.ReactNode, command: string, error: ErrorBody) {
   vi.spyOn(api, 'call').mockImplementation(call as typeof api.call);
   const commands = ['pages.create', 'pages.translate', 'pages.update', 'entries.create', 'site.create', 'site.domains.add', 'auth.tokens.create', 'media.upload'];
   const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: null }, commands.map((name) => ({ name, title: '', scope: 'admin' as const, write: true })), () => {});
-  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: { name: 'Demo', locales: ['en', 'vi'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, types: [team, posts], error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call };
+  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: { name: 'Demo', locales: ['en', 'vi'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, types: [team, posts], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'en', setLocale: () => {}, call };
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return { sent, allow: () => { refused = false; } };
 }
@@ -59,20 +57,20 @@ const send = () => fireEvent.submit(document.querySelector('dialog form')!);
 
 const holder = (kind: 'page' | 'entry', title: string) => ({ holder: { kind, id: 'x', title } });
 const FOR_AGENTS = { message: 'Words for agents.', fix: 'Call a.command {json}.' };
-const newPage = async () => { await press('New page'); write('Title', 'What we do'); write('Slug', 'services'); };
-const newEntry = async () => { await press('New entry'); write('Title', 'Robin'); write('Role', 'Gardener'); };
+const newPage = async () => { await press('New page'); write('Title', 'What we do'); write('Address', 'services'); };
+const newEntry = async () => { await press('New entry'); write('Name', 'Robin'); write('Role', 'Gardener'); };
 const newSite = async () => { await press('New site'); write('Name', 'Another shop'); };
 const newDomain = async () => { await press('Domain'); write('Domain', 'example.com'); };
 
 describe('a refusal is said at the field of the dialog', () => {
   it.each<[string, React.ReactNode, () => Promise<void>, string, Partial<ErrorBody> & { code: string }, string, string]>([
-    ['New page, the address of a page', <Pages />, newPage, 'pages.create', { code: 'slug_taken', field: 'slug', data: holder('page', 'Services') }, 'Slug', 'The page “Services” has this address already.'],
-    ['New page, the address of an article', <Pages />, newPage, 'pages.create', { code: 'address_taken', field: 'slug', data: { path: '/services', ...holder('entry', 'Our services') } }, 'Slug', 'The entry “Our services” has this address already.'],
-    ['New page, an address of the server', <Pages />, newPage, 'pages.create', { code: 'address_reserved', field: 'slug' }, 'Slug', 'Keelzen uses this address itself.'],
-    ['New page, a slug with a wrong letter', <Pages />, newPage, 'pages.create', { code: 'invalid_input', field: 'slug', data: [{ field: 'slug', message: 'Slug: lowercase …' }] }, 'Slug', 'Use only small letters without accents, digits and hyphens'],
-    ['a translation', <Pages />, async () => { await press('Translate'); write('Slug', 'dich-vu'); }, 'pages.translate', { code: 'slug_taken', field: 'slug', data: holder('page', 'Dịch vụ') }, 'Slug', 'The page “Dịch vụ” has this address already.'],
-    ['New entry, the address of an entry', <Items type="team" />, newEntry, 'entries.create', { code: 'slug_taken', field: 'slug', data: holder('entry', 'Robin R.') }, 'Slug', 'The entry “Robin R.” has this address already.'],
-    ['New entry, a required field', <Items type="team" />, newEntry, 'entries.create', { code: 'field_required', field: 'fields.role' }, 'Role', 'Fill in this field.'],
+    ['New page, the address of a page', <Pages />, newPage, 'pages.create', { code: 'slug_taken', field: 'slug', data: holder('page', 'Services') }, 'Address', 'The page “Services” has this address already.'],
+    ['New page, the address of an article', <Pages />, newPage, 'pages.create', { code: 'address_taken', field: 'slug', data: { path: '/services', ...holder('entry', 'Our services') } }, 'Address', 'The entry “Our services” has this address already.'],
+    ['New page, an address of the server', <Pages />, newPage, 'pages.create', { code: 'address_reserved', field: 'slug' }, 'Address', 'Keelzen uses this address itself.'],
+    ['New page, a slug with a wrong letter', <Pages />, newPage, 'pages.create', { code: 'invalid_input', field: 'slug', data: [{ field: 'slug', message: 'Slug: lowercase …' }] }, 'Address', 'Use only the letters a to z, digits and hyphens'],
+    ['a translation', <Pages />, async () => { await press('“Services” in Vietnamese'); write('Address', 'dich-vu'); }, 'pages.translate', { code: 'slug_taken', field: 'slug', data: holder('page', 'Dịch vụ') }, 'Address', 'The page “Dịch vụ” has this address already.'],
+    ['New entry, the address of an entry', <Records type={team} />, newEntry, 'entries.create', { code: 'slug_taken', field: 'slug', data: holder('entry', 'Robin R.') }, 'Address', 'The entry “Robin R.” has this address already.'],
+    ['New entry, a required field', <Records type={team} />, newEntry, 'entries.create', { code: 'field_required', field: 'fields.role' }, 'Role', 'Fill in this field.'],
     ['New site, the id of a site', <Sites />, newSite, 'site.create', { code: 'site_exists', field: 'slug' }, 'Site id', 'Another site has this id already.'],
     ['New site, the domain of a site', <Sites />, newSite, 'site.create', { code: 'domain_taken', field: 'domain', data: { site: 'demo' } }, 'Domain', 'The site “demo” has this domain already.'],
     ['New site, a wrong currency', <Sites />, newSite, 'site.create', { code: 'invalid_input', field: 'currency', data: [{ field: 'currency', message: 'Invalid string' }] }, 'Currency', 'Use a code of three letters'],
@@ -115,8 +113,8 @@ it('the focus is at the field in the same step as the message, so a slow compute
 
 describe('a refusal that belongs to no field is said at the top of the dialog', () => {
   it.each<[string, React.ReactNode, () => Promise<void>, string]>([
-    ['New page', <Pages />, newPage, 'pages.create'], ['New entry', <Items type="team" />, newEntry, 'entries.create'], ['New site', <Sites />, newSite, 'site.create'],
-    ['Domain', <Sites />, newDomain, 'site.domains.add'], ['New token', <Agents />, async () => { await press('New token'); write('Name', 'claude'); }, 'auth.tokens.create'],
+    ['New page', <Pages />, newPage, 'pages.create'], ['New entry', <Records type={team} />, newEntry, 'entries.create'], ['New site', <Sites />, newSite, 'site.create'],
+    ['Domain', <Sites />, newDomain, 'site.domains.add'],
   ])('%s', async (_name, ui, fill, command) => {
     open(ui, command, { code: 'network', message: 'Could not reach the server.', fix: 'Check the connection and try again.' });
     await fill();
@@ -155,12 +153,12 @@ it('a site is created without a currency unless the person names one', async () 
 });
 
 describe('a refusal on a screen speaks to a person too', () => {
-  const said = () => [...document.querySelectorAll('.toast, .alert, .has-err')].map((x) => x.textContent).join(' ');
+  const said = () => [...document.querySelectorAll('.toast, .note, .has-err')].map((x) => x.textContent).join(' ');
 
   it('a new article without its text: the field has the name that the screen gives it', async () => {
     const { sent } = open(<ArticleEditor type="posts" />, 'entries.create', { code: 'field_required', field: 'fields.body', message: 'Field "body" is required for Article.', fix: 'Send fields.body.' });
-    fireEvent.change(await screen.findByLabelText(/^Title \*/), { target: { value: 'A new door' } });
-    await press(/^Save draft/);
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'A new door' } });
+    await press(/^Save$/);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect((await screen.findAllByText('Fill in “Text”.')).map((x) => !!x.closest('.toast'))).toEqual(expect.arrayContaining([true, false]));
     expect(screen.getByText('Fill in this field.').closest('.has-err')!.textContent).toMatch(/^Text \*/);
@@ -169,6 +167,7 @@ describe('a refusal on a screen speaks to a person too', () => {
 
   it('a page that moves to an address in use: no call for agents at the field or in the message', async () => {
     const { sent } = open(<PageEdit id="services" />, 'pages.update', { code: 'address_taken', field: 'slug', ...FOR_AGENTS, data: { path: '/x', ...holder('entry', 'Brakes') } });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Page details' }));
     fireEvent.change(await screen.findByDisplayValue('services'), { target: { value: 'brakes' } });
     fireEvent.submit(document.querySelector('form')!);
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -176,19 +175,27 @@ describe('a refusal on a screen speaks to a person too', () => {
     expect(texts.map((x) => !!x.closest('.has-err')).sort()).toEqual([false, true]);
     expect(said()).not.toMatch(/Words for agents|a\.command/);
   });
-
-  it('the check before a publish says what to do about an address that two have, without a call; other fixes stay', async () => {
-    open(<Publish />, 'publish', { code: 'x', message: '' });
-    const fixes = (await screen.findAllByText(/^— /)).map((x) => x.textContent);
-    expect(fixes).toEqual(['— Give it another address: change its slug.', '— Add alt.']);
-  });
 });
 
-it('the dialog for a new page says where an empty slug leads', async () => {
+it('the dialogs say which address it will be when nobody writes one, and leave it to the server then', async () => {
   const { sent } = open(<Pages />, 'pages.create', { code: 'network', message: 'No.' });
   await press('New page');
   write('Title', 'What we do');
-  expect(field('Slug').closest('.field')!.textContent).toContain('Empty = made from the title.');
+  const hint = () => field('Address').closest('.field')!.textContent;
+  expect(hint()).toContain('it will be /what-we-do.');
+  write('Title', 'Services');
+  await waitFor(() => expect(hint()).toContain('it will be /services-2.'));
+  write('Title', '私たちについて');
+  expect(hint()).toContain('it will be /page-2.');
   send();
-  await waitFor(() => expect(sent).toMatchObject([{ slug: 'what-we-do' }]));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual({ title: '私たちについて', locale: 'en', status: 'draft' });
+
+  cleanup();
+  const entries = open(<Records type={team} />, 'entries.create', { code: 'network', message: 'No.' });
+  await newEntry();
+  expect(hint()).toContain('it will be /team/robin.');
+  send();
+  await waitFor(() => expect(entries.sent).toHaveLength(1));
+  expect(entries.sent[0]).not.toHaveProperty('slug');
 });

@@ -1,0 +1,9 @@
+/* Assistants. The steps of connecting: a number, what to do, and what it takes right under it. */
+.cn{display:grid;gap:22px;max-width:720px;counter-reset:n}
+.cn>li{position:relative;display:grid;gap:10px;justify-items:start;min-height:32px;padding-inline-start:46px;counter-increment:n}.cn>li::before{content:counter(n);position:absolute;inset-inline-start:0;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--ink);color:var(--surface);font-weight:680}
+.cn>li:not(:last-child)::after{content:"";position:absolute;inset-block:38px -16px;inset-inline-start:15px;border-inline-start:2px solid var(--line)}
+.cn>li>p:first-child{padding-top:5px}.cn>li>:is(.cn-a,.cn-o,.note,pre,.picks){width:100%}
+.cn-a{gap:12px;min-width:0;padding:8px 8px 8px 14px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface-2)}.cn-a>:first-child{flex:1;min-width:0;padding:0;border:0;background:none;font-size:15px;overflow-wrap:anywhere}.cn-a q{font-weight:600}.cn-o{gap:4px}
+.cn-good li{display:flex;gap:10px}.cn-good li .ic{margin-top:2px;color:var(--muted)}
+.cn-lead{padding:0 20px 12px}.acc-f{padding:0 20px 14px;gap:10px 14px}.args{max-width:44ch}
+@media (min-width:761px){.acc td:nth-child(1){width:36%}.acc td:nth-child(2){width:22%}}@media (max-width:760px){.cn-lead,.acc-f{padding-inline:16px}.acc td{order:1;flex:1 0 100%;padding-inline-start:46px}.acc td:first-child{order:0;flex:1 1 55%;padding:0}.acc .num{order:0;flex:none;padding:0}}

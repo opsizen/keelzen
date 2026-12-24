@@ -64,7 +64,7 @@ ${topic.text(placeOf(origin, maxApiBody, slug))}`;
 export function skillMd(origin: string, maxApiBody: number, site?: { slug: string; name?: string }, version?: string): string {
   const { slug, bodyMB, fileMB } = placeOf(origin, maxApiBody, site?.slug);
   // Without the id, the preview shows the site of the address.
-  const [entry, page, visitor] = site ? [`&site=${slug}`, `?site=${slug}`, '&as=visitor'] : ['', '', '?as=visitor'];
+  const [entry, page, visitor, live] = site ? [`&site=${slug}`, `?site=${slug}`, '&as=visitor', '&as=live'] : ['', '', '?as=visitor', '?as=live'];
   return `---
 name: keelzen-${slug}
 description: Build and run ${site?.name ? `the website "${site.name}"` : 'websites'} on Keelzen through MCP — pages, HTML sections, design tokens, menus, contact and booking forms, leads, email notifications, item types, a blog, media, SEO, publish and rollback. Use when asked to create or change the site.
@@ -155,7 +155,7 @@ ${BUILD.services}
 \`\`\`
 7. **Contact** with a form. Leads are always stored. To get them by email, an admin token sets the mail service with the key of the
    owner (the last call here; other ways, on Cloudflare without a key: read topic \`mail\`) and tries it with \`notifications_test\`.
-   Without such a token ask the owner to do it on the admin screen Forms & leads.
+   Without such a token ask the owner to do it on the admin screen Forms.
 \`\`\`
 ${BUILD.form}
 ${BUILD.contactPage}
@@ -167,14 +167,14 @@ ${BUILD.notify}
 ${BUILD.menu}
 ${BUILD.footer}
 \`\`\`
-9. **SEO.** Each page has its own title (under 60 characters: what and where) and description (under 160):
+9. **SEO.** Each page has its own title (under 60 characters, of which a Chinese or Japanese one counts as two: what and where) and description (under 160):
    \`${BUILD.seo}\`
    Then the picture that apps show with a shared link: PNG, JPEG, WebP or GIF, best 1200×630, no SVG. One for the site, and \`image\` in
    \`seo_set\` for a page that deserves its own:
    \`${BUILD.share}\`
 10. **Check.** \`validate\`, then look at every page. With a browser, open
     \`${origin}/_kz/preview-entry?token=<TOKEN>${entry}&path=/\` once (it signs in for two hours and drops the token from the address),
-    then \`${origin}/_kz/preview/services${page}\` and so on (\`${visitor}\` leaves out drafts), at 390 px (phone) and 1440 px (computer) width: nothing scrolls sideways or is cut
+    then \`${origin}/_kz/preview/services${page}\` and so on (\`${visitor}\` leaves out drafts, \`${live}\` is the published version), at 390 px (phone) and 1440 px (computer) width: nothing scrolls sideways or is cut
     off, the menu opens, pictures are sharp and show the right part, buttons lead somewhere. Without a browser, read
     \`preview_render {"path":"/"}\` and ask the owner to look: a page in the admin has a preview with both widths.
 11. **Publish** when rule 1 allows: \`publish {"message":"First version of the site"}\`. Then open the live address and send the owner
@@ -191,7 +191,7 @@ Publish afterwards. For anything else (an older change, a live site that must be
 - **Settings** (\`site_get\` / \`site_update\`): name, tagline, description, \`locales\` (default \`["en"]\`), \`defaultLocale\`, \`currency\`
   (of the prices, like \`"EUR"\`; set it only when the owner named it: it is told to search engines as accepted, and prices without it are
   shown in USD), \`timezone\`, \`business\` (schema.org type, phone, email, address, geo, hours, hoursUnlisted, mapEmbed,
-  directionsUrl, sameAs), \`header\` (menu, sticky, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones), \`notFound\` (404 page: title, text, button),
+  directionsUrl, sameAs; with \`country\` in the address, like \`"JP"\`, it is written the way of that country), \`header\` (menu, sticky, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones), \`notFound\` (404 page: title, text, button),
   \`announcement\` (text, href, until ISO), \`seo\`, \`logo\`, \`icon\`, \`primaryDomain\`, \`redirectToPrimary\`.
 - **Site icon**: a square PNG (512×512) or SVG in the media, set as \`icon\` (\`"/media/brand/icon.png"\`). Keelzen makes the favicon,
   touch icon, manifest and head links from it.
@@ -201,7 +201,7 @@ Publish afterwards. For anything else (an older change, a live site that must be
 - **Opening hours**: \`business.hours\` rows \`{days:["Mo","Tu"], opens:"10:00", closes:"19:00"}\` (several rows per day = split shifts)
   or \`{days:["Su"], closed:true}\`. Days no row names show "Closed" — unless \`business.hoursUnlisted: "unknown"\`, which leaves them
   out everywhere (never invent a closing day). A booking form then needs \`booking.closedMessage\` for the days without hours.
-  The owner changes hours, contact and \`announcement\` in the admin too, under **Business**: read them again before you write them.
+  The owner changes hours, contact and \`announcement\` in the admin too, under **Hours & contact**: read them again before you write them.
 - **Header CTA** shows on phones too (compact); \`header.ctaOnMobile: false\` hides it below 768 px (the dock can carry it).
 - **Footer**: \`footer.note\` replaces the closing line "© … All rights reserved.", for all locales or each its own; \`{year}\` is the current
   year, \`""\` prints no line: \`${BUILD.note}\`. \`business.sameAs\` lists the profile
@@ -221,7 +221,8 @@ Publish afterwards. For anything else (an older change, a live site that must be
   phone, email and address. **Forms** store leads (\`leads_list\`, see §7).
 - **Media**: \`media_upload\` (public URL or base64; one request may carry ${bodyMB} MB of JSON, enough for a ${fileMB} MB file) →
   \`<img src="/media/<path>" alt="…">\`. Width/height, AVIF/WebP srcset, lazy loading and high priority for the first image are
-  added for you. Files fit the drawn size; a wide first image in a class of your own needs \`sizes="100vw"\` (yours always win). A new file is public from the next \`publish\` on; before that its address answers 404, except in the draft preview
+  added for you. Files fit the drawn size; a wide first image in a class of your own needs \`sizes="100vw"\` (yours always win).
+  \`mobile-src="/media/<path>"\` on an \`<img>\`: another cut for phones (up to 767 px); \`mobile-sizes\` only when it is not as wide there as \`sizes\` says. A new file is public from the next \`publish\` on; before that its address answers 404, except in the draft preview
   or with your \`Authorization\` header (on the address of another site of this server, add \`?site=<site>\`). Bigger files, or a client that cannot send big requests: \`media_uploadChunk\` (parts of ≤ 4 MB: index 0 → returns \`upload\`;
   next parts with \`upload\`; last part \`done:true\` + \`path\`). Max 15 MB per file. \`"overwrite":true\` replaces a file; the old one stays for \`undo\` and \`rollback\`. Alt text per locale:
   \`media_update\` with \`alt\` \`{"en":"…","vi":"…"}\` for each \`<img>\` without its own.

@@ -3,6 +3,7 @@ import { people } from '../lib/api';
 import { useSession } from '../lib/session';
 import { useI18n } from '../i18n';
 import { Btn, ErrorBox, Loading, Modal, Tag, useAction, useLoad } from '../ui/kit';
+import { Face } from '../ui/parts';
 
 export default function Account({ onClose }: { onClose: () => void }) {
   const { t, fmt } = useI18n();
@@ -14,11 +15,11 @@ export default function Account({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={t('account.title')} onClose={onClose} footer={<>{others && <Btn icon="logout" onClick={() => end('others')}>{t('account.endOthers')}</Btn>}<Btn kind="pri" onClick={onClose}>{t('common.close')}</Btn></>}>
       <div className="stack">
-        <div><b>{me.name}</b> <Tag>{t('role.' + me.scopes[0])}</Tag><div className="sub">{me.email}</div></div>
+        <div className="row"><Face name={me.name} size={44} /><span className="grow"><b>{me.name}</b> <Tag>{t('role.' + me.scopes[0])}</Tag><span className="sub block">{me.email}</span></span></div>
         <section aria-label={t('account.devices')}>
           <b className="lbl">{t('account.devices')}</b>
           {list.error ? <ErrorBox error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : (
-            <ul className="simple devices">
+            <ul className="rows flush">
               {list.data.map((d) => (
                 <li key={d.id}>
                   <div className="grow"><b>{d.name || t('account.unknownDevice')}</b>{d.here && <> <Tag kind="info">{t('account.here')}</Tag></>}<div className="sub" title={fmt.date(d.lastSeenAt)}>{t('account.seen', { when: fmt.relative(d.lastSeenAt) })}</div></div>

@@ -69,8 +69,8 @@ describe('validateSubmission', () => {
 
   it('booking dates: lead time, max days ahead, closed days', () => {
     const f = (date: string, time = '12:00') => errorOf(() => validateSubmission(booking, { ...good, date, time }, opts())).fields!;
-    expect(f('2027-01-05').date).toMatch(/2027-01-06 or later/);
-    expect(f('2027-02-10').date).toMatch(/2027-02-05 or earlier/);
+    expect(f('2027-01-05').date).toMatch(/January 6, 2027 or later/);
+    expect(f('2027-02-10').date).toMatch(/February 5, 2027 or earlier/);
     expect(f('2027-01-10').date).toMatch(/closed on this day/); // Sunday
   });
 

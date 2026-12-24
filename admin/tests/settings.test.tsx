@@ -1,144 +1,232 @@
-// The Settings screen: the currency, the closing line and the profile links of the footer.
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
+// The screen Settings: one form for what goes live with the next publish; addresses of the website and its deletion act at once.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { api, ApiError } from '../src/lib/api';
+import { hostOf, isLanguage, languageNames, timeIn } from '../src/lib/places';
+import { mayLeave } from '../src/lib/router';
 import Settings from '../src/screens/Settings';
-import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { press, stage, write } from './stage';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-/** The screen of a site with these settings, opened in a language; `saved`: the patches it sent. */
-function open(more: Record<string, unknown>, locales = ['en'], locale = 'en') {
-  const saved: any[] = [];
-  const settings = { name: 'Salon', locales, defaultLocale: 'en', currency: 'USD', timezone: 'UTC', ...more };
-  const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: () => {}, locale, setLocale: () => {}, call: async (_name: string, input: any): Promise<any> => { saved.push(input.patch); return {}; } };
-  const session = makeSession({ id: 't', name: 'n', scopes: ['design'], site: 'salon' }, [{ name: 'site.update', title: '', scope: 'design', write: true }], () => {});
-  render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Settings /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
-  return saved;
+/** The screen of a site with these settings; `saved`: the patches it sent. */
+function open(more: Record<string, unknown> = {}, o: Parameters<typeof stage>[1] = {}) {
+  const site = stage(<Settings />, { settings: { currency: 'USD', ...more }, scopes: ['design'], ...o });
+  return { ...site, saved: () => site.sent('site.update').map((x) => x.patch) };
 }
-const standard = () => screen.getByRole('checkbox', { name: /Standard line/ }) as HTMLInputElement;
-const line = () => screen.queryByRole('textbox', { name: 'Closing line of the footer' }) as HTMLInputElement | null;
-const write = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+const field = (name: string | RegExp) => screen.getByLabelText(name) as HTMLInputElement;
+const save = async (n: number, sent: () => unknown[]) => { await press('Save'); await waitFor(() => expect(sent()).toHaveLength(n)); };
+const button = (name: string) => screen.queryByRole('button', { name });
 
-describe('the currency', () => {
-  const field = () => screen.getByLabelText(/^Currency/) as HTMLInputElement;
-  it('is empty until somebody sets it, and can be emptied again', async () => {
-    const saved = open({ currency: undefined });
-    expect(field().value).toBe('');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].currency).toBe(null);
-    write(field(), 'eur');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(2));
-    expect(saved[1].currency).toBe('EUR');
+it('shows a way to save only while something is not saved, and gives the old text back', async () => {
+  const { saved } = open();
+  expect(button('Save')).toBe(null);
+  write(field('Name of the website'), 'New name');
+  expect(await Promise.race([mayLeave(), new Promise((r) => setTimeout(r, 20, 'asks'))])).toBe('asks');
+  await press('Cancel');
+  await press('Discard');
+  expect([field('Name of the website').value, button('Save')]).toEqual(['Demo', null]);
+  expect(saved()).toEqual([]);
+  expect(await mayLeave()).toBe(true);
+});
+
+it('whoever may not change it reads it', () => {
+  open({}, { scopes: ['content'] });
+  expect(field('Name of the website').closest('fieldset')!.disabled).toBe(true);
+  expect([button('Add a language'), button('Delete the website')]).toEqual([null, null]);
+  expect(screen.getByText('An admin of this server adds addresses.')).toBeTruthy();
+});
+
+describe('the logo', () => {
+  const logo = { src: '/media/logo.svg', alt: 'A flower', element: 'my-logo' };
+  it('goes away with the script that draws it, which cannot stand without the picture', async () => {
+    const { saved } = open({ logo });
+    await press('Remove Logo');
+    await save(1, saved);
+    expect(saved()[0].logo).toEqual({ src: null, alt: null, element: null });
+  });
+  it('keeps that script when something else is saved', async () => {
+    const { saved } = open({ logo });
+    write(field('Name of the website'), 'New name');
+    await save(1, saved);
+    expect(saved()[0]).toMatchObject({ name: 'New name', logo });
+  });
+  it('another picture takes the place of the script', async () => {
+    const { saved } = open({ logo }, { answers: { 'media.list': { media: [{ path: 'b.svg', src: '/media/b.svg', mime: 'image/svg+xml', size: 1, sha: 'x', alt: 'A leaf' }] } } });
+    await press('Change picture: Logo');
+    await press('b.svg');
+    await save(1, saved);
+    expect(saved()[0].logo).toEqual({ src: '/media/b.svg', alt: 'A leaf', element: null });
   });
 });
 
-describe('the closing line of the footer', () => {
-  it('is the standard one until the person writes another', async () => {
-    const saved = open({});
+describe('languages and region', () => {
+  it('a language is added and taken out by its name; the main one stays', async () => {
+    const { saved } = open({ locales: ['en', 'es'] });
+    expect([button('Remove English'), button('Remove Spanish')!.tagName]).toEqual([null, 'BUTTON']);
+    await press('Remove Spanish');
+    expect(screen.getByText(/no longer see the pages in the language you took out/)).toBeTruthy();
+    write(field('Add a language'), 'vi');
+    write(field('Add a language'), '?');
+    write(field('Code of the language'), 'Norsk');
+    expect((button('Add')! as HTMLButtonElement).disabled).toBe(true);
+    write(field('Code of the language'), 'nn');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[0]!);
+    await save(1, saved);
+    expect(saved()[0].locales).toEqual(['en', 'vi', 'nn']);
+  });
+  it('a currency is chosen by its name, and can be none', async () => {
+    const { saved } = open();
+    const currency = field(/^Currency/);
+    expect((currency as unknown as HTMLSelectElement).selectedOptions[0]!.textContent).toBe('US Dollar (USD)');
+    write(currency, '');
+    await save(1, saved);
+    expect(saved()[0].currency).toBe(null);
+  });
+  it('says what time it is in the time zone, or that there is none like it', () => {
+    open();
+    expect(screen.getByText(/^It is .+ there now\.$/)).toBeTruthy();
+    write(field(/^Time zone/), 'Chicago');
+    expect(screen.getByText(/Choose one from the list/)).toBeTruthy();
+  });
+  it('knows a language code and the host in an address', () => {
+    expect(['en', 'es-MX', 'EN', 'english', 'e'].map(isLanguage)).toEqual([true, true, false, false, false]);
+    expect(['https://www.Example.com/shop?a=1', ' example.com ', 'http://example.com'].map(hostOf)).toEqual(['www.example.com', 'example.com', 'example.com']);
+    expect([languageNames('vi')('es'), timeIn('Nowhere/None', 'en')]).toEqual(['Tiếng Tây Ban Nha', undefined]);
+  });
+});
+
+describe('the last line of every page', () => {
+  const standard = () => screen.getByRole('radio', { name: /All rights reserved/ }) as HTMLInputElement;
+  const line = () => screen.queryByRole('textbox', { name: /^Last line of every page/ }) as HTMLInputElement | null;
+  it('is the standard one until the person writes another, and can go back to it', async () => {
+    const { saved, now, show } = open();
     expect([standard().checked, line()]).toEqual([true, null]);
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].footer).toEqual({ note: null });
-
-    fireEvent.click(standard());
-    expect(line()!.value).toBe('© {year} Salon');
+    fireEvent.click(screen.getByRole('radio', { name: 'My own line' }));
+    expect(line()!.value).toBe('© {year} Demo');
     write(line()!, 'Texts under CC BY 4.0');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(2));
-    expect(saved[1].footer).toEqual({ note: 'Texts under CC BY 4.0' });
-  });
-
-  it('can be empty, which is not the standard line, and can go back to that one', async () => {
-    const saved = open({ footer: { note: '' } });
-    expect([standard().checked, line()!.value]).toEqual([false, '']);
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].footer).toEqual({ note: '' });
+    await save(1, saved);
+    expect(saved()[0].footer).toEqual({ note: 'Texts under CC BY 4.0' });
+    now.settings.footer = { note: 'Texts under CC BY 4.0' };
+    show();
     fireEvent.click(standard());
-    save();
-    await waitFor(() => expect(saved).toHaveLength(2));
-    expect(saved[1].footer).toEqual({ note: null });
+    await save(2, saved);
+    expect(saved()[1].footer).toEqual({ note: null });
   });
-
+  it('can be empty, which is not the standard line', () => {
+    open({ footer: { note: '' } });
+    expect([standard().checked, line()!.value]).toEqual([false, '']);
+  });
   it('is changed only for the language that is open', async () => {
-    const saved = open({ footer: { note: '© {year} Salon' } }, ['en', 'vi'], 'vi');
+    const { saved } = open({ locales: ['en', 'vi'], footer: { note: '© {year} Salon' } }, { locale: 'vi' });
     write(line()!, 'CC BY 4.0');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].footer).toEqual({ note: { en: '© {year} Salon', vi: 'CC BY 4.0' } });
+    await save(1, saved);
+    expect(saved()[0].footer).toEqual({ note: { en: '© {year} Salon', vi: 'CC BY 4.0' } });
   });
 });
 
-describe('the profiles on social networks', () => {
-  const field = () => screen.getByLabelText(/^Profiles on social networks/) as HTMLTextAreaElement;
-
+describe('the pages on social networks', () => {
+  const profiles = () => field(/^Your pages on social networks/);
   it('are one address per line, also as people type it', async () => {
-    const saved = open({ business: { sameAs: ['https://github.com/example'] } });
-    expect(field().value).toBe('https://github.com/example');
-    write(field(), 'https://github.com/example\n\n linkedin.com/company/example \n');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].business).toEqual({ sameAs: ['https://github.com/example', 'https://linkedin.com/company/example'] });
-    write(field(), '');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(2));
-    expect(saved[1].business).toEqual({ sameAs: null });
+    const { saved } = open({ business: { sameAs: ['https://github.com/example'] } });
+    write(profiles(), 'https://github.com/example\n\n linkedin.com/company/example \n');
+    await save(1, saved);
+    expect(saved()[0].business).toEqual({ sameAs: ['https://github.com/example', 'https://linkedin.com/company/example'] });
   });
-
   it('a line that is no web address is named, and nothing is saved', async () => {
-    const saved = open({});
+    const { saved } = open();
     for (const wrong of ['our page', 'me@example.com', 'javascript:alert(1)']) {
-      write(field(), `https://github.com/example\n${wrong}`);
-      save();
-      await waitFor(() => expect(field().closest('.field')!.textContent).toContain(`“${wrong}” is not a web address`));
+      write(profiles(), `https://github.com/example\n${wrong}`);
+      await press('Save');
+      await waitFor(() => expect(profiles().closest('.field')!.textContent).toContain(`“${wrong}” is not a web address`));
+      expect(document.activeElement).toBe(profiles());
     }
-    expect(saved).toEqual([]);
+    expect(saved()).toEqual([]);
   });
 });
 
-describe('the texts of the 404 page', () => {
-  const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement;
+describe('the texts for a wrong address', () => {
   const all = () => ['Heading', 'Text', 'Button to the home page'].map(field);
-
   it('show the standard ones as a hint, in the language that is open, and are saved only where the person wrote one', async () => {
-    const saved = open({}, ['en', 'vi'], 'vi');
-    expect(all().map((x) => [x.value, x.placeholder])).toEqual([['', 'Heading: Không tìm thấy trang'], ['', 'Text: Trang bạn tìm không tồn tại hoặc đã chuyển chỗ.'], ['', 'Button to the home page: Về trang chủ']]);
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].notFound).toBe(null);
+    const { saved } = open({ locales: ['en', 'vi'] }, { locale: 'vi' });
+    expect(all().map((x) => [x.value, x.placeholder])).toEqual([['', 'Không tìm thấy trang'], ['', 'Trang bạn tìm không tồn tại hoặc đã chuyển chỗ.'], ['', 'Về trang chủ']]);
     write(field('Heading'), 'Lạc đường?');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(2));
-    expect(saved[1].notFound).toEqual({ title: { en: '', vi: 'Lạc đường?' }, text: null, button: null });
+    await save(1, saved);
+    expect(saved()[0].notFound).toEqual({ title: { en: '', vi: 'Lạc đường?' }, text: null, button: null });
   });
-
   it('are changed only for the language that is open; an empty one is the standard one again', async () => {
-    const saved = open({ notFound: { title: 'Lost?', text: { en: 'Call us.' }, button: { vi: 'Trang đầu' } } }, ['en', 'vi'], 'en');
+    const { saved } = open({ locales: ['en', 'vi'], notFound: { title: 'Lost?', text: { en: 'Call us.' }, button: { vi: 'Trang đầu' } } });
     expect(all().map((x) => x.value)).toEqual(['Lost?', 'Call us.', '']);
     write(field('Heading'), 'Gone');
     write(field('Text'), '');
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].notFound).toEqual({ title: { en: 'Gone', vi: 'Lost?' }, text: null, button: { vi: 'Trang đầu' } });
+    await save(1, saved);
+    expect(saved()[0].notFound).toEqual({ title: { en: 'Gone', vi: 'Lost?' }, text: null, button: { vi: 'Trang đầu' } });
   });
 });
 
-describe('the fade between pages', () => {
-  const box = () => screen.getByRole('checkbox', { name: 'Fade from one page to the next' }) as HTMLInputElement;
-  it('is off, can be switched on, and off again', async () => {
-    const saved = open({});
-    expect(box().checked).toBe(false);
-    fireEvent.click(box());
-    save();
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0].pageTransitions).toBe(true);
-    fireEvent.click(box());
-    save();
-    await waitFor(() => expect(saved).toHaveLength(2));
-    expect(saved[1].pageTransitions).toBe(null);
+it('the fade between pages can be switched on and off', async () => {
+  const { saved, now, show } = open();
+  const box = () => screen.getByRole('checkbox', { name: /^Fade from one page to the next/ }) as HTMLInputElement;
+  fireEvent.click(box());
+  await save(1, saved);
+  expect(saved()[0].pageTransitions).toBe(true);
+  now.settings.pageTransitions = true;
+  show();
+  fireEvent.click(box());
+  await save(2, saved);
+  expect(saved()[1].pageTransitions).toBe(null);
+});
+
+describe('the address of the website', () => {
+  it('is added as people paste it and works at once; a refusal stands at the field', async () => {
+    let refuse = true;
+    const { sent, now } = open({}, {
+      scopes: ['admin'], answers: { 'site.domains.add': ({ domain }: any) => { if (refuse) throw new ApiError({ code: 'domain_taken', message: 'Taken.', field: 'domain', data: { site: 'rose' } }); now.domains = [domain]; return {}; } },
+    });
+    const box = field(/^Add an address/);
+    write(box, 'https://www.example.com/');
+    await press('Add');
+    await waitFor(() => expect(box.closest('.has-err')!.textContent).toContain('The site “rose” has this domain already.'));
+    refuse = false;
+    await press('Add');
+    expect((await screen.findByRole('link', { name: 'www.example.com' })).getAttribute('href')).toBe('https://www.example.com');
+    expect(sent('site.domains.add')).toEqual([{ domain: 'www.example.com' }, { domain: 'www.example.com' }]);
+    expect(sent('site.update')).toEqual([]);
   });
+  it('goes away after a question', async () => {
+    const { sent } = open({}, { scopes: ['admin'], domains: ['example.com'] });
+    await press('Remove example.com');
+    await screen.findByText(/^Remove example\.com\?/);
+    expect(sent('site.domains.remove')).toEqual([]);
+    await press('Remove');
+    await waitFor(() => expect(sent('site.domains.remove')).toEqual([{ domain: 'example.com' }]));
+  });
+  it('one of several is the main one, and the others can lead there', async () => {
+    const { saved } = open({}, { domains: ['example.com', 'www.example.com'] });
+    write(field(/^Main address/), 'www.example.com');
+    fireEvent.click(field('Send visitors of the other addresses there'));
+    await save(1, saved);
+    expect(saved()[0]).toMatchObject({ primaryDomain: 'www.example.com', redirectToPrimary: true });
+  });
+  it('stays out of what is saved while nobody chose a main one', async () => {
+    const { saved } = open({}, { domains: ['example.com', 'www.example.com'] });
+    write(field('Name of the website'), 'New name');
+    await save(1, saved);
+    expect(Object.keys(saved()[0])).not.toContain('primaryDomain');
+  });
+});
+
+it('the website is deleted only when somebody typed its id', async () => {
+  const deleted: unknown[] = [];
+  vi.spyOn(api, 'call').mockImplementation(async (name, input) => { deleted.push([name, input]); return {} as any; });
+  open({}, { scopes: ['admin'] });
+  await press('Delete the website');
+  const dialog = within(document.querySelector<HTMLElement>('dialog')!);
+  const go = dialog.getByRole('button', { name: 'Delete for good' }) as HTMLButtonElement;
+  write(dialog.getByLabelText('Type demo to confirm'), 'dem');
+  expect(go.disabled).toBe(true);
+  write(dialog.getByLabelText('Type demo to confirm'), 'demo');
+  fireEvent.click(go);
+  await waitFor(() => expect(deleted).toEqual([['site.delete', { slug: 'demo', confirm: 'demo' }]]));
+  await waitFor(() => expect(location.hash).toBe('#/sites'));
 });

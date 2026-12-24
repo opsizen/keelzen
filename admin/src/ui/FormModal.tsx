@@ -36,11 +36,11 @@ export function FormModal({ dirty, title, onClose, errs, start, footer, wide, ch
   const close = async () => { if (await mayClose()) onClose(); };
   const body = useRef<HTMLDivElement>(null);
   // On a phone the field can be out of sight. In the same step as the message: a moment later, on a slow computer, somebody types already.
-  useLayoutEffect(() => { if (errs && Object.keys(errs).length) body.current?.querySelector<HTMLElement>('.has-err input,.has-err select,.has-err textarea,.alert')?.focus(); }, [errs]);
+  useLayoutEffect(() => { if (errs && Object.keys(errs).length) body.current?.querySelector<HTMLElement>('.has-err input,.has-err select,.has-err textarea,.note')?.focus(); }, [errs]);
   return (
     <Modal wide={wide} title={title} onClose={close} footer={<>{start && <>{start}<span className="grow" /></>}<Btn onClick={close}>{t('common.cancel')}</Btn>{footer}</>}>
       <div ref={body} className="stack">
-        {errs?.form && <p className="alert bad" role="alert" tabIndex={-1}><Icon name="warn" /><span>{errs.form}</span></p>}
+        {errs?.form && <p className="note bad" role="alert" tabIndex={-1}><Icon name="warn" /><span>{errs.form}</span></p>}
         {children}
       </div>
     </Modal>

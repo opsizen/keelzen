@@ -1,7 +1,7 @@
 // What a person typed is not lost: focus of dialogs, the question before a form is left, and what an undo shows.
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../src/lib/api';
 import { changedLines, type Line } from '../src/lib/changes';
 import { useUnsaved } from '../src/lib/editing';
@@ -9,19 +9,17 @@ import { mayLeave } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import ArticleEditor from '../src/screens/ArticleEditor';
 import Design from '../src/screens/Design';
-import Items from '../src/screens/Items';
+import Records from '../src/screens/Records';
 import Media from '../src/screens/Media';
 import Menus from '../src/screens/Menus';
 import PageEdit from '../src/screens/PageEdit';
 import Pages from '../src/screens/Pages';
-import Publish from '../src/screens/Publish';
 import Redirects from '../src/screens/Redirects';
-import SectionEditor from '../src/screens/SectionEditor';
-import Seo from '../src/screens/Seo';
 import Settings from '../src/screens/Settings';
 import type { ItemType } from '../src/screens/shared';
 import { FormModal } from '../src/ui/FormModal';
 import { ConfirmProvider, Modal, ToastProvider, useConfirm } from '../src/ui/kit';
+import { defaultTokens } from '../../src/core/tokens';
 
 afterEach(cleanup);
 
@@ -38,7 +36,7 @@ beforeEach(() => {
 
 const service = { id: 'service', name: 'Service', fields: [{ name: 'note', label: 'Note', type: 'text' }, { name: 'photo', label: 'Photo', type: 'image' }] } as ItemType;
 const article = { id: 'article', name: 'Article', kind: 'article', url: '/blog/{slug}', fields: [{ name: 'summary', label: 'Summary', type: 'text' }] } as ItemType;
-const tokens = { colors: { ink: '#111111' }, fonts: { heading: { family: 'inter' }, body: { family: 'inter' } }, fontSize: {}, space: {}, radius: {}, shape: { card: 'm', button: 'm', input: 'm' } };
+const tokens = defaultTokens('luxe');
 
 /** A site with one record of each kind. `before(name)` runs when a command arrives, before it is carried out. */
 function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = () => {}) {
@@ -85,7 +83,7 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
   const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: 'demo' }, ['pages.create', 'pages.update', 'site.update', 'entries.create', 'entries.update', 'menus.set', 'media.update', 'redirects.set', 'tokens.update', 'sections.update', 'sections.patch', 'publish'].map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   let locale = 'en';
   const tree = () => {
-    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(db.settings), version: db.version, domains: [], published: 1 }, types: [service, article], error: undefined, reload: () => show(), locale, setLocale: () => {}, call };
+    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(db.settings), version: db.version, domains: [], published: 1 }, types: [service, article], error: undefined, reload: () => show(), renew: async () => {}, epoch: 0, locale, setLocale: () => {}, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
   const view = render(tree());
@@ -93,10 +91,13 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
   return { db, sent: (name: string) => calls.filter(([n]) => n === name).map(([, input]) => input), language: (l: string) => { locale = l; show(); } };
 }
 const type = async (was: string, now: string) => fireEvent.change(await screen.findByDisplayValue(was), { target: { value: now } });
+const tab = async (name: string) => fireEvent.click(await screen.findByRole('tab', { name }));
 const press = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
 const question = () => screen.findByText('Leave without saving? Your changes will be lost.');
 const answer = async (name: string) => { fireEvent.click(screen.getAllByRole('button', { name }).at(-1)!); await waitFor(() => expect(screen.queryByText(/Leave without saving/)).toBe(null)); };
-const newEntry = async () => { await press('New entry'); fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Typed' } }); };
+const openCut = async () => { await press('More for Cut'); await press('Open all fields'); };
+const dialogField = (label: string | RegExp) => within(document.querySelector<HTMLElement>('dialog')!).getByLabelText(label) as HTMLInputElement;
+const newEntry = async () => { await press('New entry'); fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Typed' } }); };
 
 describe('focus of a dialog', () => {
   it('New page: the title', async () => {
@@ -122,7 +123,7 @@ describe('focus of a dialog', () => {
   });
   it('a question before typed text is lost: Cancel', async () => {
     open(<Design />);
-    fireEvent.change(await screen.findByLabelText('ink hex'), { target: { value: '#222222' } });
+    fireEvent.change(await screen.findByLabelText('Text: color code'), { target: { value: '#222222' } });
     const left = mayLeave();
     await question();
     expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'Cancel' }).at(-1));
@@ -138,18 +139,17 @@ describe('focus of a dialog', () => {
 describe('leaving a form with typed text asks first', () => {
   const change = (was: string, now = 'Typed') => async () => { await type(was, now); return now; };
   it.each<[string, React.ReactNode, () => Promise<string>]>([
-    ['page settings', <PageEdit id="about" />, change('About')],
-    ['the SEO fields of a page', <PageEdit id="about" />, change('SEO about')],
+    ['page settings', <PageEdit id="about" />, async () => { await tab('Page details'); return change('About')(); }],
+    ['the SEO fields of a page', <PageEdit id="about" />, async () => { await tab('Page details'); return change('SEO about')(); }],
+    ['a text of a section', <PageEdit id="about" section="a" />, change('Text')],
     ['site settings', <Settings />, change('Demo')],
-    ['SEO', <Seo />, change('%s | %site')],
-    ['a new entry', <Items type="service" />, async () => { await newEntry(); return 'Typed'; }],
-    ['an entry', <Items type="service" />, async () => { await press('Cut'); return change('Short')(); }],
+    ['a new entry', <Records type={service} />, async () => { await newEntry(); return 'Typed'; }],
+    ['an entry', <Records type={service} />, async () => { await openCut(); fireEvent.change(dialogField('Note'), { target: { value: 'Typed' } }); return 'Typed'; }],
     ['a new page', <Pages />, async () => { await press('New page'); fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Typed' } }); return 'Typed'; }],
     ['a menu', <Menus />, change('Home')],
     ['the description of a picture', <Media />, async () => { await press('a.png'); return change('A room')(); }],
-    ['a new redirect', <Redirects />, async () => { fireEvent.change(await screen.findByPlaceholderText('/old-page'), { target: { value: '/typed' } }); return '/typed'; }],
-    ['the design', <Design />, async () => { fireEvent.change(await screen.findByLabelText('ink hex'), { target: { value: '#222222' } }); return '#222222'; }],
-    ['the message of a publish', <Publish />, async () => { fireEvent.change(await screen.findByLabelText('Message'), { target: { value: 'Typed' } }); return 'Typed'; }],
+    ['a new redirect', <Redirects />, async () => { fireEvent.change(await screen.findByPlaceholderText('/old-prices.html'), { target: { value: '/typed' } }); return '/typed'; }],
+    ['the design', <Design />, async () => { fireEvent.change(await screen.findByLabelText('Text: color code'), { target: { value: '#222222' } }); return '#222222'; }],
   ])('%s', async (_name, ui, fill) => {
     open(ui);
     await screen.findAllByRole('heading');
@@ -175,7 +175,7 @@ describe('leaving a form with typed text asks first', () => {
     // The browser does not let a page stop the second Esc in a row.
     ['a second Esc', () => { act(() => dialogOf(form()).close()); }],
   ])('a dialog, with %s', async (_name, close) => {
-    open(<Items type="service" />);
+    open(<Records type={service} />);
     await newEntry();
     close();
     await question();
@@ -188,7 +188,7 @@ describe('leaving a form with typed text asks first', () => {
     expect(form()).toBe(null);
   });
   it('a dialog without typed text closes at once', async () => {
-    open(<Items type="service" />);
+    open(<Records type={service} />);
     await press('New entry');
     fireEvent(dialogOf(form()), new Event('cancel', { cancelable: true }));
     await waitFor(() => expect(form()).toBe(null));
@@ -206,7 +206,7 @@ describe('leaving a form with typed text asks first', () => {
     expect(await left).toBe(false);
   });
   it('Esc in the picture chooser closes the chooser and not the entry behind it', async () => {
-    open(<Items type="service" />);
+    open(<Records type={service} />);
     await newEntry();
     await press('Choose picture: Photo');
     fireEvent(dialogOf(await screen.findByRole('button', { name: 'a.png' })), new Event('cancel', { cancelable: true }));
@@ -214,26 +214,29 @@ describe('leaving a form with typed text asks first', () => {
     expect(screen.getByDisplayValue('Typed')).toBeTruthy();
     expect(screen.queryByText(/Leave without saving/)).toBe(null);
   });
-  it.each<[string, React.ReactNode, string]>([['page settings', <PageEdit id="about" />, 'About'], ['site settings', <Settings />, 'Demo'], ['SEO', <Seo />, '%s | %site']])('%s: not after it was saved', async (_name, ui, was) => {
+  it.each<[string, React.ReactNode, string]>([['page settings', <PageEdit id="about" />, 'About'], ['site settings', <Settings />, 'Demo']])('%s: not after it was saved', async (_name, ui, was) => {
     open(ui);
+    if (was === 'About') await tab('Page details');
     await type(was, 'Typed %s');
     fireEvent.submit(document.querySelector('form')!);
-    await screen.findByText('Saved');
-    await waitFor(async () => expect(screen.queryByText('Unsaved changes')).toBe(null));
+    await screen.findByText(/^Saved/);
+    await waitFor(async () => expect(screen.queryByText(/Unsaved changes|not saved/)).toBe(null));
     expect(await mayLeave()).toBe(true);
     expect(screen.getByDisplayValue('Typed %s')).toBeTruthy();
   });
 });
 
 describe('typed text stays', () => {
-  const down = async () => fireEvent.click((await screen.findAllByRole('button', { name: 'Move down' }))[0]!);
+  const down = async () => { await tab('Sections'); fireEvent.click((await screen.findAllByRole('button', { name: /^More for/ }))[0]!); await press('Move down'); };
   it('when a section of the page is moved, and is saved afterwards without a question', async () => {
     const { db } = open(<PageEdit id="about" />);
+    await tab('Page details');
     await type('About', 'My title');
     await type('SEO about', 'My SEO title');
     await down();
     await waitFor(() => expect(db.page.sections).toEqual(['b', 'a']));
-    await waitFor(() => expect(document.querySelector('.sec-list a')!.textContent).toBe('b'));
+    await waitFor(() => expect(document.querySelector('.secs li')!.getAttribute('data-id')).toBe('b'));
+    await tab('Page details');
     expect(screen.getByDisplayValue('My title')).toBeTruthy();
     expect(screen.getByDisplayValue('My SEO title')).toBeTruthy();
     fireEvent.submit(document.querySelector('form')!);
@@ -242,8 +245,10 @@ describe('typed text stays', () => {
   it('when a section is moved after somebody else saved the page: their other texts appear, and the same text is not replaced unasked', async () => {
     let kim = false;
     const { db } = open(<PageEdit id="about" />, (name, x) => { if (name === 'pages.update' && !kim) { kim = true; x.page = { ...x.page, title: 'By Kim', navTitle: 'Kim', updatedAt: 'kim' }; } });
+    await tab('Page details');
     await type('About', 'Mine');
     await down();
+    await tab('Page details');
     await screen.findByDisplayValue('Kim');
     expect(screen.getByDisplayValue('Mine')).toBeTruthy();
     fireEvent.submit(document.querySelector('form')!);
@@ -255,12 +260,13 @@ describe('typed text stays', () => {
   it.each<[string, React.ReactNode, string, string]>([['a page', <PageEdit id="about" />, 'About', 'pages.update'], ['the site settings', <Settings />, 'Demo', 'site.update']])('while %s is being saved', async (_name, ui, was, command) => {
     let go = () => {};
     const { sent } = open(ui, (name) => (name === command ? new Promise<void>((r) => { go = r; }) : undefined));
+    if (was === 'About') await tab('Page details');
     await type(was, 'Sent');
     fireEvent.submit(document.querySelector('form')!);
     await waitFor(() => expect(sent(command)).toHaveLength(1));
     await type('Sent', 'Typed on');
     go();
-    await screen.findByText('Saved');
+    await screen.findByText(/^Saved/);
     expect(screen.getByDisplayValue('Typed on')).toBeTruthy();
     const left = mayLeave();
     await question();
@@ -269,28 +275,28 @@ describe('typed text stays', () => {
   });
   it('while a section is being saved', async () => {
     let go = () => {};
-    const { db } = open(<SectionEditor pageId="about" sectionId="a" />, (name) => (name === 'sections.patch' ? new Promise<void>((r) => { go = r; }) : undefined));
+    const { db } = open(<PageEdit id="about" section="a" />, (name) => (name === 'sections.patch' ? new Promise<void>((r) => { go = r; }) : undefined));
     await type('Title', 'Sent');
     await press(/^Save/);
     await type('Text', 'Typed on');
     go();
     await waitFor(() => expect(db.html).toContain('<h1>Sent</h1>'));
-    await screen.findByText('Unsaved changes');
+    await screen.findByText('1 change is not saved');
     expect(screen.getByDisplayValue('Sent')).toBeTruthy();
     expect(screen.getByDisplayValue('Typed on')).toBeTruthy();
   });
   it('in a menu when another one or another language is opened', async () => {
     const { db, language } = open(<Menus />);
     await type('Home', 'Start');
-    fireEvent.click(screen.getByRole('tab', { name: /^footer/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^At the foot/ }));
     expect(screen.queryByDisplayValue('Start')).toBe(null);
     language('vi');
     language('en');
-    fireEvent.click(screen.getByRole('tab', { name: 'main Unsaved changes' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'At the top Unsaved changes' }));
     expect(screen.getByDisplayValue('Start')).toBeTruthy();
     await press('Save');
     await waitFor(() => expect(db.menus[0].items).toEqual([{ label: 'Start', href: '/' }]));
-    await screen.findByRole('tab', { name: 'main' });
+    await screen.findByRole('tab', { name: 'At the top' });
     expect(await mayLeave()).toBe(true);
   });
   it('in the tagline when another language is opened, and each language keeps its own', async () => {
@@ -321,7 +327,7 @@ describe('settings that somebody else saved meanwhile', () => {
     return { ...site, known };
   };
   it.each<[string, React.ReactNode, string, string, (s: any) => unknown]>([
-    ['the settings', <Settings />, 'Demo', 'Mine', (s) => s.name], ['SEO', <Seo />, '%s | %site', 'Mine %s', (s) => s.seo.titleTemplate],
+    ['the settings', <Settings />, 'Demo', 'Mine', (s) => s.name],
   ])('%s: the question says who and when; Cancel saves nothing and keeps the text, Overwrite saves', async (_name, ui, was, mine, read) => {
     const { db, known } = withAnn(ui, { name: 'By Ann', seo: { titleTemplate: 'By Ann' } });
     await type(was, mine);
@@ -354,23 +360,24 @@ describe('the date', () => {
   it('of an article is set in its editor', async () => {
     const { sent } = open(<ArticleEditor id="cut" />, (_name, db) => { db.entry.type = 'article'; });
     fireEvent.change(await screen.findByLabelText('Date'), { target: { value: '2027-03-04' } });
-    await press('Save draft');
+    await press('Save');
     await screen.findByText('Saved', { selector: '.toast span' });
     expect(sent('entries.update')).toEqual([{ id: 'cut', ifUpdatedAt: 'v1', date: '2027-03-04' }]);
   });
   it('of any other entry is set in its form; a stored time stays when the day does', async () => {
-    const { sent } = open(<Items type="service" />);
+    const { sent } = open(<Records type={service} />);
     const save = async (n: number) => { fireEvent.submit(document.querySelector('#entry-form')!); await waitFor(() => expect(sent('entries.update')).toHaveLength(n)); await waitFor(() => expect(document.querySelector('#entry-form')).toBe(null)); };
-    await press('Cut');
-    expect((screen.getByLabelText(/^Date/) as HTMLInputElement).value).toBe('2027-01-31');
+    await openCut();
+    expect(dialogField(/^Date/).value).toBe('2027-01-31');
+    fireEvent.change(dialogField('Note'), { target: { value: 'Long' } });
     await save(1);
-    expect(sent('entries.update')[0]).not.toHaveProperty('date');
-    await press('Cut');
-    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: '2027-03-04' } });
+    expect(sent('entries.update')[0]).toEqual({ id: 'cut', ifUpdatedAt: 'v1', fields: { note: 'Long' } });
+    await openCut();
+    fireEvent.change(dialogField(/^Date/), { target: { value: '2027-03-04' } });
     await save(2);
     expect(sent('entries.update')[1].date).toBe('2027-03-04');
-    await waitFor(async () => { await press('Cut'); expect((screen.getByLabelText(/^Date/) as HTMLInputElement).value).toBe('2027-03-04'); });
-    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: '' } });
+    await waitFor(async () => { await openCut(); expect(dialogField(/^Date/).value).toBe('2027-03-04'); });
+    fireEvent.change(dialogField(/^Date/), { target: { value: '' } });
     await save(3);
     expect(sent('entries.update')[2].date).toBe(null);
   });
@@ -399,7 +406,7 @@ describe('the lines of a change', () => {
       .toEqual([[['', 'label: Us · href: /us']], [['', 'label: New · href: /new'], ['', 'label: Us · href: /about']]]);
   });
   it('show both orders when only the order changed', () => {
-    expect(of({ sections: ['a', 'b'] }, { sections: ['b', 'a'] })).toEqual([[['sections', 'a, b']], [['sections', 'b, a']]]);
+    expect(of({ sections: ['a', 'b'] }, { sections: ['b', 'a'] })).toEqual([[['sections', 'a · b']], [['sections', 'b · a']]]);
     expect(of('<section><p>1</p><p>2</p><p>3</p></section>', '<section><p>2</p><p>1</p><p>3</p></section>')).toEqual([[['paragraph', '1'], ['paragraph', '2']], [['paragraph', '2'], ['paragraph', '1']]]);
   });
 });

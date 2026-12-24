@@ -42,12 +42,12 @@ npm run start:workers
 ```
 
 The first start writes a random setup key to `.dev.vars` and prints an address like
-`http://localhost:8787/_kz/setup?key=...`. Open it, name your site, choose your email and password, and keep the token it shows: it is shown
-once. Then:
+`http://localhost:8787/_kz/setup?key=...`. Open it, name your site, choose your email and password, and keep the **admin key** it shows: it is
+shown once. Then:
 
 - the site is on `http://localhost:8787/`; visitors see only that it is not published yet, until its first publish
-- the admin UI is on `http://localhost:8787/admin/` (sign in with email and password, or with the token)
-- agents connect to `http://localhost:8787/mcp` with the header `Authorization: Bearer <token>`; ChatGPT and Claude can connect only
+- the admin UI is on `http://localhost:8787/admin/` (sign in with email and password, or with the admin key)
+- agents connect to `http://localhost:8787/mcp` with the header `Authorization: Bearer <key>`; ChatGPT and Claude can connect only
   after you [go live](#go-live)
 
 Stop it with Ctrl+C. The data stays in `.data/workers` and is there again at the next start; delete that folder to begin anew.
@@ -82,7 +82,7 @@ npm run deploy:workers -- --name my-site
 - `deploy:workers` builds Keelzen and uploads it. At your first Worker, Cloudflare asks you to choose a `workers.dev` subdomain. At
   the end it prints the address, like `https://my-site.<your subdomain>.workers.dev`.
 
-Open that address with `/_kz/setup` behind it, enter the setup key, name your site and keep the token it shows. The admin UI is at
+Open that address with `/_kz/setup` behind it, enter the setup key, name your site and keep the **admin key** it shows. The admin UI is at
 `/admin/`, agents connect to `/mcp`, ChatGPT and Claude [by signing in](assistants.md). Visitors and search engines see only that the
 website is not published yet, until you or an agent publish it for the first time.
 
@@ -99,8 +99,9 @@ servers it shows at the company where you bought the domain.
 2. Enter `example.com` and add it. Cloudflare makes the DNS record and the certificate. If it says that the host name has a CNAME
    record already, delete that record first under **DNS**.
 3. Do the same for `www.example.com` if you want it.
-4. Tell Keelzen: in its admin UI open **Sites** and add the same domains. Then have the primary domain set, so that canonical links and
-   the sitemap use it: ask your agent, or call `site.update` with `{"patch":{"primaryDomain":"example.com"}}`, and publish.
+4. Tell Keelzen: in its admin open **Settings**, **Address of the website**, and add the same domains. With more than one, choose
+   the **Main address** there, so that canonical links and the sitemap use it, save and publish. Agents call `site.update` with
+   `{"patch":{"primaryDomain":"example.com"}}`.
 
 A later deploy leaves domains that you added in the dashboard alone. Do not pass `--domain` or `--route` to wrangler and do not write
 `routes` into `wrangler.jsonc`: then wrangler replaces the domains of the Worker with that list.
@@ -110,7 +111,7 @@ The address on `workers.dev` keeps working. On your own domain pictures are also
 
 ## Email for every request
 
-When somebody sends a form of your website, Keelzen stores the request and lists it in the admin under **Forms & leads**. So that you hear
+When somebody sends a form of your website, Keelzen stores the request and lists it in the admin under **Requests**. So that you hear
 of it at once, Cloudflare can also send you an email. That costs nothing and needs no key and no other account. You need:
 
 - **your own domain** in the same Cloudflare account, see [above](#use-your-own-domain). An address on `workers.dev` cannot send.
@@ -155,7 +156,7 @@ Do this once for everybody who is to get the requests. The list belongs to your 
 
 ### 4. Switch it on in Keelzen
 
-1. Sign in to the admin with an admin token, open **Forms & leads** and select **Set up email**.
+1. Sign in to the admin as an admin, open **Forms** and select **Set up email**.
 2. Choose **Cloudflare**. As sender enter a name and an address on the domain of step 2, like `Example Studio <website@example.com>`. It
    needs no mailbox: when the visitor left an email address, your answer goes there.
 3. Enter who gets the requests, one address per line, and save.
@@ -171,8 +172,8 @@ Agents with an admin token do the same with `notifications.set`, then `notificat
 
 The card **Email about new requests** on that screen says **On**, **Off** or **Failed**, shows how the last email went, and warns when a form
 is on the site and nobody is told. A request is never lost: it is stored before anything is sent. A failed email is tried again after 1
-minute, 5 minutes, 30 minutes, 2 hours and 6 hours. After that the request is marked **Alert failed**, and **Re-send failed** sends all of
-those again once the cause is gone.
+minute, 5 minutes, 30 minutes, 2 hours and 6 hours. After that the request says that its email did not go out, and **Send again** on the
+screen **Forms** sends all of those once the cause is gone.
 
 | The error contains | What to do |
 |---|---|
@@ -279,7 +280,7 @@ looked at.
 
 ## Backup
 
-**Mistakes in the content** need no backup file. Every change and every publish is kept: the **Publish** screen of the admin UI undoes a
+**Mistakes in the content** need no backup file. Every change and every publish is kept: the screen **History** of the admin undoes a
 single change, makes an older version live or brings it back as the draft.
 
 **A copy of everything** (content, pictures, leads, tokens) is a download from
@@ -306,7 +307,8 @@ at the end of the address you get the state of that moment, up to 30 days back. 
 visitors.
 
 There is **no command yet that puts such a file back** into a Worker. It keeps your data safe and readable, but moving it into a new
-installation is work by hand. Leads alone can be downloaded as CSV on the **Forms & leads** screen. Deleting the Worker deletes its data.
+installation is work by hand. Requests alone can be downloaded as CSV: **Export** on the screen **Requests**. Deleting the Worker deletes
+its data.
 
 ## Check an installation
 

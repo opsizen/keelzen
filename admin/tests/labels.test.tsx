@@ -6,9 +6,9 @@ import en from '../src/i18n/en.json';
 import viTexts from '../src/i18n/vi.json';
 import { saveLang } from '../src/i18n';
 import { tokenStore } from '../src/lib/api';
-import { parseHash } from '../src/lib/router';
+import { parseHash, replaceRoute } from '../src/lib/router';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); tokenStore.clear(); localStorage.clear(); location.hash = ''; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); tokenStore.clear(); localStorage.clear(); replaceRoute('#/'); });
 
 /** The admin of somebody who may do everything, on the screen Sites. */
 async function open(texts: Record<string, string>) {
@@ -27,7 +27,7 @@ describe.each([['en', en, 'Close'], ['vi', viTexts, 'Đóng']] as const)('in the
   it('the button that closes a dialog or a message says so', async () => {
     fireEvent.click(await open(texts));
     const dialog = await screen.findByRole('dialog');
-    const names = () => [...document.querySelectorAll('dialog .x, .toast .x')].map((x) => x.getAttribute('aria-label'));
+    const names = () => [...document.querySelectorAll('.modal-h .icon-btn, .toast .icon-btn')].map((x) => x.getAttribute('aria-label'));
     expect(names()).toEqual([close]);
     fireEvent.change(dialog.querySelector('input')!, { target: { value: 'Shop' } });
     fireEvent.submit(dialog.querySelector('form')!);

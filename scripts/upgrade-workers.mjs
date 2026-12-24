@@ -72,7 +72,7 @@ export async function running(url, token) {
   const r = await get(`${url}/_kz/health`, token);
   const body = json(r.text);
   if (r.status === 200 && body?.version) return { version: body.version, oldest: body.database.oldest, adminToken: body.adminToken };
-  if (r.status === 401) throw new Refused(`${url} does not know the key in KEELZEN_TOKEN. Make one in its admin under Agents & tokens; the right to read is enough.`);
+  if (r.status === 401) throw new Refused(`${url} does not know the key in KEELZEN_TOKEN. Make one in its admin under Assistants & keys (up to 1.0.3: Agents & tokens); the right to read is enough.`);
   const old = await get(`${url}/healthz`);
   const version = json(old.text)?.version;
   if (!version) throw new Refused(`${url} does not answer as a Keelzen website (HTTP ${old.status}).`);
@@ -249,7 +249,7 @@ async function swap(o, next, last, was) {
 
 /** What both ways need: the address, the version that runs and what works now. */
 async function start(o) {
-  if (!o.token) throw new Refused(`set KEELZEN_TOKEN to a key of the website, made in its admin under Agents & tokens. The right to read is enough.`);
+  if (!o.token) throw new Refused(`set KEELZEN_TOKEN to a key of the website, made in its admin under Assistants & keys (up to 1.0.3: Agents & tokens). The right to read is enough.`);
   const id = current(o.name);
   o.url = (o.url ?? await addressOf(o.name)).replace(/\/+$/, '');
   const now = await running(o.url, o.token).catch((e) => { throw e instanceof Refused ? e : new Refused(`${o.url} does not answer (${e.cause?.code ?? e.message}).`); });
@@ -297,7 +297,7 @@ export async function goBack(given) {
   const before = lastUpgrade(o.name, last.id, last.version);
   if (!before) throw new Refused(`the last versions of "${o.name}" on Cloudflare hold no upgrade to ${last.version} by this command. See them with "npx wrangler versions list --name ${o.name}" and put one up with "npx wrangler rollback <version id> --name ${o.name}".`);
   if (compare(before.from, last.oldest) < 0) throw new Refused(`there is no way back to ${before.from}: ${last.version} changed the database, and no version before ${last.oldest} can use it.`);
-  if (!knowsPeople(before.from) && last.adminToken === false) throw new Refused(`nobody could open the admin of ${before.from}, which knows no sign-in with email and password. Make a key with the right admin first, in the admin under Agents & tokens, and keep it.`);
+  if (!knowsPeople(before.from) && last.adminToken === false) throw new Refused(`nobody could open the admin of ${before.from}, which knows no sign-in with email and password. Make a key with the right admin first, in the admin under Assistants & keys (1.0.3: Agents & tokens), and keep it.`);
   if (o.dryRun) { o.say(`Without --dry-run it goes back to ${before.from}. Nothing was changed.\n`); return 0; }
   const code = await swap(o, { id: before.id, version: before.from, oldest: '0.0.0', message: `Keelzen ${before.from} again after ${last.version}` }, last, await look(o.url, o.token));
   if (code === 0) o.say(`\n"${o.name}" runs Keelzen ${before.from} again. Content, requests and keys are those of now; what only ${last.version} can do does not work until the next upgrade.\n`);

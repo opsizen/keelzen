@@ -8,10 +8,11 @@ import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { scriptBytes, scriptHash, type SiteScript } from '../core/scripts.js';
 import { formRecipientWarnings, leadEmailWarnings } from '../core/form-data.js';
-import { checkReview, loadPublished, pending, publish, publishedId, restoreDraft, rollback, snapshots, visitorDraft } from '../core/publish.js';
+import { PREVIEWS, checkReview, loadPublished, madeAt, pending, previewData, publish, publishedId, restoreDraft, rollback, snapshots } from '../core/publish.js';
 import { validate } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
 import { canonicalOrigin } from '../core/origin.js';
+import type { Step } from '../core/site.js';
 
 /** Canonical origin of a site: settings.primaryDomain, else the first mapped domain (https), else the request origin, else localhost. */
 export function siteOrigin(ctx: RunCtx): string {
@@ -28,12 +29,14 @@ define({
 });
 
 define({
-  name: 'preview.render', title: 'Render a draft page', scope: 'read',
-  description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; asVisitor:true leaves these out and shows what visitors get after a publish. Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
-  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), asVisitor: z.boolean().default(false) }),
+  name: 'preview.render', title: 'Render a page of the draft or the live site', scope: 'read',
+  description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; as:"visitor" (or asVisitor:true) leaves these out and shows what visitors get after a publish, and as:"live" shows the published version, to compare with (not_published before the first publish). Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
+  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), as: z.enum(PREVIEWS).optional().describe('Default: draft'), asVisitor: z.boolean().default(false).describe('The same as as:"visitor"') }),
   example: { path: '/services' },
   run(ctx, input) {
-    const res = renderPath(input.asVisitor ? visitorDraft(ctx.site) : ctx.site.loadDraft(), input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
+    const shown = previewData(ctx.site, input.as ?? (input.asVisitor ? 'visitor' : 'draft'))
+      ?? fail('not_published', 'This website is not published yet, so there is no live version to show.', 'Leave out as:"live" to see the draft. The first publish makes it live.', 'as');
+    const res = renderPath(shown, input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
     if (res.type === 'redirect') return { status: res.status, location: res.location };
     if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };
     const html = input.full ? res.html : (/<main id="main">([\s\S]*)<\/main>/.exec(res.html)?.[1] ?? '');
@@ -99,11 +102,11 @@ define({
 
 define({
   name: 'history.list', title: 'List published snapshots', scope: 'read',
-  description: 'Every publish with its number, time, author and message, and which one is live. scriptsFrom: the scripts of the live site are those of that snapshot, because it was rolled back without an admin token.',
-  input: o({ limit: z.number().int().min(1).max(200).default(30) }),
+  description: 'Every publish with its number, time, author and message, and which one is live. scriptsFrom: the scripts of the live site are those of that snapshot, because it was rolled back without an admin token. Newest first; next is the before of the page after this one, null at the end.',
+  input: o({ limit: z.number().int().min(1).max(200).default(30), before: z.number().int().positive().optional().describe('Only snapshots with a smaller number: next of the page before') }),
   run(ctx, input) {
     const live = loadPublished(ctx.site);
-    return { live: live?.snapshotId ?? null, ...(live?.scriptsFrom ? { scriptsFrom: live.scriptsFrom } : {}), snapshots: snapshots(ctx.site, input.limit) };
+    return { live: live?.snapshotId ?? null, ...(live?.scriptsFrom ? { scriptsFrom: live.scriptsFrom } : {}), ...snapshots(ctx.site, input.limit, input.before) };
   },
 });
 
@@ -142,11 +145,34 @@ define({
   },
 });
 
+type ActorKind = 'person' | 'token' | 'app' | 'cli' | 'system';
+/** `ended`: this app is no longer connected, or this token was revoked. */
+interface MadeBy { id: string | null; kind: ActorKind; name: string; ended?: true; for?: { id: string; kind: ActorKind; name: string } }
+const kindOf = (id: string): ActorKind => (id.startsWith('per_') ? 'person' : id.startsWith('tok_') ? 'token' : id.startsWith('app_') ? 'app' : 'cli');
+
+/** Who made a change; undefined for one from before Keelzen kept that. An app from an older release is known as long as it is connected. */
+function madeBy(ctx: RunCtx, r: RevisionRow): MadeBy | undefined {
+  if (!r.step) return undefined;
+  if (!r.step_actor) return { id: null, kind: 'system', name: 'Keelzen' };
+  const id = r.step_actor, kind = kindOf(id);
+  if (kind !== 'app') return { id, kind, name: r.actor };
+  const now = r.step_app ? undefined : ctx.platform.oauth.apps(ctx.site.slug).find((a) => a.id === id);
+  const app = r.step_app ? JSON.parse(r.step_app) as NonNullable<Step['app']> : now && { name: now.name, for: { id: now.keyId, name: now.key } };
+  return { id, kind, name: app?.name ?? r.actor, ...(app?.for ? { for: { id: app.for.id, kind: kindOf(app.for.id), name: app.for.name } } : {}) };
+}
+
 /** One line of revisions.list. `needs`: the scope to take it back. */
-const revisionView = (r: RevisionRow) => ({
-  id: r.id, at: r.at, actor: r.actor, entity: r.entity, entityId: r.entity_id, change: changeOf(r), ...(r.step ? { step: r.step } : {}),
-  needs: scopeFor(r.entity, decode(r.entity, r.before), decode(r.entity, r.after)),
-});
+const revisionView = (ctx: RunCtx) => {
+  let active: Set<string> | undefined;
+  const ended = ({ id, kind }: MadeBy) => (kind === 'app' || kind === 'token') && !(active ??= new Set([...ctx.platform.oauth.apps(ctx.site.slug), ...ctx.platform.instance.tokens()].map((x) => x.id))).has(id!);
+  return (r: RevisionRow) => {
+    const by = madeBy(ctx, r);
+    return {
+      id: r.id, at: r.at, actor: r.actor, ...(by ? { by: ended(by) ? { ...by, ended: true as const } : by } : {}), entity: r.entity, entityId: r.entity_id, change: changeOf(r), ...(r.step ? { step: r.step } : {}),
+      needs: scopeFor(r.entity, decode(r.entity, r.before), decode(r.entity, r.after)),
+    };
+  };
+};
 
 define({
   name: 'revisions.revert', title: 'Take back one revision', scope: 'content', write: true,
@@ -156,7 +182,7 @@ define({
   async run(ctx, input) {
     const [done] = revertRevision(ctx.site, ctx.actor, input.id, input.force);
     const r = revision(ctx.site, input.id);
-    const also = sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView);
+    const also = sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView(ctx));
     if (!done) return { reverted: null, note: `${r.entity} "${r.entity_id}" is already as it was before revision ${r.id}.` };
     return { reverted: input.id, ...done, ...(also.length ? { sameCommand: also } : {}), ...(await afterReverting(ctx)) };
   },
@@ -179,18 +205,34 @@ define({
   input: o({ id: z.number().int().positive() }),
   run(ctx, input) {
     const r = revision(ctx.site, input.id);
-    return { ...revisionView(r), ...bodiesOf(ctx, r), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(revisionView), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView) };
+    const view = revisionView(ctx);
+    return { ...view(r), ...bodiesOf(ctx, r), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(view), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(view) };
   },
 });
 
 define({
   name: 'revisions.list', title: 'List draft revisions', scope: 'read',
-  description: 'Every draft change (newest first), with the record before and after it when withBodies is true. Filter by entity (page, section, entry, menu, tokens, settings…) and id. Revisions with the same step belong to one command. Take one back with revisions.revert.',
-  input: o({ entity: z.string().optional(), id: z.string().optional(), limit: z.number().int().min(1).max(200).default(30), withBodies: z.boolean().default(false) }),
+  description: 'Every draft change (newest first), with the record before and after it when withBodies is true. since:"live" gives those since the live version was published, a number those since that snapshot, a time those from then on. Filter by entity (page, section, entry, menu, tokens, settings…) and id. Page with limit and before (next = what to send as before, or null at the end); total counts all pages. by says who made a change: kind is person, token, app (connected by signing in; for = the person or token it acts for), cli (command line) or system (Keelzen itself, like the redirects of a publish). Revisions with the same step belong to one command. Take one back with revisions.revert.',
+  input: o({
+    since: z.union([z.literal('live'), z.number().int().positive(), z.string().datetime({ offset: true })]).optional().describe('"live", the number of a snapshot (history.list), or an ISO time with offset'),
+    entity: z.string().optional(), id: z.string().optional(),
+    limit: z.number().int().min(1).max(200).default(30), before: z.number().int().positive().optional().describe('Only revisions with a smaller id: next of the page before'),
+    withBodies: z.boolean().default(false),
+  }),
+  example: { since: 'live', limit: 100 },
   run(ctx, input) {
-    const rows = ctx.site.db.all<RevisionRow>(
-      `SELECT * FROM ${REVISIONS} WHERE (? IS NULL OR entity=?) AND (? IS NULL OR entity_id=?) ORDER BY id DESC LIMIT ?`,
-      input.entity ?? null, input.entity ?? null, input.id ?? null, input.id ?? null, input.limit);
-    return { revisions: rows.map((r) => ({ ...revisionView(r), ...(input.withBodies ? bodiesOf(ctx, r) : {}) })) };
+    const snapshot = input.since === 'live' ? publishedId(ctx.site) : typeof input.since === 'number' ? input.since : null;
+    const made = snapshot === null ? undefined : madeAt(ctx.site, snapshot);
+    const time = typeof input.since === 'string' && input.since !== 'live' ? new Date(input.since).toISOString() : null;
+    const where = '(? IS NULL OR entity=?) AND (? IS NULL OR entity_id=?) AND id>? AND (? IS NULL OR at>=?)';
+    const params = [input.entity ?? null, input.entity ?? null, input.id ?? null, input.id ?? null, made?.revision ?? 0, time, time];
+    const total = ctx.site.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${REVISIONS} WHERE ${where}`, ...params)!.n;
+    const rows = ctx.site.db.all<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE ${where} AND id<? ORDER BY id DESC LIMIT ?`, ...params, input.before ?? Number.MAX_SAFE_INTEGER, input.limit + 1);
+    const page = rows.slice(0, input.limit);
+    return {
+      ...(made ? { since: { snapshot, at: made.at } } : {}),
+      revisions: page.map((r) => ({ ...revisionView(ctx)(r), ...(input.withBodies ? bodiesOf(ctx, r) : {}) })),
+      total, limit: input.limit, next: rows.length > page.length ? page.at(-1)!.id : null,
+    };
   },
 });

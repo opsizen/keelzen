@@ -26,9 +26,9 @@ export type TicketUse = 'preview' | 'files' | 'forms';
 export interface TokenRec { id: string; name: string; scopes: Scope[]; site: string | null; createdAt: string; lastUsedAt?: string }
 /**
  * `app`: the name of an app that somebody connected by signing in (oauth.ts); `session`: where a person is signed in with a password
- * (people.ts), `id` is then that of the person. An access token has neither.
+ * (people.ts), `id` is then that of the person. An access token has neither. `for`: the person or the access token that an app was connected with.
  */
-export interface Actor { id: string; name: string; scopes: Scope[]; site: string | null; via: 'http' | 'mcp' | 'cli'; app?: string; session?: string }
+export interface Actor { id: string; name: string; scopes: Scope[]; site: string | null; via: 'http' | 'mcp' | 'cli'; app?: string; for?: { id: string; name: string }; session?: string }
 
 export const normHost = (h: string) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').replace(/\.$/, '');
 export const validHost = (h: string) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(h);

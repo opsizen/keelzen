@@ -17,8 +17,9 @@ export function wordsFor(e: ApiError, t: T): string | undefined {
     case 'domain_taken': return site ? t('refused.domainTaken', { site }) : undefined;
     case 'invalid_domain': return t('refused.domain');
     case 'field_required': return t('refused.required');
+    case 'field_invalid': return /valid (money|number) value/.test(e.fix ?? '') ? t('refused.number') : undefined;
     case 'sign_in_failed': return t('auth.err.wrong');
-    case 'too_many_tries': return t('auth.err.tooMany', { minutes });
+    case 'too_many_tries': return t('auth.err.tooMany', { n: minutes });
     case 'https_needed': return t('auth.err.https');
     case 'password_short': return t('invite.err.short');
     case 'password_long': return t('invite.err.long');

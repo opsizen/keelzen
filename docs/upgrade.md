@@ -12,8 +12,8 @@ When a site needs something that Keelzen cannot do with data and settings, that 
 
 ## On Cloudflare Workers
 
-You need a checkout of the release and a key of the website: in its admin open **Agents & tokens** and make one with the right **read**. Give it in the
-variable `KEELZEN_TOKEN`, not in the command, which the terminal remembers.
+You need a checkout of the release and a key of the website: in its admin open **Assistants & keys**, up to 1.0.3 **Agents & tokens**, and
+make one that may only read. Give it in the variable `KEELZEN_TOKEN`, not in the command, which the terminal remembers.
 
 ```sh
 git fetch --tags
@@ -53,25 +53,74 @@ If the command is cut off in the middle, run it again, or `--rollback`.
 
 ## On Node and Docker
 
-The upgrade is in the [README](../README.md#upgrade), [docs/docker.md](docker.md#upgrade) and [docs/small-hosts.md](small-hosts.md#upgrade). To go
-back, start the older version on the same data.
+Make a [backup](../README.md#backup) first, and stop Keelzen. Write the number of the new version for `X.Y.Z`; the
+[list of releases](https://github.com/opsizen/keelzen/releases) has it.
+
+On Node, in the folder of Keelzen:
+
+```sh
+git fetch --tags
+git checkout vX.Y.Z
+npm install
+npm start
+```
+
+This works in every checkout. `git pull` works only on the branch `main`: at a version tag git answers that you are not on a branch.
+
+With Docker, with the same `-p`, `-v` and `-e` as before:
+
+```sh
+docker pull ghcr.io/opsizen/keelzen:X.Y.Z
+docker rm -f keelzen
+docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data --restart unless-stopped ghcr.io/opsizen/keelzen:X.Y.Z
+```
+
+More is in [docs/docker.md](docker.md#upgrade), and for the ready-made package in [docs/small-hosts.md](small-hosts.md#upgrade).
+
+### The way back on Node and Docker
+
+Stop Keelzen and start the version from before on the same data; `X.Y.Z` is its number now. On Node:
+
+```sh
+git checkout vX.Y.Z
+npm install
+npm start
+```
+
+With Docker:
+
+```sh
+docker pull ghcr.io/opsizen/keelzen:X.Y.Z
+docker rm -f keelzen
+docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data --restart unless-stopped ghcr.io/opsizen/keelzen:X.Y.Z
+```
+
+**The data is not turned back**, and what the older version does with it stands [below](#what-an-older-release-does-with-new-things).
 
 ## What an older release does with new things
 
 It goes on with everything it knows: every page answers, and you can edit and publish. What only the newer version can do stays stored and is
 there again after the next upgrade. Only an app that tried to work in the meantime may ask you to connect it once more.
 
-**Before you go back to a release before 1.0.3, make a key with the right admin** under **Agents & tokens** and keep it: those releases know only
-keys, so nobody signs in with email and password there. `--rollback` refuses as long as there is no such key. Passwords and the devices where
-people are signed in work again after the upgrade.
+**Before you go back to a release before 1.0.3, make a key with the right admin** under **Assistants & keys** and keep it: those releases
+know only keys, so nobody signs in with email and password there. `--rollback` refuses as long as there is no such key. Passwords and the
+devices where people are signed in work again after the upgrade.
 
-In between, a release before 1.0.3
+In between, a release before 1.0.4
+
+- shows the picture of your logo where a script of the site draws it;
+- shows phones the same picture as every other screen, and a part that moves within one step of a scene as it is at the end;
+- lists the item types by id. The order you gave them stays, also of a type that you save there.
+
+A release before 1.0.3
 
 - shows a video only as what is written between its tags, and pages without entrances, scenes and fading;
 - shows texts in Inter, Lora or Great Vibes, whichever is nearest, in place of a font of your own. When you choose another font there, that one stays;
 - runs no script of your site: `<my-logo>` shows what is written between its tags. Whatever is published or rolled back there, the scripts of the
   live site stay what they were, and visitors get them again after the upgrade;
 - does not list what you changed in fonts and scripts, so **Undo** passes over it;
+- shows a site whose stylesheet has `scroll-behavior`, `overscroll-behavior` or `transition-behavior` as before, but refuses to save the stylesheet
+  again (`unsafe_css`, "script-like values"). Take these declarations out to save it there, and put them back after the upgrade;
 - answers 404 at an old address with a space that you redirected;
 - refuses the apps that somebody connected with email and password.
 

@@ -1,0 +1,2 @@
+.arts b{font-size:15.5px}
+@media (max-width:760px){.arts>li{flex-wrap:wrap;gap:6px 12px}.arts .grow{flex:1 0 calc(100% - 170px)}.arts>li>:is(.tag,.not-live){order:1;margin-inline-start:96px}}

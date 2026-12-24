@@ -5,10 +5,12 @@ import { createSite } from '../src/commands/site.js';
 import { KzError } from '../src/core/errors.js';
 import { SCOPES, type Actor, type Scope } from '../src/core/instance.js';
 import { definedElements, scriptWarnings } from '../src/core/scripts.js';
+import { jsFault } from '../src/adapters/node/js-fault.js';
 import { restoreDraft } from '../src/core/publish.js';
 import { settle } from '../src/core/undo.js';
 import { exportSite } from '../src/export/static.js';
-import { ADMIN, hero, makeEnv, type Env } from './helpers.js';
+import { chrome, inPage, launch, listen } from './browser.js';
+import { ADMIN, hero, makeEnv, UNDO_V9, type Env } from './helpers.js';
 
 let env: Env | undefined;
 afterEach(() => { env?.close(); env = undefined; });
@@ -53,6 +55,19 @@ describe('who may touch a script', () => {
       expect([tools.includes('"scripts_list"'), tools.includes('"scripts_set"')]).toEqual([true, false]);
     }
     expect((await env.ok('scripts.get', { id: 'logo' })).code).toBe(code('my-logo'));
+  });
+
+  it('the journal, which every key reads, has the length of the code and nothing of it, also from releases that kept its beginning', async () => {
+    env = await makeEnv();
+    await setLogo();
+    const db = env.platform.site('demo').db;
+    expect(db.all('SELECT args FROM journal').map((r: any) => r.args).join()).not.toContain('customElements');
+    const long = 'let secret = 1;'.repeat(20);
+    for (const kept of [long.slice(0, 200) + `…(${long.length} chars)`, 'let secret'])
+      db.run("INSERT INTO journal(at, actor, via, command, args, ok) VALUES('2026-12-01T08:00:00Z', 'Ann', 'http', 'scripts.set', ?, 1)", JSON.stringify({ id: 'old', code: kept, everywhere: false }));
+    const { entries } = await env.ok('journal.list', { command: 'scripts.set' }, actor('read'));
+    expect(entries.map((e: any) => e.args.code)).toEqual(['[10 chars]', '[300 chars]', `[${code('my-logo').length} chars]`]);
+    expect(entries[0].args).toEqual({ id: 'old', code: '[10 chars]', everywhere: false });
   });
 
   it('the data layer refuses it by itself, so a way in that is added later cannot forget it', async () => {
@@ -209,7 +224,7 @@ describe('taking a script back', () => {
     env = await makeEnv();
     const { snapshot } = await env.ok('publish');
     const { db } = env.platform.site('demo');
-    db.exec("DROP TABLE fonts; DROP TABLE scripts; UPDATE meta SET value='7' WHERE key='schema_steps'");
+    db.exec(UNDO_V9 + "DROP TABLE fonts; DROP TABLE scripts; UPDATE meta SET value='7' WHERE key='schema_steps'");
     env.platform.close('demo');
     await setLogo();
     expect(await env.ok('rollback', { snapshot }, actor('publish'))).toMatchObject({ live: snapshot });
@@ -300,13 +315,14 @@ describe('the preview keeps a script away from the admin', () => {
     createSite(env.platform, 'test', { slug: 'second', name: 'Second Shop', domains: ['second.test'] });
     const token = env.token(['read'], null), cookie = await entry(token);
     const [script] = loaded(await (await env.get('/_kz/preview/', 'demo.test', { cookie })).text());
-    const pages = ['/_kz/preview/', '/_kz/preview/?as=visitor', '/_kz/preview/?site=demo'], files = ['/media/a.png', script!.replace(/\?.*/, '')];
+    const pages = ['/_kz/preview/', '/_kz/preview/?as=visitor', '/_kz/preview/?site=demo', '/_kz/preview/?as=live'], files = ['/media/a.png', script!.replace(/\?.*/, '')];
     const status = async (path: string, headers: Record<string, string>, host?: string) => (await env!.get(path, host, headers)).status;
     for (const [paths, no] of [[pages, 401], [files, 404]] as const) for (const path of paths) {
       // What a browser sends for a frame or a picture, and what an app sends with its key.
       const dest = no === 401 ? { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' } : { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' };
       const right: Record<string, string>[] = [{ cookie }, { cookie, ...dest }, { authorization: `Bearer ${token}` }, { authorization: `Bearer ${token}`, 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }];
-      for (const headers of right) expect([path, headers, await status(path, headers)]).toEqual([path, headers, 200]);
+      // Nothing is published yet: who may see the draft is told that, and nobody else.
+      for (const headers of right) expect([path, headers, await status(path, headers)]).toEqual([path, headers, path.includes('as=live') ? 503 : 200]);
       for (const authorization of MADE_UP) for (const how of [{}, dest, { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }]) {
         expect([path, authorization, how, await status(path, { cookie, authorization, ...how })]).toEqual([path, authorization, how, no]);
       }
@@ -315,6 +331,11 @@ describe('the preview keeps a script away from the admin', () => {
     // On the host of another site too, where ?site= names whose file it is.
     const named = '/media/a.png?site=demo';
     expect([await status(named, { cookie }, 'second.test'), await status(named, { cookie, authorization: 'Bearer x' }, 'second.test')]).toEqual([200, 404]);
+    await env.ok('publish');
+    const live = (headers: Record<string, string>) => status('/_kz/preview/?as=live', { cookie, ...headers });
+    expect(await live({})).toBe(200);
+    for (const authorization of MADE_UP) expect([authorization, await live({ authorization })]).toEqual([authorization, 401]);
+    expect(await live({ 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' })).toBe(401);
   });
 
   it('a made-up Authorization header gets no cookie, no link and no answer of a command either', async () => {
@@ -401,6 +422,14 @@ describe('what scripts.set checks', () => {
     expect(scriptWarnings("import x from './x.js';\nexport default x")).toHaveLength(1);
     expect(scriptWarnings('eval("1")')).toHaveLength(1);
     expect(scriptWarnings('const s = "https://cdn.example.com/lib.min.js"')).toHaveLength(1);
+    expect(scriptWarnings('<script>go()</script>')).toHaveLength(1);
+    expect(scriptWarnings('go(', jsFault)).toEqual([expect.stringMatching(/cannot read this code.*line 1/)]);
+    expect(scriptWarnings('const ok = () => 1;\nok();', jsFault)).toEqual([]);
+    expect(jsFault('throw new Error("never runs")')).toBeUndefined();
+  });
+  it('code that no browser can read is stored with a warning', async () => {
+    env = await makeEnv();
+    expect((await env.ok('scripts.set', { id: 'broken', code: 'function go( {' })).warnings).toEqual([expect.stringContaining('run nothing of it')]);
   });
 });
 
@@ -425,6 +454,90 @@ describe('elements in content', () => {
     expect(await undefinedOnes()).toEqual([['component:card', 'my-card']]);
     // A draft without the script still publishes: the page is readable without it.
     expect((await env.ok('validate')).ok).toBe(true);
+  });
+});
+
+describe('an element as the logo of the header', () => {
+  const svg = (w: number, h: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#246"/></svg>`).toString('base64');
+  const brand = (html: string) => /<a class="kzh-brand".*?<\/a>/s.exec(html)![0];
+  const setElement = (logo: unknown, who: Actor = actor('design')) => env!.run('site.update', { patch: { logo } }, who);
+  async function site() {
+    env = await makeEnv();
+    await env.ok('media.upload', { path: 'logo.svg', data: svg(300, 100) });
+    await setLogo();
+  }
+
+  it('has the picture inside, keeps its room, and its script loads on every page', async () => {
+    await site();
+    expect((await setElement({ src: '/media/logo.svg', alt: 'Example Bakery', element: 'my-logo' })).ok).toBe(true);
+    await env!.ok('publish');
+    const html = await (await env!.get('/')).text();
+    expect(brand(html)).toMatch(/^<a class="kzh-brand" href="\/" aria-label="Example Bakery"><my-logo class="kzh-logo" style="--kz-logo:300\/100"><img src="\/media\/logo\.svg" alt="Example Bakery" width="300" height="100"[^>]*><\/my-logo><\/a>$/);
+    expect(html).toContain('.kzh-brand .kzh-logo{');
+    expect((await live()).map((u) => u.split('.')[0])).toEqual(['/_kz/site/logo']);
+    expect((await live('/no-such-page')).map((u) => u.split('.')[0])).toEqual(['/_kz/site/logo']);
+    expect((await env!.ok('validate')).warnings.filter((w: any) => w.code === 'element_undefined')).toEqual([]);
+    const out = new Map<string, string | Uint8Array>();
+    await exportSite(env!.platform, 'demo', async (path, body) => { out.set(path, body); });
+    expect(brand(String(out.get('index.html')))).toContain('<my-logo class="kzh-logo"');
+  });
+
+  it('can only be one that a script defines, with a picture whose size is known, and takes the scope design', async () => {
+    await site();
+    const error = async (logo: unknown, who?: Actor) => { const r = await setElement(logo, who); return [r.error?.code, r.error?.field]; };
+    expect(await error({ src: '/media/logo.svg', element: 'my-mark' })).toEqual(['element_undefined', 'patch.logo.element']);
+    expect((await setElement({ src: '/media/logo.svg', element: 'my-mark' })).error.fix).toContain('"my-logo"');
+    for (const bad of ['script', 'my-logo onload=x', 'img']) expect(await error({ src: '/media/logo.svg', element: bad }), bad).toEqual(['element_undefined', 'patch.logo.element']);
+    expect(await error({ element: 'my-logo' })).toEqual(['logo_needs_picture', 'patch.logo.src']);
+    expect(await error({ src: '/media/none.svg', element: 'my-logo' })).toEqual(['logo_needs_picture', 'patch.logo.src']);
+    expect((await error({ src: '/media/logo.svg', element: 'my-logo' }, actor('content')))[0]).toBe('forbidden');
+    expect((await env!.ok('site.get')).settings.logo).toEqual({});
+  });
+
+  it('without its script the picture stands there alone, validate says so, and other settings can still be saved', async () => {
+    await site();
+    await setElement({ src: '/media/logo.svg', element: 'my-logo' });
+    await env!.ok('scripts.delete', { id: 'logo' });
+    const found = (await env!.ok('validate')).warnings.filter((w: any) => w.code === 'element_undefined');
+    expect(found.map((w: any) => [w.where, w.message.includes('<my-logo>')])).toEqual([['settings.logo.element', true]]);
+    await env!.ok('publish');
+    const html = await (await env!.get('/')).text();
+    expect(brand(html)).toMatch(/^<a class="kzh-brand" href="\/"><img [^>]*><\/a>$/);
+    expect((await env!.run('site.update', { patch: { tagline: 'Since noon' } }, actor('design'))).ok).toBe(true);
+    expect((await setElement({ element: null })).ok).toBe(true);
+    expect((await env!.ok('validate')).warnings.filter((w: any) => w.code === 'element_undefined')).toEqual([]);
+  });
+
+  it.skipIf(!chrome)('nothing jumps when the script puts something else there, and without JavaScript the picture is seen', async () => {
+    await site();
+    // Empties itself, as one that draws in a canvas does, and one that hides what is inside behind a shadow root.
+    for (const does of ['this.replaceChildren()', "this.attachShadow({ mode: 'open' })"]) {
+      await env!.ok('scripts.set', { id: 'logo', code: `customElements.define('my-logo', class extends HTMLElement { connectedCallback() { ${does}; this.dataset.on = ''; } });` });
+      await setElement({ src: '/media/logo.svg', alt: 'Example Bakery', element: 'my-logo' });
+      await env!.ok('publish');
+      const server = await listen(env!);
+      const browser = await launch();
+      try {
+        const box = async (width: number, javaScriptEnabled: boolean) => inPage(browser, { viewport: { width, height: 700 }, javaScriptEnabled }, async (page) => {
+          if (javaScriptEnabled) await page.addInitScript(() => { (window as any).moved = 0; new PerformanceObserver((l) => { for (const e of l.getEntries() as any[]) (window as any).moved += e.value; }).observe({ type: 'layout-shift', buffered: true }); });
+          await page.goto(server.url, { waitUntil: 'load' });
+          if (javaScriptEnabled) {
+            await page.locator('my-logo[data-on]').waitFor();
+            expect(await page.evaluate(() => (window as any).moved)).toBe(0);
+          } else expect(await page.locator('my-logo img').boundingBox()).toMatchObject({ width: 132, height: 44 });
+          expect(await page.getByRole('link', { name: 'Example Bakery' }).count()).toBe(1);
+          return page.locator('my-logo').boundingBox();
+        });
+        for (const width of [1280, 390]) {
+          const still = await box(width, false);
+          expect(still).toMatchObject({ width: 132, height: 44 });
+          expect(await box(width, true), does).toEqual(still);
+        }
+      } finally {
+        await browser.close();
+        await server.stop();
+      }
+    }
   });
 });
 

@@ -4,7 +4,7 @@
 // Submission wire format (POST /_kz/lead, urlencoded, multipart text fields or JSON; parsed by lead-body.ts): fields by name; `_form` = form id, `_kz_hp` = honeypot
 // (must stay empty), `_kz_locale` = page locale, `_kz_page` = page path to return to; utm_* / click ids are kept as source.
 import { KzError } from './errors.js';
-import { pick, t } from '../i18n/index.js';
+import { dayAndTime, formatDate, formatTime, pick, t, textLocale } from '../i18n/index.js';
 
 export type LocalizedText = string | Record<string, string>;
 
@@ -62,6 +62,14 @@ export interface Submission {
 
 /** Wire keys that are not fields. */
 export const WIRE = { form: '_form', honeypot: '_kz_hp', locale: '_kz_locale', page: '_kz_page' } as const;
+
+/** The language of the page that a submission comes from, when it is one of the site. */
+export function visitorLocale(body: Record<string, unknown>, site: { locales: string[]; defaultLocale: string }): string {
+  const asked = first(body[WIRE.locale]).trim();
+  return site.locales.includes(asked) ? asked : site.defaultLocale;
+}
+/** The errors of a submission whose message is written for the visitor, in the language of the page. The others are for whoever built the form. */
+export const forVisitors = (code: string) => ['lead_invalid', 'lead_empty', 'lead_unknown_form', 'rate_limited', 'internal'].includes(code);
 
 const SOURCE_KEY = /^(utm_[a-z]+|gclid|fbclid|gbraid|wbraid|ttclid|msclkid)$/;
 export const EMAIL_RE = /^[^\s@<>()",;]+@[^\s@<>()",;]+\.[^\s@<>()",;]{2,}$/;
@@ -304,14 +312,20 @@ export function pageSent(v: unknown): string | null {
  * in the visitor's locale), or KzError('lead_empty').
  */
 export function validateSubmission(def: ResolvedForm, body: Record<string, unknown>, opts: { now: Date; locales: string[]; defaultLocale: string }): Submission {
-  const reqLocale = first(body[WIRE.locale]).trim();
-  const locale = opts.locales.includes(reqLocale) ? reqLocale : opts.defaultLocale;
+  const locale = visitorLocale(body, opts);
   if (first(body[WIRE.honeypot]).trim()) throw new KzError('spam', t(locale, 'lead.spam'), 'Leave the hidden field empty.');
   const page = pageSent(body[WIRE.page]);
   const source: Record<string, string> = {};
   for (const [k, v] of Object.entries(body)) if (SOURCE_KEY.test(k) && first(v).trim()) source[k] = first(v).trim().slice(0, 300);
 
   const L = (v: LocalizedText | undefined) => pick(v, locale, opts.defaultLocale);
+  /** A limit as the message about it says it: a number, "09:30", "2027-01-06" or both with a T between them. */
+  const shown = (limit: number | string): string => {
+    const tag = textLocale(locale);
+    if (typeof limit === 'number') return new Intl.NumberFormat(tag, { maximumFractionDigits: 10 }).format(limit);
+    const [date, time] = TIME_RE.test(limit) ? ['', limit] : limit.split(/[T ]/);
+    return dayAndTime(date ? formatDate(date, tag) : '', time ? formatTime(time, tag) : '', tag);
+  };
   const errors: Record<string, string> = {};
   const closedDay = L(def.booking?.closedMessage);
   const fields: Record<string, string | string[]> = {};
@@ -342,7 +356,7 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
     let v = first(body[f.name]).replace(/\r\n?/g, '\n').trim();
     if (f.type !== 'textarea') v = v.replace(/\s+/g, ' ');
     if (!v) { if (f.required) err('lead.err.required'); continue; }
-    if (v.length > max) { err('lead.err.too_long', { max }); continue; }
+    if (v.length > max) { err('lead.err.too_long', { max: shown(max) }); continue; }
 
     switch (f.type) {
       case 'email':
@@ -354,11 +368,11 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
       case 'number': {
         const n = Number(v);
         if (!Number.isFinite(n)) { err('lead.err.number'); continue; }
-        if (typeof f.min === 'number' && n < f.min) { err('lead.err.min', { min: f.min }); continue; }
-        if (typeof f.max === 'number' && n > f.max) { err('lead.err.max', { max: f.max }); continue; }
+        if (typeof f.min === 'number' && n < f.min) { err('lead.err.min', { min: shown(f.min) }); continue; }
+        if (typeof f.max === 'number' && n > f.max) { err('lead.err.max', { max: shown(f.max) }); continue; }
         if (f.step) {
           const k = (n - (typeof f.min === 'number' ? f.min : 0)) / f.step;
-          if (Math.abs(k - Math.round(k)) > 1e-9) { err('lead.err.step', { step: f.step }); continue; }
+          if (Math.abs(k - Math.round(k)) > 1e-9) { err('lead.err.step', { step: shown(f.step) }); continue; }
         }
         v = String(n);
         break;
@@ -370,8 +384,8 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
       case 'date': {
         if (!validDate(v)) { err('lead.err.date'); continue; }
         const lim = dateLimits(def, f, opts.now);
-        if (lim.min && v < lim.min) { err('lead.err.date_min', { date: lim.min }); continue; }
-        if (lim.max && v > lim.max) { err('lead.err.date_max', { date: lim.max }); continue; }
+        if (lim.min && v < lim.min) { err('lead.err.date_min', { date: shown(lim.min) }); continue; }
+        if (lim.max && v > lim.max) { err('lead.err.date_max', { date: shown(lim.max) }); continue; }
         if (def.booking?.openHours && !hoursFor(def, v).length) { if (closedDay) errors[f.name] ??= closedDay; else err('lead.err.closed_day'); continue; }
         break;
       }
@@ -379,16 +393,16 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
         const m = TIME_RE.exec(v);
         if (!m) { err('lead.err.time'); continue; }
         v = `${m[1]}:${m[2]}`;
-        if (typeof f.min === 'string' && TIME_RE.test(f.min) && v < f.min.slice(0, 5)) { err('lead.err.min', { min: f.min }); continue; }
-        if (typeof f.max === 'string' && TIME_RE.test(f.max) && v > f.max.slice(0, 5)) { err('lead.err.max', { max: f.max }); continue; }
+        if (typeof f.min === 'string' && TIME_RE.test(f.min) && v < f.min.slice(0, 5)) { err('lead.err.min', { min: shown(f.min) }); continue; }
+        if (typeof f.max === 'string' && TIME_RE.test(f.max) && v > f.max.slice(0, 5)) { err('lead.err.max', { max: shown(f.max) }); continue; }
         break;
       }
       case 'datetime': {
         const m = DATETIME_RE.exec(v);
         if (!m || !validDate(m[1]!) || !TIME_RE.test(m[2]!)) { err('lead.err.datetime'); continue; }
         v = `${m[1]}T${m[2]}`;
-        if (typeof f.min === 'string' && v < f.min) { err('lead.err.date_min', { date: f.min }); continue; }
-        if (typeof f.max === 'string' && v > f.max) { err('lead.err.date_max', { date: f.max }); continue; }
+        if (typeof f.min === 'string' && v < f.min) { err('lead.err.date_min', { date: shown(f.min) }); continue; }
+        if (typeof f.max === 'string' && v > f.max) { err('lead.err.date_max', { date: shown(f.max) }); continue; }
         break;
       }
       default:
@@ -419,7 +433,7 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
       const set = (key: string, vars: Record<string, string | number> = {}) => { errors[c.field.name] = t(locale, key, { field: label, ...vars }); };
       const mins = toMinutes(c.time);
       if (c.field.type === 'datetime' && c.date) {
-        if (c.date < win.minDate || (win.maxDate && c.date > win.maxDate)) { set(c.date < win.minDate ? 'lead.err.date_min' : 'lead.err.date_max', { date: c.date < win.minDate ? win.minDate : win.maxDate! }); continue; }
+        if (c.date < win.minDate || (win.maxDate && c.date > win.maxDate)) { set(c.date < win.minDate ? 'lead.err.date_min' : 'lead.err.date_max', { date: shown(c.date < win.minDate ? win.minDate : win.maxDate!) }); continue; }
       }
       if (def.booking.openHours) {
         const rows = hoursFor(def, c.date);

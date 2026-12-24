@@ -16,8 +16,8 @@ it may publish or only prepare changes for you.
 
 - **Your site on a public https address**, like `https://example.com`, on the usual port. ChatGPT and Claude open it from their own
   servers, so an address like `http://localhost:8080` does not work for them.
-- **What you sign in to the admin with**: your email and password, or an access token of the site, which starts with `kz_`. An admin gives
-  somebody else an access of their own on the screen [**People**](people.md).
+- **What you sign in to the admin with**: your email and password, or a key of the site, also called access token, which starts with `kz_`. An
+  admin gives somebody else an access of their own on the screen [**People**](people.md).
 - **A plan of the assistant that allows it.** In the words of the vendors, whose pages have the current state:
 
 | | Plan | Source |
@@ -30,9 +30,9 @@ Business and Enterprise/Edu only, in the browser, and [its guide](https://develo
 can add one connector; besides OAuth, [Claude's page](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors) describes a key that is sent as
 `Authorization: Bearer <key>`. That way with a key is what the page says; we have not tried it ourselves yet.
 
-The address you give the assistant is that of your site with `/mcp` at the end: `https://example.com/mcp`. The admin shows it, ready to
-copy, under **Agents & tokens** in the tabs **ChatGPT** and **Claude**. If your visitors see a [static copy](deploy-cloudflare.md), take the
-address of the server where you edit.
+The address you give the assistant is that of your site with `/mcp` at the end: `https://example.com/mcp`. The admin leads through the same
+steps, with the address ready to copy: **Assistants & keys**, **Connect an assistant**, then **ChatGPT** or **Claude**. If your visitors see
+a [static copy](deploy-cloudflare.md), take the address of the server where you edit.
 
 ## Connect ChatGPT
 
@@ -40,9 +40,10 @@ In a browser; the phone app cannot do it. In a Business workspace only admins an
 
 1. Open [Plugins](https://chatgpt.com/plugins) in ChatGPT.
 2. Select the plus button, then **Add custom MCP server**.
-3. Enter a name, for example the name of your site. Under **Connection** enter `https://example.com/mcp` as **Server URL**.
+3. Enter a name, for example the name of your site. Under **Connection** enter the address of
+   your website for assistants, `https://example.com/mcp`.
 4. Choose **OAuth** as authentication. Leave the fields for a client ID and a secret empty.
-5. Read the warning and select **I understand and want to continue**, then **Create as a plugin**.
+5. Read the warning, tick **I understand and want to continue** and select **Create as a plugin**.
 6. Find the plugin in your plugins and install it. When ChatGPT opens a page of your website, sign in there:
    [the page that asks you](#the-page-that-asks-you).
 7. Start a new chat, type `@` and select the plugin.
@@ -68,24 +69,25 @@ Anthropic's own steps are in
 Claude Code signs in the same way: `claude mcp add --transport http my-site https://example.com/mcp`, then `/mcp` in Claude Code.
 Other apps work too when they support MCP with OAuth and take the answer at an address that starts with `https://`, or with `http://` on your
 own computer (`localhost`, `127.0.0.1` or `[::1]`). An app that takes it at an address of its own kind, like `cursor://…`, cannot sign in this
-way. That app, and one without OAuth, takes a token in the header, as the [README](../README.md#connect-an-agent) shows.
+way. That app, and one without OAuth, takes a key in the header, as the [README](../README.md#connect-an-agent) shows. In the admin **Another
+program**, beside **ChatGPT** and **Claude**, makes the key and the settings for Claude Code, Cursor and others.
 
 ## The page that asks you
 
-The page is on your own address, in English or Vietnamese. It says which app asks, where the access goes (`chatgpt.com` or `claude.ai`)
-and for which website. **Check where the access goes**: anybody can write an app and call it ChatGPT.
+The page is on your own address, in the language of your browser when Keelzen speaks it. It says which app asks, where the access goes
+(`chatgpt.com` or `claude.ai`) and for which website. **Check where the access goes**: anybody can write an app and call it ChatGPT.
 
 Choose what the app may do:
 
 | Choice | The app can |
 |---|---|
-| **Prepare changes, I publish them myself** (chosen for you) | change pages, texts, pictures, opening hours and the design in the draft. Visitors see it after you publish it in the admin, on the **Publish** screen. |
+| **Prepare changes, I publish them myself** (chosen for you) | change pages, texts, pictures, opening hours and the design in the draft. Visitors see it after you select **Publish** in the admin. |
 | **Change and publish** | do the same and put it live at once. |
 
 In both cases it can also read, mark and delete the messages that visitors sent you, at once and without a publish. It can never change
-your domains, the access tokens or who gets those messages.
+your domains, the keys or who gets those messages.
 
-Then enter your email and password, or your access token, and select **Allow**. The app gets neither but an access of its own, which works only
+Then enter your email and password, or your key, and select **Allow**. The app gets neither but an access of its own, which works only
 for this website and this address, and can never do more than you may.
 
 ## What to try first
@@ -94,19 +96,22 @@ for this website and this address, and can never do more than you may.
 - *"We open at nine on Saturdays now. Show me the opening hours on the website and prepare the change."*
 - *"Read the page about our services and make the first paragraph shorter. Show me the text before you save it."*
 
-Then open the **Publish** screen of the admin: it lists every change, each with an **Undo**. When it looks right, publish.
+Then open the admin. At the top it says how many changes are not live yet; **Publish** beside it lists each one with the old and the new
+text, and an arrow that takes it back. When it looks right, publish.
 
 ## End the access
 
-In the admin under **Agents & tokens** → **Connected apps**, each app stands with what it may do and when it was used last. **End access**
-stops it at once. The journal on the same screen shows what it did, as *ChatGPT (your name)*, or with the name of the token.
+In the admin **Assistants & keys** lists the **Connected assistants**, each with what it may do, what it did last and when. **End access**
+stops it at once. With a role below Admin you see your own there, and each other assistant that changed something, without that button: an
+admin ends its access. **All its changes** leads to everything it changed, where you can take back each one. **Technical log** at the end of the
+screen has every command, as *ChatGPT (your name)*, or with the name of the key.
 
 The access also ends
 
 - when you choose a new password, or an admin removes you or signs you out everywhere,
-- when you revoke the token that the app was connected with,
+- when you end the key that the app was connected with,
 - when the app was not used for 90 days,
-- when somebody uses an old key of the app again, a sign that it was copied. The journal says so, and you connect the app again.
+- when somebody uses an old key of the app again, a sign that it was copied. The log says so, and you connect the app again.
 
 Remove the plugin in ChatGPT or the connector in Claude too, or it keeps asking you to sign in: in Claude under
 [your connectors](https://claude.ai/customize/connectors/yours), in the menu with the three dots, **Remove**.

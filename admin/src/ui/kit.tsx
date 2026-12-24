@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { ApiError, errText, isSignedOut } from '../lib/api';
 import { focused, inPlace } from '../lib/focus';
 import { formOf, told, wordsFor } from '../lib/refused';
-import { useT } from '../i18n';
+import { LANGS, useI18n, useT } from '../i18n';
 
 const P: Record<string, string> = {
   home: 'M3 11l9-7 9 7M5 9.5V20h14V9.5',
@@ -50,6 +50,20 @@ const P: Record<string, string> = {
   phone: 'M7 3h10v18H7zM11 18h2',
   store: 'M5 11v9h14v-9M3 9l2-5h14l2 5a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-6 0M10 20v-5h4v5',
   monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+  tag: 'M3 12V4h8l10 10-8 8zM7.5 8h.01',
+  form: 'M5 3h14v18H5zM9 8h6M9 12h6M9 16h3',
+  turn: 'M4 18V9a4 4 0 014-4h8M12 1l4 4-4 4M20 11v9',
+  history: 'M3 12a9 9 0 109-9 9 9 0 00-7.500 4M3 3v5h5M12 7v5l3 2',
+  updown: 'M8 9l4-4 4 4M8 15l4 4 4-4',
+  chev: 'M9 6l6 6-6 6',
+  fold: 'M6 9l6 6 6-6',
+  dots: 'M6 12a1 1 0 11-2 0 1 1 0 012 0zM13 12a1 1 0 11-2 0 1 1 0 012 0zM20 12a1 1 0 11-2 0 1 1 0 012 0z',
+  sun: 'M12 16a4 4 0 100-8 4 4 0 000 8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M19 5l-1.500 1.500M6.500 17.500L5 19',
+  moon: 'M20 14.500A8.500 8.500 0 119.500 4a7 7 0 0010.500 10.500z',
+  call: 'M5 3h4l2 5-2.500 1.500a12 12 0 006 6L16 13l5 2v4a2 2 0 01-2 2A16 16 0 013 5a2 2 0 012-2z',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  calendar: 'M4 5h16v15H4zM4 10h16M8 2.500V6M16 2.500V6',
+  sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5M9 19.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5',
   people: 'M9 11a4 4 0 100-8 4 4 0 000 8M2 21v-1a6 6 0 016-6h2a6 6 0 016 6v1M16 3.500a4 4 0 010 7M22 21v-1a6 6 0 00-4-5.600',
 };
 
@@ -61,13 +75,35 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
+/** The sign to drag a line by. */
+export const Grip = () => <svg width="10" height="18" viewBox="0 0 10 18" fill="currentColor" aria-hidden="true">{[3, 9, 15].flatMap((y) => [2, 8].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.5" />))}</svg>;
+
 /** The icon of Keelzen, the same file as the favicon. The name stands next to it or in the label of the link around it. */
 export const Logo = () => <img className="logo" src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width={28} height={28} />;
 
-export const Foot = () => <footer className="foot">Keelzen · made by <a href="https://opsizen.com" target="_blank" rel="noopener noreferrer">Opsizen</a></footer>;
+/** Who makes it, small, at the foot of the menu and of the sign-in. */
+export const Foot = ({ version }: { version?: string }) => (
+  <footer className="foot"><Logo /><span><a href="https://keelzen.opsizen.com" target="_blank" rel="noopener noreferrer">Keelzen{version && ` ${version}`}</a> · made by <a href="https://opsizen.com" target="_blank" rel="noopener noreferrer">Opsizen</a></span></footer>
+);
 
-type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'pri' | 'ghost' | 'bad' | 'default'; icon?: string; small?: boolean; busy?: boolean };
-/** `bad` takes something away. Its red is close to that of the main button `pri`, so it also has an outline and always an icon. */
+/** The language of the admin; each one is written in its own name, so that whoever opened the wrong one finds the way back. */
+export function LangSelect() {
+  const { t, lang, setLang } = useI18n();
+  return <select className="inp" aria-label={t('common.uiLanguage')} value={lang} onChange={(e) => setLang(e.target.value)}>{LANGS.map((l) => <option key={l.id} value={l.id} lang={l.tag ?? l.id}>{l.name}</option>)}</select>;
+}
+
+/** On or off, at once. The label is the text beside it, or `label` where the head of a column says it. */
+export const Switch = ({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label?: string; disabled?: boolean }) => <input type="checkbox" role="switch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
+
+/** What is typed but not saved, at the lower edge of the screen. It is there only while there is something to save. */
+export function Saver({ text, busy, onDrop, onSave }: { text: string; busy?: boolean; onDrop?: () => void; onSave: () => void }) {
+  const t = useT();
+  return <div className="saver" role="status"><span className="grow">{text}</span>{onDrop && <Btn disabled={busy} onClick={onDrop}>{t('list.drop')}</Btn>}<Btn kind="pri" busy={busy} onClick={onSave}>{t('common.save')}</Btn></div>;
+}
+
+type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'pri' | 'live' | 'ghost' | 'bad' | 'default'; icon?: string; small?: boolean; busy?: boolean };
+/** `pri`: the main thing to do on a screen, in ink. `live`: what takes changes to the live site, in the red of the brand, and nothing else. `bad` takes
+ *  something away; its red is close to that of `live`, so it has an outline and always an icon. */
 export function Btn({ kind = 'default', icon = kind === 'bad' ? 'warn' : undefined, small, busy, children, className, ...rest }: BtnProps) {
   return (
     <button type="button" {...rest} disabled={rest.disabled || busy} className={['btn', kind !== 'default' ? kind : '', small ? 'sm' : '', className ?? ''].filter(Boolean).join(' ')}>
@@ -77,14 +113,18 @@ export function Btn({ kind = 'default', icon = kind === 'bad' ? 'warn' : undefin
   );
 }
 
+/** A box with a head. `pad={false}`: for a table or rows, which go to its edges. */
 export function Card({ title, actions, children, className, pad = true }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {
   return (
-    <section className={'card ' + (className ?? '')}>
-      {(title || actions) && <header className="card-h">{title && <h2>{title}</h2>}{actions && <div className="row">{actions}</div>}</header>}
-      <div className={pad ? 'card-b' : ''}>{children}</div>
+    <section className={['box', className].filter(Boolean).join(' ')}>
+      {(title || actions) && <header className="box-h">{title && <h2>{title}</h2>}{actions && <div className="row wrap">{actions}</div>}</header>}
+      {pad ? <div className="box-b">{children}</div> : children}
     </section>
   );
 }
+
+/** What the frame puts under the head of a screen: the languages of the content, on screens that show one of several. */
+export const UnderHead = createContext<ReactNode>(null);
 
 export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; back?: string }) {
   const t = useT();
@@ -96,15 +136,17 @@ export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?
         {sub && <p>{sub}</p>}
       </div>
       {actions && <div className="row wrap">{actions}</div>}
+      {useContext(UnderHead)}
     </div>
   );
 }
 
-export const Tag = ({ kind = 'mute', children }: { kind?: 'ok' | 'warn' | 'bad' | 'info' | 'mute'; children: ReactNode }) => <span className={'tag ' + kind}>{children}</span>;
+/** A short mark. Good and bad have a sign too, for those who do not see the colour. */
+export const Tag = ({ kind = 'mute', children }: { kind?: 'ok' | 'warn' | 'bad' | 'info' | 'mute' | 'waits'; children: ReactNode }) => <span className={'tag ' + kind}>{kind === 'ok' ? <Icon name="check" size={13} /> : (kind === 'warn' || kind === 'bad') && <Icon name="warn" size={13} />}{children}</span>;
 
 export function Empty({ icon = 'info', title, children, action }: { icon?: string; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="empty">
+    <div className="nothing">
       <Icon name={icon} size={28} />
       <b>{title}</b>
       {children && <p>{children}</p>}
@@ -124,14 +166,14 @@ export function ErrorBox({ error, onRetry, labels }: { error: unknown; onRetry?:
   const words = error instanceof ApiError && wordsFor(error, t) ? told(error, t, labels) : undefined;
   const issues = error instanceof ApiError ? error.issues : [];
   return (
-    <div className="alert bad" role="alert">
+    <div className="note bad" role="alert">
       <Icon name="warn" />
       <div className="grow">
         <b>{words ?? (error instanceof ApiError ? error.message : errText(error))}</b>
-        {!words && error instanceof ApiError && error.fix && <p className="fix">{t('common.fix')}: {error.fix}</p>}
+        {!words && error instanceof ApiError && error.fix && <p>{t('common.fixIs', { fix: error.fix })}</p>}
         {issues.length > 0 && (
-          <ul className="issues">
-            {issues.slice(0, 12).map((x, i) => <li key={i}>{x.field || x.where ? <code>{x.field || x.where}</code> : null} {x.message}{x.fix ? <span className="fix"> — {x.fix}</span> : null}</li>)}
+          <ul>
+            {issues.slice(0, 12).map((x, i) => <li key={i}>{x.field || x.where ? <code>{x.field || x.where}</code> : null} {x.message}{x.fix ? <p>{x.fix}</p> : null}</li>)}
           </ul>
         )}
       </div>
@@ -179,7 +221,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div key={x.id} className={'toast ' + x.kind}>
             <Icon name={x.kind === 'bad' ? 'warn' : x.kind === 'info' ? 'info' : 'check'} />
             <span className="grow">{x.text}</span>
-            <button type="button" className="x" aria-label={t('common.close')} onClick={() => setList((l) => l.filter((y) => y.id !== x.id))}><Icon name="x" size={14} /></button>
+            <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={() => setList((l) => l.filter((y) => y.id !== x.id))}><Icon name="x" size={14} /></button>
           </div>
         ))}
       </div>
@@ -220,7 +262,7 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
     // The events of a dialog or a file field further in are not for this one. React hands them on to every dialog around them.
     const cancel = (e: Event) => { if (e.target === d && e.cancelable) { e.preventDefault(); close.current(); } };
     // A browser may close a dialog without asking when Esc comes twice. It comes back, and the owner decides here too.
-    const closed = (e: Event) => { if (e.target === d) { show(); close.current(); } };
+    const closed = (e: Event) => { if (e.target === d && !d.open) { show(); close.current(); } };
     const before = focused();
     show();
     setOpen(true);
@@ -248,7 +290,7 @@ export function Modal({ title, onClose, children, footer, wide }: { title: React
   const open = useOpenDialog(ref, onClose);
   return (
     <dialog ref={ref} className={'modal' + (wide ? ' wide' : '')} aria-labelledby={id}>
-      <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="x" aria-label={t('common.close')} onClick={onClose}><Icon name="x" /></button></header>
+      <header className="modal-h"><h2 id={id}>{title}</h2><button type="button" className="icon-btn" aria-label={t('common.close')} onClick={onClose}><Icon name="x" /></button></header>
       {open && <div className="modal-b">{children}</div>}
       {open && footer && <footer className="modal-f">{footer}</footer>}
     </dialog>
@@ -285,7 +327,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       {children}
       {reqs.map((req) => {
         const close = (v: boolean) => ctx.answer((r) => r === req, v);
-        return <Modal key={req.id} title={req.danger ? t('common.confirmDanger', { action: req.ok ?? t('common.ok') }) : t('common.confirm')} onClose={() => close(false)} footer={<><Btn autoFocus={!!req.danger} onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus={!req.danger} onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
+        return <Modal key={req.id} title={(req.danger && req.ok) || t('common.confirm')} onClose={() => close(false)} footer={<><Btn autoFocus={!!req.danger} onClick={() => close(false)}>{t('common.cancel')}</Btn><Btn kind={req.danger ? 'bad' : 'pri'} autoFocus={!req.danger} onClick={() => close(true)}>{req.ok ?? t('common.ok')}</Btn></>}>
           <p>{req.text}</p>
         </Modal>;
       })}

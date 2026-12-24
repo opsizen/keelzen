@@ -95,7 +95,7 @@ describe('notifications through Cloudflare', () => {
     expect(sent[0]).toMatchObject({ from: { email: 'website@example.com', name: 'Demo Salon' }, to: ['owner@example.com'], subject: 'New message from Ann Lee — Demo Salon', replyTo: 'ann@example.net' });
     for (const text of ['Ann Lee', '+1 555 0100', 'Is Saturday free?']) expect(sent[0]!.text).toContain(text);
     expect((await lead(id)).status).toBe('sent');
-    expect(await get()).toMatchObject({ state: 'on', last: { kind: 'lead', ok: true, to: ['owner@example.com'], error: null } });
+    expect(await get()).toMatchObject({ state: 'on', last: { kind: 'lead', ok: true, to: ['owner@example.com'], error: null }, problem: null });
   });
 
   it('a failed one keeps the lead, is seen, and goes out by itself once the address is confirmed', async () => {
@@ -105,7 +105,7 @@ describe('notifications through Cloudflare', () => {
     await env.ok('notifications.set', { provider: 'cloudflare', from: FROM, to: ['owner@example.com'] });
     const id = await post();
     expect(await lead(id)).toMatchObject({ status: 'pending', attempts: 1, error: expect.stringContaining('E_RECIPIENT_PLAN_RESTRICTED') });
-    expect(await get()).toMatchObject({ state: 'failed', deliveries: { pending: 1 }, last: { kind: 'lead', ok: false, fix: expect.stringContaining('Verify email address') } });
+    expect(await get()).toMatchObject({ state: 'failed', deliveries: { pending: 1 }, last: { kind: 'lead', ok: false, fix: expect.stringContaining('Verify email address') }, problem: { why: 'refused' } });
     confirmed = true;
     clock.now = new Date('2027-01-06T15:01:30Z');
     await env.platform.notifier.tick();
@@ -119,7 +119,7 @@ describe('notifications through Cloudflare', () => {
     await site(mail);
     await env.ok('notifications.set', { provider: 'cloudflare', from: FROM, to: ['owner@example.com'] });
     env.platform.ports.email = hostMail(undefined);
-    expect(await get()).toMatchObject({ state: 'failed', obstacle: expect.stringContaining('--email'), unheard: [{ form: 'contact', why: 'cannot_send' }] });
+    expect(await get()).toMatchObject({ state: 'failed', obstacle: expect.stringContaining('--email'), unheard: [{ form: 'contact', why: 'cannot_send' }], problem: { why: 'setup' } });
     const id = await post();
     expect((await lead(id)).status).toBe('pending');
     env.platform.ports.email = mail;
@@ -135,7 +135,7 @@ describe('notifications through Cloudflare', () => {
     expect((await env.ok('notifications.test')).missed).toContain('new@example.com');
     const id = await post();
     expect(await lead(id)).toMatchObject({ status: 'sent', error: expect.stringContaining('new@example.com') });
-    expect(await get()).toMatchObject({ state: 'failed', last: { ok: false, error: expect.stringContaining('new@example.com') } });
+    expect(await get()).toMatchObject({ state: 'failed', last: { ok: false, error: expect.stringContaining('new@example.com') }, problem: { why: 'partly' } });
   });
 
   it('warn about automatic answers to visitors, which the free plan does not send', async () => {
@@ -163,6 +163,36 @@ describe('what the owner sees', () => {
     expect(await get()).toMatchObject({ state: 'on', last: { kind: 'test', ok: true, error: null } });
     await env.ok('notifications.set', { to: ['front@example.com'] });
     expect(await get()).toMatchObject({ state: 'on', last: null });
+  });
+
+  it('somebody who cannot repair it reads what is wrong and who can, without an address or the words of the service', async () => {
+    const SECRET = 'https://hooks.example.com/SECRET-TOKEN-1', owner: Actor = { id: 'o', name: 'Ann', scopes: ['publish'], site: 'demo', via: 'http' };
+    await site();
+    const problem = async () => ((await env.run('notifications.get', {}, owner)) as any).data.problem;
+    expect(await problem()).toBeNull();
+    await env.ok('notifications.set', { provider: 'webhook', to: ['owner@example.com'], secret: SECRET });
+    expect(await problem()).toBeNull();
+    const after = async (answer: () => Response) => {
+      env.platform.notifier.fetchImpl = (async () => answer()) as unknown as typeof fetch;
+      await env.run('notifications.test');
+      return problem();
+    };
+    const known = [
+      await after(() => new Response('unknown hook at hooks.example.com for owner@example.com', { status: 404 })),
+      await after(() => new Response('busy', { status: 503 })),
+      await after(() => { throw new Error('getaddrinfo ENOTFOUND hooks.example.com'); }),
+    ];
+    expect(known.map((p) => p.why)).toEqual(['refused', 'unreachable', 'unreachable']);
+    for (const p of known) {
+      expect(p.text).toMatch(/^[A-Z][^<>]+admin key[^<>]+\.$/);
+      expect(p.text).not.toMatch(/example\.com|SECRET|HTTP|ENOTFOUND/);
+    }
+    expect(await after(() => new Response('ok'))).toBeNull();
+    // A failure that a release before 1.0.4 stored has no reason yet.
+    const s = env.platform.site('demo');
+    s.setMeta('notify.last', JSON.stringify({ at: s.iso(), kind: 'lead', ok: false, to: [], error: 'x', fix: null }));
+    expect(await problem()).toMatchObject({ why: 'unknown', text: expect.stringContaining('admin key') });
+    expect((await get()).last).toEqual({ at: s.iso(), kind: 'lead', ok: false, to: [], error: 'x', fix: null });
   });
 
   it('every form on the site that nobody hears of is named with the reason', async () => {

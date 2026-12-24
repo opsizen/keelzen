@@ -13,7 +13,7 @@ Keelzen keeps running where agents edit the site (Docker or Node, through MCP). 
 
 - **Pages, media, sitemap, `_redirects`, `_headers`** become Workers static assets. They are served without running any code,
   and asset requests are free and unlimited.
-- **A small Worker (about 30 KB)** runs only for paths that are not assets: `POST /_kz/lead` (form submissions) and
+- **A small Worker (about 100 KB)** runs only for paths that are not assets: `POST /_kz/lead` (form submissions) and
   `GET /_kz/health`. Other unmatched paths go back to the assets binding, which answers with `404.html`.
 - **D1** (`keelzen-<slug>`) stores leads and rate-limit counters. `keelzen leads pull` copies new leads back into the local
   site so the admin and MCP tools can see them.
@@ -31,7 +31,7 @@ quotes: `"--"`).
 ## Requirements
 
 - Node 23.4 or newer, and a source or built install with dev dependencies (`npm install`). Wrangler is pinned to
-  `~4.160` because newer releases need Node's zstd support (Node 23.8 and later).
+  `~4.160` because newer releases need Node's zstd support (Node 23.8 and later); `overrides` in `package.json` gives it a newer `ws`.
 - A Cloudflare account that holds the site's zone, for example `example.com`.
 - Environment variables (Keelzen never stores them and never prints them):
   - `CLOUDFLARE_API_TOKEN`

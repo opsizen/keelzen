@@ -86,7 +86,7 @@ describe('markup', () => {
 });
 
 const SITE_CSS = `.deep{height:2500px}.box{height:300px}.free{height:200px}.steps{list-style:none;margin:0;padding:0}
-.ring{stroke-dasharray:100;stroke-dashoffset:calc(100px - 100px*var(--kz-p,1))}`;
+.ring{stroke-dasharray:100;stroke-dashoffset:calc(100px - 100px*var(--kz-p,1))}.steps a{scale:var(--kz-step-p,1) 1}`;
 const DEEP = '<div class="deep"></div>';
 const SCENE = `<div data-kz-pin id="scene"><div><svg viewBox="0 0 9 9" width="90"><circle class="ring" cx="4" cy="4" r="3" pathLength="100"/></svg><ol class="steps">${['a', 'b', 'c', 'd'].map((x) => `<li data-kz-step id="step-${x}"><p>Step ${x} <a href="#step-${x}">more</a></p></li>`).join('')}</ol></div></div>`;
 const KINDS = IN_KINDS.map((k) => `<div class="box" data-kz-in="${k}" id="in-${k}">${k}<svg viewBox="0 0 9 9" width="90"><path d="M0 0L9 9"/></svg></div>`).join('');
@@ -126,6 +126,8 @@ describe.skipIf(!chrome)('in a browser', () => {
     scrollTo({ top: el.getBoundingClientRect().top + scrollY - p * innerHeight, behavior: 'instant' });
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   }, part);
+  /** How far each step of the scene is, as the stylesheet of the site reads it on an element inside. */
+  const stepsAt = (page: Page) => page.locator('#scene [data-kz-step] a').evaluateAll((all) => all.map((el) => { const s = getComputedStyle(el); return [Number(s.getPropertyValue('--kz-step-p')), s.scale === 'none' ? 1 : Number(s.scale.split(' ')[0])]; }));
   /** Everything on the page that cannot be seen because of motion. */
   const hidden = (page: Page) => page.evaluate(() => [...document.querySelectorAll('main *')].filter((el) => { const s = getComputedStyle(el); return Number(s.opacity) < 1 || s.visibility !== 'visible' || parseFloat(s.strokeDashoffset) !== 0; }).map((el) => el.outerHTML.slice(0, 80)));
 
@@ -197,7 +199,10 @@ describe.skipIf(!chrome)('in a browser', () => {
         expect(at.active).toEqual([`step-${id}`]);
         expect(at.steps).toEqual([0, 1, 2, 3].map((k) => (k === i ? 1 : 0)));
         expect(at.p).toBeCloseTo((i + 0.5) / 4, 2);
+        for (const [k, seen] of (await stepsAt(page)).entries()) for (const p of seen) expect(p, `step ${k} during step ${i}`).toBeCloseTo(k < i ? 1 : k === i ? 0.5 : 0, 1);
       }
+      await go(0.25 + 0.25 * 0.8);
+      expect((await stepsAt(page))[1]![0]).toBeCloseTo(0.8, 1);
       expect((await go(0)).steps[0], 'the first one is there from the start').toBe(1);
       expect((await go(1)).steps[3], 'the last one stays').toBe(1);
       // The Tab key leads into a step that is not on the screen yet.
@@ -214,6 +219,7 @@ describe.skipIf(!chrome)('in a browser', () => {
     const open4 = (height: number) => open({ viewport: { width: 1000, height } }, async (page) => {
       expect(await page.locator('#scene>*').evaluate((el) => getComputedStyle(el).position)).not.toBe('sticky');
       expect(await page.locator('.kz-active').count()).toBe(4);
+      expect(await stepsAt(page)).toEqual([[1, 1], [1, 1], [1, 1], [1, 1]]);
       expect(await hidden(page)).toEqual([]);
     });
     await open4(700);
@@ -264,6 +270,7 @@ describe.skipIf(!chrome)('in a browser', () => {
     await open({ reducedMotion: 'reduce' }, async (page) => {
       expect(await hidden(page)).toEqual([]);
       expect(await page.locator('.kz-active').count()).toBe(4);
+      expect(await stepsAt(page)).toEqual([[1, 1], [1, 1], [1, 1], [1, 1]]);
       expect(await page.locator('#parallax').evaluate((el) => getComputedStyle(el).translate)).toBe('none');
     });
     await stop!();

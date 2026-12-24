@@ -36,12 +36,17 @@ function serve(keys: Record<string, string | null>) {
   return { saved, keys, ann };
 }
 const open = (hash: string) => { replaceRoute(hash); tokenStore.set('old', false); render(<App />); };
-const title = () => screen.findByLabelText<HTMLInputElement>('Title');
+/** The title of the page: it is in its details, beside the page itself. */
+const title = async () => {
+  const tab = await screen.findByRole('tab', { name: 'Page details' });
+  if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
+  return screen.findByLabelText<HTMLInputElement>('Title');
+};
 const save = async () => fireEvent.click((await screen.findAllByRole('button', { name: /^Save/ }))[0]!);
 const over = () => document.querySelector<HTMLElement>('dialog.over');
 const signIn = async (key: string) => {
   await waitFor(() => expect(over()).toBeTruthy());
-  fireEvent.change(within(over()!).getByLabelText(/^Access token/), { target: { value: key } });
+  fireEvent.change(within(over()!).getByLabelText(/^Key/), { target: { value: key } });
   fireEvent.click(within(over()!).getByRole('button', { name: 'Sign in' }));
 };
 
@@ -75,7 +80,7 @@ describe('the key runs out', () => {
     keys.other = 'rose';
     await save();
     await signIn('other');
-    await within(over()!).findByText(/for the site “rose”/);
+    await within(over()!).findByText(/belongs to the website “rose”/);
     expect((await title()).value).toBe('Mine');
     expect(location.hash).toBe('#/s/demo/pages/about');
   });
@@ -98,7 +103,7 @@ describe('the key runs out', () => {
     enter('wrong');
     await its().findByText('Email or password is wrong.');
     enter('three odd words');
-    await its().findByText(/for the site “rose”/);
+    await its().findByText(/belongs to the website “rose”/);
     expect(ann.signedOut).toBe(1);
     ann.site = 'demo';
     enter('three odd words');

@@ -24,7 +24,10 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
   and never in the way of people who want less motion: [docs/motion.md](docs/motion.md).
 - **A character of its own** for each site: its typeface, and small scripts that only an admin can set, as data and not as a changed
   copy: [docs/fonts-and-scripts.md](docs/fonts-and-scripts.md).
-- **Multilingual**: English by default; extra locales live under `/vi/...` style prefixes with hreflang and sitemap alternates.
+- **Multilingual**: English by default; extra locales live under `/vi/...` style prefixes with hreflang and sitemap alternates. What Keelzen
+  itself says to visitors, from the opening hours to the errors of a form, it says in nine languages: English, Spanish, French, German,
+  Norwegian, Japanese, Chinese (simplified), Hindi and Vietnamese. A site in any other language works too: it gets these texts in English,
+  with dates and prices the way of its language ([add yours](CONTRIBUTING.md#add-a-language)).
 - **Many sites** on one Node or Docker host, chosen by the domain of the request.
 
 [Install](#install-from-source) · [Connect an agent](#connect-an-agent) · [Blog](#blog) · [Admin](#admin) · [Cloudflare Workers](#cloudflare-workers) ·
@@ -49,8 +52,8 @@ npm install
 npm start
 ```
 
-`npm install` may report vulnerabilities: they are in the tools for development, tests and Cloudflare, and none of them runs in a Keelzen
-that serves a site (`npm audit --omit=dev` finds 0).
+When `npm install` reports vulnerabilities, they were found after this release in the tools for development, tests and Cloudflare. None of
+them runs in a Keelzen that serves a site (`npm audit --omit=dev` finds 0).
 
 The first `npm start` builds Keelzen, then it prints an address like this one:
 
@@ -58,10 +61,11 @@ The first `npm start` builds Keelzen, then it prints an address like this one:
 http://localhost:8080/_kz/setup?key=...
 ```
 
-Open it, name your site and choose the email and password you sign in with; the page speaks English or Vietnamese, as your browser asks
-for. The next page shows your **admin token** once, so store it, and with it the address for AI agents and the link to the admin. Your
-site is at `http://localhost:8080/`. Visitors and search engines see only that it is not published yet, until you publish it for the
-first time: in the admin on the **Publish** screen, or through an agent. The preview in the admin shows it before that.
+Open it, name your site and choose the email and password you sign in with; the page speaks the language of your browser when it is one of
+the [nine](CONTRIBUTING.md#add-a-language), else English. The next page shows your **admin key** once, so store it, and with it the address
+for AI agents and the link to the admin. Your site is at `http://localhost:8080/`. Visitors and search engines see only that it is not
+published yet, until you publish it for the first time: with **Publish** at the top of the admin, or through an agent. The admin shows you
+the pages before that.
 
 The key in the address keeps strangers from setting up your installation before you do. It is printed at every start until the setup is
 done. On a server, open the same address with the name of your server instead of `localhost`.
@@ -84,7 +88,7 @@ Keelzen has no settings file. It reads environment variables, and works without 
 | Variable | Default | What it does |
 |---|---|---|
 | `PORT` | `8080` | Port of the web server. `npm start -- --port 8081` does the same. |
-| `HOST` | every address of the machine | Address the server listens on. `127.0.0.1` accepts only this machine, for example behind a proxy. |
+| `HOST` | every address of the machine | Address the server listens on. `127.0.0.1` accepts only this machine, for example behind a proxy; programs then need `127.0.0.1` in the address, not `localhost`. |
 | `KEELZEN_DATA` | `./.data` (`/data` in Docker) | Folder with all data. |
 | `KEELZEN_SETUP_KEY` | made at the first start, kept in the data folder | Key that the first-run setup page asks for. |
 | `KEELZEN_DEFAULT_SITE` | the only site | Id of the site that answers requests for an unknown domain. |
@@ -119,7 +123,7 @@ Many hosts set `NODE_ENV=production`. npm then leaves out the tools that build K
 ### Go live
 
 Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front of the port and let it pass on the `Host` header and
-`X-Forwarded-Proto`. Then point your domain at the server and add the domain on the **Sites** screen of the admin.
+`X-Forwarded-Proto`. Then point your domain at the server and add it in the admin: **Settings**, **Address of the website**.
 
 ## Connect an agent
 
@@ -127,7 +131,7 @@ Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front o
 [docs/assistants.md](docs/assistants.md) has the steps.
 
 **Coding agents and other clients** take a token. The address for agents is `http://localhost:8080/mcp`, on your domain
-`https://example.com/mcp`. Use the admin token of the setup, or better, make one that can change and publish only one site:
+`https://example.com/mcp`. Use the admin key of the setup, or better, make one that can change and publish only one site:
 
 ```sh
 npm run keelzen -- token create --name claude --scopes publish --site my-site
@@ -140,10 +144,10 @@ npm run keelzen -- token create --name claude --scopes publish --site my-site
 claude mcp add --transport http keelzen http://localhost:8080/mcp --header "Authorization: Bearer kz_..."
 ```
 
-Any other MCP client needs the same: transport *Streamable HTTP*, the address, and the header `Authorization: Bearer kz_...`. The
-**Agents & tokens** screen of the admin makes tokens too and has the configuration ready to copy, for the address you opened the admin on
-or, once it points to your server, for your domain. With several sites on one server, the header `X-Keelzen-Site: my-site` tells an admin
-token which site you mean when the address does not.
+Any other MCP client needs the same: transport *Streamable HTTP*, the address, and the header `Authorization: Bearer kz_...`. In the admin
+**Assistants & keys** makes such tokens too, it calls them keys. **Connect an assistant** there, then **Another program**, has the
+configuration ready to copy, for the address you opened the admin on or, once it points to your server, for your domain. With several sites
+on one server, the header `X-Keelzen-Site: my-site` tells an admin token which site you mean when the address does not.
 
 Then ask your agent to read the site guide and build your website, for example: *"Read the site guide, ask me what you need to know about my
 business, then build and publish the website."* The guide leads it from the empty site to the finished one: questions, pages, design, pictures,
@@ -167,21 +171,28 @@ article and publish. How to write, translate and restyle: **[docs/blog.md](docs/
 
 ## Admin
 
-Open `http://localhost:8080/admin/` and sign in with email and password, or with an access token (kept for the tab; tick "remember" to keep it
-on the device). On the **People** screen an admin invites others, for one site or all: [docs/people.md](docs/people.md). Actions that your role or
-the scopes of the token do not allow are hidden. Screens: sites and domains,
-dashboard, business (opening hours, contact, the line at the top), pages per language with a section editor and live draft preview, blog, design tokens and presets, media, menus, redirects,
-SEO, item types and entries, forms and leads, publish/rollback/restore, people, agents and tokens, and settings. The admin speaks English and
-Vietnamese; each browser picks its own language. Ctrl+K jumps to any page or section.
+Open `http://localhost:8080/admin/` and sign in with email and password, or with a key (**Use a key**; it is kept for the tab, tick
+**Remember on this device** to keep it there). On the screen **People** an admin invites others, for one site or all:
+[docs/people.md](docs/people.md). What your role or the key does not allow is left out of the menu:
 
-When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the **SEO**
-screen (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), and another one in the form of any page. An article uses
-its cover. Without any of these a page shows its first picture that is at least 600 pixels wide.
+- **Home**, **Requests** and **Hours & contact** for every day,
+- **Content**: **Pages**, **Blog**, your own lists such as prices or a team, **Pictures & files**,
+- **Website**: **Design**, **Menus**, **Forms**, **Search engines**, **Redirects**,
+- **Administration**: **People**, **Assistants & keys**, **History**, **Settings**.
 
-You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the preview,
-and what you do not touch stays as it is. The second tab has the HTML. The preview also shows pages and items that are still drafts; **As a
-visitor** above it leaves them out and shows what a publish makes public. On the **Blog** screen you set up a blog, write articles with
-headings, lists, links and pictures, save them as a draft or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not save
+At the top you see whether everything is live or how many changes are not. **Publish** beside it lists them by the person who made them,
+with the old and the new values, and takes them live. **View site** opens what visitors have now. The admin speaks English, Spanish, French,
+German, Norwegian, Japanese, Chinese (simplified), Hindi and Vietnamese; each browser picks its own language. Ctrl+K finds a page, a section
+or a price, and does things like publishing.
+
+When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the screen
+**Search engines** (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), and another one there or in the details of any page.
+An article uses its cover. Without any of these a page shows its first picture that is at least 600 pixels wide.
+
+You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the page,
+and what you do not touch stays as it is. The second view has the HTML. Beside it you see the page with its drafts; **As a
+visitor** above it leaves them out and shows what a publish makes public. On the screen **Blog** you set up a blog, write articles with
+headings, lists, links and pictures, save them or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not save
 is not lost by accident: the admin asks before you leave a form or close a dialog. When somebody else saved the
 same section, page, article or settings while you were writing, the admin never replaces their version unasked. A publish takes the whole draft
 live, so the admin first lists everything else that is waiting. Only what the list shows goes live: when somebody saves something while
@@ -192,14 +203,16 @@ address: each site shows its own pictures there.
 
 ### Opening hours, contact and the line at the top
 
-What a shop changes most has its own screen, **Business**: the opening hours of the seven days, phone, email, address, map link and the kind of
-business, and the line at the top of every page with a text per language, a link and a last day. The site shows them wherever it names
-them: footer, contact page, booking forms made from the preset, and the data for search engines.
+What a shop changes most has its own screen, **Hours & contact**: the opening hours of the seven days, phone, email, address, map link and
+the kind of business, and the line at the top of every page with a text per language, a link and a last day. The site shows them wherever it
+names them: footer, contact page, booking forms made from the preset, and the data for search engines.
 
 - A day is open with one or more periods, closed, or not listed; a day that is not listed does not show on the site. A period that ends after
-  midnight says so. **Same as above** takes over the hours of the day before.
-- Times show as visitors read them in the language of the site, in its time zone (**Settings**).
-- A mistake is named beside its field. **Save** changes the draft; **Check and publish** then leads to the list of what goes live.
+  midnight says so. The menu of a day takes over the hours of the day before, or gives its own to every day.
+- Times are written in the way of your language and count in the time zone of the site (**Settings**). Visitors read them in the way of theirs.
+- The address goes the way of its country, so fill in **Country**, with a code like `JP`.
+- **Close or change a day** writes the line at the top for a holiday, and the line goes away by itself after the last day.
+- A mistake is named beside its field. **Save** changes the draft; **Publish** at the top then takes it live.
 
 A key with the scope `content` is enough, so you can give one to the person at the desk: of the settings it can save only these, in the admin,
 over HTTP and as an agent (`announcement` and, in `business`, `type`, `phone`, `phoneDisplay`, `email`, `address`, `geo`, `directionsUrl`,
@@ -209,8 +222,8 @@ when an admin saves it.
 
 ### Menus
 
-The **Menus** screen has a menu `main` for the header and a menu `footer` for the footer, per language. The plus on an item adds a
-sub-item:
+The screen **Menus** has a menu **At the top** (`main`) and one **At the foot** (`footer`), per language. **Add a sub-item** puts one under an
+item, and so does dragging it there:
 
 - In the header the sub-items open below their item, with the mouse and with the Tab key, and Escape closes them; on phones the menu
   button lists them all.
@@ -226,11 +239,11 @@ An item with sub-items can do without a link; it is then only a heading. Agents 
 
 ### Footer
 
-The footer ends with "© 2027 Example Studio. All rights reserved." with the current year and the name of your site. On the **Settings**
-screen you can write a line of your own instead, for example the license of your content, in each language of the site. `{year}` in it
+The footer ends with "© 2027 Example Studio. All rights reserved." with the current year and the name of your site. Under **Settings**,
+**Footer** you can write a line of your own instead, for example the license of your content, in each language of the site. `{year}` in it
 stands for the current year, and an empty line prints nothing.
 
-On the same screen you list your profiles on social networks, one address per line. GitHub, X, LinkedIn, YouTube, Facebook, Instagram,
+There you also list your pages on social networks, one address per line. GitHub, X, LinkedIn, YouTube, Facebook, Instagram,
 TikTok, Mastodon, Bluesky, Discord, Zalo, Yelp and Google are shown with their icon, any other address with a globe. Screen readers say
 the name of the network, or the host name of the address. A Mastodon server that Keelzen does not know has the globe too.
 
@@ -242,8 +255,8 @@ Agents send both with `site.update`; `"note": null` brings the standard line bac
 
 ### Hear of every request
 
-What visitors send with a form is stored and listed on the screen **Forms & leads**. The card **Email about new requests** there also sends it
-to you: with an admin token select **Set up email**, choose how it is sent, enter who gets it, save, and select **Send a test**.
+What visitors send with a form is stored and listed on the screen **Requests**. **Email about new requests** on the screen **Forms** also sends
+it to you: as an admin select **Set up email**, choose how it is sent, enter who gets it, save, and select **Send a test**.
 When a form names an address of its own that no admin chose, for example because an assistant made the form, the dialog names form and
 address and asks. Until you allow it, the requests go to the address that you entered.
 
@@ -267,7 +280,7 @@ A booking form that an older version of Keelzen made keeps the promise of a call
 
 ### Page not found
 
-An address that does not exist shows "Page not found", a short text and a button to the home page. On the **Settings** screen you can write
+An address that does not exist shows "Page not found", a short text and a button to the home page. Under **Settings**, **Pages** you can write
 your own heading, text and button for each language of the site. A field that you leave empty keeps the standard text, in the language of
 the page. Agents send the same with `site.update`, and `"notFound": null` brings all the standard texts back:
 
@@ -277,15 +290,18 @@ the page. Agents send the same with `site.update`, and `"notFound": null` brings
 
 ### Take a change back
 
-The **Publish** screen lists every change of the draft. **Undo** on a line shows the changed texts before and after, with a button for the
-HTML, and puts that one record back; everything else stays. The undo is in the list too, so you can undo it. Publish to bring it to the
-live site.
+**All changes** on the screen **History** lists every change of the draft, by person. The arrow on a line shows what goes away and what
+comes back, with a button for the source, and **Undo** puts that one record back; everything else stays. That is a change in the list too, so
+you can undo it as well. Publish to bring it to the live site. The list that **Publish** opens has the arrow too: there
+it brings back at once what visitors see now.
 
-- **Roll back** makes an older version live at once, with its pictures. The draft keeps the newer state, so the admin offers to restore
-  it as well.
-- **Restore draft** brings the whole draft back to a published version. Pages and entries with the status Draft are kept with their
+**Versions** on the same screen has everything you published:
+
+- **Go back to this version** makes an older version live at once, with its pictures, and asks what happens to the changes that came later:
+  the draft keeps them, or goes back too.
+- **Go on working from here** brings the whole draft back to that version, and visitors see nothing of it yet. Drafts are kept with their
   text, also when that version has them as published, and the admin lists what it kept and removed. To get the published text of such a
-  page back, set it to Published first. The categories, authors and other entries that a kept article names stay too when that version did
+  page back, switch it on for visitors first. The categories, authors and other entries that a kept article names stay too when that version did
   not have them; they keep their status, so a published one is in the list of the next publish. A language that a kept draft is written in stays on, also when that version did not have it yet,
   and a kept page whose parent page is gone, or is below it in that version, moves to the top level. When a restored page or article
   needs the address of a kept draft, the draft gets a new one, which the admin names, so both can be opened in the preview. The
@@ -293,7 +309,7 @@ live site.
   `notifications.set`. That holds for the business email too: when it gets the leads because no other recipient is set, an older or
   newer address on the site does not move them until an admin token sets it. And it holds for a form with recipients of its own
   (`notify.to`): an older or newer version of the form, or a token without the scope `admin`, does not move its leads until an admin
-  allows the new recipients on the screen **Forms & leads** or sends `forms.update` with them.
+  allows the new recipients under **Email about new requests** on the screen **Forms** or sends `forms.update` with them.
 
 Agents have the same: `undo` for their own last changes, `revisions.revert`, `rollback` and `history.restore`.
 
@@ -355,6 +371,16 @@ npm start
 
 `npm start` sees that the source is new and builds it. Your data stays in `.data`. [CHANGELOG.md](CHANGELOG.md) says what is new.
 
+For a version by its name, and when you cloned a version tag, where `git pull` has no branch to pull, take this instead of `git pull`, with the
+number of the version for `X.Y.Z`:
+
+```sh
+git fetch --tags
+git checkout vX.Y.Z
+```
+
+The same with an older number is the [way back](docs/upgrade.md#the-way-back-on-node-and-docker).
+
 With Docker: `docker pull ghcr.io/opsizen/keelzen`, remove the old container with `docker rm -f keelzen`, and start a new one with the
 same `docker run` command. The data stays in the volume ([docs/docker.md](docs/docker.md#upgrade)).
 
@@ -378,7 +404,7 @@ With Docker the data is in a volume: [docs/docker.md](docs/docker.md#backup) has
 To restore, stop Keelzen and put the folder back in its place. It also brings back the people and tokens of its day:
 [what to do then](docs/people.md#after-a-backup-is-put-back). The copy holds the data of your visitors, so keep it private.
 
-A mistake in the content needs no backup: every change and every publish is kept, and the **Publish** screen of the admin
+A mistake in the content needs no backup: every change and every publish is kept, and the screen **History** of the admin
 [takes them back](#take-a-change-back).
 
 ## Get help

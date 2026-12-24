@@ -1,0 +1,191 @@
+// The history of the site: what each version brought, in words; going back to one; and taking one change back.
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { Revision } from '../src/lib/log';
+import { atPatch, baseOf, piecesOf, placesOf, stepsOf, timeline, type Version } from '../src/lib/versions';
+import History from '../src/screens/History';
+import type { ItemType } from '../src/screens/shared';
+import { press, stage } from './stage';
+
+afterEach(cleanup);
+
+const manicure = { id: 'manicure', name: 'Manicures', fields: [{ name: 'price', label: 'Price', type: 'money' }] } as ItemType;
+let n = 0;
+const ANN = { id: 'per_ann', kind: 'person', name: 'Ann' } as const, BOT = { id: 'app_1', kind: 'app', name: 'ChatGPT', for: { id: 'per_ann', name: 'Ann' } } as const;
+const rev = (r: Partial<Revision>): Revision => ({ id: ++n, at: '2027-01-02T10:00:00Z', actor: 'Ann', by: ANN, entity: 'entry', entityId: 'gel', change: 'update', needs: 'content', ...r });
+const gel = (price: number, more = {}) => JSON.stringify({ id: 'gel', type: 'manicure', title: 'Gel', status: 'published', fields: { price }, ...more });
+const day = (d: number) => `2027-01-0${d}T12:00:00Z`;
+const version = (id: number, more: Partial<Version> = {}): Version => ({ id, createdAt: day(id), actor: 'Ann', message: '', records: 3, published: false, ...more });
+
+describe('versions', () => {
+  it('visitors see one after the other, and an older one again after somebody went back', () => {
+    const versions = [version(3), version(2), version(1, { published: true })];
+    const line = timeline(versions, [{ id: 1, at: day(4) }]);
+    expect(line.map((x) => [x.id, x.from.slice(8, 10), x.to?.slice(8, 10), !!x.back])).toEqual([[1, '01', '02', false], [2, '02', '03', false], [3, '03', '04', false], [1, '04', undefined, true]]);
+    expect([baseOf(versions[0]!, line, versions)?.id, baseOf(versions[2]!, line, versions)]).toEqual([2, undefined]);
+  });
+  it('after going back, the next version is compared with the older one', () => {
+    const versions = [version(5), version(2), version(1)];
+    expect(baseOf(versions[0]!, timeline(versions, [{ id: 1, at: day(3) }]), versions)?.id).toBe(1);
+  });
+});
+
+describe('changes in words', () => {
+  const of = (list: Revision[], onSite = true) => piecesOf([...list].reverse(), [manicure], placesOf(list, [{ id: 'home', title: 'Start', sections: ['hero'] }]), onSite).map((p) => [p.title ?? p.area, p.act, p.details.map((d) => [d.label ?? d.key, d.before, d.after])]);
+  it('a record counts once, from its first to its last value; what ended as it began is no change', () => {
+    expect(of([rev({ before: gel(45), after: gel(46) }), rev({ before: gel(46), after: gel(48) })])).toEqual([['Gel', 'changed', [['Price', 45, 48]]]]);
+    expect(of([rev({ before: gel(45), after: gel(46) }), rev({ before: gel(46), after: gel(45) })])).toEqual([]);
+  });
+  it('visitors never saw a draft, but whoever looks at every change does', () => {
+    const draft = [rev({ before: gel(45, { status: 'draft' }), after: gel(46, { status: 'draft' }) })];
+    expect([of(draft).length, of(draft, false).length]).toEqual([0, 1]);
+    expect(of([rev({ before: gel(45, { status: 'draft' }), after: gel(46) })])[0]!.slice(0, 2)).toEqual(['Gel', 'added']);
+  });
+  it('a text is named by the page it stands on, a redirect by its old address, a menu by its entries', () => {
+    expect(of([rev({ entity: 'section', entityId: 'hero', before: '<h1>Old</h1><p>Same</p>', after: '<h1>New</h1><p>Same</p>' })])).toEqual([['Start', 'changed', [['area.section', 'Old', 'New']]]]);
+    expect(of([rev({ entity: 'redirect', entityId: '/old', before: null, after: JSON.stringify({ from: '/old', to: '/new', code: 301 }) })])).toEqual([['/old', 'added', [[undefined, undefined, '/new']]]]);
+    expect(of([rev({ entity: 'menu', entityId: 'main:en', before: JSON.stringify([{ label: 'A', href: '/a' }]), after: JSON.stringify([{ label: 'A', href: '/a' }, { label: 'B', href: '/b' }]) })])[0]![2]).toEqual([[undefined, 'A', 'A · B']]);
+  });
+  it('the rest of the settings is one thing, and goes back alone', () => {
+    const was = { name: 'Demo', currency: 'USD', seo: { titleTemplate: '%s' } }, is = { name: 'New', currency: 'EUR', seo: { titleTemplate: '%s', image: '/media/a.jpg' } };
+    const list = piecesOf([rev({ entity: 'settings', entityId: 'site', before: JSON.stringify(was), after: JSON.stringify(is) })], [], new Map());
+    expect(list.map((p) => [p.key, p.patch])).toEqual([['settings:name', { name: 'Demo' }], ['settings', { currency: 'USD', seo: { image: null } }]]);
+    expect(atPatch(list[1]!.patch!, is)).toEqual(['EUR', '/media/a.jpg']);
+  });
+  it('one command is one step', () => {
+    expect(stepsOf([rev({ step: 'x' }), rev({ step: 'x' }), rev({}), rev({})]).map((x) => x.length)).toEqual([2, 1, 1]);
+  });
+});
+
+/** Three versions; the third is live. ChatGPT changed a price for it, and Ann another one since. */
+function open(o: Parameters<typeof stage>[1] = {}) {
+  n = 0;
+  const revisions = [
+    rev({ at: day(1), before: null, after: gel(40) }), rev({ at: '2027-01-03T10:00:00Z', actor: 'ChatGPT', by: BOT, before: gel(40), after: gel(45) }),
+    rev({ at: day(4), entityId: 'french', before: gel(50, { id: 'french', title: 'French' }), after: gel(55, { id: 'french', title: 'French' }) }),
+  ].reverse();
+  const snapshots = [version(3, { published: true, message: 'Winter prices' }), version(2), version(1, { message: 'The first one' })];
+  return stage(<History />, { route: 'history', types: [manicure], scopes: ['publish'], ...o, answers: { 'history.list': { live: 3, snapshots }, 'revisions.list': { revisions, next: null }, 'publish.pending': { live: 3, added: [], changed: [{ kind: 'entry', id: 'french', title: 'French', type: 'manicure' }], removed: [], review: '1-a' }, ...o.answers } });
+}
+
+describe('the list of versions', () => {
+  it('says who changed what for the version that is live, with the old and the new value', async () => {
+    open({ route: 'history/3' });
+    await screen.findAllByText('Winter prices');
+    const gelRow = (await screen.findAllByText('Gel')).at(-1)!.closest('li')!;
+    expect(gelRow.textContent).toMatch(/\$40.*\$45/);
+    expect(screen.getAllByText('ChatGPT').length).toBeGreaterThan(0);
+    expect(screen.queryByText('French')).toBe(null);
+  });
+  it('without any it says so, and what stops a publish stands on top with its fix', async () => {
+    let asked = 0;
+    open({ answers: { 'history.list': { live: null, snapshots: [] }, validate: () => { asked++; return { errors: [{ code: 'duplicate_path', message: 'Two pages have /about.', fix: 'Call pages.update {json}.', where: 'page:a' }, { code: 'x', message: 'No alt.', fix: 'Add alt.', where: 'page:b' }], warnings: [] }; } } });
+    await screen.findByText(/When you publish for the first time/);
+    const text = screen.getByRole('alert').textContent!;
+    expect(text).toContain('Open that page or article and give it another address, then try again.');
+    expect(text).toContain('No alt. Add alt.');
+    expect(text).not.toContain('pages.update');
+    const before = asked;
+    await press('Check again');
+    await waitFor(() => expect(asked).toBe(before + 1));
+  });
+  it('reads on past the first answer when somebody wants older versions, and as far as the version in the address', async () => {
+    const all = Array.from({ length: 450 }, (_, i) => version(450 - i, { createdAt: new Date(Date.UTC(2027, 0, 1) - i * 864e5).toISOString(), message: `Version ${450 - i}`, published: !i }));
+    const list = ({ before = 1e9, limit }: { before?: number; limit: number }) => { const at = all.filter((x) => x.id < before), snapshots = at.slice(0, limit); return { live: 450, snapshots, total: 450, next: at.length > limit ? snapshots.at(-1)!.id : null }; };
+    open({ route: 'history/60', answers: { 'history.list': list } });
+    expect((await screen.findAllByText('Version 60')).length).toBeGreaterThan(0);
+    cleanup();
+    open({ answers: { 'history.list': list } });
+    await screen.findAllByText('Version 450');
+    for (let i = 0; screen.queryAllByText('Version 1').length === 0 && i < 20; i++) { await press('Show older ones'); await waitFor(() => expect(document.querySelector('.inbox-l .btn[aria-busy=true],.inbox-l .btn:disabled')).toBe(null)); }
+    expect(screen.queryAllByText('Version 1').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Show older ones' })).toBe(null);
+  });
+  it('tells whoever serves the site from Cloudflare that the copy there is older', async () => {
+    const cloudflare = (lastSnapshot?: number) => ({ answers: { 'deploy.cloudflare.get': { lastSnapshot }, 'deploy.cloudflare.publish': {} } });
+    open(cloudflare(2));
+    expect((await screen.findByRole('link', { name: 'Update the copy' })).getAttribute('href')).toBe('#/s/demo/settings/cloudflare');
+    for (const same of [3, undefined]) {
+      cleanup();
+      const { sent } = open(cloudflare(same));
+      await screen.findAllByText('Winter prices');
+      await waitFor(() => expect(sent('deploy.cloudflare.get')).toHaveLength(1));
+      expect(screen.queryByText(/The copy at Cloudflare/)).toBe(null);
+    }
+  });
+});
+
+describe('going back to a version', () => {
+  const back = async (o: Parameters<typeof stage>[1] = {}) => {
+    const site = open({ route: 'history/1', ...o });
+    await press('Go back to this version');
+    await screen.findByText('Go back to this version?');
+    return site;
+  };
+  it('puts it live after a question; what came later stays here as not live yet', async () => {
+    const { sent } = await back({ answers: { rollback: { live: 1, previous: 3 } } });
+    expect(sent('rollback')).toEqual([]);
+    expect((screen.getByRole('radio', { name: /^Keep them here/ }) as HTMLInputElement).checked).toBe(true);
+    await press('Go back to this version');
+    await waitFor(() => expect(sent('rollback')).toEqual([{ snapshot: 1 }]));
+    expect(sent('history.restore')).toEqual([]);
+  });
+  it('takes later changes back too when somebody wants that, and says what did not come back as it was', async () => {
+    const { sent } = await back({ answers: { rollback: { live: 1, previous: 3 }, 'history.restore': {
+      restoredFrom: 1, locales: ['vi'], removed: [{ kind: 'page', id: 'done', title: 'Done', locale: 'en' }],
+      kept: [{ kind: 'page', id: 'offers-2', title: 'New offers', locale: 'en', slug: { was: 'offers', now: 'offers-draft' } }, { kind: 'page', id: 'gioi-thieu', title: 'Giới thiệu', locale: 'vi', parent: { was: 'team' } }],
+    } } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Undo them too/ }));
+    await press('Go back to this version');
+    const text = (await screen.findByText(/this draft is now at offers-draft/)).closest('dialog')!.textContent!;
+    expect(text).toContain('because a draft is written in them: Vietnamese.');
+    expect(text).toContain('It cannot stay under the page team');
+    expect(text).toContain('Done');
+    expect(sent('rollback').length + sent('history.restore').length).toBe(2);
+    expect(sent('history.restore')).toEqual([{ snapshot: 1 }]);
+  });
+  it('forward to the newest version is not called an older one', async () => {
+    const { sent } = open({ route: 'history/3', answers: { rollback: { live: 3, previous: 1 }, 'publish.pending': { live: 1, added: [], changed: [], removed: [], review: 'r' }, 'history.list': { live: 1, snapshots: [version(3), version(2), version(1, { published: true })] } } });
+    await press('Go back to this version');
+    await screen.findByText('Go back to this version?');
+    await press('Go back to this version');
+    await screen.findByText('The newest version is live again');
+    expect(sent('rollback')).toEqual([{ snapshot: 3 }]);
+  });
+  it('is not offered to somebody who may not publish', async () => {
+    open({ route: 'history/1', scopes: ['content'] });
+    await screen.findAllByText('The first one');
+    expect(screen.queryByRole('button', { name: 'Go back to this version' })).toBe(null);
+  });
+});
+
+describe('all changes', () => {
+  it('by person: only those of the assistant', async () => {
+    open({ route: 'history/changes' });
+    await screen.findAllByText('French');
+    await press('ChatGPT');
+    await waitFor(() => expect(screen.queryByText('French')).toBe(null));
+    expect(location.hash).toBe('#/s/demo/history/changes?who=app_1');
+    expect(screen.getAllByText('Gel').length).toBe(1);
+  });
+  it('one is taken back after both values and what came later were shown', async () => {
+    const { sent } = open({ route: 'history/changes?who=app_1', answers: {
+      'revisions.get': { before: gel(40), after: gel(45), undone: false, newer: [{ ...rev({}), id: 99, actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }], sameCommand: [] }, 'revisions.revert': { reverted: 2 },
+    } });
+    await press('Undo: Gel');
+    const dialog = within((await screen.findByText('Undo: Gel')).closest('dialog')!);
+    expect((await dialog.findByRole('alert')).textContent).toBe('Kim changed this once more after that. That change goes away too.');
+    expect([dialog.getByText('$45').tagName, dialog.getByText('$40').tagName]).toEqual(['DEL', 'INS']);
+    fireEvent.click(dialog.getByRole('button', { name: 'Show it as code' }));
+    expect(dialog.getAllByText(/"price": 40/)).toHaveLength(1);
+    expect(sent('revisions.revert')).toEqual([]);
+    fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
+    await screen.findByText(/^Undone/);
+    expect(sent('revisions.revert')).toEqual([{ id: 2, force: true }]);
+  });
+  it('is offered only for what the key may change', async () => {
+    open({ route: 'history/changes', scopes: ['content'], answers: { 'revisions.list': { revisions: [rev({ entity: 'tokens', entityId: 'site', needs: 'design', before: '{"colors":{"ink":"#000000"}}', after: '{"colors":{"ink":"#111111"}}' }), rev({ before: gel(1), after: gel(2) })], next: null } } });
+    await screen.findAllByText('Gel');
+    expect(screen.getAllByRole('button', { name: /^Undo/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Undo: Gel']);
+  });
+});

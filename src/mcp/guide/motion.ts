@@ -17,7 +17,8 @@ without it. The defaults are calm; change them only when the owner wants another
 - A silent loop: poster first, the video after the page has loaded and near the screen, with a pause button. With reduced motion, Save-Data
   or no JavaScript people see only the poster, so it has to work alone. \`validate\` asks for it.
 - As the ground of the first section: inside \`<div class="kz-cover-bg">\` of a \`kz-section kz-hero cover\`.
-- Phones (up to 767 px): \`mobile-webm\`, \`mobile-mp4\`, \`mobile-poster\`, best a tall cut.
+- Phones (up to 767 px): \`mobile-webm\`, \`mobile-mp4\`, \`mobile-poster\`, best a tall cut; \`mobile-sizes="50vw"\` when the poster is
+  narrower there than the window.
 - \`controls title="…"\` makes it a player with sound that loads nothing before somebody presses play; the title is for search engines.
 - Files: MP4 (H.264) or WebM up to 15 MB, sent with \`media_uploadChunk\`. A loop is 5 to 10 seconds and 1 to 3 MB:
   \`ffmpeg -i in.mov -t 8 -an -vf "scale=1280:-2,fps=25" -c:v libx264 -crf 28 -preset slow -pix_fmt yuv420p -movflags +faststart hero.mp4\`;
@@ -41,7 +42,8 @@ other, also the entries of a list inside it.
 
 ## A scene
 
-The one child of \`data-kz-pin\` stays while its steps take turns; the open one has the class \`kz-active\`, \`--kz-p\` runs over the scene:
+The one child of \`data-kz-pin\` stays while its steps take turns; the open one has the class \`kz-active\`. \`--kz-p\` runs over the scene,
+\`--kz-step-p\` inside each step over its own turn; where nothing moves both are 1:
 
 \`${call('sections_create', { id: 'how-it-goes', page: 'home', html: scene })}\`
 

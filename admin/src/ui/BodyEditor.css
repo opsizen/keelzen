@@ -1,0 +1,13 @@
+/* Rich text. The first rules are those that Tiptap would inject, which the content security policy of the admin does not let it do. */
+.ProseMirror{position:relative;overflow-wrap:break-word;white-space:break-spaces;font-variant-ligatures:none}.ProseMirror [contenteditable="false"]{white-space:normal}.ProseMirror pre{white-space:pre-wrap}
+img.ProseMirror-separator{display:inline!important;width:0!important;height:0!important;margin:0!important;border:0!important}
+.ProseMirror-gapcursor{display:none;position:absolute;margin:0;pointer-events:none}.ProseMirror-gapcursor::after{content:"";position:absolute;top:-2px;display:block;width:20px;border-top:1px solid var(--ink)}.ProseMirror-focused .ProseMirror-gapcursor{display:block}
+.ProseMirror-hideselection *{caret-color:transparent}.ProseMirror-hideselection *::selection{background:none}
+.rich-box{gap:8px}.rich-box>.seg{align-self:flex-start}.rich,.rich-code{border:1px solid var(--line-2);border-radius:var(--r-s);background:var(--surface)}
+.tools{position:sticky;top:64px;z-index:5;gap:2px;padding:4px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.tool{min-width:34px;min-height:34px;border-radius:var(--r-s);color:var(--ink-2)}.tool:hover{background:var(--line)}.tool.on{background:var(--ink);color:var(--surface)}.tool:nth-child(-n+2){padding-inline:9px;font-size:14px}
+.rich .ProseMirror{min-height:320px;padding:14px 16px;font-size:16px;line-height:1.65;outline:0;overflow-wrap:anywhere}.ProseMirror>*{margin:0}.ProseMirror>*+*{margin-top:.8em}.ProseMirror h2{font-size:1.4em}.ProseMirror h3{font-size:1.15em}.ProseMirror a{text-decoration:underline}
+.ProseMirror :is(ul,ol){padding-inline-start:1.5em}.ProseMirror blockquote{padding-inline-start:18px;border-inline-start:2px solid var(--ink);font-size:1.1em}.ProseMirror img{display:block;max-width:100%;height:auto;border-radius:var(--r-s)}.ProseMirror img.ProseMirror-selectednode{outline:3px solid var(--ink)}
+.cm-host{min-height:420px;max-height:76vh;overflow:auto}
+.modal .tools{top:-8px}.modal .ProseMirror{min-height:140px}
+@media (max-width:760px){.tools{top:58px}.tool{min-width:40px;min-height:40px}}

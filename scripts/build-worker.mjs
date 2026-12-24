@@ -9,7 +9,7 @@ const entry = path.join(root, 'dist', 'deploy', 'cloudflare', 'worker.js');
 const out = path.join(root, 'dist', 'deploy', 'cloudflare', 'worker.bundle.js');
 const r = await build({
   entryPoints: [entry], bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', minify: true, write: false,
-  external: ['cloudflare:*'], conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], legalComments: 'none', logLevel: 'silent',
+  external: ['cloudflare:*'], conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], legalComments: 'none', logLevel: 'silent', charset: 'utf8',
 });
 fs.writeFileSync(out, r.outputFiles[0].text);
 console.log(`build-worker: ${path.relative(root, out)} ${r.outputFiles[0].text.length} bytes`);

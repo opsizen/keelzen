@@ -168,6 +168,12 @@ export function visitorDraft(site: Site): SiteData {
   return { ...draft, pages: live(draft.pages), entries: live(draft.entries) };
 }
 
+/** What a preview can show: the draft, the draft as visitors will see it after a publish, or the published version. */
+export const PREVIEWS = ['draft', 'visitor', 'live'] as const;
+export type Preview = (typeof PREVIEWS)[number];
+/** The site as a preview shows it; null: the published version is asked for, and there is none yet. */
+export const previewData = (site: Site, as: Preview = 'draft'): SiteData | null => (as === 'live' ? loadPublished(site) : as === 'visitor' ? visitorDraft(site) : site.loadDraft());
+
 export interface PendingRecord {
   kind: 'settings' | 'tokens' | 'page' | 'section' | 'entry' | 'component' | 'menu' | 'form' | 'type' | 'media' | 'redirect' | 'font' | 'script';
   /** Id of the record; path of a media file, address of a redirect, name of a menu or component; "site" for settings and tokens. */
@@ -213,8 +219,9 @@ function describeRecord(key: string, value: unknown, d: SiteData): PendingRecord
   }
 }
 
-/** Content to compare: a page or entry that was saved again with nothing changed is the same. */
+/** Content to compare: a page or entry that was saved again with nothing changed is the same, and an item type at another place in the lists. */
 function contentOf(key: string, value: unknown): string {
+  if (key.startsWith('type:')) return bodyOf({ ...(value as ItemType), order: undefined });
   if (!/^(page|entry):/.test(key)) return bodyOf(value);
   const { updatedAt: _at, ...rest } = value as Page | Entry;
   return bodyOf(rest);
@@ -311,7 +318,7 @@ export function publish(site: Site, by: string, message: string, guard: PublishG
       draft = { ...draft, redirects: site.redirects() };
     }
     const manifest = storeManifest(site, draft);
-    site.db.run('INSERT INTO snapshots(created_at, actor, message, manifest) VALUES(?,?,?,?)', site.iso(), by, message, JSON.stringify(manifest));
+    site.db.run('INSERT INTO snapshots(created_at, actor, message, manifest, revision) VALUES(?,?,?,?,?)', site.iso(), by, message, JSON.stringify(manifest), lastRevision(site.db));
     const id = Number(site.db.get<{ id: number }>('SELECT last_insert_rowid() AS id')!.id);
     setLive(site, id);
     return { snapshot: id, redirectsAdded: added };
@@ -342,10 +349,19 @@ export function rollback(site: Site, actor: Actor, id: number): ScriptsAnswer {
   });
 }
 
-export function snapshots(site: Site, limit = 50): SnapshotInfo[] {
+/** When a snapshot was made, and the last revision that is in it. Older releases did not keep that one, so the time has to do. */
+export function madeAt(site: Site, id: number): { at: string; revision: number } {
+  const r = site.db.get<{ at: string; revision: number }>(`SELECT created_at AS at, COALESCE(revision, (SELECT MAX(id) FROM ${REVISIONS} WHERE at<=s.created_at), 0) AS revision FROM snapshots s WHERE id=?`, id);
+  return r ?? fail('snapshot_not_found', `Snapshot ${id} does not exist.`, 'List snapshots with history.list.', 'snapshot');
+}
+
+/** Newest first. `before`: only those with a smaller number. `total` counts all; `next` is the `before` of the page after this one, null at the end. */
+export function snapshots(site: Site, limit: number, before = Number.MAX_SAFE_INTEGER): { snapshots: SnapshotInfo[]; total: number; limit: number; next: number | null } {
   const live = publishedId(site);
-  return site.db.all<{ id: number; created_at: string; actor: string; message: string; manifest: string }>('SELECT id, created_at, actor, message, manifest FROM snapshots ORDER BY id DESC LIMIT ?', limit)
+  const rows = site.db.all<{ id: number; created_at: string; actor: string; message: string; manifest: string }>('SELECT id, created_at, actor, message, manifest FROM snapshots WHERE id<? ORDER BY id DESC LIMIT ?', before, limit + 1);
+  const page = rows.slice(0, limit)
     .map((r) => ({ id: r.id, createdAt: r.created_at, actor: r.actor, message: r.message, records: Object.keys(JSON.parse(r.manifest)).length, published: r.id === live }));
+  return { snapshots: page, total: site.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM snapshots')!.n, limit, next: rows.length > limit ? page.at(-1)!.id : null };
 }
 
 /**

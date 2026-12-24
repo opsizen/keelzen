@@ -1,0 +1,12 @@
+/* The items of a menu: text and address in a line, those below one another a step further in. On a phone a line opens for its fields. */
+.menu-rows{border-top:1px solid var(--line)}.menu-rows>li{position:relative;gap:8px;padding:7px 12px 7px 8px}.menu-rows>.child{padding-inline-start:44px}
+.menu-rows .grab{width:28px;height:40px}.menu-rows .grab:focus-visible{outline-offset:-3px}
+.menu-f{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 10px;min-width:0}.menu-f>:is(.err,.hint){grid-column:1/-1}.menu-f>.lbl{display:none}.menu-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 56px 8px 58px}
+.still.menu-cols{padding-inline:20px}.still>li{padding-inline:20px}.still>.child{padding-inline-start:52px}
+/* while an item is held: it lies over the others, and a line says where it lands */
+.menu-rows.dragging{user-select:none;cursor:grabbing;background:var(--surface-2)}.dragging .held{z-index:3;border-color:transparent;box-shadow:var(--sh-2)}.dragging :is(.to-before,.to-after)::before{content:"";position:absolute;z-index:4;inset-inline:12px;height:3px;border-radius:3px;background:var(--ink)}.to-before::before{top:-2px}.to-after::before{bottom:-2px}.dragging .to-child::before{inset-inline-start:46px}
+.menu-add{gap:8px 14px;padding:14px 20px;border-top:1px solid var(--line)}.menu-phone .live-page{max-height:min(620px,calc(100dvh - 190px))}
+@container deck (max-width:700px){
+  div.menu-look,.menu-cols{display:none}.menu-rows>li{flex-wrap:wrap;gap:0 4px;padding:4px 6px 4px 4px}.menu-rows>.child{padding-inline-start:28px}.still>li{padding-inline:20px 6px}.still>.child{padding-inline-start:44px}.menu-rows .grab{width:36px;height:44px}
+  .menu-f{order:9;flex:1 0 100%;grid-template-columns:minmax(0,1fr);gap:6px;padding:4px 6px 14px 36px}.menu-f>.lbl{display:block}li:not(.open)>.menu-f{display:none}.menu-phone .live-page{max-height:520px}
+}

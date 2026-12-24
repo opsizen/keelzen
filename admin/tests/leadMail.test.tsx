@@ -28,7 +28,7 @@ function open(data: Notifications, o: { admin?: boolean; answer?: (name: string)
   let reloads = 0;
   const site: SiteState = {
     slug: 'salon', info: { slug: 'salon', settings: { name: 'Salon', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' }, domains: o.domains ?? ['www.example.com'], published: 1 },
-    error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call: async (name: string, input?: any): Promise<any> => { calls.push({ name, input }); return o.answer?.(name) ?? {}; },
+    error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'en', setLocale: () => {}, call: async (name: string, input?: any): Promise<any> => { calls.push({ name, input }); return o.answer?.(name) ?? {}; },
   };
   const commands = [{ name: 'notifications.test', title: '', scope: 'publish' as const, write: true }, { name: 'notifications.set', title: '', scope: 'admin' as const, write: true }];
   const session = makeSession({ id: 't', name: 'n', scopes: admin ? ['admin'] : ['content', 'publish'], site: 'salon' }, commands, () => {});
@@ -43,9 +43,17 @@ describe('email about new requests', () => {
   it('off: warns that nobody is told of the forms on the site, and offers to set it up', () => {
     open({ ...OFF, unheard: [{ form: 'contact', why: 'off' }, { form: 'booking', why: 'off' }] });
     expect(screen.getByText(/Off/)).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('Nobody is told when somebody sends this form: contact, booking.');
+    expect(screen.getByRole('alert').textContent).toContain('Nobody gets an email when somebody sends: contact and booking.');
     expect(button('Set up email')).toBeTruthy();
     expect(button('Send a test')).toBeNull();
+  });
+
+  it('off: does not count the emails of earlier days beside it', () => {
+    open({ ...OFF, deliveries: { sent: 9, pending: 0, failed: 0 } });
+    expect(screen.queryByText(/9 emails sent/)).toBe(null);
+    cleanup();
+    open({ ...ON, deliveries: { sent: 9, pending: 0, failed: 0 } });
+    expect(screen.getByText(/9 emails sent/)).toBeTruthy();
   });
 
   it('off without a form on the site: says so and warns of nothing', () => {
@@ -56,13 +64,13 @@ describe('email about new requests', () => {
 
   it('on: shows sender, who gets it and the last result', () => {
     open(ON);
-    for (const text of ['▲ On', 'Cloudflare', 'Salon <website@example.com>', 'owner@example.com', '▲ Request sent']) expect(screen.getByText(text)).toBeTruthy();
+    for (const text of ['On', 'Cloudflare', 'Salon <website@example.com>', 'owner@example.com', 'Email about a request sent']) expect(screen.getByText(text)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('failed: shows the reason, what to do, and that the request is kept and sent again', () => {
     open(FAILED);
-    expect(screen.getByText('▼ Failed')).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
     const alert = screen.getByRole('alert').textContent;
     for (const text of ['E_RECIPIENT_NOT_ALLOWED', 'Confirm the address.', 'The request itself is safe', 'sent again automatically']) expect(alert).toContain(text);
   });
@@ -185,7 +193,7 @@ describe('email about new requests', () => {
       const o = open(asks, { answer });
       fireEvent.click(button('Set up email')!);
       write(field(/^Who gets it/), 'owner@example.com');
-      expect(screen.getByText(/The form “contact” asks for its requests to go to app@example\.net, two@example\.net\. No admin has allowed that\./)).toBeTruthy();
+      expect(screen.getByText(/The form “contact” asks for its requests to go to app@example\.net and two@example\.net\. No admin has allowed that\./)).toBeTruthy();
       expect(screen.queryByText(/The form “booking”/)).toBeNull();
       const box = field(/^Send the requests from “contact”/);
       expect(box.checked).toBe(false);
@@ -207,14 +215,19 @@ describe('email about new requests', () => {
 
     // Later the card still says it, and the dialog behind it asks.
     open({ ...ON, recipients: asks.recipients });
-    expect(screen.getByText(/The form “contact” names app@example\.net, two@example\.net, which no admin has allowed/)).toBeTruthy();
+    expect(screen.getByText(/The form “contact” names app@example\.net and two@example\.net, which no admin has allowed/)).toBeTruthy();
   });
 
   it('without admin rights shows the state and the warning, but no address, no settings and no test', () => {
     open({ ...FAILED, unheard: [{ form: 'contact', why: 'cannot_send' }] }, { admin: false });
-    expect(screen.getByText('▼ Failed')).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('An admin of this website can set it up here.');
     expect(screen.queryByText(/example\.com/)).toBeNull();
     expect([button('Send a test'), button('Change'), button('Set up email')]).toEqual([null, null, null]);
+    cleanup();
+
+    // Why nothing goes out, in the language of the admin and not in that of the answer.
+    open({ ...FAILED, unheard: [], problem: { why: 'refused', text: 'The email service said no.' } }, { admin: false });
+    expect(screen.getByRole('alert').textContent).toBe('The email service did not accept the last email.An admin of this website can repair it here.');
   });
 });

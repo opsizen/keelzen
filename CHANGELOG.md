@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+- You see at the top of every screen of the admin whether visitors have what you changed. While something waits, the bar says how much, and **Publish** beside it lists it by the person or the assistant who did it, with the old and the new values; each line has its own **Undo**. A page, an article or a price that is not live yet says so where it stands.
+- You change your mind about an **Undo** right there: the line stays with “Undone” and **Put it back**. The screen behind shows at once what is stored now, and nothing that you still see from before is saved over it without a question. A changed picture stands there as a small picture, a colour as a colour, and a font with its name.
+- You open your website from every screen, with **View site** at the top; from a page or an article it opens that one. **Home** shows the site as visitors have it now, the latest requests, what you change most, what happened lately, an undo included, and what could be better.
+- You get into the admin also with a role below Admin for every website, where it said “Your access is for one website” and opened none, for keys too. Everybody starts on the website of the address where they sign in, or on the only one; where the address belongs to none, on the list of the websites they may open. The name at the top left leads to the others, and whoever has access to one website learns nothing of them. `site.list` answers every key with the websites it may open, and `auth.whoami` has `target`, the one that a command goes to when it names none.
+- You work in an admin with a new look, light and dark, that uses the whole window. On a phone everything is there too, with the screens of every day at the foot, within reach of the thumb.
+- You find a screen by what you want to do: every day, **Content**, **Website**, **Administration**. Some have new names: Business is **Hours & contact**, Forms & leads is **Requests** and **Forms**, Media is **Pictures & files**, SEO is **Search engines**, Agents & tokens is **Assistants & keys**. Bookmarks go on working.
+- You search for a page, a section, a price or a setting with Ctrl+K, and publish, open the website or start an article there. A screen comes up by the words you use for it, in your language or in English: holiday, colour, undo, password. A request comes up by the name of the customer.
+- You close a day or give it other hours in one step, under **Hours & contact**: a line at the top of every page says it in each language of the site, and is gone when the day is over. Your usual hours of that weekday are filled in. The booking form does not know about such a day, and you are told so there.
+- You see which assistants work on your website also without the role Admin, and who can end their access. What ChatGPT and Claude ask of your plan stands beside the choice, before the steps, and so does what helps when they do not connect.
+- You are told who can switch on the email about new requests when you may not do it yourself.
+- You change prices in the list itself, one after the other or all at once by an amount or by percent, and save them together. A new price that is not live yet has beside it the one that visitors still see, and “5o” for 50 is marked before anything is saved.
+- You see how an article or a page looks beside the list, with your changes, before you open it.
+- You get the exact address of a new page or entry shown before you make it.
+- You read hours, dates, lists and sizes in the admin the way your language writes them.
+- You can look at the published version beside your draft, to compare: `"as":"live"` with `preview.render`, or `&as=live` at a preview address. It has the pictures, fonts and scripts that visitors get now, and before the first publish it says that there is none.
+- You can ask what changed since the last publish: `revisions.list {"since":"live"}`, or since any version or time, page by page. Each change says who made it: a person, an access token, a connected app and whom it acts for, the command line, or Keelzen itself; `ended` says that this app or token has no access any more.
+- You can put your item types in an order of your own: `order` in the definition that `types.set` stores. Until you set one they stay sorted by id, and a new order needs no publish.
+- You can see where an item type is shown before you change it: `types.list` names the pages and the sections with its entries, also those that a component, a card or a form brings there.
+- You can let something move inside one step of a scene: in each `data-kz-step` the variable `--kz-step-p` runs from 0 to 1 while that step has its turn, for the site's stylesheet. Where nothing moves it is 1.
+- You can show phones another picture: `mobile-src="/media/…"` on an `<img>`, for example a tall cut of a wide photo. A phone loads only that one, in the size it needs, and the page keeps the right room for both; `validate` names a file that is missing.
+- You can say how wide the phone poster of a video is drawn, with `mobile-sizes` on `<kz-video>`: a poster that is narrower than the window is then loaded in a smaller size.
+- You can let the logo in the header move: `site.update {"patch":{"logo":{"element":"my-logo"}}}` puts a custom element of one of the site's scripts there. The picture of the logo stands inside it for everybody without JavaScript, and keeps its room, so nothing jumps when the script starts.
+- You can see every version you ever published: `history.list` goes on after the newest 200 with `before`, page by page, and says how many there are.
+- You and your visitors read Keelzen in seven more languages: Spanish, French, German, Norwegian, Japanese, Chinese (simplified) and Hindi, beside English and Vietnamese. That is the whole admin, what every site says by itself (hours, forms, errors, emails), the setup page, signing in and the invitation. A test names what is missing when you add yours, which takes two files and one line ([CONTRIBUTING.md](CONTRIBUTING.md#add-a-language)).
+- You read in the error of a form its limit the way your language writes it, “January 6, 2027” instead of 2027-01-06, also on a static site. Without JavaScript the page with the error says in which language it is, so a screen reader pronounces it right.
+- You see Japanese, Chinese and Hindi in the fonts made for them on the setup page, the page about an assistant and in emails, and long German and Norwegian words break where they may.
+- You read “New message from Ann” in the way of your language in the email about a request: each kind of form has a sentence of its own, so nothing is put together from words that do not fit.
+- You know what to do when the page about an assistant refuses one: it says why, and what to remove and add again. A key is called a key on that page and on the setup page, as in the admin.
+- You are told that a Chinese or Japanese title is too long for search engines when it is: `validate` counts a full-width character as two.
+- You can name a page, an item, a category or a file in any script: 关于我们, ネイル or О нас gets a free address like `/page-2`, which you can change, where Keelzen refused it before. Without a slug `pages.create` makes one from the title, and ß, æ and ø no longer break a word apart: `/fusspflege`.
+- You read the address of the business the way its country writes it: 〒150-0001 東京都渋谷区神宮前1-2-3, Lindenstraße 1, 10115 Berlin, or 1 Janpath, New Delhi – 110001. `business.address.country` decides, a code like `JP` or the name of the country. The admin asks for its parts in the same order. Addresses in the USA and Vietnam stay as they were.
+- You read times, opening hours, a day with its time and values in a row the way the language writes them, the same on the website, in the emails and in the admin: 09:00–17:00 in German, where 9:00 stood until now, and 9:00～17:00 in Japanese. The email about a request names the language of the visitor, “Japanese” instead of `ja`.
+- You are told why email about requests does not go out, also with a key that may not change it: `notifications.get` has `problem`, a sentence with the kind of failure and who can repair it, without addresses or what the email service wrote.
+- You see no vulnerabilities when you install Keelzen from source: the tools for tests and for Cloudflare are in versions without them. They were never part of a Keelzen that serves a site.
+- You see a loop also in a browser that takes the WebM and shows nothing of it, as WebKit, the engine of Safari, did in a test: after five seconds without a picture the page goes on with the MP4.
+- You get a warning when you store a script that no browser can read, with the line: `scripts.set` checks it on a server of your own. On Cloudflare Workers it warns only about code that begins with HTML.
+- You read the right address when Keelzen starts with `HOST=127.0.0.1`: that one, where “localhost” can lead another program elsewhere.
+- You get “Not found” with the menu for an address of the admin with a broken `%`, where the page stayed empty.
+- You upgrade a copy that stands at a version, and go back, with the commands for Node and for Docker in `docs/upgrade.md`.
+- You keep the code of your scripts to admins: the journal, which every key may read, shows only how long it is, also for what was done before.
+- You see the colours of the new admin on the pages for the setup, signing in and invitations, and in the email of an invitation.
+
 ## 1.0.3 — 2026-12-24
 
 - You can show a video on a page: `<kz-video webm="…" mp4="…" poster="…">` is a silent loop that starts after the page has loaded, rests off the screen and has a button to stop it; with `controls` it is a player that loads nothing before somebody presses play. With reduced motion, Save-Data or no JavaScript people see the poster. The **Media** screen takes MP4 and WebM files up to 15 MB, plays them and has the finished tag to copy. See `docs/motion.md`.

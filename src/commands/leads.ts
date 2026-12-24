@@ -389,14 +389,14 @@ function notificationsView(ctx: RunCtx) {
     state: cfg.provider === 'none' || cfg.provider === 'log' ? 'off' as const : obstacle || last?.ok === false ? 'failed' as const : 'on' as const,
     provider: cfg.provider, from: cfg.from ?? null, to: cfg.to ?? [], fallback: fallbackRecipient(ctx.site) || null, businessEmail: businessEmail(ctx.site.settings()) || null, secretSet: ctx.site.secret(NOTIFY_SECRET) !== undefined,
     recipients: forms, deliveries: { sent: counts.sent ?? 0, pending: counts.pending ?? 0, failed: counts.failed ?? 0 },
-    last, obstacle: obstacle ?? null, unheard: notifier.unheard(ctx.site),
+    problem: notifier.problem(ctx.site), last, obstacle: obstacle ?? null, unheard: notifier.unheard(ctx.site),
     cloudflare: ports.email ? { ready: !ports.email.todo, todo: ports.email.todo ?? null } : null,
   };
 }
 
 define({
   name: 'notifications.get', title: 'Read lead notification settings', scope: 'content',
-  description: 'state (off: nobody gets an email, also with the provider log; on; failed: the last mail did not go out, or none can), provider (none|cloudflare|resend|webhook|log), sender, default recipients (to), the business email that gets the leads when there are none (fallback; another one than businessEmail, the one in the settings now, as long as no admin has approved that), recipients per form (unapproved: addresses that the form names and no admin has approved, so its leads do not go there), whether a secret is stored (the secret itself is never returned), delivery counts, the last result (last: a test or a lead, with error and fix), obstacle (why nothing can be sent), unheard (forms on the site whose leads nobody hears of: off|log|cannot_send|no_recipients) and cloudflare (null where this installation does not run on Workers; ready, else todo says how to switch it on).',
+  description: 'state (off: nobody gets an email, also with the provider log; on; failed: the last mail did not go out, or none can), provider (none|cloudflare|resend|webhook|log), sender, default recipients (to), the business email that gets the leads when there are none (fallback; another one than businessEmail, the one in the settings now, as long as no admin has approved that), recipients per form (unapproved: addresses that the form names and no admin has approved, so its leads do not go there), whether a secret is stored (the secret itself is never returned), delivery counts, problem (why mail does not go out, in a sentence without addresses for an owner whose key cannot repair it; null when it does), the last result (last: a test or a lead, with error and fix), obstacle (why nothing can be sent), unheard (forms on the site whose leads nobody hears of: off|log|cannot_send|no_recipients) and cloudflare (null where this installation does not run on Workers; ready, else todo says how to switch it on).',
   input: o({}),
   run: (ctx) => notificationsView(ctx),
 });

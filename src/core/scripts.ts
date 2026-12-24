@@ -53,10 +53,13 @@ export function definedElements(code: string): { names: string[]; computed: bool
   return { names: [...names], computed };
 }
 
-/** What keeps the code from running as a plain deferred script under the content policy of the pages. */
-export function scriptWarnings(code: string): string[] {
+/** What keeps the code from running as a plain deferred script under the content policy of the pages. `fault`: Ports.jsFault. */
+export function scriptWarnings(code: string, fault?: (code: string) => string | undefined): string[] {
   const text = withoutComments(code), out: string[] = [];
+  if (/^\s*<(?:script|!doctype|html)\b/i.test(text)) out.push('It begins with HTML: browsers read it as a script and stop there. Send only the code between <script> and </script>.');
   if (/^\s*(?:import\s*[\w{*"']|export\s+(?:default|const|let|var|function|class|async|\{|\*))/m.test(text)) out.push('It has import or export: it runs as a plain script, not as a module, and stops there with an error. Bundle it into one file without them (format "iife").');
+  const broken = out.length ? undefined : fault?.(code);
+  if (broken) out.push(`Browsers cannot read this code and run nothing of it: ${broken}. Repair it and set it again.`);
   if (/\beval\s*\(|\bnew\s+Function\s*\(/.test(text)) out.push('It makes code from text (eval, new Function): the content policy of the pages refuses that.');
   if (/https?:\/\/[^\s"'`]+\.m?js\b/.test(text)) out.push('It names a script on another server: the content policy of the pages refuses to load one.');
   return out;
@@ -68,6 +71,12 @@ export function requireAdmin(actor: Actor, id: string): void {
 }
 
 const uses = (html: string, name: string) => new RegExp(`<${name}[\\s>/]|\\sis="${name}"`).test(html);
+
+/** The custom element that is the logo of the header: only one that a script of the site defines. Without it the header has the picture alone. */
+export function logoElement(d: Pick<SiteData, 'scripts' | 'settings'>): string | undefined {
+  const name = d.settings.logo.element;
+  return name && [...d.scripts.values()].some((s) => s.elements.includes(name)) ? name : undefined;
+}
 
 /** The scripts that a page needs, by id: those with one of its elements on the page, and those that are for every page. */
 export const scriptsFor = (d: Pick<SiteData, 'scripts'>, body: string): [string, SiteScript][] =>

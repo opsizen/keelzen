@@ -76,7 +76,7 @@ function inputError(e: z.ZodError, cmd: Command): KzError {
     e.issues.slice(0, 8).map((x) => ({ field: x.path.join('.'), message: x.message })));
 }
 
-/** Short, secret-free summary of command input for the journal. */
+/** Short summary of command input for the journal, which every key may read: without secrets and without the code of a script. */
 export function summarize(v: unknown, depth = 0): unknown {
   if (typeof v === 'string') return v.length > 200 ? v.slice(0, 200) + `…(${v.length} chars)` : v;
   if (Array.isArray(v)) return depth > 3 ? `[${v.length} items]` : v.slice(0, 20).map((x) => summarize(x, depth + 1));
@@ -87,6 +87,14 @@ export function summarize(v: unknown, depth = 0): unknown {
     return out;
   }
   return v;
+}
+
+/** The stored summary as it is read. Older releases kept the beginning of a script there. */
+export function journalArgs(command: string, args: string): unknown {
+  let v: unknown;
+  try { v = JSON.parse(args); } catch { return args; }
+  const code = command === 'scripts.set' ? (v as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && !/^\[\d+ chars\]$/.test(code) ? { ...(v as object), code: `[${/…\((\d+) chars\)$/.exec(code)?.[1] ?? code.length} chars]` } : v;
 }
 
 /** How a caller without the scope `need` gets on. A person and an app that somebody connected have no token to exchange. */
@@ -125,7 +133,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
     let res: Result;
     const outer = site?.step;
     if (cmd.write && site) {
-      site.step = newStep(ctx.actor.id);
+      site.step = newStep(ctx.actor);
       ctx.batch?.steps.push(site.step.id);
     }
     try {

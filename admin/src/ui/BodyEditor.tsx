@@ -12,6 +12,7 @@ import { FormModal } from './FormModal';
 import { Btn, Field, Icon, Loading } from './kit';
 import { LinkInput, useSitePaths } from './LinkInput';
 import { MediaPicker } from './Pictures';
+import './BodyEditor.css';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
@@ -27,14 +28,14 @@ export default function BodyEditor({ value, onChange, label, locale, readOnly }:
     setHtml(!r.ok);
   };
   return (
-    <div className="rich-box">
+    <div className="stack rich-box">
       <div className="seg" role="group" aria-label={label}>
         <button type="button" className={html ? '' : 'on'} aria-pressed={!html} onClick={toText}>{t('body.visual')}</button>
         <button type="button" className={html ? 'on' : ''} aria-pressed={html} onClick={() => setHtml(true)}>{t('sections.html')}</button>
       </div>
       {html && !check.ok && (
-        <div className="alert warn" role="status">
-          <Icon name="info" /><span>{check.lost.length ? t('body.htmlOnly', { what: check.lost.slice(0, 6).join(', ') }) : t('body.htmlOnlyOrder')}</span>
+        <div className="note warn" role="status">
+          <Icon name="info" /><span>{check.lost.length ? t('body.htmlOnly', { what: check.lost.slice(0, 6) }) : t('body.htmlOnlyOrder')}</span>
         </div>
       )}
       {html
@@ -87,16 +88,16 @@ function RichText({ value, onChange, label, locale, readOnly }: { value: string;
   const run = (change: Change) => () => edit(change);
   const tool = (name: string, on: boolean, act: () => void, face: React.ReactNode) => (
     // The press must not take the focus, or the selection in the text is gone.
-    <button key={name} type="button" className={'tool' + (on ? ' on' : '')} aria-pressed={on} aria-label={t('body.' + name)} title={t('body.' + name)} onMouseDown={(e) => e.preventDefault()} onClick={act}>{face}</button>
+    <button key={name} type="button" className={'mid tool' + (on ? ' on' : '')} aria-pressed={on} aria-label={t('body.' + name)} title={t('body.' + name)} onMouseDown={(e) => e.preventDefault()} onClick={act}>{face}</button>
   );
   const is = (name: string, attrs?: Record<string, unknown>) => !!ed && ed.isActive(name, attrs);
   return (
     <>
       <div className="rich">
         {!readOnly && (
-          <div className="tools" role="toolbar" aria-label={t('body.toolbar')}>
-            {tool('h2', is('heading', { level: 2 }), run((c) => c.toggleHeading({ level: 2 })), <b>H2</b>)}
-            {tool('h3', is('heading', { level: 3 }), run((c) => c.toggleHeading({ level: 3 })), <b>H3</b>)}
+          <div className="row wrap tools" role="toolbar" aria-label={t('body.toolbar')}>
+            {tool('h2', is('heading', { level: 2 }), run((c) => c.toggleHeading({ level: 2 })), <b>{t('body.h2')}</b>)}
+            {tool('h3', is('heading', { level: 3 }), run((c) => c.toggleHeading({ level: 3 })), t('body.h3'))}
             {tool('bold', is('bold'), run((c) => c.toggleBold()), <b>B</b>)}
             {tool('italic', is('italic'), run((c) => c.toggleItalic()), <i>I</i>)}
             {tool('bullets', is('bulletList'), run((c) => c.toggleBulletList()), <Icon name="bullets" size={17} />)}

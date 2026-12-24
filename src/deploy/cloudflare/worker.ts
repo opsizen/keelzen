@@ -6,9 +6,10 @@
 //   anything else    handed back to the assets binding, which answers with 404.html (not_found_handling: 404-page)
 // Bundled by esbuild into one ES module. Keep it light: the free plan allows 10 ms CPU per request.
 import { KzError } from '../../core/errors.js';
-import { pageSent, validateSubmission, type ResolvedForm } from '../../core/forms.js';
+import { forVisitors, pageSent, validateSubmission, visitorLocale, type ResolvedForm } from '../../core/forms.js';
 import { parseLeadBody } from '../../core/lead-body.js';
 import { leadEmail, resendMailer, webhookMailer, type MailMessage, type Mailer } from '../../core/notify.js';
+import { t, textLocale } from '../../i18n/index.js';
 import { FORMS_GLOBAL, isoInZone, type FormsFile, type NotifyVar } from './shared.js';
 
 // ---- minimal Workers types (no @cloudflare/workers-types dependency) ----
@@ -168,10 +169,12 @@ async function notifyLead(env: Env, deps: Deps, file: FormsFile, def: ResolvedFo
 async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Promise<Response> {
   const wantsJson = (req.headers.get('accept') ?? '').includes('application/json');
   let body: Record<string, unknown> = {};
+  let locale = 'en';
   try {
     body = await readBody(req);
     const forms = loadForms(deps);
     const { file } = forms;
+    locale = visitorLocale(body, file.site);
     const formId = typeof body._form === 'string' ? body._form : '';
     const page = pageSent(body._kz_page) ?? '/';
     const backTo = (id: string | null) => {
@@ -182,7 +185,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
     // Honeypot filled: pretend success, store nothing.
     if (typeof body._kz_hp === 'string' && body._kz_hp.trim()) return backTo(null);
     const def = forms.byId.get(formId);
-    if (!def) throw new KzError('lead_unknown_form', 'This form is not available.', 'Check the form id in <kz-form name="…">.', '_form');
+    if (!def) throw new KzError('lead_unknown_form', t(locale, 'lead.unknown_form'), 'Check the form id in <kz-form name="…">.', '_form');
     const now = deps.now?.() ?? new Date();
     let v: ReturnType<typeof validateSubmission>;
     try {
@@ -197,7 +200,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
       { key: 'v:' + (await hashHex(`${site}|${ip}`)), ...LIMITS.perVisitor },
       { key: 's:' + site, ...LIMITS.perSite },
     ], now.getTime());
-    if (!ok) throw new KzError('rate_limited', 'Too many submissions. Please wait a few minutes and try again.', 'Wait a few minutes before sending again.');
+    if (!ok) throw new KzError('rate_limited', t(locale, 'lead.rate_limited'), 'Wait a few minutes before sending again.');
     const id = 'lead_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
     const createdAt = isoInZone(now, file.site.timezone);
     await env.DB.prepare('INSERT INTO leads(id, site, form_id, fields, locale, page, source, created_at, status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)')
@@ -206,12 +209,12 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
     if (Math.random() < 0.02) ctx.waitUntil(env.DB.prepare('DELETE FROM rate_limits WHERE until < ?1').bind(now.getTime()).run().catch(() => undefined));
     return backTo(id);
   } catch (e) {
-    const err = e instanceof KzError ? e : new KzError('internal', 'Something went wrong. Please try again or call us.', 'Retry; check Workers logs if it persists.');
+    const err = e instanceof KzError ? e : new KzError('internal', t(locale, 'form.error'), 'Retry; check Workers logs if it persists.');
     if (!(e instanceof KzError)) console.error('lead failed', String((e as Error)?.stack ?? e));
     const status = err.code === 'rate_limited' ? 429 : err.code === 'too_large' ? 413 : err.code === 'internal' || err.code === 'forms_missing' ? 500 : 400;
     if (wantsJson) return json({ ok: false, error: err.toJSON() }, status);
     const back = escHtml(pageSent(body._kz_page) ?? '/');
-    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(err.message)}</title><body style="font:16px/1.6 system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem"><p>${escHtml(err.message)}</p><p><a href="${back}">←</a></p></body></html>`,
+    return new Response(`<!doctype html><html lang="${forVisitors(err.code) ? textLocale(locale) : 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(err.message)}</title><body style="font:16px/1.6 system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem"><p>${escHtml(err.message)}</p><p><a href="${back}">←</a></p></body></html>`,
       { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': STRICT_CSP, 'cache-control': 'no-store' } });
   }
 }

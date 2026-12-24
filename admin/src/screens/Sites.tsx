@@ -1,13 +1,13 @@
-// Sites (instance admin): list, create, map/unmap domains, delete (type the slug to confirm).
+// The websites that somebody may open. An admin also creates them, maps and unmaps domains, and deletes them (type the slug to confirm).
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useTyped } from '../lib/editing';
 import { useSession } from '../lib/session';
 import { siteHref } from '../lib/router';
 import { useI18n } from '../i18n';
-import { htmlPattern } from '../../../src/core/util';
+import { addressFor, htmlPattern, slugify } from '../../../src/core/util';
 import { FormModal, useCreate } from '../ui/FormModal';
-import { Btn, Card, Empty, ErrorBox, Field, Loading, Modal, PageHead, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, useAction, useConfirm, useLoad } from '../ui/kit';
 
 interface SiteRow { slug: string; name: string; createdAt: string; domains: string[] }
 
@@ -28,29 +28,26 @@ export default function Sites() {
     <>
       <PageHead title={t('nav.sites')} sub={t('sites.sub')} actions={s.can('site.create') && <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>{t('sites.new')}</Btn>} />
       {list.error ? <ErrorBox error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : list.data.sites.length === 0 ? (
-        <Card><Empty icon="sites" title={t('sites.empty')} action={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>{t('sites.new')}</Btn>}>{t('sites.emptyHint')}</Empty></Card>
+        <Card>{s.can('site.create') ? <Empty icon="sites" title={t('sites.empty')} action={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>{t('sites.new')}</Btn>}>{t('sites.emptyHint')}</Empty> : <Empty icon="sites" title={t('sites.empty')}>{t('sites.noAccess')}</Empty>}</Card>
       ) : (
         <Card pad={false}>
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr><th>{t('sites.name')}</th><th>{t('sites.domains')}</th><th className="hide-sm">{t('common.created')}</th><th /></tr></thead>
+          <div className="tbl-w">
+            <table className="tbl fold">
+              <thead><tr><th>{t('sites.name')}</th><th>{t('sites.domains')}</th><th className="no-phone">{t('common.created')}</th><th /></tr></thead>
               <tbody>
                 {list.data.sites.map((x) => (
                   <tr key={x.slug}>
-                    <td><a href={siteHref(x.slug)}><b>{x.name}</b></a><div className="sub mono">{x.slug}</div></td>
+                    <td><a className="row" href={siteHref(x.slug)}><span className="site-mark small">{x.name.slice(0, 1).toUpperCase()}</span><span className="grow"><b>{x.name}</b><span className="sub block">{x.slug}</span></span></a></td>
                     <td>
-                      <div className="chips">
+                      <div className="row wrap">
                         {x.domains.map((d) => (
-                          <span className="chip" key={d}>{d}{s.can('site.domains.remove') && <button type="button" aria-label={t('common.remove') + ' ' + d} onClick={() => removeDomain(x, d)}>×</button>}</span>
+                          <span className="tag" key={d}>{d}{s.can('site.domains.remove') && <button type="button" aria-label={t('common.removeOf', { name: d })} onClick={() => removeDomain(x, d)}><Icon name="x" size={13} /></button>}</span>
                         ))}
                         {s.can('site.domains.add') && <Btn small icon="plus" onClick={() => setDomainFor(x)}>{t('sites.addDomain')}</Btn>}
                       </div>
                     </td>
-                    <td className="hide-sm sub">{fmt.dateOnly(x.createdAt)}</td>
-                    <td className="num">
-                      <a className="btn sm" href={siteHref(x.slug)}>{t('common.open')}</a>{' '}
-                      {s.can('site.delete') && <Btn small kind="ghost" icon="trash" aria-label={t('common.delete')} onClick={() => setDeleting(x)} />}
-                    </td>
+                    <td className="no-phone sub">{fmt.dateOnly(x.createdAt)}</td>
+                    <td className="num"><span className="row end"><a className="btn sm" href={siteHref(x.slug)}>{t('common.open')}</a>{s.can('site.delete') && <button type="button" className="icon-btn" aria-label={t('common.deleteOf', { name: x.name })} onClick={() => setDeleting(x)}><Icon name="trash" size={17} /></button>}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -58,22 +55,24 @@ export default function Sites() {
           </div>
         </Card>
       )}
-      {creating && <CreateSite onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload(); }} />}
+      {creating && <CreateSite there={(list.data?.sites ?? []).map((x) => x.slug)} onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload(); }} />}
       {domainFor && <AddDomain site={domainFor} onClose={() => setDomainFor(null)} onDone={() => { setDomainFor(null); list.reload(); }} />}
       {deleting && <DeleteSite site={deleting} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); list.reload(); }} />}
     </>
   );
 }
 
-function CreateSite({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+/** `there`: the ids of the sites that are there. */
+function CreateSite({ there, onClose, onDone }: { there: string[]; onClose: () => void; onDone: () => void }) {
   const { t } = useI18n();
   const { errs, busy, create } = useCreate(['name', 'slug', 'locales', 'currency', 'timezone', 'domain', 'domains']);
   const { form: f, set: change, dirty } = useTyped({ name: '', slug: '', locales: 'en', currency: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', domain: '', preset: '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => change({ [k]: e.target.value });
-  const slug = f.slug || f.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  // The id of a site has room for 48 characters.
+  const slug = f.slug || (f.name.trim() ? addressFor(slugify(f.name).slice(0, 44), 'site', (x) => there.includes(x), there.length + 1) : '');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const locales = f.locales.split(/[\s,]+/).filter(Boolean);
+    const locales = f.locales.split(/[\s,，、]+/).filter(Boolean);
     const currency = f.currency.trim().toUpperCase();
     if (await create(() => api.call('site.create', { slug, name: f.name, locales, ...(currency ? { currency } : {}), timezone: f.timezone, ...(f.preset ? { preset: f.preset } : {}), ...(f.domain ? { domains: [f.domain] } : {}) }), t('sites.created'))) onDone();
   };
@@ -123,7 +122,7 @@ function DeleteSite({ site, onClose, onDone }: { site: SiteRow; onClose: () => v
   return (
     <Modal title={t('sites.deleteTitle', { site: site.name })} onClose={onClose}
       footer={<><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="bad" icon="trash" disabled={c !== site.slug} onClick={async () => { if (await run(() => api.call('site.delete', { slug: site.slug, confirm: c }), t('sites.deleted'))) onDone(); }}>{t('common.delete')}</Btn></>}>
-      <p className="alert bad">{t('sites.deleteWarn')}</p>
+      <p className="note bad">{t('sites.deleteWarn')}</p>
       <Field label={t('sites.typeSlug', { slug: site.slug })}><input className="inp mono" autoFocus value={c} onChange={(e) => setC(e.target.value)} /></Field>
     </Modal>
   );

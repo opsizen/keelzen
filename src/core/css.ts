@@ -226,6 +226,8 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzh-in{display:flex;align-items:center;gap:var(--kz-sp-m);min-height:4.5rem}
 .kzh-brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;font:var(--kz-fw-heading) var(--kz-fs-xl)/1.1 var(--kz-ff-heading);color:var(--kz-ink);margin-right:auto}
 .kzh-brand img{height:2.75rem;width:auto}
+.kzh-brand .kzh-logo{display:block;height:2.75rem;aspect-ratio:var(--kz-logo);min-width:0}
+.kzh-brand .kzh-logo :is(picture,img){width:100%;height:100%;object-fit:contain}
 .kzh-brand small{display:block;font:400 var(--kz-fs-xs)/1.3 var(--kz-ff-body);color:var(--kz-muted)}
 .kzh-nav{display:flex;gap:.25rem;list-style:none;padding:0;margin:0}
 .kzh-nav a{display:flex;align-items:center;min-height:2.75rem;padding:.25rem .75rem;text-decoration:none;font-weight:600;border-radius:var(--kz-r-s)}

@@ -6,6 +6,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { html } from '@codemirror/lang-html';
 import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { returnCursor } from '../lib/editing';
+import './BodyEditor.css';
 
 const THEME = EditorView.theme({
   '&': { fontSize: '13px', minHeight: '420px', backgroundColor: 'var(--surface)', color: 'var(--ink)' },

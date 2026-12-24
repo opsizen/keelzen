@@ -11,7 +11,7 @@ import { WorkersFetcher } from '../src/adapters/workers/fetch.js';
 import { createSite } from '../src/commands/site.js';
 import { VERSION } from '../src/core/platform.js';
 import { sha256Hex } from '../src/core/sha256.js';
-import { startServer } from '../src/entry/node.js';
+import { reachedAt, startServer } from '../src/entry/node.js';
 import { freePort, makeEnv, run } from './helpers.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -191,6 +191,12 @@ describe('first run on Node', () => {
     const fourth = await serve(data, port);
     expect(fourth.out).toContain(`${base}/admin/`);
     expect(fourth.out).not.toContain('key=');
+  });
+
+  it('prints the address that HOST names, because "localhost" can mean ::1 for a program', () => {
+    expect([undefined, '', '0.0.0.0', '::', '127.0.0.1', '192.0.2.7', '::1', 'keelzen.lan'].map((h) => reachedAt(h, 8080))).toEqual([
+      ...Array.from({ length: 4 }, () => 'http://localhost:8080'), 'http://127.0.0.1:8080', 'http://192.0.2.7:8080', 'http://[::1]:8080', 'http://keelzen.lan:8080',
+    ]);
   });
 
   it('does not share a port that another program has on IPv4 only', async () => {

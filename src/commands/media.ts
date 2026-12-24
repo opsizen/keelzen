@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { define, o } from './registry.js';
 import { fail } from '../core/errors.js';
-import { base64Decode, randomHex } from '../core/util.js';
+import { base64Decode, fileNameFor, randomHex, tryDecode } from '../core/util.js';
 import { sha256HexNative } from '../core/sha256.js';
 import { MAX_MEDIA_BYTES, MAX_PART_BYTES, MIME, extOf, isRaster, mediaKey, probeHeader, sniff, uploadLimits, validMediaPath, variantWidths } from '../core/media.js';
 import { vectorsInDocument } from '../core/html/safe.js';
@@ -16,12 +16,6 @@ import type { Site } from '../core/site.js';
 const EXT_FOR: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'application/pdf': 'pdf', 'image/x-icon': 'ico', 'video/mp4': 'mp4', 'video/webm': 'webm' };
 /** How a film from a phone or a camera becomes one that every browser plays. */
 const MAKE_MP4 = 'ffmpeg -i in.mov -an -vf scale=1280:-2 -c:v libx264 -crf 26 -pix_fmt yuv420p -movflags +faststart out.mp4';
-
-function nameFrom(url: string | undefined, mime: string): string {
-  const base = url ? decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '') : '';
-  const stem = base.replace(/\.[^.]*$/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 60) || 'file';
-  return `${stem}.${EXT_FOR[mime] ?? 'bin'}`;
-}
 
 /** Alt text input: one string (for `locale`, default the site default locale) or {locale: text}. "" removes a locale's text. */
 const altInput = z.union([z.string().max(300), z.record(localeStr, z.string().max(300))]);
@@ -85,7 +79,8 @@ define({
       try { body = base64Decode(input.data!); } catch { fail('invalid_base64', 'data is not valid base64.', 'Send the file bytes as base64 (a data: URL prefix is fine).', 'data'); }
     }
     const mime = sniff(body!);
-    const path = input.path ?? nameFrom(input.url, mime ?? 'application/octet-stream');
+    const last = input.url ? new URL(input.url).pathname.split('/').pop()! : '';
+    const path = input.path ?? fileNameFor(tryDecode(last) ?? last, (x) => !!ctx.site.media(x), { ext: EXT_FOR[mime ?? ''] ?? 'bin', from: ctx.site.mediaList().length + 1 });
     if (!validMediaPath(path)) fail('bad_path', `Media path "${path}" is not valid.`, 'Use letters, digits, . _ - and up to 4 folders, e.g. "gallery/shop-01.jpg".', 'path');
     const stored = await storeMedia(ctx.platform, ctx.site, body!, { path, overwrite: input.overwrite, existing: ctx.site.media(path), createdAt: ctx.site.iso() });
     const item = input.alt === undefined ? stored : withAlt(stored, input.alt, ctx.site.settings());

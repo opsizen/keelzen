@@ -9,17 +9,21 @@ export interface Route { parts: string[]; query: URLSearchParams }
 
 const isScreen = (hash: string) => hash === '' || hash.startsWith('#/');
 
+/** A part of an address; one that is broken, like "100%", stays as it is and leads to "Not found". */
+const decoded = (part: string) => { try { return decodeURIComponent(part); } catch { return part; } };
+
 export function parseHash(hash: string): Route {
   const raw = isScreen(hash) ? hash.slice(2) : '';
   const [path, qs] = raw.split('?');
-  return { parts: (path ?? '').split('/').filter(Boolean).map((p) => decodeURIComponent(p)), query: new URLSearchParams(qs ?? '') };
+  return { parts: (path ?? '').split('/').filter(Boolean).map(decoded), query: new URLSearchParams(qs ?? '') };
 }
 
 export const href = (...parts: (string | number | undefined | null)[]) => '#/' + parts.filter((p) => p !== undefined && p !== null && p !== '').map((p) => encodeURIComponent(String(p))).join('/');
 export const siteHref = (site: string, ...parts: (string | number | undefined | null)[]) => href('s', site, ...parts);
 export const go = (to: string) => { if (location.hash !== to) location.hash = to; };
 
-type Guard = () => Promise<boolean>;
+/** `keeps`: the text stays when this address opens, for example another part of the same page; then nobody has to be asked. */
+interface Guard { ask: () => Promise<boolean>; keeps?: (to: string) => boolean }
 /** One for each form with unsaved text that is open; the last one lies on top, like a dialog over a page. */
 let guards: Guard[] = [];
 let asking = false;
@@ -32,8 +36,9 @@ number(step);
 const listeners = new Set<() => void>();
 const show = (hash: string) => { shown = hash; for (const f of listeners) f(); };
 
-/** Ask `g` before the address changes. Returns the function that removes the guard. */
-export function setGuard(g: Guard): () => void {
+/** Ask before the address changes. Returns the function that removes the guard. */
+export function setGuard(ask: Guard['ask'], keeps?: Guard['keeps']): () => void {
+  const g = { ask, keeps };
   guards.push(g);
   return () => { guards = guards.filter((x) => x !== g); };
 }
@@ -43,12 +48,12 @@ export const hasUnsaved = () => guards.length > 0;
 
 /** True when nothing is unsaved, or the person agreed to lose it. */
 export async function mayLeave(): Promise<boolean> {
-  const ask = guards.at(-1);
-  if (!ask) return true;
+  const top = guards.at(-1);
+  if (!top) return true;
   if (asking) return false;
   asking = true;
   try {
-    const ok = await ask();
+    const ok = await top.ask();
     if (ok) guards = [];
     return ok;
   } finally { asking = false; }
@@ -70,7 +75,7 @@ window.addEventListener('popstate', () => {
   }
   // Under another address the number of the shown screen counts as none: going 0 steps would load the page anew, and the text would be gone.
   const had = numberOf() === step ? undefined : numberOf();
-  if (isScreen(to) && !guards.length) {
+  if (isScreen(to) && guards.every((g) => g.keeps?.(to))) {
     number(had ?? step + 1);
     wish = undefined;
     // Another screen starts at its top. Back and Forward go to where the browser remembers it.

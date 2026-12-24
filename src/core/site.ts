@@ -24,10 +24,12 @@ export interface Step {
   id: string;
   /** Id of the token that runs the command; without it the revisions are nobody's to undo (made by the platform). */
   actor?: string;
+  /** For a connected app: its name, and the person or access token that it acts for. */
+  app?: { name: string; for?: Actor['for'] };
   /** The step that this one takes back. */
   undoes?: string;
 }
-export const newStep = (actor?: string): Step => ({ id: randomHex(8), ...(actor ? { actor } : {}) });
+export const newStep = (by?: Pick<Actor, 'id' | 'app' | 'for'>): Step => ({ id: randomHex(8), ...(by ? { actor: by.id } : {}), ...(by?.app ? { app: { name: by.app, for: by.for } } : {}) });
 
 /** Everything a renderer needs, from the draft or from a published snapshot. */
 export interface SiteData {
@@ -140,7 +142,7 @@ export class Site {
     const b = before === undefined ? null : typeof before === 'string' ? before : JSON.stringify(before);
     const a = after === undefined ? null : typeof after === 'string' ? after : JSON.stringify(after);
     if (a === b) return;
-    addRevision(this.db, { at: this.iso(), actor: by, entity, entityId: id, before: b, after: a, step: this.step?.id, stepActor: this.step?.actor, undoes: this.step?.undoes });
+    addRevision(this.db, { at: this.iso(), actor: by, entity, entityId: id, before: b, after: a, step: this.step?.id, stepActor: this.step?.actor, stepApp: this.step?.app, undoes: this.step?.undoes });
   }
 
   // ---- rules between records ----
@@ -347,13 +349,17 @@ export class Site {
   }
 
   // ---- item types & entries ----
+  /** Every type names its order since 1.0.4. A text without one is of an older release and says nothing about it: the column does. */
   types(): Map<string, ItemType> {
-    return new Map(this.db.all<{ id: string; def: string }>('SELECT id, def FROM item_types ORDER BY id').map((r) => [r.id, j(r.def, {} as ItemType)]));
+    return new Map(this.db.all<{ id: string; def: string; ord: number | null }>('SELECT id, def, ord FROM item_types ORDER BY id')
+      .map((r) => { const def = j(r.def, {} as ItemType); return [r.id, { ...def, order: def.order ?? r.ord ?? 0 }]; }));
   }
-  putType(by: string, id: string, def: ItemType): void {
+  /** Without an order, like in what an older release stored, the type stays where it is. */
+  putType(by: string, id: string, type: ItemType): void {
     const before = this.types().get(id);
+    const def = { ...type, order: type.order ?? before?.order ?? 0 };
     this.asOne(() => {
-      this.db.run('INSERT INTO item_types(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at', id, JSON.stringify(def), this.iso());
+      this.db.run('INSERT INTO item_types(id, def, ord, updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, ord=excluded.ord, updated_at=excluded.updated_at', id, JSON.stringify(def), def.order, this.iso());
       this.revise(by, 'type', id, before, def);
     });
   }

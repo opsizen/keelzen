@@ -1,6 +1,7 @@
 // API client: one door for every screen. POST /api/cmd/<name>; errors follow the server contract
 // {ok:false, error:{code, message, fix, field, data}}. Who asks is either a person who signed in with a password (a cookie that no script can
 // read, and the key of this page) or an access token, which lives in sessionStorage (or localStorage when "remember" is on).
+import { fileQuery } from '../../../src/core/media';
 
 export interface ErrorBody { code: string; message: string; fix?: string; field?: string; data?: unknown }
 export interface Issue { field?: string; message: string; fix?: string; code?: string; where?: string }
@@ -122,8 +123,8 @@ export const hasScope = (have: Scope[], need: Scope) => have.some((s) => RANK[s]
 /** One line in the answer of `batch`. */
 export type OpResult = { cmd: string } & ({ ok: true; data: any } | { ok: false; error: ErrorBody });
 
-/** `email`: of a person who signed in with a password; an access token has none. */
-export interface Me { id: string; name: string; email?: string; scopes: Scope[]; site: string | null; version?: string }
+/** `email`: of a person who signed in with a password; an access token has none. `site`: the only one they may open; null: every one. `target`: the one of this address, or the only one there is. */
+export interface Me { id: string; name: string; email?: string; scopes: Scope[]; site: string | null; target?: string | null; version?: string }
 
 export interface Device { id: string; name: string; signedInAt: string; lastSeenAt: string; expiresAt: string; here: boolean }
 /** Whom an invitation is for. `again`: they have a password already and choose a new one. */
@@ -165,10 +166,18 @@ export const api = {
   token: () => (pageKey ? null : currentToken()),
 };
 
+/** A font that belongs to the site, also one that only the draft has: its address (/_kz/site/…) takes no cookie, so the request says who asks. */
+export async function siteFile(src: string, site: string): Promise<ArrayBuffer> {
+  const { headers, credentials } = identity();
+  const res = await fetch(fileQuery(src, { site }), { headers: { ...headers, 'x-keelzen-site': site }, credentials });
+  if (!res.ok) throw new ApiError({ code: 'not_found', message: `HTTP ${res.status}` }, res.status);
+  return res.arrayBuffer();
+}
+
 /** Draft preview URL for an <iframe>. Frames cannot send headers: call openPreview(site) first, which sets the cookie. `visitor`: without the pages and entries that are drafts. */
-export function previewUrl(path: string, site: string, visitor = false): string {
+export function previewUrl(path: string, site: string, as?: 'visitor' | 'live'): string {
   const p = path.startsWith('/') ? path : '/' + path;
-  return `/_kz/preview${p}?site=${encodeURIComponent(site)}${visitor ? '&as=visitor' : ''}` + (legacyPreview.has(site) ? `&token=${encodeURIComponent(currentToken() ?? '')}` : '');
+  return `/_kz/preview${p}?site=${encodeURIComponent(site)}${as ? `&as=${as}` : ''}` + (legacyPreview.has(site) ? `&token=${encodeURIComponent(currentToken() ?? '')}` : '');
 }
 
 /** Sites whose server has no /_kz/preview-entry (older builds): the token goes in the preview URL as before. */

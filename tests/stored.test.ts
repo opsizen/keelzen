@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from '../src/core/html/ops.js';
 import { readStored, storedHtml } from '../src/core/stored.js';
 import { fontFile } from './font-file.js';
-import { makeEnv, type Env } from './helpers.js';
+import { makeEnv, UNDO_V9, type Env } from './helpers.js';
 
 let env: Env;
 afterEach(() => env?.close());
@@ -206,6 +206,70 @@ describe('a video', () => {
   });
 });
 
+describe('the order of an item type', () => {
+  const type = (id: string, def: object) => env.ok('types.set', { id, def: { name: id, fields: [], ...def } });
+  const order = async () => (await env.ok('types.list')).types.map((t: any) => [t.id, t.name, t.order]);
+  /** How the releases before 1.0.4 save a type: what they do not know is gone from the definition. */
+  const olderSaves = (id: string, def: object) => {
+    const at = '2027-01-10T08:00:00.000Z', before = db().get<{ def: string }>('SELECT def FROM item_types WHERE id=?', id)?.def ?? null, after = JSON.stringify({ fields: [], ...def });
+    db().run('INSERT INTO item_types(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at', id, after, at);
+    db().run("INSERT INTO revisions(at, actor, entity, entity_id, before, after, step, step_actor) VALUES(?,'admin','type',?,?,?,?,'admin')", at, id, before, after, `st_${++steps}`);
+  };
+  let steps = 0;
+
+  it('stays when an older release saves the type, publishes it or puts an earlier definition back', async () => {
+    env = await makeEnv();
+    await type('team', { order: 2 });
+    await type('price', { order: 1 });
+    await env.ok('publish');
+    olderSaves('team', { name: 'Our team' });
+    olderSaves('car', { name: 'Cars' });
+    expect(await order()).toEqual([['car', 'Cars', 0], ['price', 'price', 1], ['team', 'Our team', 2]]);
+    expect((await pending()).sort()).toEqual(['type:car', 'type:team']);
+
+    // The version that it publishes says nothing about the order, so a restore of it takes none away.
+    const { snapshot } = await env.ok('publish');
+    const manifest = row('SELECT manifest AS v FROM snapshots WHERE id=?', String(snapshot));
+    db().run('INSERT INTO objects(hash, body) VALUES(?,?)', 'older', JSON.stringify({ name: 'Our team', fields: [] }));
+    db().run('UPDATE snapshots SET revision=NULL, manifest=? WHERE id=?', JSON.stringify({ ...manifest, 'type:team': 'older' }), String(snapshot));
+    env.platform.closeAll();
+    expect(await pending()).toEqual([]);
+    await type('team', { name: 'Team', order: 3 });
+    await env.ok('history.restore', { snapshot });
+    expect(await order()).toEqual([['car', 'Cars', 0], ['price', 'price', 1], ['team', 'Our team', 3]]);
+
+    // An undo there writes a definition with the order that it had.
+    olderSaves('team', { name: 'team', order: -1 });
+    expect((await order())[0]).toEqual(['team', 'team', -1]);
+  });
+
+  it('can be taken back, here and in an older release', async () => {
+    env = await makeEnv();
+    await type('team', {});
+    await type('team', { order: 2 });
+    await env.ok('undo');
+    expect(await order()).toEqual([['team', 'team', 0]]);
+    await type('team', { order: 2 });
+    olderSaves('team', JSON.parse((await env.ok('revisions.list', { limit: 1, withBodies: true })).revisions[0].before)); // its undo writes that text
+    expect(await order()).toEqual([['team', 'team', 0]]);
+  });
+
+  it('stays when somebody takes back here what an older release saved', async () => {
+    env = await makeEnv();
+    await type('team', { order: 2 });
+    olderSaves('team', { name: 'One' });
+    olderSaves('team', { name: 'Two' });
+    const [two, one, first] = (await env.ok('revisions.list', { entity: 'type', id: 'team' })).revisions.map((r: any) => r.id);
+    await env.ok('revisions.revert', { id: two });
+    expect(await order()).toEqual([['team', 'One', 2]]);
+    expect((await env.ok('revisions.revert', { id: two })).reverted).toBeNull(); // it is back already
+    await env.ok('revisions.revert', { id: one });
+    expect(await order()).toEqual([['team', 'team', 2]]);
+    await env.ok('revisions.revert', { id: first });
+    expect(await order()).toEqual([]);
+  });
+});
+
 describe('changes of fonts and scripts', () => {
   it('stand apart from those that an older release can take back, with numbers in one row', async () => {
     env = await makeEnv();
@@ -219,9 +283,11 @@ describe('changes of fonts and scripts', () => {
     const ids = revisions.map((r: any) => r.id);
     expect(revisions.slice(0, 4).map((r: any) => r.entity)).toEqual(['section', 'script', 'font', 'script']);
     expect(ids).toEqual([...new Set(ids)].sort((x: any, y: any) => y - x));
-    db().run('DROP TABLE later_revisions'); // a database of a trial build
+    db().exec(`${UNDO_V9} DROP TABLE later_revisions; UPDATE meta SET value='8' WHERE key='schema_steps'`); // a database of a trial build
     env.platform.closeAll();
     expect(new Set((await env.ok('revisions.list')).revisions.map((r: any) => r.entity))).toEqual(new Set(['section', 'page']));
+    await env.ok('scripts.set', { id: 'my-logo', code: 'document.title = 3' });
+    expect((await env.ok('revisions.list', { limit: 1 })).revisions).toMatchObject([{ entity: 'script', by: { kind: 'cli' } }]);
   });
 
   it('are taken back like all others', async () => {

@@ -4,7 +4,8 @@
 // and undo.ts the revisions; commands, the admin and the renderer never see the stored form.
 //
 // A value that a new release adds to an enum or a type of these records gets its place here, and so does a new tag of the platform; each has an
-// example in tests/new-data.ts. Kinds of records that the older ones do not know are in db-schema.ts.
+// example in tests/new-data.ts. Kinds of records that the older ones do not know are in db-schema.ts, and so is the column that keeps the order of an
+// item type, which they drop from a definition that they save. A new key in the settings and a new attribute need nothing here: they keep both.
 import { FONTS } from '../generated/fonts.js';
 import type { FormDef } from './forms.js';
 import { bookingHours, type HoursSource } from './hours.js';

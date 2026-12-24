@@ -7,8 +7,8 @@ import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, type Op
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
-import { freeName, mergePatch, slugify } from '../core/util.js';
-import { buildUrlTable, formerPath, inLoop, redirectStart, safePath, serverUse } from '../core/urls.js';
+import { addressFor, freeName, mergePatch } from '../core/util.js';
+import { buildUrlTable, formerPath, inLoop, localePrefix, normPath, redirectStart, safePath, serverUse } from '../core/urls.js';
 import { EXAMPLES } from '../core/starter.js';
 
 const statusEnum = z.enum(['draft', 'published']);
@@ -28,6 +28,13 @@ function mustPage(ctx: RunCtx, id: string): Page {
 
 /** An id for a new page that nobody chose. A page that moved keeps its id, so the one made of a free slug can be taken. */
 const freeId = (ctx: RunCtx, base: string, suffix = '') => freeName(base, (id) => !!ctx.site.page(id), { suffix });
+
+/** Whether a new page with this slug would get an address that a page, an entry or the server has. */
+function slugTaken(ctx: RunCtx, locale: string, parent: string | undefined): (slug: string) => boolean {
+  const table = buildUrlTable(ctx.site.loadDraft(), { drafts: true });
+  const above = parent ? table.pathOf('page', parent) ?? '' : localePrefix(locale, ctx.site.settings().defaultLocale);
+  return (slug) => { const at = normPath(`${above}/${slug}`); return !!table.route(at) || !!serverUse(at); };
+}
 
 /** A page that is about to be written with a parent: the parent exists and is not below the page itself. */
 function checkParent(ctx: RunCtx, id: string, parent: string): void {
@@ -90,9 +97,9 @@ define({
 
 define({
   name: 'pages.create', title: 'Create a page', scope: 'content', write: true, additive: true, atomic: true,
-  description: 'A page is an ordered list of sections. slug "" = home page of its locale. Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it), and for addresses of the server: /admin, /api, /healthz, /mcp, /media (address_reserved). Sections can be listed now or added with sections.create {page}.',
+  description: 'A page is an ordered list of sections. slug "" = home page of its locale; without slug the address is made from the title, and a title without Latin letters (关于我们) gives "page-<number>", so send one that says it ("guan-yu"). Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it), and for addresses of the server: /admin, /api, /healthz, /mcp, /media (address_reserved). Sections can be listed now or added with sections.create {page}.',
   input: o({
-    id: idStr.optional(), slug: slugStr, title: z.string().min(1).max(200), locale: localeStr.optional(), parent: idStr.optional(),
+    id: idStr.optional(), slug: slugStr.optional(), title: z.string().min(1).max(200), locale: localeStr.optional(), parent: idStr.optional(),
     status: statusEnum.default('published'), sections: z.array(idStr).default([]), seo: SeoSchema.default({}), navTitle: z.string().max(60).optional(),
     order: z.number().int().default(0), translationOf: idStr.optional(),
   }),
@@ -101,11 +108,12 @@ define({
     const L = siteLocale(ctx, input.locale);
     const def = ctx.site.settings().defaultLocale;
     if (input.id && ctx.site.page(input.id)) fail('page_exists', `Page "${input.id}" already exists.`, 'Use pages.update, or pass another id.', 'id');
-    const id = input.id ?? freeId(ctx, input.slug || 'home', L === def ? '' : '-' + L.toLowerCase());
+    const slug = input.slug ?? addressFor(input.title, 'page', slugTaken(ctx, L, input.parent), ctx.site.pages().filter((p) => p.locale === L).length + 1);
+    const id = input.id ?? freeId(ctx, slug || 'home', L === def ? '' : '-' + L.toLowerCase());
     if (input.parent) checkParent(ctx, id, input.parent);
     const group = input.translationOf ? mustPage(ctx, input.translationOf).group : id;
     for (const s of input.sections) if (ctx.site.section(s) === undefined) fail('section_not_found', `No section "${s}".`, 'Create sections first (sections.create) or leave sections empty.', 'sections');
-    const page: Page = { id, locale: L, slug: input.slug, title: input.title, ...(input.parent ? { parent: input.parent } : {}), group, status: input.status, sections: input.sections, seo: checkSeo(input.seo, input.seo, 'seo'), ...(input.navTitle ? { navTitle: input.navTitle } : {}), order: input.order, updatedAt: ctx.site.iso() };
+    const page: Page = { id, locale: L, slug, title: input.title, ...(input.parent ? { parent: input.parent } : {}), group, status: input.status, sections: input.sections, seo: checkSeo(input.seo, input.seo, 'seo'), ...(input.navTitle ? { navTitle: input.navTitle } : {}), order: input.order, updatedAt: ctx.site.iso() };
     ctx.site.putPage(ctx.actor.name, page);
     const path = draftPath(ctx, 'page', id);
     if (path && !safePath(path)) fail('bad_path', `Path ${path} is not allowed.`, 'Use simple slugs.', 'slug');
@@ -159,7 +167,7 @@ define({
 
 define({
   name: 'pages.translate', title: 'Create a translation of a page', scope: 'content', write: true, additive: true, atomic: true,
-  description: 'Copies the page and its sections into another locale (section ids get a "-<locale>" suffix) and links them as translations. Then rewrite the texts with sections.patch.',
+  description: 'Copies the page and its sections into another locale (section ids get a "-<locale>" suffix) and links them as translations. Without slug it keeps the one of the page (with a number when that is taken). Then rewrite the texts with sections.patch.',
   input: o({ id: idStr, locale: localeStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), newId: idStr.optional() }),
   example: { id: 'services', locale: 'vi', slug: 'dich-vu', title: 'Dịch vụ' },
   run(ctx, input) {
@@ -179,7 +187,8 @@ define({
     }
     let parent: string | undefined;
     if (src.parent) parent = ctx.site.pages().find((x) => x.group === ctx.site.page(src.parent!)?.group && x.locale === L)?.id;
-    const page: Page = { ...src, id, locale: L, slug: input.slug ?? src.slug, title: input.title ?? src.title, sections, ...(parent ? { parent } : {}), updatedAt: ctx.site.iso() };
+    const slug = input.slug ?? (src.slug && freeName(src.slug, slugTaken(ctx, L, parent)));
+    const page: Page = { ...src, id, locale: L, slug, title: input.title ?? src.title, sections, ...(parent ? { parent } : {}), updatedAt: ctx.site.iso() };
     if (parent) checkParent(ctx, id, parent); else delete page.parent;
     ctx.site.putPage(ctx.actor.name, page);
     return pageSummary(ctx, page, draftPath(ctx, 'page', id));

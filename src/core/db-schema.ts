@@ -5,7 +5,7 @@ import type { SiteDb } from './ports.js';
 import { sha256Hex } from './sha256.js';
 import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 8;
+export const SITE_SCHEMA_VERSION = 9;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -275,25 +275,39 @@ const SITE_V8 = `
 CREATE TABLE IF NOT EXISTS fonts(id TEXT PRIMARY KEY, def TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scripts(id TEXT PRIMARY KEY, def TEXT NOT NULL, updated_at TEXT NOT NULL);
 ${LATER_REVISIONS}`;
-const REVISION = 'id, at, actor, entity, entity_id, before, after, step, step_actor, undoes';
+const REVISION = 'id, at, actor, entity, entity_id, before, after, step, step_actor, step_app, undoes';
 /** All revisions, in place of the name of a table. */
 export const REVISIONS = `(SELECT ${REVISION} FROM revisions UNION ALL SELECT ${REVISION} FROM later_revisions)`;
 /** The number of the newest one, 0 when there is none. */
 export const lastRevision = (db: SiteDb): number => db.get<{ id: number }>(`SELECT id FROM ${REVISIONS} ORDER BY id DESC LIMIT 1`)?.id ?? 0;
 /** Kinds of records that came after 1.0.0. */
 const LATER_KINDS: readonly string[] = ['font', 'script'];
-export interface Revision { at: string; actor: string; entity: string; entityId: string; before: string | null; after: string | null; step?: string; stepActor?: string | null; undoes?: string }
+export interface Revision { at: string; actor: string; entity: string; entityId: string; before: string | null; after: string | null; step?: string; stepActor?: string | null; stepApp?: object; undoes?: string }
+/** The one place that writes a revision, of either table. */
 export function addRevision(db: SiteDb, r: Revision): void {
-  const row = [r.at, r.actor, r.entity, r.entityId, r.before, r.after, r.step ?? null, r.stepActor ?? null, r.undoes ?? null];
-  const add = () => db.run('INSERT INTO revisions(at, actor, entity, entity_id, before, after, step, step_actor, undoes) VALUES(?,?,?,?,?,?,?,?,?)', ...row);
+  const row = [r.at, r.actor, r.entity, r.entityId, r.before, r.after, r.step ?? null, r.stepActor ?? null, r.stepApp ? JSON.stringify(r.stepApp) : null, r.undoes ?? null];
+  const add = () => db.run(`INSERT INTO revisions(${REVISION.slice('id, '.length)}) VALUES(?,?,?,?,?,?,?,?,?,?)`, ...row);
   if (!LATER_KINDS.includes(r.entity)) { add(); return; }
   db.transaction(() => {
     add(); // the number comes from the one table for both, which never gives it out again
     const { id } = db.get<{ id: number }>('SELECT last_insert_rowid() AS id')!;
     db.run('DELETE FROM revisions WHERE id=?', id);
-    db.run(`INSERT INTO later_revisions(${REVISION}) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, ...row);
+    db.run(`INSERT INTO later_revisions(${REVISION}) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, ...row);
   });
 }
+
+/**
+ * v9 (additive): `revisions.step_app` says for a connected app what it is called and whom it acted for, as JSON {name, for: {id, name}}: its grant
+ * is gone when the access ends. `snapshots.revision` is the last revision that a publish took live. NULL in rows of older releases.
+ * `item_types.ord` holds the order of a type once more: the releases before 1.0.4 take it out of the definition when they save one, and leave a
+ * column alone that they do not know (Site.types). `later_revisions` is here again for the databases of a trial build of 1.0.3, whose step 8 did not have it.
+ */
+const SITE_V9 = `${LATER_REVISIONS}
+ALTER TABLE revisions ADD COLUMN step_app TEXT;
+ALTER TABLE later_revisions ADD COLUMN step_app TEXT;
+ALTER TABLE snapshots ADD COLUMN revision INTEGER;
+ALTER TABLE item_types ADD COLUMN ord INTEGER;
+`;
 
 /**
  * People who sign in with email and password, and where they are signed in (people.ts). Passwords are stored as slow hashes (password.ts),
@@ -341,7 +355,7 @@ interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
 /** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
 const FIRST = { release: '1.0.0', site: 6, instance: 1 };
 
-const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }];
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }];
 const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }, { up: instancePeople(p) }, { up: instancePeopleOfSite(p) }];
 
 /** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */
@@ -372,9 +386,6 @@ export function migrate(db: SiteDb, steps: Step[], first: number, meta = 'meta')
   });
 }
 
-export function migrateSite(db: SiteDb): void {
-  migrate(db, SITE_STEPS, FIRST.site);
-  db.exec(LATER_REVISIONS); // the databases of trial builds of 1.0.3 have step 8 without it
-}
+export const migrateSite = (db: SiteDb) => migrate(db, SITE_STEPS, FIRST.site);
 /** `prefix` goes before every instance table name, for an instance that shares its database with a site (both have `meta` and `journal`). */
 export const migrateInstance = (db: SiteDb, prefix = '') => migrate(db, instanceSteps(prefix), FIRST.instance, `${prefix}meta`);

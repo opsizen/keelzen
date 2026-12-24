@@ -53,7 +53,7 @@ const s256 = (verifier: string) => base64Encode(Uint8Array.from(sha256Hex(verifi
 const scopeOf = (r: GrantRow): AppScope => (r.role && !hasScope([r.role], r.scope) ? appScopeOf([r.role]) : r.scope);
 const appOf = (r: GrantRow): ConnectedApp => ({ id: r.id, name: r.client_name, scope: scopeOf(r), key: r.key_name, keyId: r.key_id, site: r.site, createdAt: r.created_at, ...(r.last_used_at ? { lastUsedAt: r.last_used_at } : {}) });
 /** The app as the one who does something: "ChatGPT (owner)" in the journal and the list of versions. */
-const actorOf = (r: GrantRow): Actor => ({ id: r.id, name: `${r.client_name} (${r.key_name})`, scopes: [scopeOf(r)], site: r.site, via: 'mcp', app: r.client_name });
+const actorOf = (r: GrantRow): Actor => ({ id: r.id, name: `${r.client_name} (${r.key_name})`, scopes: [scopeOf(r)], site: r.site, via: 'mcp', app: r.client_name, for: { id: r.key_id, name: r.key_name } });
 
 export class OAuth {
   readonly documents: ClientDocuments;

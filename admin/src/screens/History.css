@@ -1,0 +1,6 @@
+/* History: the versions with the open one beside them, and every change by day. */
+.hist-w{gap:14px;width:100%;padding:12px 14px 12px 22px;border-radius:var(--r);background:var(--keel-soft);color:var(--keel-t);font-weight:620;text-align:start}.hist-w small{display:block;color:inherit}.hist-w:hover small{text-decoration:underline}
+.hl-t{gap:12px;overflow-wrap:anywhere}
+.hist-d{gap:18px;padding:24px 28px 28px}.hist-d>header{gap:16px}.hist-d h2{font-size:22px;overflow-wrap:anywhere}.hist-t{flex:1 1 260px}.hist-d .story{padding:0;border:0;box-shadow:none}
+.hist-c{max-width:860px}.hist-c .rows>li{align-items:flex-start}.hist-c .blk{padding:6px 0 0;border:0}
+@container deck (max-width:820px){.hist-d{padding:16px}.hist-c .hl-t{flex-wrap:wrap;gap:2px 12px}}

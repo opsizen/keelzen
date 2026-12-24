@@ -1,14 +1,17 @@
 // Render-time tags inside section HTML: <kz-icon>, <kz-component>, <kz-slot>, <kz-field>, <kz-form>, <kz-money>,
 // and <img src="/media/…"> → <picture> with AVIF/WebP variants. Everything else passes through byte for byte.
 import { childEls, getAttr, parse } from '../core/html/ops.js';
+import { sha256Hex } from '../core/sha256.js';
 import { escAttr, escHtml, slugify, tryDecode } from '../core/util.js';
 import { dangerousUrl } from '../core/html/safe.js';
 import { MAX_TABS } from '../core/css.js';
 import { icon } from '../core/icons.js';
-import { formatDate, formatMoney, formatTime, pick, t } from '../i18n/index.js';
-import { isRaster, isShareable, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
+import { formatDate, formatMoney, formatTime, listSign, pick, rangeSign, t } from '../i18n/index.js';
+import { isRaster, isShareable, mediaItem, mediaSrc, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import { currencyOf, type Entry, type ItemType, type MediaItem } from '../core/schema.js';
 import { weekHours } from '../core/hours.js';
+import { postalAddress } from '../core/address.js';
+import { PHONE } from '../core/video.js';
 import { formHtml } from './form.js';
 import { carryMotion } from './motion.js';
 import { videoHtml, type VideoRecord } from './video.js';
@@ -87,6 +90,8 @@ const guessedSizes = (crop: number) => {
  * own. This gives it the one that the other sizes would. --kz-r: its height for each pixel of width.
  */
 const AUTO_CSS = `:root{--kz-w:${GUESS_WIDE}}${GUESS.toReversed().map(([px, w]) => `@media (max-width:${px}px){:root{--kz-w:${w}}}`).join('')}img[sizes^=auto i]{contain-intrinsic-size:var(--kz-w) calc(var(--kz-w)*var(--kz-r))}`;
+/** The same for the picture of phones, which has a shape of its own (--kz-rm). */
+const AUTO_PHONE_CSS = `@media ${PHONE}{img[sizes^=auto i][style*="--kz-rm"]{contain-intrinsic-size:var(--kz-w) calc(var(--kz-w)*var(--kz-rm))}}`;
 
 /** Classes that leave what is in them as wide as the container, or as the window where there is no container. */
 const FULL_WIDTH = /^(?:kz-(?:section|hero|container|stack|media|prose)|alt|dark|primary|tight|flush-top|defer|cover|narrow|center|flat|ring|shadow|block|w-full|mx-auto|ratio-\w+|(?:c|bg|fs|fw|ff|r|sh|p|px|py|mt|mb|gap|text|items)-[\w-]+)$/;
@@ -116,7 +121,40 @@ function cropOf(ctx: RenderCtx, ratio: number): number {
   return 1;
 }
 
-/** <img> → <picture> AVIF/WebP + srcset + sizes + width/height; the first image loads with high priority, the rest lazily. */
+const ratioOf = (item: MediaItem) => item.width! / (item.height || item.width!);
+const isAuto = (sizes: string) => /^auto\s*(?:,|$)/i.test(sizes);
+const widthsFor = (ctx: RenderCtx, item: MediaItem | undefined) => (item && ctx.canTransform && isRaster(item.mime) ? variantWidths(item.width) : []);
+
+/** The sizes of a picture in AVIF and WebP. `said`: `sizes` as the author wrote it; without it the place says how wide the picture is drawn. */
+function sourcesOf(ctx: RenderCtx, item: MediaItem, o: { first: boolean; said?: string; width: number; auto?: boolean; media?: string; attrs?: string }): { html: string; sizes: string } {
+  const crop = o.said || o.first ? 1 : cropOf(ctx, ratioOf(item));
+  let sizes = o.said || (o.first ? firstSizes(ctx, o.width) : `auto, ${guessedSizes(crop)}`);
+  if (o.auto === false && isAuto(sizes)) sizes = sizes.replace(/^auto\s*,?\s*/i, '') || '100vw';
+  const html = VARIANT_FORMATS.map((fmt) => `<source${o.media ? ` media="${o.media}"` : ''} type="image/${fmt}" srcset="${widthsFor(ctx, item).map((w) => `${variantUrl(item.sha, w, fmt)} ${Math.round(w / crop)}w`).join(', ')}" sizes="${escAttr(sizes)}"${o.attrs ?? ''}>`).join('');
+  return { html, sizes };
+}
+
+/**
+ * The picture of phones (mobile-src), to stand in front of the other one: its sizes, then the file itself. Each has its own width and
+ * height, so its place has the right shape before it is there. `width`: the one the author wrote for the other picture; it counts here
+ * too. `auto`: whether the <img> says sizes="auto", without which a <source> may not say it.
+ */
+function phoneSources(ctx: RenderCtx, src: string, o: { first: boolean; said?: string; width?: number; auto: boolean }): string {
+  const item = mediaItem(ctx.data, src);
+  if (!item && !/^https?:\/\//i.test(src)) {
+    ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}` });
+    return '';
+  }
+  const width = o.width ?? item?.width ?? 0;
+  const attrs = item?.width && item.height ? ` width="${width}" height="${Math.round(width / ratioOf(item))}"` : '';
+  const sizes = item && widthsFor(ctx, item).length ? sourcesOf(ctx, item, { ...o, width, media: PHONE, attrs }).html : '';
+  return `${sizes}<source media="${PHONE}" srcset="${escAttr(mediaSrc(ctx.data, src))}"${attrs}>`;
+}
+
+/**
+ * <img> → <picture> AVIF/WebP + srcset + sizes + width/height; the first image loads with high priority, the rest lazily. mobile-src and
+ * mobile-sizes: another picture for phones.
+ */
 export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }[]): string {
   const a = new Map(attrsIn.map((x) => [x.name, x.value]));
   const src = a.get('src') ?? '';
@@ -131,6 +169,7 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
   const metaAlt = meta ? mediaAlt(meta, ctx.locale) : undefined;
   if (!a.has('alt') && metaAlt) a.set('alt', metaAlt);
   if (meta && isShareable(meta.mime) && (meta.width ?? 0) >= MIN_SHARE_WIDTH) ctx.picture ??= { src, alt: a.get('alt') };
+  const written = Number(a.get('width')) > 0 && Number(a.get('height')) > 0 ? Number(a.get('width')) : undefined;
   if (meta?.width && meta.height && (!a.has('width') || !a.has('height'))) {
     a.set('width', String(meta.width));
     a.set('height', String(meta.height));
@@ -143,21 +182,23 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
     a.delete('fetchpriority');
   }
   a.set('decoding', 'async');
-  const own = a.get('sizes')?.trim();
-  a.delete('sizes');
-  a.delete('srcset');
-  const widths = meta && ctx.canTransform && isRaster(meta.mime) ? variantWidths(meta.width) : [];
-  if (!meta || !widths.length) return `<img${attrsStr([...a])}>`;
-  const ratio = meta.width! / (meta.height || meta.width!);
-  const crop = own || first ? 1 : cropOf(ctx, ratio);
-  const sizes = own || (first ? firstSizes(ctx, Number(a.get('width')) || meta.width!) : `auto, ${guessedSizes(crop)}`);
-  if (!first && /^auto\s*(?:,|$)/i.test(sizes)) {
-    a.set('sizes', sizes); // a <source> may say auto only when its <img> does
-    a.set('style', `--kz-r:${Math.round(10_000 / ratio) / 10_000}`);
+  const [own, phone, phoneOwn] = ['sizes', 'mobile-src', 'mobile-sizes'].map((name) => a.get(name)?.trim() || undefined);
+  for (const name of ['sizes', 'mobile-src', 'mobile-sizes', 'srcset']) a.delete(name);
+  const main = meta && widthsFor(ctx, meta).length ? sourcesOf(ctx, meta, { first, said: own, width: Number(a.get('width')) || meta.width! }) : undefined;
+  const auto = !first && !!main && isAuto(main.sizes);
+  if (auto) {
+    const flat = (item: MediaItem) => Math.round(10_000 / ratioOf(item)) / 10_000;
+    const other = phone ? mediaItem(ctx.data, phone) : undefined;
+    const shape = other?.width && other.height ? `;--kz-rm:${flat(other)}` : '';
+    a.set('sizes', main.sizes); // a <source> may say auto only when its <img> does
+    a.set('style', `--kz-r:${flat(meta!)}${shape}`);
     (ctx.css ??= new Set()).add(AUTO_CSS);
+    if (shape) ctx.css.add(AUTO_PHONE_CSS);
   }
-  const sources = VARIANT_FORMATS.map((fmt) => `<source type="image/${fmt}" srcset="${widths.map((w) => `${variantUrl(meta.sha, w, fmt)} ${Math.round(w / crop)}w`).join(', ')}" sizes="${escAttr(sizes)}">`).join('');
-  return `<picture>${sources}<img${attrsStr([...a])}></picture>`;
+  // What the author says of the place holds for both pictures, unless mobile-sizes says more.
+  const sources = (phone ? phoneSources(ctx, phone, { first, said: phoneOwn ?? own, width: written, auto }) : '') + (main?.html ?? '');
+  const img = `<img${attrsStr([...a])}>`;
+  return sources ? `<picture>${sources}${img}</picture>` : img;
 }
 
 export function breadcrumbHtml(ctx: RenderCtx): string {
@@ -175,17 +216,14 @@ export function hoursHtml(ctx: RenderCtx): string {
   const L = ctx.locale;
   const rows = weekHours(b).filter((d) => d.state !== 'unknown');
   if (!rows.length) return '';
+  const to = rangeSign(L);
   return `<table class="kz-hours"><tbody>${rows.map((d) => {
-    const val = d.state === 'open' ? d.ranges.map((r) => `${formatTime(r.opens, L)} – ${formatTime(r.closes, L)}`) : [t(L, 'closed')];
-    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${val.map(escHtml).join(', <wbr>')}</td></tr>`;
+    const val = d.state === 'open' ? d.ranges.map((r) => formatTime(r.opens, L) + to + formatTime(r.closes, L)) : [t(L, 'closed')];
+    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${val.map(escHtml).join(`${listSign(L)}<wbr>`)}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 
-export function addressLine(ctx: RenderCtx): string {
-  const a = ctx.data.settings.business.address;
-  if (!a) return '';
-  return [a.street, a.locality, [a.region, a.postalCode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-}
+export const addressLine = (ctx: RenderCtx): string => postalAddress(ctx.data.settings.business.address, ctx.data.settings.defaultLocale);
 
 function contactHtml(ctx: RenderCtx): string {
   const b = ctx.data.settings.business;
@@ -273,7 +311,7 @@ export function fieldText(ctx: RenderCtx, e: Entry, name: string): string {
     case 'date': return formatDate(String(v), L);
     case 'select': return pick(f.options?.find((o) => o.slug === v)?.name, L, lc(ctx)) || String(v);
     case 'richtext': return clean(textOf(parse(String(v))));
-    case 'ref': return refTargets(ctx.data.entries, f.to!, v, L).map((x) => x.title).join(', ');
+    case 'ref': return refTargets(ctx.data.entries, f.to!, v, L).map((x) => x.title).join(listSign(L));
     default: return String(v);
   }
 }
@@ -298,6 +336,9 @@ function fieldRaw(ctx: RenderCtx, e: Entry, name: string, href = false): string 
 const BIND_ATTR = /^(id|href|for|title|alt|name|value|aria-[a-z-]+|data-[a-z0-9-]+)$/;
 const SAFE_URL = /^(?:https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/;
 
+/** A value as a part of an id and of the links to it; one without Latin letters gets a name of its own, the same at both ends. */
+const anchor = (v: string) => slugify(v) || (v.trim() && `a-${sha256Hex(v.trim()).slice(0, 8)}`);
+
 /**
  * Attributes of a start tag with {field} placeholders filled from the current entry, or undefined when nothing changes.
  * id / for / name and placeholders inside a longer href become slugs ("Brakes & Tires" → "brakes-tires"), so anchors line
@@ -321,7 +362,7 @@ function boundAttrs(ctx: RenderCtx, el: Node, e: Entry): { name: string; value: 
           return '';
         }
         if (a.name === 'href' && whole) return fieldRaw(ctx, e, n, true);
-        return asSlug ? slugify(fieldRaw(ctx, e, n)) : fieldText(ctx, e, n);
+        return asSlug ? anchor(fieldRaw(ctx, e, n)) : fieldText(ctx, e, n);
       });
       if (a.name === 'href' && (!SAFE_URL.test(v) || dangerousUrl(v))) {
         if (v) ctx.warnings.push({ code: 'bound_href_unsafe', message: `href="${a.value}" of ${e.id} gave "${v.slice(0, 80)}", which is not a safe link; the href was left out` });
@@ -374,7 +415,7 @@ export function fieldHtml(ctx: RenderCtx, el: Node, depth = 0): string {
     case 'ref': return refTargets(ctx.data.entries, f.to!, v, L).map((x) => {
       const href = ctx.inLink ? undefined : ctx.table.pathOf('entry', x.id);
       return href ? `<a href="${escAttr(href)}">${escHtml(x.title)}</a>` : escHtml(x.title);
-    }).join(', ');
+    }).join(listSign(L));
     default: return escHtml(String(v));
   }
 }

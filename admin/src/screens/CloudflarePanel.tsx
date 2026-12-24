@@ -1,11 +1,12 @@
-// "Publish to Cloudflare" panel (shown only when deploy.cloudflare.* commands exist and the token is admin).
+// The copy of the website at Cloudflare, a part of the settings (shown only when deploy.cloudflare.* commands exist and the token is admin).
 // Settings, preflight checks, dry run and deploy all run on the server; credentials stay in the server env, never here.
 import { useState } from 'react';
 import { ApiError } from '../lib/api';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
-import { useT } from '../i18n';
-import { Btn, Card, ErrorBox, Loading, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { rowOf } from '../lib/langs';
+import { useI18n } from '../i18n';
+import { Btn, ErrorBox, Icon, Loading, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 
 interface CfSettings { accountId?: string; workerName: string; domains: string[]; d1Name: string; email?: { provider: string; from?: string; to: string[] }; lastVersion?: string; lastDeployedAt?: string; lastSnapshot?: number; lastUrls?: string[]; prerequisites: string[] }
 interface Check { check: string; ok: boolean; detail?: string; fix?: string }
@@ -13,7 +14,7 @@ interface DryRun { dryRun: true; worker: string; files: number; bytes: number; b
 interface Deployed { deployed: true; worker: string; versionId: string | null; urls: string[]; snapshot: number }
 
 export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
@@ -43,38 +44,39 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
   };
   const c = cfg.data;
   return (
-    <Card title={t('cf.title')} actions={c && <>
+    <div className="box-b stack">
+      {c && <div className="row wrap">
       {s.can('deploy.cloudflare.preflight') && <Btn small icon="check" busy={busy === 'preflight'} onClick={preflight}>{t('cf.preflight')}</Btn>}
       <Btn small busy={busy === 'dry'} onClick={dryRun}>{t('cf.dryRun')}</Btn>
-      <Btn small kind="pri" icon="rocket" busy={busy === 'deploy'} disabled={!liveSnapshot} onClick={deploy}>{t('cf.deploy')}</Btn>
-    </>}>
+      <Btn small icon="rocket" busy={busy === 'deploy'} disabled={!liveSnapshot} onClick={deploy}>{t('cf.deploy')}</Btn>
+      </div>}
       {cfg.error ? <ErrorBox error={cfg.error} onRetry={cfg.reload} /> : !c ? <Loading /> : (
         <div className="stack">
           <dl className="meta">
             <dt>{t('cf.worker')}</dt><dd className="mono">{c.workerName}</dd>
-            <dt>{t('sites.domains')}</dt><dd>{c.domains.length ? c.domains.join(', ') : <span className="sub">{t('cf.workersDev')}</span>}</dd>
+            <dt>{t('sites.domains')}</dt><dd>{c.domains.length ? rowOf(c.domains, lang) : <span className="sub">{t('cf.workersDev')}</span>}</dd>
             <dt>{t('cf.account')}</dt><dd className="mono">{c.accountId || <span className="sub">{t('cf.fromEnv')}</span>}</dd>
-            <dt>{t('cf.email')}</dt><dd>{c.email ? `${c.email.provider}${c.email.to.length ? ' → ' + c.email.to.join(', ') : ''}` : '—'}</dd>
-            <dt>{t('cf.last')}</dt><dd>{c.lastDeployedAt ? <>{fmt.relative(c.lastDeployedAt)} · #{c.lastSnapshot ?? '?'} {c.lastSnapshot !== undefined && liveSnapshot !== null && c.lastSnapshot !== liveSnapshot ? <Tag kind="warn">⚠ {t('cf.behind')}</Tag> : <Tag kind="ok">▲ {t('cf.current')}</Tag>}</> : <span className="sub">{t('cf.never')}</span>}</dd>
+            <dt>{t('cf.email')}</dt><dd>{c.email ? `${c.email.provider}${c.email.to.length ? ' → ' + rowOf(c.email.to, lang) : ''}` : '—'}</dd>
+            <dt>{t('cf.last')}</dt><dd>{c.lastDeployedAt ? <>{fmt.relative(c.lastDeployedAt)} · #{c.lastSnapshot ?? '?'} {c.lastSnapshot !== undefined && liveSnapshot !== null && c.lastSnapshot !== liveSnapshot ? <Tag kind="warn">{t('cf.behind')}</Tag> : <Tag kind="ok">{t('cf.current')}</Tag>}</> : <span className="sub">{t('cf.never')}</span>}</dd>
             {c.lastUrls && c.lastUrls.length > 0 && <><dt>URL</dt><dd>{c.lastUrls.map((u) => <a key={u} href={u} target="_blank" rel="noopener" className="block">{u}</a>)}</dd></>}
           </dl>
           {checks && (
             <div>
-              <h3 className="h3">{t('cf.checks')} {checks.ok ? <Tag kind="ok">▲ {t('cf.allGood')}</Tag> : <Tag kind="bad">▼ {t('cf.problems', { n: checks.checks.filter((x) => !x.ok).length })}</Tag>}</h3>
-              <ul className="issues">
-                {checks.checks.map((x, i) => <li key={i}><Tag kind={x.ok ? 'ok' : 'bad'}>{x.ok ? '✓' : '✗'}</Tag> {x.check}{x.detail ? <span className="sub"> — {x.detail}</span> : null}{x.fix ? <span className="fix"> — {x.fix}</span> : null}</li>)}
+              <h3>{t('cf.checks')} {checks.ok ? <Tag kind="ok">{t('cf.allGood')}</Tag> : <Tag kind="bad">{t('cf.problems', { n: checks.checks.filter((x) => !x.ok).length })}</Tag>}</h3>
+              <ul className="rows flush">
+                {checks.checks.map((x, i) => <li key={i}><span className={x.ok ? 'sub' : 'err'}><Icon name={x.ok ? 'check' : 'warn'} size={15} /></span><span className="grow"><b>{x.check}</b>{x.detail && <span className="sub block wrap-any">{x.detail}</span>}{x.fix && <span className="block wrap-any">{x.fix}</span>}</span></li>)}
               </ul>
             </div>
           )}
           {dry && (
-            <p className="alert warn">
-              {t('cf.dryResult', { files: dry.files, kb: Math.round(dry.bytes / 1024), snapshot: dry.snapshot })}{dry.unchanged ? ` ${t('cf.unchanged')}` : ''}
+            <p className="note warn">
+              {t('cf.dryResult', { n: dry.files, size: fmt.bytes(dry.bytes), snapshot: dry.snapshot })}{dry.unchanged ? ` ${t('cf.unchanged')}` : ''}
               {dry.wranglerCheck && !dry.wranglerCheck.ok ? ` ${t('cf.wranglerFailed')}` : ''}
             </p>
           )}
           {error ? <ErrorBox error={error} /> : null}
           {!checks && c.prerequisites.length > 0 && (
-            <details><summary className="sub">{t('cf.prereq')}</summary><ul className="issues">{c.prerequisites.map((p) => <li key={p}>{p}</li>)}</ul></details>
+            <details><summary className="sub">{t('cf.prereq')}</summary><ul>{c.prerequisites.map((p) => <li key={p}>{p}</li>)}</ul></details>
           )}
           <div className="row wrap">
             <span className="hint grow">{t('cf.hint')}</span>
@@ -82,6 +84,6 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
           </div>
         </div>
       )}
-    </Card>
+    </div>
   );
 }

@@ -1,165 +1,119 @@
-// Section editor: the texts, links and pictures of the section as plain fields, or its HTML; live draft preview, inline errors with
-// their fix, and the validation issues that point at this section. Save with Ctrl+S.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { saveOver, useSaveKey, useUnsaved } from '../lib/editing';
-import { told } from '../lib/refused';
+// One section of a page as plain fields: its texts, links and pictures in the order of the page. Its HTML is the second view.
+import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import type { Issue } from '../lib/live';
 import { siteHref } from '../lib/router';
-import { editsFit, sectionTexts, textPatch, type TextField, type TextGroup } from '../lib/sectionText';
-import { useSession, useSite } from '../lib/session';
+import { sectionTexts, textPatch, type TextField, type TextGroup } from '../lib/sectionText';
+import { sourcesOf, type Source, type Stored } from '../lib/sections';
+import { useSite } from '../lib/session';
 import { useT } from '../i18n';
-import { Btn, Card, Empty, ErrorBox, Loading, PageHead, Tag, useConfirm, useLoad, useToast } from '../ui/kit';
-import { LinkInput, useSitePaths, type SitePath } from '../ui/LinkInput';
+import { Empty, ErrorBox, Icon, Loading } from '../ui/kit';
+import { LinkPick, type Target } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
-import { Preview } from '../ui/Preview';
+import { Tile } from '../ui/parts';
 
 const CodeEditor = lazy(() => import('../ui/CodeEditor'));
 
-interface Issue { code: string; message: string; fix: string; where: string }
-interface Section { html: string; version: string }
+/** What is typed in a section, over the version `base` of it. With `code` its HTML is open, else its fields. */
+export interface Work { base: Stored; edits: Record<string, string>; code?: string }
 
-export default function SectionEditor({ pageId, sectionId }: { pageId: string; sectionId: string }) {
+const read = new Map<string, TextGroup[]>();
+/** The fields of a section. The same HTML gives the same groups, so that nothing is drawn anew for them. */
+export function groupsOf(html: string): TextGroup[] {
+  let g = read.get(html);
+  if (!g) { if (read.size > 300) read.clear(); read.set(html, (g = sectionTexts(html))); }
+  return g;
+}
+/** How many things of a section are typed and not saved. */
+export const changesIn = (w: Work | undefined): number => (!w ? 0 : w.code !== undefined ? Number(w.code !== w.base.html) : textPatch(groupsOf(w.base.html), w.edits).length);
+
+interface Props {
+  id: string; head: ReactNode; stored: Stored; work?: Work; readOnly: boolean; targets?: Target[]; error?: unknown; issues: Issue[];
+  /** The titles of the other pages that show this section. */
+  also: string[];
+  onEdit: (key: string, v: string) => void; onCode: (v: string) => void;
+  onView: (to: 'text' | 'html') => void;
+  onField: (key?: string) => void;
+  /** The field to go to, with a number that counts the clicks. */
+  goTo?: { key: string; n: number };
+}
+
+export function SectionPanel({ id, head, stored, work, readOnly, targets, error, issues, also, onEdit, onCode, onView, onField, goTo }: Props) {
   const t = useT();
-  const s = useSession();
-  const site = useSite();
-  const toast = useToast();
-  const confirm = useConfirm();
-  const paths = useSitePaths();
-  const data = useLoad(async () => {
-    const [sec, page] = await Promise.all([
-      site.call<Section>('sections.get', { id: sectionId }),
-      site.call<{ path: string | null; title: string }>('pages.get', { id: pageId }).catch(() => null),
-    ]);
-    return { sec, page };
-  }, [site.slug, sectionId, pageId]);
-  const [tab, setTab] = useState<'text' | 'html'>('text');
-  /** The section as it is stored. */
-  const [stored, setStored] = useState<Section>({ html: '', version: '' });
-  const saved = stored.html;
-  const [code, setCode] = useState('');
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
-  const [issues, setIssues] = useState<Issue[]>([]);
-  const [version, setVersion] = useState(0);
-  const groups = useMemo(() => sectionTexts(saved), [saved]);
-  const ops = useMemo(() => textPatch(groups, edits), [groups, edits]);
-  const canEdit = s.can('sections.update') && s.can('sections.patch');
-  const dirty = tab === 'html' ? code !== saved : ops.length > 0;
-  useUnsaved(dirty);
-
-  const show = useCallback((sec: Section) => { setStored(sec); setCode(sec.html); setEdits({}); }, []);
-  const checkIssues = useCallback(async () => {
-    if (!s.can('validate')) return;
-    const r = await site.call<{ errors: Issue[]; warnings: Issue[] }>('validate').catch(() => null);
-    if (r) setIssues([...r.errors.map((x) => ({ ...x, code: 'E:' + x.code })), ...r.warnings].filter((x) => x.where === 'section:' + sectionId));
-  }, [s, site, sectionId]);
+  const html = work?.base.html ?? stored.html;
+  const groups = groupsOf(html);
+  const sources = useMemo(() => sourcesOf(html), [html]);
+  const code = work?.code;
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!data.data) return;
-    show(data.data.sec);
-    void checkIssues();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.data]);
-
-  const save = async () => {
-    if (!canEdit || !dirty || busy) return;
-    setBusy(true);
-    setError(undefined);
-    const sent = { code, edits };
-    try {
-      const read = () => site.call<Section>('sections.get', { id: sectionId });
-      let patch = ops;
-      const done = await saveOver<Section, unknown>({
-        known: stored.version, changed: 'section_changed', read, versionOf: (now) => now.version,
-        write: (ifVersion) => (tab === 'html' ? site.call('sections.update', { id: sectionId, html: code, ifVersion }) : site.call('sections.patch', { id: sectionId, ops: patch, ifVersion })),
-        // Somebody else saved this section meanwhile. Edits of texts that they left alone go into their version.
-        mayOverwrite: async (now) => {
-          if (tab === 'html') return confirm(t('sections.confirmOverwrite'), { danger: true, ok: t('common.overwrite') });
-          const fresh = sectionTexts(now.html);
-          if (editsFit(groups, fresh, edits)) { patch = textPatch(fresh, edits); return true; }
-          if (await confirm(t('sections.confirmLoad'), { danger: true, ok: t('sections.load') })) { show(now); setVersion((x) => x + 1); }
-          return false;
-        },
-      });
-      if (!done) return;
-      const now = await read();
-      setStored(now);
-      // What was typed while it was saved stays, and is unsaved.
-      setCode((x) => (x === sent.code ? now.html : x));
-      setEdits((x) => Object.fromEntries(Object.entries(x).filter(([k, v]) => v !== sent.edits[k])));
-      setVersion((x) => x + 1);
-      toast(t('common.saved'));
-      void checkIssues();
-    } catch (e) {
-      setError(e);
-      toast(told(e, t), 'bad');
-    } finally { setBusy(false); }
-  };
-  useSaveKey(() => void save());
-
-  const revert = async () => { if (await confirm(t('sections.confirmRevert'), { danger: true, ok: t('sections.revert') })) { show(stored); setError(undefined); } };
-  const open = async (to: 'text' | 'html') => {
-    if (to === tab || (dirty && !(await confirm(t('sections.confirmRevert'), { danger: true, ok: t('sections.revert') })))) return;
-    show(stored);
-    setError(undefined);
-    setTab(to);
-  };
-
-  if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
-  if (!data.data) return <Loading />;
+    if (!goTo) return;
+    const at = box.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(goTo.key)}"]`);
+    if (!at) return;
+    at.scrollIntoView({ block: 'center', behavior: 'instant' });
+    // With a finger the focus would bring up the keyboard over half of the screen before anybody has read the field.
+    if (matchMedia('(pointer:fine)').matches) (at.matches('input,textarea') ? at : at.querySelector<HTMLElement>('button,input'))?.focus({ preventScroll: true });
+  }, [goTo]);
   return (
-    <>
-      <PageHead back={siteHref(site.slug, 'pages', pageId)} title={<span className="mono">{sectionId}</span>}
-        sub={<>{data.data.page?.title ?? pageId} {dirty ? <Tag kind="warn">{t('sections.unsaved')}</Tag> : <Tag kind="ok">{t('common.saved')}</Tag>}</>}
-        actions={canEdit && <>
-          <Btn onClick={revert} disabled={!dirty} icon="undo">{t('sections.revert')}</Btn>
-          <Btn kind="pri" icon="check" busy={busy} onClick={save} disabled={!dirty}>{t('common.save')} <kbd className="hide-sm">Ctrl S</kbd></Btn>
-        </>} />
-      {error ? <ErrorBox error={error} /> : null}
-      {issues.length > 0 && (
-        <div className="alert warn" role="status">
-          <ul className="issues">
-            {issues.map((x, i) => <li key={i}><Tag kind={x.code.startsWith('E:') ? 'bad' : 'warn'}>{x.code.replace(/^E:/, '')}</Tag> {x.message} <span className="fix">— {x.fix}</span></li>)}
-          </ul>
-        </div>
-      )}
-      <div className="editor-split">
-        <div className="card">
-          <div className="tabs in-card" role="tablist">
-            {(['text', 'html'] as const).map((x) => <button key={x} type="button" role="tab" aria-selected={tab === x} className={tab === x ? 'on' : ''} onClick={() => open(x)}>{t('sections.' + x)}</button>)}
-          </div>
-          {tab === 'html'
-            ? <Suspense fallback={<Loading />}><CodeEditor value={code} onChange={setCode} label={t('sections.htmlLabel')} readOnly={!canEdit} /></Suspense>
-            : groups.length === 0 ? <Empty icon="edit" title={t('text.none')}>{t('text.noneHint')}</Empty>
-              : <div className="card-b texts">{groups.map((g) => <Group key={g.key} group={g} edits={edits} paths={paths} readOnly={!canEdit} set={(k, v) => setEdits((e) => ({ ...e, [k]: v }))} />)}</div>}
-        </div>
-        <Card title={t('preview.title')} pad={false} className="sticky">
-          {data.data.page?.path ? <Preview site={site.slug} path={data.data.page.path} version={version} /> : <p className="card-b sub">{t('preview.noPath')}</p>}
-        </Card>
+    <section className="box stack sec" aria-label={t('kind.section')}>
+      {head}
+      <div className="tabs" role="tablist">
+        {(['text', 'html'] as const).map((x) => { const on = (code !== undefined) === (x === 'html'); return <button key={x} type="button" role="tab" aria-selected={on} className={on ? 'on' : ''} onClick={() => { if (!on) onView(x); }}>{t('sections.' + x)}</button>; })}
       </div>
-      <p className="hint">{tab === 'html' ? t('sections.help') : t('text.help')}</p>
-    </>
+      {error ? <ErrorBox error={error} /> : null}
+      {also.length > 0 && <p className="note"><Icon name="layers" /><span>{t('sections.also', { pages: also })}</span></p>}
+      {issues.length > 0 && <div className={'note ' + (issues.some((x) => x.code.startsWith('E:')) ? 'bad' : 'warn')}><Icon name="warn" /><ul>{issues.map((x, i) => <li key={i}>{x.message} <span>{x.fix}</span></li>)}</ul></div>}
+      {code !== undefined
+        ? <><Suspense fallback={<Loading />}><CodeEditor value={code} onChange={onCode} label={t('sections.htmlLabel')} readOnly={readOnly} /></Suspense><p className="hint"><code>{id}</code> {t('sections.help')}</p></>
+        : (
+          <div ref={box} className="stack fields" onFocus={(e) => onField((e.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key)} onBlur={() => onField(undefined)}>
+            {groups.map((g, i) => <Group key={g.key} group={g} first={groups[i - 1]?.kind !== g.kind} edits={work?.edits ?? {}} targets={targets} readOnly={readOnly} set={onEdit} />)}
+            {!groups.length && !sources.length && <Empty icon="edit" title={t('text.none')}>{t('text.noneHint')}</Empty>}
+            {sources.length > 0 && <Sources list={sources} />}
+          </div>
+        )}
+    </section>
   );
 }
 
-function Group({ group: g, edits, set, paths, readOnly }: { group: TextGroup; edits: Record<string, string>; set: (key: string, v: string) => void; paths: SitePath[]; readOnly: boolean }) {
+/** What the section shows from elsewhere, with the way there. */
+function Sources({ list }: { list: Source[] }) {
   const t = useT();
-  const name = g.kind === 'heading' ? t('text.heading', { n: g.level! }) : t('text.' + g.kind);
+  const site = useSite();
+  return (
+    <div>
+      <p className="lbl">{t('sections.from')}</p>
+      <ul className="rows flush">{list.map((x) => {
+        const type = x.kind === 'list' ? site.types?.find((y) => y.id === x.name) : undefined;
+        const [tile, icon, text, to] = x.kind === 'list' ? ([type?.kind === 'article' ? 'article' : 'item', undefined, type?.name ?? x.name, type?.kind === 'article' ? ['blog'] : ['items', x.name]] as const)
+          : x.kind === 'form' ? (['design', 'form', t('sections.fromForm', { name: x.name }), ['forms']] as const)
+            : x.kind === 'business' ? (['site', 'clock', t('nav.business'), ['business']] as const) : (['design', 'layers', t('sections.fromPart', { name: x.name }), undefined] as const);
+        return <li key={x.kind + text}><Tile kind={tile} icon={icon} size={30} />{to ? <><a className="grow whole" href={siteHref(site.slug, ...to)}><b>{text}</b></a><Icon name="chev" size={16} /></> : <b>{text}</b>}</li>;
+      })}</ul>
+    </div>
+  );
+}
+
+/** `first`: another kind stood before it. In a row of the same kind only the first one shows what it is. */
+function Group({ group: g, first, edits, set, targets, readOnly }: { group: TextGroup; first: boolean; edits: Record<string, string>; set: (key: string, v: string) => void; targets?: Target[]; readOnly: boolean }) {
+  const t = useT();
+  const site = useSite();
+  const name = t(g.kind === 'heading' ? 'text.headline' : 'text.' + g.kind);
   const val = (f: TextField) => edits[f.key] ?? f.value;
   // The address of a button or link comes after its text, also when the link sits in the middle of a paragraph.
   const parts = [...g.fields.filter((f) => f.kind !== 'href'), ...g.fields.filter((f) => f.kind === 'href')];
+  const on = (f: TextField) => ({ 'data-key': f.key, readOnly, value: val(f), onChange: (e: { target: { value: string } }) => set(f.key, e.target.value) });
   return (
-    <div className="text-group" role="group" aria-label={name}>
-      <span className="lbl">{name}</span>
+    <div className={`field fg f-${g.kind}` + (first ? ' first' : '')} role="group" aria-label={name}>
+      {first && <span className="lbl">{name}</span>}
       {parts.map((f) => {
-        if (f.kind === 'href') return <LinkInput key={f.key} aria-label={t('text.href')} title={t('text.href')} readOnly={readOnly} paths={paths} value={val(f)} onChange={(v) => set(f.key, v)} />;
+        if (f.kind === 'href') return <div key={f.key} data-key={f.key}><LinkPick label={t('text.href')} disabled={readOnly} targets={targets} locale={site.locale} value={val(f)} onChange={(v) => set(f.key, v)} /></div>;
         if (f.kind === 'src') {
           const alt = g.fields.find((x) => x.kind === 'alt')!;
-          return <PictureInput key={f.key} url required readOnly={readOnly} label={name} value={val(f)} onChange={(v) => set(f.key, v)} onPick={(p) => { if (p.alt) set(alt.key, p.alt); }} />;
+          return <div key={f.key} data-key={f.key}><PictureInput url required readOnly={readOnly} label={name} value={val(f)} onChange={(v) => set(f.key, v)} onPick={(p) => { if (p.alt) set(alt.key, p.alt); }} /></div>;
         }
-        if (f.kind === 'alt') return <input key={f.key} className="inp" aria-label={t('pic.alt')} placeholder={t('pic.alt')} readOnly={readOnly} value={val(f)} onChange={(e) => set(f.key, e.target.value)} />;
+        if (f.kind === 'alt') return <label key={f.key} className="field"><span className="hint">{t('pic.alt')}</span><input className="inp" {...on(f)} /></label>;
         return g.kind === 'heading' || g.kind === 'button' || (f.value.length < 50 && g.kind !== 'paragraph')
-          ? <input key={f.key} className="inp" aria-label={name} readOnly={readOnly} value={val(f)} onChange={(e) => set(f.key, e.target.value)} />
-          : <textarea key={f.key} className="inp grows" rows={Math.min(8, 1 + Math.ceil(f.value.length / 70))} aria-label={name} readOnly={readOnly} value={val(f)} onChange={(e) => set(f.key, e.target.value)} />;
+          ? <input key={f.key} className="inp" aria-label={name} {...on(f)} />
+          : <textarea key={f.key} className="inp grows" rows={Math.min(8, 1 + Math.ceil(f.value.length / 70))} aria-label={name} {...on(f)} />;
       })}
     </div>
   );

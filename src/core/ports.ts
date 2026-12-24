@@ -149,6 +149,8 @@ export interface Ports {
   assets: Assets;
   /** Unpacks the tables of a WOFF2 file to at most `max` bytes; throws when the data is damaged or longer. */
   brotli?: (body: Uint8Array, max: number) => Promise<Uint8Array>;
+  /** What keeps a browser from reading this code as a script; undefined when nothing does. Left out where the host cannot tell (Workers). */
+  jsFault?: (code: string) => string | undefined;
   /** Undefined: this host sends no email itself (Node). */
   email?: HostMail;
   /** Largest request body of /api/cmd and /mcp in bytes. Default: MAX_API_BODY. */

@@ -35,12 +35,12 @@ export function Invited({ secret, onAccept, onSignIn }: { secret: string; onAcce
   return (
     <Door title={t('invite.title')} onSubmit={submit}>
       <p>{t(again ? 'invite.textAgain' : 'invite.text', { name, site: site ?? location.hostname })}</p>
-      {signedInAs() && <p className="alert warn"><Icon name="warn" /><span>{t('invite.other')}</span></p>}
+      {signedInAs() && <p className="note warn"><Icon name="warn" /><span>{t('invite.signedIn')}</span></p>}
       {needsHttps() && <HttpsNeeded />}
       <Field label={t('auth.email')}><input className="inp" type="email" name="email" autoComplete="username" readOnly value={email} /></Field>
       <PasswordField label={t('invite.new')} hint={t('invite.hint')} error={errs.password} autoFocus autoComplete="new-password" value={password} onChange={setPassword} />
       <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{t('auth.remember')}</label>
-      {errs.form && <p className="alert bad" role="alert"><Icon name="warn" /><span>{errs.form}</span></p>}
+      {errs.form && <p className="note bad" role="alert"><Icon name="warn" /><span>{errs.form}</span></p>}
       <Btn kind="pri" type="submit" busy={busy} disabled={needsHttps() || !password}>{t('invite.save')}</Btn>
     </Door>
   );

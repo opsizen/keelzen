@@ -2,6 +2,7 @@
 import { escHtml } from '../core/util.js';
 import { pick, t } from '../i18n/index.js';
 import { weekHours } from '../core/hours.js';
+import { postalAddress } from '../core/address.js';
 import type { SiteData } from '../core/site.js';
 import { urlTableOf } from './page.js';
 import { emptyCategories, newestArticles, summaryOf } from './blog.js';
@@ -48,7 +49,7 @@ export function llmsTxt(d: SiteData, origin: string): string {
   if (b.phone) facts.push(`- Phone: ${b.phoneDisplay ?? b.phone}`);
   if (b.email) facts.push(`- Email: ${b.email}`);
   const a = b.address;
-  if (a) facts.push(`- Address: ${[a.street, a.locality, [a.region, a.postalCode].filter(Boolean).join(' '), a.country].filter(Boolean).join(', ')}`);
+  if (a) facts.push(`- Address: ${[postalAddress(a, L), a.country].filter(Boolean).join(', ')}`);
   if ((b.hours ?? []).length) for (const d of weekHours(b)) if (d.state !== 'unknown') facts.push(`- ${t('en', 'days.' + d.day)}: ${d.state === 'open' ? d.ranges.map((r) => `${r.opens}–${r.closes}`).join(', ') : 'Closed'}`);
   if (facts.length) lines.push(...facts, '');
   const pages = table.routes().filter((r) => r.kind === 'page');

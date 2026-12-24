@@ -57,6 +57,10 @@ export function mergePatch<T>(base: T, patch: unknown): T {
   return out as T;
 }
 
+/** How much room a text takes, in Latin letters: a full-width character (Chinese, Japanese, Korean, a picture) is as wide as two, a sign above or below another has none. */
+export const textWidth = (s: string) => [...s.replace(/\p{Mn}/gu, '')]
+  .reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u.test(c) ? 2 : 1), 0);
+
 /**
  * A regular expression as the attribute `pattern`. Browsers read it with the flag v, for which - ( ) [ { } / | need a backslash inside
  * [ ], also where the flag u takes them as they are; without it they report an error and check nothing.
@@ -75,8 +79,37 @@ export function stableJson(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-export const slugify = (t: string) =>
-  t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '');
+/** Letters of Latin alphabets that do not come apart into a plain letter and an accent. */
+const PLAIN: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', đ: 'd', ð: 'd', þ: 'th', ł: 'l', ħ: 'h', ı: 'i', ŋ: 'n' };
+/** Small letters without accents: "Fußpflege & Maniküre" → "fusspflege & manikure", full-width ones as plain ones. Letters of other scripts stay. */
+const plain = (text: string) => text.replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toLowerCase()
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[ßæœøđðþłħıŋ]/g, (c) => PLAIN[c]!);
+/** What is left of a text in another script is a "3" or an "a" that says nothing. A Latin word in it does: "iPhone修理" is "iphone". */
+const saysNothing = (text: string) => /(?=\p{L})\P{Script=Latin}/u.test(text) && !/[a-z]{3}/.test(text);
+
+/** A text as an id or as a part of an address. '' when it has no Latin letters or digits that say what it is; addressFor always finds one. */
+export function slugify(text: string): string {
+  const t = plain(text);
+  return saysNothing(t) ? '' : t.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '');
+}
+
+/**
+ * The address (slug) that something new gets from its title, never empty and free: "manikure", else "manikure-2". A title in Chinese,
+ * Japanese, Hindi, Russian … gives its `kind` with a number, from `from` on: "page-2". Its letters would be allowed in an address, but
+ * browsers copy them as %E5%85%B3…, and releases before 1.0.4 refuse them. The admin takes this function too, so both make the same one.
+ */
+export function addressFor(title: string, kind: string, taken: (address: string) => boolean, from = 1): string {
+  const base = slugify(title);
+  return base ? freeName(base, taken) : freeName(slugify(kind) || 'item', taken, { from });
+}
+
+/** The name in the media library for a file with the name `name`: as it is as far as Latin letters go ("img_2027.01.jpg"), else "file-3.jpg". `ext`: when its own is not the right one. */
+export function fileNameFor(name: string, taken: (path: string) => boolean, { ext, from = 1 }: { ext?: string; from?: number } = {}): string {
+  const [, before, own] = /^(.*)\.([^.]*)$/s.exec(name) ?? [, name, ''];
+  const t = plain(before!), end = `.${ext ?? (plain(own!).replace(/[^a-z0-9]/g, '') || 'bin')}`;
+  const stem = saysNothing(t) ? '' : t.replace(/[^a-z0-9._-]+/g, '-').replace(/^[-._]+|[-._]+$/g, '').slice(0, 60);
+  return (stem || freeName('file', (x) => taken(x + end), { from })) + end;
+}
 
 /**
  * An id or slug that nobody has yet: the base, else with -2, -3 … behind it; with `from` always a number, beginning there. What is too long

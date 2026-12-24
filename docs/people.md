@@ -1,7 +1,8 @@
 # People sign in with email and password
 
 Everybody who works on a website in the admin gets an access of their own: they sign in with their email address and a password that only
-they know, and the journal names them. Access tokens (`kz_…`) stay for AI agents and other programs, and for the first set-up.
+they know, and the history names them. Access tokens (`kz_…`), which the admin calls keys, stay for AI agents and other programs, and for
+the first set-up.
 
 1. [Invite somebody](#invite-somebody)
 2. [What each role may do](#what-each-role-may-do)
@@ -14,7 +15,7 @@ they know, and the journal names them. Access tokens (`kz_…`) stay for AI agen
 ## Invite somebody
 
 The page of the first set-up offers to make the first person: fill in your name, email and password there. In an installation that runs
-already, sign in with an admin token.
+already, sign in with an admin key.
 
 1. In the admin open **People** and select **Invite a person**.
 2. Enter name and email, choose what they may do and on which website, and select **Make the link**.
@@ -34,24 +35,27 @@ server there is `npm run keelzen -- cmd people.invite '{"name":"Ann Miller","ema
 
 | Role | May |
 |---|---|
-| **Content** | change texts, pictures, prices and forms, and read the messages of visitors; somebody else publishes |
+| **Content** | change texts, pictures, prices, opening hours and forms, and read the messages of visitors; somebody else publishes |
 | **Design** | also change the design and the settings |
 | **Publish** | also publish. Right for the owner of a website |
-| **Admin** | everything on every website, also people, tokens and domains |
+| **Admin** | everything on every website, also people, keys and domains |
 
-A person works on one website or on all; an admin always on all. A change of the role counts with the next click, also for
-[assistants](assistants.md) like ChatGPT that the person connected: these never may more than the person.
+A person works on one website or on all; an admin always on all. Whoever works on all starts on the website of the address where they sign
+in, and the name at the top left opens the others; at an address that belongs to no website, the admin lists them.
+
+A change of the role counts with the next click, also for [assistants](assistants.md) like ChatGPT that the person connected: these never may
+more than the person.
 
 ## A forgotten password, a lost device, somebody who leaves
 
 - **Forgotten password:** an admin selects **New link** on the screen **People**. The old password works until a new one is chosen; then
   every device and every connected app of the person is signed out. Nobody can look a password up.
-- **Lost device:** the person selects their name at the top of the admin and signs out there. An admin selects **Edit** →
-  **Sign out everywhere**.
+- **Lost device:** the person opens the menu with their picture at the top of the admin, then **Your account**, and signs out there. An admin
+  selects **Edit** → **Sign out everywhere**.
 - **Somebody leaves:** **Edit** → **Remove**. They are out with the next click, and so are the apps they connected. Their changes and their
-  name in the journal stay. Tokens they know or made go on working: revoke those under **Agents & tokens**.
-- **The only admin lost the password:** sign in with the admin token of the set-up and make a new link. Without it, on Node and Docker, use
-  the command above, or `npm run keelzen -- token create --name me --scopes admin`. On Workers there is no command line, so keep the token in
+  name in the history stay. Keys they know or made go on working: end those under **Assistants & keys**.
+- **The only admin lost the password:** sign in with the admin key of the set-up and make a new link. Without it, on Node and Docker, use
+  the command above, or `npm run keelzen -- token create --name me --scopes admin`. On Workers there is no command line, so keep the admin key in
   a safe place. The last admin cannot be removed.
 
 Somebody stays signed in for a day, or for 30 days with **Remember on this device**.
@@ -62,7 +66,7 @@ A backup brings back the people, links and sessions of its day, also of somebody
 
 1. End all of them: `npm run keelzen -- cmd people.signOut '{"everybody":true}'`, or an agent with an admin token does it. Everybody signs in
    again with the password of that day.
-2. Look at **People** and at the tokens under **Agents & tokens**, and remove who should not be there.
+2. Look at **People** and at the keys under **Assistants & keys**, and remove who should not be there.
 
 ## What keeps others out
 
@@ -91,7 +95,7 @@ minutes after the attack does. Until then you get in
 - with a browser where you signed in before, or from another connection, like the mobile network of your phone;
 - with a new link: another admin selects **New link** on the screen **People**, or on Node and Docker you use the
   [command](#a-forgotten-password-a-lost-device-somebody-who-leaves). Links are not touched by these limits;
-- with an access token: **Use an access token** on the sign-in page. Make one while you can get in, with the right **admin**, and keep it in your
+- with a key: **Use a key** on the sign-in page. Make one under **Assistants & keys** while you can get in, for an admin, and keep it in your
   password manager.
 
 **On Cloudflare Workers without any of these** let Cloudflare stop the others before they reach Keelzen; it needs your own domain there, and
@@ -105,7 +109,7 @@ a token, and delete the rule. An address on `workers.dev` has no such rules: the
   could draw a form that looks like the sign-in page. So add only scripts you trust. Strictest is an address of its own for the admin: map a
   second domain like `admin.example.com` to the site and send `site.update {"patch":{"primaryDomain":"example.com","redirectToPrimary":true}}`.
   `https://admin.example.com/admin/` then opens the admin, and no public page has that address.
-- An access token that you sign in to the admin with is kept in the browser where such a script can read it. For people, use passwords.
+- A key that you sign in to the admin with is kept in the browser where such a script can read it. For people, use passwords.
 - A sign-in takes about half a second of computing, on purpose. On Cloudflare Workers it runs in the Durable Object, whose
   [limit](https://developers.cloudflare.com/durable-objects/platform/limits/) is 30 seconds of CPU time for a request. The 10 milliseconds of
   the free plan are for the Worker in front of it, which only passes requests on.

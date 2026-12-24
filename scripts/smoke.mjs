@@ -82,22 +82,25 @@ function adminInBrowser(base, chrome) {
       await page.goto(`${base}/admin/`);
       await page.getByPlaceholder('kz_…').fill(token);
       await page.getByRole('button', { name: 'Sign in' }).click();
-      await page.getByRole('link', { name: 'Smoke Test Studio' }).click();
-      await page.locator('nav.side').getByRole('link', { name: 'Publish' }).waitFor();
+      await page.locator('.menu .switch', { hasText: 'Smoke Test Studio' }).waitFor(); // the only site there is opens at once
+      await page.locator('nav.m').getByRole('link', { name: 'Pages', exact: true }).waitFor();
     }),
-    publish: (section, message) => see(async () => {
-      await page.locator('nav.side').getByRole('link', { name: 'Publish' }).click();
-      await page.getByText('Ready to publish').waitFor();
-      await page.locator('.pending li', { hasText: section }).waitFor();
-      await page.getByLabel('Message').fill(message);
-      await page.getByRole('button', { name: 'Publish', exact: true }).click();
-      await page.locator('.toast', { hasText: /Published snapshot/ }).waitFor();
+    /** From the bar at the top: the list of changes, a note for the history, and the button that takes them live. */
+    publish: ({ title }, message) => see(async () => {
+      await page.reload();
+      await page.locator('.bar .state-n').click();
+      const panel = page.locator('dialog.panel[open]');
+      await panel.locator('.ch', { hasText: title }).first().waitFor();
+      await panel.getByRole('button', { name: 'Add a note for the history' }).click();
+      await panel.getByRole('textbox').fill(message);
+      await panel.getByRole('button', { name: /^Publish \d+ changes?$/ }).click();
+      await panel.getByText('Your changes are live').waitFor();
     }),
     close: () => browser?.close(),
   };
 }
 
-/** The requests that the sign-in and the Publish screen of the admin send (admin/src/lib/api.ts), for a machine without a browser. */
+/** The requests that the admin sends to sign in and to publish (admin/src/lib/api.ts), for a machine without a browser. */
 function adminByRequests(base) {
   let token;
   const send = async (at, init) => {
@@ -119,7 +122,7 @@ function adminByRequests(base) {
       const { sites } = await call('site.list');
       check(sites.some((s) => s.slug === 'smoke'), `the admin does not list the site: ${JSON.stringify(sites)}`);
     },
-    publish: async (section, message) => {
+    publish: async ({ section }, message) => {
       const report = await call('validate');
       check(report.ok, `the draft is not ready to publish: ${JSON.stringify(report.errors)}`);
       const pending = await call('publish.pending');
@@ -347,7 +350,10 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
     await step(`sign in to the admin ${how}`, () => admin.signIn(token));
     await step(`publish in the admin ${how}`, async () => {
       await tool('sections_update', { id: 'smoke-contact', html: contact('Published in the admin') });
-      await admin.publish('smoke-contact', 'Smoke test: published in the admin');
+      const message = 'Smoke test: published in the admin';
+      await admin.publish({ section: 'smoke-contact', title: 'Contact' }, message);
+      const [{ message: kept }] = (await tool('history_list')).snapshots;
+      check(kept === message, `the history has the note "${kept}"`);
       await shows('/smoke-page', ['Published in the admin'], ['Second version']);
     });
     await step('roll back to the first version', async () => {

@@ -7,7 +7,7 @@ import { same, type Localized } from '../screens/shared';
 import { cleanHref } from './sectionText';
 import type { SiteSettings } from './session';
 
-export const ADDRESS = ['street', 'locality', 'region', 'postalCode', 'country'] as const;
+const ADDRESS = ['street', 'locality', 'region', 'postalCode', 'country'] as const;
 const PLAIN = ['type', 'phone', 'phoneDisplay', 'email', 'directionsUrl', 'mapEmbed'] as const;
 
 export interface BusinessForm extends Record<(typeof PLAIN)[number], string> {

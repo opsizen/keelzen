@@ -7,7 +7,7 @@ import { classesIn, knownClasses } from '../core/css.js';
 import { checkContrast } from '../core/tokens.js';
 import { iconExists } from '../core/icons.js';
 import { KzError } from '../core/errors.js';
-import { tryDecode } from '../core/util.js';
+import { textWidth, tryDecode } from '../core/util.js';
 import { sampleTexts } from '../core/starter.js';
 import type { SiteData } from '../core/site.js';
 import { fontInfo } from '../core/fonts.js';
@@ -16,6 +16,7 @@ import { KZ_TAGS, textOf } from './expand.js';
 import { pagedRoute, renderRoute } from './page.js';
 import { shareProblem } from './share.js';
 import { iconMediaPath } from '../core/site-icon.js';
+import { logoElement } from '../core/scripts.js';
 import { wrongTimes } from '../core/hours.js';
 
 export interface Issue { code: string; message: string; fix: string; where: string }
@@ -190,7 +191,8 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     if (n > 1) continue; // heading, title and description are those of page 1
     if (h1 !== 1) warnings.push({ code: 'h1_count', message: `Page has ${h1} <h1> elements.`, fix: 'Use exactly one <h1> per page (the hero heading).', where });
     const title = /<title>([^<]*)<\/title>/.exec(res.html)?.[1] ?? '';
-    if (title.length > 65) warnings.push({ code: 'title_long', message: `Title is ${title.length} characters.`, fix: 'Keep titles under 60 characters (seo.set {title}).', where });
+    const width = textWidth(title);
+    if (width > 65) warnings.push({ code: 'title_long', message: `Title is ${width} characters${width > title.length ? ' wide; one of Chinese or Japanese counts as two' : ''}.`, fix: 'Keep titles under 60 characters (seo.set {title}).', where });
     if (!/<meta name="description"/.test(res.html)) warnings.push({ code: 'description_missing', message: 'Page has no meta description.', fix: 'Set one with seo.set {description} or site.update {description}.', where });
     const owner = (route.kind === 'page' ? d.pages : d.entries).find((x) => x.id === route.id)!;
     checkShareImage(d, owner.seo.image, where, `seo.set {"${route.kind}":"${route.id}","patch":{"image":"/media/<path>"}}`, warnings);
@@ -213,6 +215,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
 
   for (const { time, field } of wrongTimes(s.business)) warnings.push({ code: 'invalid_hours', message: `The opening hours have the time "${time}", which no clock shows.`, fix: 'Send the right hours with site.update {"patch":{"business":{"hours":[…]}}}: times from "00:00" to "24:00".', where: `settings.${field}` });
   checkShareImage(d, s.seo.image, 'settings.seo.image', 'site.update {"patch":{"seo":{"image":"/media/<path>"}}}', warnings);
+  if (s.logo.element && !logoElement(d)) warnings.push({ code: 'element_undefined', message: `No script of the site defines <${s.logo.element}>, the logo of the header: only its picture is shown.`, fix: 'Have an admin add the script that defines it (scripts.set), or take it out with site.update {"patch":{"logo":{"element":null}}}.', where: 'settings.logo.element' });
   const icon = iconMediaPath(d);
   if (!icon) warnings.push({ code: 'icon_not_set', message: 'The site has no icon: browsers request /favicon.ico and get a 404.', fix: 'Upload a square PNG (512×512) or SVG with media.upload, then site.update {"patch":{"icon":"/media/<path>"}}.', where: 'settings.icon' });
   else if (!d.media.has(icon)) errors.push({ code: 'icon_missing', message: `settings.icon points to /media/${icon}, which does not exist.`, fix: 'Upload the file with media.upload or fix settings.icon.', where: 'settings.icon' });

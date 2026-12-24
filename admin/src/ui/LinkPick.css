@@ -1,0 +1,3 @@
+/* The list of pages under a field for an address. */
+.link-pick{position:relative;display:block;min-width:0}.link-pick>.ic{position:absolute;inset-inline-start:12px;top:50%;translate:0 -50%;color:var(--muted);pointer-events:none}.link-pick>input{padding-inline-start:36px;text-overflow:ellipsis}
+.link-list.link-list{z-index:45;top:calc(100% + 4px);width:max(100%,min(300px,100vw - 90px));max-height:320px;padding:6px;overflow:auto}.link-list .on{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}.link-list .ic{color:var(--muted)}.link-list :is(b,small){overflow-wrap:anywhere}.link-up.link-list{top:auto;bottom:calc(100% + 4px)}

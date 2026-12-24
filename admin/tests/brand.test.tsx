@@ -10,17 +10,18 @@ import { saveLang } from '../src/i18n';
 import { tokenStore } from '../src/lib/api';
 import { contrastRatio } from '../src/screens/shared';
 import { Btn, ConfirmProvider, useConfirm } from '../src/ui/kit';
+import { HUES } from '../src/ui/parts';
 
 const file = (rel: string) => fs.readFileSync(path.join(import.meta.dirname, '..', rel), 'utf8');
-const css = file('src/styles.css');
+const css = ['tokens', 'parts', 'shell'].map((x) => file(`src/styles/${x}.css`)).join('\n');
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); tokenStore.clear(); localStorage.clear(); location.hash = ''; });
 
 describe.each([['en', en], ['vi', viTexts]] as const)('the brand in the admin (%s)', (lang, texts) => {
   beforeEach(() => saveLang(lang));
   const wears = () => {
-    expect(document.querySelector('.brand .logo')!.getAttribute('src')).toBe('/admin/icon.svg');
-    expect(document.querySelector('footer.foot')!.textContent).toBe('Keelzen · made by Opsizen');
+    expect(document.querySelector('.foot .logo')!.getAttribute('src')).toBe('/admin/icon.svg');
+    expect(document.querySelector('footer.foot')!.textContent).toMatch(/^Keelzen( [\d.]+)? · made by Opsizen$/);
     expect(screen.getByRole('link', { name: 'Opsizen' }).getAttribute('href')).toBe('https://opsizen.com');
   };
   it('on the sign-in page', async () => {
@@ -28,14 +29,13 @@ describe.each([['en', en], ['vi', viTexts]] as const)('the brand in the admin (%
     expect((await screen.findByRole('button', { name: texts['auth.signIn'] })).className).toBe('btn pri');
     wears();
   });
-  it('in the top bar, which names it also where only the icon has room', async () => {
+  it('at the foot of the menu', async () => {
     vi.stubGlobal('fetch', async (url: string) => Response.json(url === '/api/commands'
       ? { commands: ['site.list', 'site.create'].map((name) => ({ name, title: '', scope: 'admin', write: false })) }
       : { ok: true, data: url.endsWith('whoami') ? { id: 't', name: 'admin', scopes: ['admin'], site: null } : { sites: [] } }));
     tokenStore.set('kz_x', false);
     render(<App />);
     expect((await screen.findAllByRole('button', { name: texts['sites.new'] }))[0]!.className).toBe('btn pri');
-    expect(screen.getByRole('link', { name: 'Keelzen' }).className).toBe('brand');
     wears();
   });
 });
@@ -48,26 +48,48 @@ describe('the icon', () => {
 });
 
 describe('colours', () => {
+  const white = '#ffffff';
   /** The variables of a scheme. The dark one changes some of those of the light one. */
   const vars = (block: string) => Object.fromEntries([...block.matchAll(/--([a-z0-9-]+):(#[0-9a-f]{3,6})\b/g)].map((m) => [m[1]!, m[2]!.length === 4 ? m[2]!.replace(/[0-9a-f]/g, '$&$&') : m[2]!]));
-  const [light, dark] = [...css.matchAll(/:root\{([^}]*)\}/g)].map((m) => vars(m[1]!)) as [Record<string, string>, Record<string, string>];
+  const [day, night] = [...css.matchAll(/:root(?:\[data-theme=dark\])?\{([^}]*)\}/g)].map((m) => m[1]!) as [string, string];
+  const light = vars(day), dark = vars(night);
   it('are those of the brand; the red of the mark is only in the mark', () => {
-    expect(light).toMatchObject({ brand: '#c23c20', active: '#c23c20', ink: '#0b1e2d', 'brand-ink': '#f7f4ee' });
+    expect(light).toMatchObject({ keel: '#c23c20', hull: '#0b1e2d', ink: '#0b1e2d', 'on-hull': '#f7f4ee' });
     expect(css.toLowerCase()).not.toContain('#d9482b');
   });
   it('paper is never the ground of a table', () => {
     expect(css).toContain('.tbl th{');
-    for (const [, rule] of css.matchAll(/\.tbl[^{}]*\{([^}]*)\}/g)) expect(rule).not.toContain('--brand-soft');
+    for (const [, rule] of css.matchAll(/\.tbl[^{}]*\{([^}]*)\}/g)) expect(rule).not.toContain('--bg');
     for (const ground of ['surface', 'surface-2']) expect(light[ground]).not.toBe('#f7f4ee');
   });
   it.each([['light', light], ['dark', { ...light, ...dark }]])('small text has a contrast of 4.5:1 or better (%s)', (_, c) => {
     const pairs = [
-      ['brand-ink', 'brand'], ['brand-ink', 'brand-2'], ['active', 'brand-soft'], ['active', 'surface'],
-      ...['ink', 'ink-2', 'muted'].flatMap((text) => ['bg', 'surface', 'surface-2', 'brand-soft'].map((ground) => [text, ground])),
+      ['on-keel', 'keel'], ['on-keel', 'keel-2'], ['keel-t', 'keel-soft'], ['on-signal', 'signal'],
+      ...['hull', 'hull-2'].flatMap((ground) => [['on-hull', ground], ['on-hull-2', ground]]),
+      ...['ink', 'ink-2', 'muted'].flatMap((text) => ['bg', 'surface', 'surface-2'].map((ground) => [text, ground])),
       ...['ok', 'warn', 'bad', 'info'].flatMap((state) => [[state, `${state}-soft`], [state, 'surface']]),
       ['surface', 'bad'], ['surface', 'ink'], ['info', 'bg'],
     ] as [string, string][];
-    expect(pairs.map(([text, ground]) => ({ text, ground, ratio: contrastRatio(c[text]!, c[ground]!) })).filter((x) => !(x.ratio >= 4.5))).toEqual([]);
+    expect(pairs.map(([text, ground]) => ({ text, ground, ratio: contrastRatio(c[text] ?? white, c[ground]!) })).filter((x) => !(x.ratio >= 4.5))).toEqual([]);
+  });
+});
+
+describe('the colours of a kind of content and of a person', () => {
+  /** The light of a colour that is written as lightness, strength and hue, as the contrast counts it. */
+  const light = ([l, c]: [number, number], hue: number) => {
+    const a = c * Math.cos((hue * Math.PI) / 180), b = c * Math.sin((hue * Math.PI) / 180);
+    const [L, M, S] = [l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.291485548 * b].map((x) => x ** 3) as [number, number, number];
+    const rgb = [4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S, -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S, -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S].map((x) => Math.min(1, Math.max(0, x)));
+    return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!;
+  };
+  const ratio = (x: number, y: number) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  const themes = [...css.matchAll(/:root(?:\[data-theme=dark\])?\{([^}]*--k:[^}]*)\}/g)].map((m) => (name: string): [number, number] => { const [, l, c] = new RegExp(`--${name}:(\\d+)% (\\.\\d+)`).exec(m[1]!)!; return [Number(l) / 100, Number(c)]; });
+  it.each([['light', 0], ['dark', 1]] as const)('have a contrast of 4.5:1 or better (%s)', (_, i) => {
+    const of = themes[i]!;
+    const kinds = [...css.matchAll(/\.k-\w+\{--h:(\d+)\}/g)].map((m) => Number(m[1]));
+    expect(kinds.length).toBeGreaterThan(3);
+    expect(kinds.filter((h) => ratio(light(of('k'), h), light(of('k-2'), h)) < 4.5)).toEqual([]);
+    expect(HUES.filter((h) => ratio(1, light(of('k-3'), h)) < 4.5)).toEqual([]);
   });
 });
 
@@ -83,7 +105,7 @@ describe('without seeing colours', () => {
   };
   it('a delete question differs from an ordinary one: its title names what happens, its button has a sign and an outline', async () => {
     expect(await ask(false)).toEqual({ title: 'Please confirm', sign: false, kind: 'btn pri' });
-    expect(await ask(true)).toEqual({ title: 'Delete?', sign: true, kind: 'btn bad' });
+    expect(await ask(true)).toEqual({ title: 'Delete', sign: true, kind: 'btn bad' });
   });
   it('every danger button has a sign and an outline, and is not filled like the main button', () => {
     render(<><Btn kind="bad">Revoke</Btn><Btn kind="bad" icon="trash">Delete</Btn></>);

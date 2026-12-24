@@ -1,21 +1,16 @@
-// UI strings of public pages (form labels, errors, 404, chrome) by key. English is the source language; add a locale by
-// adding locales/<tag>.json and access/<tag>.json (access.ts) with the same keys. Missing keys fall back to English, then to the key itself.
-import en from './locales/en.json' with { type: 'json' };
-import vi from './locales/vi.json' with { type: 'json' };
+// UI strings of public pages (form labels, errors, 404, chrome) by key. English is the source language; languages.ts lists the others and
+// says how to add one. A key that a language lacks falls back to English, then to the key itself.
 import type { Localized } from '../core/schema.js';
+import { SITE_TEXTS, uiLocale, type MessageKey } from './languages.js';
 
-export type MessageKey = keyof typeof en;
+export { langTag, systemFonts, textLocale, uiLocale, uiLocales, type MessageKey } from './languages.js';
 type Dicts = Record<string, Record<string, string>>;
-export const MESSAGES = { en, vi };
-
-export const uiLocales = () => Object.keys(MESSAGES);
 
 /** Translate `key` for `locale` ("es-MX" falls back to "es", then English). `{name}` placeholders are replaced from `vars`. */
-export const t = (locale: string, key: MessageKey | string, vars?: Record<string, string | number>): string => translate(MESSAGES, locale, key, vars);
+export const t = (locale: string, key: MessageKey | string, vars?: Record<string, string | number>): string => translate(SITE_TEXTS, locale, key, vars);
 
 export function translate(dicts: Dicts, locale: string, key: string, vars: Record<string, string | number> = {}): string {
-  const lang = locale.split('-')[0]!;
-  const raw = dicts[locale]?.[key] ?? dicts[lang]?.[key] ?? dicts.en?.[key] ?? key;
+  const raw = dicts[uiLocale(locale) ?? 'en']?.[key] ?? dicts.en?.[key] ?? key;
   return raw.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
 }
 
@@ -49,12 +44,39 @@ export function formatDate(iso: string, locale: string): string {
   }
 }
 
-/** "09:30" → "9:30 AM" (en-US) or "09:30" (vi) using the locale's clock. */
+/** "09:30" → "9:30 AM" (en), "09:30" (de, vi) or "9:30" (ja): the short time of the language, which alone knows whether a zero stands in front. */
 export function formatTime(hhmm: string, locale: string): string {
   const [h, mi] = hhmm.split(':').map(Number);
   try {
-    return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, 0, 1, h, mi)));
+    return new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, 0, 1, h, mi)));
   } catch {
     return hhmm;
+  }
+}
+
+/** What stands between two times: 9:00 AM – 5:00 PM, 09:00–17:00, 9:00～17:00. */
+export function rangeSign(locale: string): string {
+  if (/^ja\b/i.test(locale)) return '～'; // Intl has it only between 9時00分 and 17時00分
+  try {
+    const at = (hour: number) => new Date(Date.UTC(2000, 0, 1, hour));
+    const parts = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).formatRangeToParts(at(9), at(17));
+    return parts.find((p) => p.source === 'shared' && p.type === 'literal')!.value.replace(/\s/g, ' ');
+  } catch {
+    return ' – ';
+  }
+}
+
+/** What stands between values one after the other: "Cut, Colour", カット、カラー. */
+export const listSign = (locale: string) => (/^(ja|zh)\b/i.test(locale) ? '、' : ', ');
+
+/** A day and a time of it, each as it is written already: "January 6, 2027, 9:30 AM", 2027年1月6日 9:30. */
+export const dayAndTime = (day: string, time: string, locale: string) => [day, time].filter(Boolean).join(/^(ja|zh|ko)\b/i.test(locale) ? ' ' : ', ');
+
+/** The name of a language in another one: "ja" → Japanese, japonais, 日本語. */
+export function languageName(tag: string, locale: string): string {
+  try {
+    return new Intl.DisplayNames([locale], { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
   }
 }

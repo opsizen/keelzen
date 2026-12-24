@@ -69,6 +69,6 @@ export const EMAIL_STEPS = `Email about new requests: this Worker can send now. 
      the domain of your website.
   2. The address that gets the requests. Open Compute > Email Service > Email Routing > Destination Addresses and add it. Cloudflare writes to
      it: open that email and select "Verify email address".
-  3. In the admin of your website open Forms & leads > Set up email: choose Cloudflare, a sender on that domain and the address, save, and
+  3. In the admin of your website open Forms > Set up email: choose Cloudflare, a sender on that domain and the address, save, and
      send a test.
 `;

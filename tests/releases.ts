@@ -26,7 +26,7 @@ export async function release(tag: string) {
   };
 }
 
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+export const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 type Cmd = (name: string, input?: unknown) => Promise<any>;
 /** Commands over HTTP with one key; an error ends the test. */
 export const commands = (url: string, token: string): Cmd => async (name, input = {}) => {

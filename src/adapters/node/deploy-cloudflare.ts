@@ -21,8 +21,11 @@ import { D1_SCHEMA, FORMS_GLOBAL, PRIVATE_ASSETS, type FormsFile } from '../../d
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-/** Max size of the Worker bundle we accept (free plan limit is 3 MB compressed; ours is a few KB). */
-export const MAX_BUNDLE_BYTES = 64 * 1024;
+/**
+ * Largest Worker bundle we accept, so that no heavy library slips in. Nine languages make it about 100 KB, a third of that compressed;
+ * the free plan of Cloudflare takes megabytes, and the texts are read while the Worker starts, not in the 10 ms of a request.
+ */
+export const MAX_BUNDLE_BYTES = 256 * 1024;
 
 // ---------------------------------------------------------------- worker bundle
 
@@ -44,7 +47,7 @@ export async function workerBundle(): Promise<string> {
 export async function bundleWith(esbuild: typeof import('esbuild'), entry: string): Promise<string> {
   const r = await esbuild.build({
     entryPoints: [entry], bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', minify: true, write: false,
-    external: ['cloudflare:*'], conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], legalComments: 'none', logLevel: 'silent',
+    external: ['cloudflare:*'], conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], legalComments: 'none', logLevel: 'silent', charset: 'utf8',
   });
   return r.outputFiles[0]!.text;
 }

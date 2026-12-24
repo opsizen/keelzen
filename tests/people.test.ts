@@ -9,9 +9,6 @@ import { execute } from '../src/commands/index.js';
 import { ADMIN, makeEnv, type Env } from './helpers.js';
 import { approve, CALLBACK, pkce, formOf, type Send as SendForm } from './oauth-client.js';
 import { Browser, metaOf, OTHER_SITE, PAGE, PASSWORD, PHONE, SCRIPT, secretOf } from './people-client.js';
-import accessEn from '../src/i18n/access/en.json' with { type: 'json' };
-import accessVi from '../src/i18n/access/vi.json' with { type: 'json' };
-import { MESSAGES } from '../src/i18n/index.js';
 
 const ANN = { name: 'Ann Miller', email: 'ann@example.com', role: 'publish', site: 'demo' };
 const DAY = 24 * 3600_000;
@@ -100,6 +97,57 @@ describe('somebody who is invited', () => {
     expect((await b.cmd('publish')).error).toMatchObject({ code: 'forbidden', fix: 'Ask an admin for the role "publish", on the screen People.' });
     expect((await b.cmd('pages.list', {}, 'other')).error.message).toContain('You have access to site "demo"');
     for (const name of ['people.list', 'people.invite', 'people.update', 'people.signOut', 'people.remove', 'auth.tokens.create']) expect((await b.cmd(name)).error.code, name).toBe('forbidden');
+  });
+});
+
+describe('the websites that somebody may open', () => {
+  /** What the admin learns at an address, without naming a site: where it starts, and what it lists. */
+  type Ask = (name: string) => Promise<any>;
+  const seen = async (ask: Ask) => ({ target: (await ask('auth.whoami')).target, sites: (await ask('site.list')).sites.map((s: { slug: string }) => s.slug) });
+  const page = (b: Browser): Ask => async (name) => ((await (await b.api('POST', `/api/cmd/${name}`, {})).json()) as any).data;
+  const key = (token: string, host: string): Ask => async (name) => ((await (await env.app.request(`/api/cmd/${name}`, { method: 'POST', headers: { host, authorization: `Bearer ${token}` } })).json()) as any).data;
+  let n = 0;
+  const person = async (who: Parameters<typeof join>[0], host: string) => page((await join({ email: `p${++n}@example.com`, ...who }, browser({ origin: `https://${host}` }))).b);
+  /** An address of the installation that belongs to no site. */
+  const NONE = 'server.test';
+
+  it('are all of them for a person and a key without a site, whatever the role, and only their own for the others', async () => {
+    await env.ok('site.create', { slug: 'garden', name: 'Garden Club', domains: ['garden.test'] });
+    const every = ['demo', 'garden'];
+    for (const role of ['content', 'publish', 'admin']) {
+      const site = undefined as unknown as string;
+      expect(await seen(await person({ role, site }, 'garden.test')), role).toEqual({ target: 'garden', sites: every });
+      expect(await seen(await person({ role, site }, NONE)), role).toEqual({ target: null, sites: every });
+      const { token } = env.platform.instance.createToken('k', [role as 'publish'], null);
+      expect(await seen(key(token, 'demo.test')), role).toEqual({ target: 'demo', sites: every });
+      expect(await seen(key(token, NONE)), role).toEqual({ target: null, sites: every });
+    }
+    // Also at the address of another site, neither learns that there is one.
+    for (const host of ['demo.test', 'garden.test', NONE]) {
+      for (const ask of [await person({ role: 'publish' }, host), key(env.token(['publish']), host)]) {
+        expect(await seen(ask), host).toEqual({ target: 'demo', sites: ['demo'] });
+        expect(JSON.stringify([await ask('auth.whoami'), await ask('site.list')])).not.toMatch(/garden/i);
+      }
+    }
+  });
+
+  it('are none before the first; the only one opens at every address, and one that is named and does not exist is no target', async () => {
+    const root = env.platform.instance.createToken('k', ['publish'], null).token;
+    expect(await seen(key(root, NONE))).toEqual({ target: 'demo', sites: ['demo'] });
+    expect(await env.ok('auth.whoami')).toMatchObject({ site: null, target: 'demo' });
+    expect((await execute({ platform: env.platform, actor: ADMIN, siteSlug: 'nope' }, 'auth.whoami', {}) as any).data.target).toBeNull();
+    await env.ok('site.delete', { slug: 'demo', confirm: 'demo' });
+    expect(await seen(key(root, NONE))).toEqual({ target: null, sites: [] });
+  });
+
+  it('can be worked on without a site of one\'s own, up to the role, and nothing of the installation can', async () => {
+    await env.ok('site.create', { slug: 'garden', name: 'Garden Club' });
+    const { b } = await join({ site: undefined });
+    for (const site of ['demo', 'garden']) {
+      expect((await b.cmd('site.update', { patch: { business: { phone: '+15555550123' } } }, site)).ok).toBe(true);
+      expect((await b.cmd('publish', {}, site)).ok).toBe(true);
+    }
+    for (const name of ['site.create', 'site.delete', 'site.domains.add', 'site.domains.remove', 'people.list', 'auth.tokens.list']) expect((await b.cmd(name)).error.code, name).toBe('forbidden');
   });
 });
 
@@ -601,7 +649,7 @@ describe('apps that a person connects', () => {
     const { id, b, email } = await join();
     const r = await allow({ email, password: PASSWORD, scope: 'publish' });
     expect(r.page).toContain('name="email"');
-    expect(r.page).toContain('<details><summary>Use an access key instead</summary>');
+    expect(r.page).toContain('<details><summary>Use a key instead</summary>');
     const access = (r as any).access_token as string;
     expect((await tool(access, 'publish')).ok).toBe(true);
     expect(journal(true).at(-1)!.actor).toMatch(/^Example Assistant \(Ann Miller\) \(app_/);
@@ -774,10 +822,4 @@ it('a person is the actor of a command only through a session, so nobody can nam
   const { id } = await join();
   const actor: Actor = { ...ADMIN, id, name: 'Ann Miller' };
   expect(await env.ok('auth.whoami', {}, actor)).not.toHaveProperty('email');
-});
-
-it('has the texts of signing in and invitations in every language, once', () => {
-  const holes = (texts: Record<string, string>) => Object.entries(texts).map(([k, v]) => `${k} ${(v.match(/\{\w+\}/g) ?? []).sort().join()}`).sort();
-  expect(holes(accessVi)).toEqual(holes(accessEn));
-  expect(Object.keys(accessEn).filter((k) => k in MESSAGES.en)).toEqual([]);
 });

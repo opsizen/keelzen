@@ -1,0 +1,7 @@
+/* Settings: the groups, and beside them the way to each of them. */
+.set>.main-c{max-width:860px}.set .stack{gap:20px}.set .box .stack{gap:16px}.set .box{scroll-margin-top:92px}.set h2{outline:0}
+.set-add{align-items:flex-start}.set-add .field{flex:1}.set-add .btn{margin-top:26px}.set-main{padding-top:18px;border-top:1px solid var(--line)}
+.set-m{display:grid;gap:2px}.set-m button{padding:9px 12px;border-radius:var(--r-s);color:var(--ink-2);font-weight:550}.set-m button:hover{background:var(--surface);color:var(--ink)}.set-m .on{background:var(--surface);color:var(--ink);font-weight:650;box-shadow:inset 3px 0 var(--ink)}
+@container deck (min-width:900px){.set{grid-template-columns:200px minmax(0,1fr)}}@container deck (max-width:899px){.set-m{display:none}}
+@container deck (min-width:1360px){.set>.main-c{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;max-width:none}.set .saver{grid-column:1/-1}}
+@media (max-width:760px){.set .box{scroll-margin-top:76px}}

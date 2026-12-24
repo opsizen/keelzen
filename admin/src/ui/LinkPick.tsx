@@ -1,0 +1,100 @@
+// Where something leads, chosen and not typed: the pages of the site by their names. Whoever types gets the pages that match, and what the text can
+// be besides: a web address, a phone number, an email address.
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { cleanHref } from '../lib/sectionText';
+import { useSite } from '../lib/session';
+import { useT } from '../i18n';
+import type { PageSummary } from '../screens/shared';
+import { Icon, useLoad } from './kit';
+import './LinkPick.css';
+
+export interface Target { path: string; title: string; locale: string; group: string; kind: 'page' | 'item'; of?: string }
+
+/** Every page of the site and every record that has a page, in all languages. */
+export function useTargets(): Target[] | undefined {
+  const site = useSite();
+  const withPages = (site.types ?? []).filter((x) => x.url);
+  const load = useLoad(async () => {
+    const [{ pages = [] }, ...lists] = await Promise.all([
+      site.call<{ pages?: PageSummary[] }>('pages.list'),
+      ...withPages.map((x) => site.call<{ entries?: { title: string; path: string | null; locale: string; group: string }[] }>('entries.list', { type: x.id, limit: 1000 }).catch(() => ({ entries: [] }))),
+    ]);
+    return [
+      ...pages.flatMap((p): Target[] => (p.path ? [{ path: p.path, title: p.title, locale: p.locale, group: p.group, kind: 'page' }] : [])),
+      ...lists.flatMap((l, i) => (l.entries ?? []).flatMap((e): Target[] => (e.path ? [{ path: e.path, title: e.title, locale: e.locale, group: e.group, kind: 'item', of: withPages[i]!.name }] : []))),
+    ];
+  }, [site.slug, withPages.map((x) => x.id).join()]);
+  return load.error ? [] : load.data;
+}
+
+const pathOf = (href: string) => href.replace(/[?#].*$/, '').replace(/(.)\/$/, '$1');
+export const targetOf = (href: string, all: Target[] | undefined) => (href.startsWith('/') ? all?.find((x) => x.path === pathOf(href)) : undefined);
+/** An address of this site without a page behind it. A file and a place on the same page are none. */
+export const leadsNowhere = (href: string, all: Target[] | undefined) => !!all?.length && href.startsWith('/') && !/^\/(media|_kz)\//.test(href) && !targetOf(href, all);
+export const goodHref = (href: string) => /^(https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/.test(href);
+
+/** What a typed text can be, beside the name of a page. */
+export function asAddress(text: string): { href: string; icon: string; show: string } | undefined {
+  const s = text.trim();
+  if (/^(tel:)?\+?[\d\s().\/-]{3,}$/i.test(s) && s.replace(/\D/g, '').length >= 3 && !s.startsWith('/')) return { href: 'tel:' + s.replace(/^tel:/i, '').replace(/[^\d+]/g, ''), icon: 'call', show: s.replace(/^tel:/i, '') };
+  const href = cleanHref(s);
+  if (!goodHref(href) || (href.startsWith('/') && !/^[/#]/.test(s))) return undefined;
+  return { href, icon: iconOf(href), show: shown(href) };
+}
+const iconOf = (href: string) => (href.startsWith('tel:') ? 'call' : href.startsWith('mailto:') ? 'mail' : /^https?:/.test(href) ? 'ext' : 'page');
+const shown = (href: string) => href.replace(/^(tel:|mailto:|https?:\/\/)/, '').replace(/^([^/]+)\/$/, '$1');
+
+interface Props { value: string; onChange: (href: string, target?: Target) => void; targets: Target[] | undefined; locale?: string; label: string; id?: string; invalid?: boolean; describedBy?: string; disabled?: boolean; placeholder?: string; autoOpen?: boolean; className?: string }
+
+export function LinkPick({ value, onChange, targets, locale, label, id, invalid, describedBy, disabled, placeholder, autoOpen, className = 'inp' }: Props) {
+  const t = useT();
+  const own = useId();
+  const box = useRef<HTMLSpanElement>(null);
+  /** What is being typed; null while nobody types. */
+  const [text, setText] = useState<string | null>(null);
+  const [open, setOpen] = useState(!!autoOpen);
+  const [on, setOn] = useState(0);
+  /** Near the lower edge of the window the list opens above the field. */
+  const [above, setAbove] = useState(false);
+  useLayoutEffect(() => { if (!open) return; const b = box.current!.getBoundingClientRect(); setAbove(innerHeight - b.bottom < 340 && b.top > 420); }, [open]);
+  const target = targetOf(value, targets);
+  const q = (text ?? '').trim().toLowerCase();
+  const options = useMemo(() => {
+    const list = (targets ?? []).filter((x) => !locale || x.locale === locale);
+    const pages = (list.length ? list : targets ?? []).filter((x) => !q || `${x.title} ${x.path}`.toLowerCase().includes(q)).slice(0, 60).map((x) => ({ href: x.path, icon: x.kind === 'page' ? 'page' : 'tag', show: x.title, sub: x.of ?? x.path, target: x as Target | undefined }));
+    const other = q ? asAddress(text!) : undefined;
+    return [...pages, ...(other && !pages.some((p) => p.href === other.href) ? [{ ...other, sub: other.href.startsWith('/') ? '' : t(other.icon === 'call' ? 'link.call' : other.icon === 'mail' ? 'link.mail' : 'link.web'), target: undefined }] : [])];
+  }, [targets, locale, q, text, t]);
+  const choose = (o: { href: string; target?: Target }) => { setText(null); setOpen(false); onChange(o.href, o.target); };
+  /** Leaving the field with a text in it: a page of that name, an address, or the text as it is, so that the screen can say that it leads nowhere. */
+  const settle = () => {
+    setOpen(false);
+    if (text === null) return;
+    const s = text.trim();
+    const page = options.find((o) => o.target && o.show.toLowerCase() === s.toLowerCase());
+    setText(null);
+    if (page) onChange(page.href, page.target); else onChange(s ? asAddress(s)?.href ?? s : '');
+  };
+  const show = () => { if (!disabled) { setOpen(true); setOn(Math.max(0, options.findIndex((o) => o.href === value))); } };
+  const keys = (e: React.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') return settle(); // the screen saves right after this
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (step) { e.preventDefault(); if (!open) return show(); const n = (on + step + options.length) % (options.length || 1); setOn(n); box.current?.querySelectorAll('[role=option]')[n]?.scrollIntoView?.({ block: 'nearest' }); return; }
+    if (e.key === 'Enter' && open) { e.preventDefault(); const o = options[on]; if (o) choose(o); else settle(); }
+    if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setText(null); setOpen(false); }
+  };
+  return (
+    <span ref={box} className={'link-pick' + (open ? ' open' : '')} onBlur={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) settle(); }}>
+      <Icon name={!value ? 'link' : target ? (target.kind === 'page' ? 'page' : 'tag') : iconOf(value)} size={16} />
+      <input id={id} className={className} role="combobox" aria-label={label} aria-expanded={open} aria-controls={own} aria-autocomplete="list" aria-activedescendant={open && options[on] ? `${own}-${on}` : undefined} aria-invalid={invalid || undefined} aria-describedby={describedBy}
+        autoComplete="off" spellCheck={false} disabled={disabled} autoFocus={autoOpen} placeholder={placeholder ?? t('link.choose')} value={text ?? (target ? target.title : shown(value))} title={value || undefined}
+        onClick={show} onKeyDown={keys} onChange={(e) => { setText(e.target.value); setOn(0); setOpen(true); }} />
+      {open && (
+        <ul id={own} role="listbox" aria-label={label} className={'drop-menu start link-list' + (above ? ' link-up' : '')}>
+          {options.map((o, i) => <li key={o.href + i} id={`${own}-${i}`} role="option" aria-selected={o.href === value} className={'drop-i' + (i === on ? ' on' : '')} onPointerDown={(e) => e.preventDefault()} onClick={() => choose(o)}><Icon name={o.icon} size={16} /><span className="grow"><b>{o.show}</b>{o.sub && <small>{o.sub}</small>}</span>{o.href === value && <Icon name="check" size={15} />}</li>)}
+          <li role="presentation" className="drop-h">{t(options.length ? 'link.hint' : 'link.none')}</li>
+        </ul>
+      )}
+    </span>
+  );
+}

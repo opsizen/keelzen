@@ -7,7 +7,7 @@ import { fetchViaPort } from '../src/core/notifier.js';
 import { exportSite } from '../src/export/static.js';
 import { createNodePlatform } from '../src/adapters/node/platform.js';
 import { startServer } from '../src/entry/node.js';
-import { freePort, makeEnv, type Env } from './helpers.js';
+import { freePort, makeEnv, UNDO_V9, type Env } from './helpers.js';
 import type { Actor } from '../src/core/instance.js';
 
 let env: Env | undefined;
@@ -441,7 +441,7 @@ describe('who gets the leads changes only with admin scope', () => {
     env = (await salon()).env;
     await env.ok('publish');
     await on();
-    env.platform.site('demo').db.exec("DELETE FROM meta WHERE key='notify.business_email'; UPDATE meta SET value='4' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
+    env.platform.site('demo').db.exec(UNDO_V9 + "DELETE FROM meta WHERE key='notify.business_email'; UPDATE meta SET value='4' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
     env.platform.close('demo');
     expect(await deliveredTo()).toEqual(['owner@salon.test']);
     await env.ok('site.update', email('other@example.com'), as('design'));
@@ -588,7 +588,7 @@ describe('who gets the leads changes only with admin scope', () => {
       await env.ok('forms.update', to('waiting@example.com'), as('publish'));
       await env.ok('forms.create', { preset: 'contact', notify: { to: ['front@example.com'] } }, as('publish'));
       await env.ok('forms.create', { id: 'plain', fields: [{ name: 'name', label: 'Name' }] }, as('publish'));
-      env.platform.site('demo').db.exec("DELETE FROM meta WHERE key LIKE 'notify.form:%'; UPDATE meta SET value='5' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
+      env.platform.site('demo').db.exec(UNDO_V9 + "DELETE FROM meta WHERE key LIKE 'notify.form:%'; UPDATE meta SET value='5' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
       env.platform.close('demo');
       expect(await deliveredTo()).toEqual(['desk@example.com']);
       expect((await env.ok('notifications.get')).recipients).toEqual([

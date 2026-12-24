@@ -1,0 +1,4 @@
+/* The dialog of one file: the file, and beside it its descriptions and where it is used. */
+.file-e{--w:280px;gap:20px 28px;align-items:start}.file-v{min-height:160px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface-2);color:var(--muted)}.file-v :is(img,video){width:auto;height:auto;max-width:100%;max-height:min(420px,46dvh)}
+.file-e h3{margin-bottom:4px}
+@media (max-width:760px){.file-v :is(img,video){max-height:30dvh}}

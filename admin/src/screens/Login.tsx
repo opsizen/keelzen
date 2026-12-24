@@ -2,36 +2,30 @@
 import { useState } from 'react';
 import { errText, onlyTokens } from '../lib/api';
 import { refused } from '../lib/refused';
-import { LANGS, useI18n } from '../i18n';
-import { Btn, Field, Foot, Icon, Logo, PasswordField } from '../ui/kit';
+import { useI18n } from '../i18n';
+import { Btn, Field, Foot, Icon, LangSelect, Logo, PasswordField } from '../ui/kit';
+import { Drawing } from '../ui/parts';
 
 /** Passwords go only over https. On one's own computer nothing is on the way, so http does. */
 export const needsHttps = ({ protocol, hostname }: Pick<Location, 'protocol' | 'hostname'> = location) => protocol === 'http:' && !/^(localhost|127\.[\d.]+|\[::1\]|.+\.localhost)$/.test(hostname);
 
-/** The page before somebody is in: the brand, a card and the language. */
+/** The page before somebody is in: the ship of Keelzen, the language and a form. */
 export function Door({ title, children, onSubmit, foot }: { title: string; children: React.ReactNode; onSubmit?: (e: React.FormEvent) => void; foot?: React.ReactNode }) {
-  const { t, lang, setLang } = useI18n();
   return (
-    <div className="login">
-      <form className="login-card card" onSubmit={onSubmit}>
-        <div className="brand big"><Logo />Keelzen</div>
-        <h1>{title}</h1>
-        {children}
-        <div className="row between">
-          {foot ?? <span />}
-          <select aria-label={t('common.uiLanguage')} value={lang} onChange={(e) => setLang(e.target.value)} className="inp sm">
-            {LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
-        </div>
-      </form>
-      <Foot />
+    <div className="door">
+      <div className="door-a chart"><div className="door-n"><Logo />Keelzen</div><div className="door-s"><Drawing of="ship" /></div><div className="door-w" /></div>
+      <div className="door-b">
+        <div className="door-l"><LangSelect /></div>
+        <form className="door-f" onSubmit={onSubmit}><h1>{title}</h1>{children}{foot}</form>
+        <Foot />
+      </div>
     </div>
   );
 }
 
 export function HttpsNeeded() {
   const { t } = useI18n();
-  return <p className="alert warn" role="alert"><Icon name="warn" /><span>{t('auth.err.https')} <a href={location.href.replace(/^http:/, 'https:')}>{t('auth.err.httpsOpen')}</a></span></p>;
+  return <p className="note warn" role="alert"><Icon name="warn" /><span>{t('auth.err.https')} <a href={location.href.replace(/^http:/, 'https:')}>{t('auth.err.httpsOpen')}</a></span></p>;
 }
 
 export function Login({ onToken, onPassword, initialError, keyFirst = onlyTokens }: {
@@ -63,7 +57,7 @@ export function Login({ onToken, onPassword, initialError, keyFirst = onlyTokens
     } finally { setBusy(false); }
   };
   const other = (key: boolean) => { setByKey(key); setErr(''); setWrong(false); };
-  const alert = err && <p className="alert bad" role="alert"><Icon name="warn" /><span>{err}</span></p>;
+  const alert = err && <p className="note bad" role="alert"><Icon name="warn" /><span>{err}</span></p>;
   const rememberMe = <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{t('auth.remember')}</label>;
   // Each way has its own fields and key, so a browser never offers the password for the token or the other way round.
   return byKey ? (

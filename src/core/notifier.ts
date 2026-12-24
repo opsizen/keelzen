@@ -37,6 +37,22 @@ export function fetchViaPort(fetcher: Fetcher): typeof fetch {
 
 /** How the last mail of a site went, a test or the mail about a lead. */
 export interface LastMail { at: string; kind: 'test' | 'lead'; ok: boolean; to: string[]; error: string | null; fix: string | null }
+/**
+ * Why no mail goes out, for somebody who cannot repair it: what kind of failure, without an address and without what the provider wrote.
+ * The admin has its own words for each.
+ */
+const PROBLEMS = {
+  setup: 'Email is not set up completely, so none can go out. Somebody with an admin key can finish it.',
+  refused: 'The email service did not take the last message: its key, the sender or an address is not right. Somebody with an admin key can repair it.',
+  unreachable: 'The email service did not answer the last time. What waits is sent again by itself; if this goes on, somebody with an admin key should look at it.',
+  partly: 'The last message did not reach everybody it was for. Somebody with an admin key sees who is missing and can repair it.',
+  no_recipients: 'The last request had nobody to go to. Somebody with an admin key can say who gets them.',
+  unknown: 'The last message did not go out. Somebody with an admin key sees why and can repair it.',
+};
+export type MailProblem = keyof typeof PROBLEMS;
+/** As it is stored; `why` is missing after a failure in a release before 1.0.4. */
+type StoredMail = LastMail & { why?: MailProblem };
+const whyFailed = (e: unknown): MailProblem => (!(e instanceof KzError) ? 'unknown' : (e.data as { refused?: boolean } | undefined)?.refused ? 'refused' : 'unreachable');
 /** Site meta: LastMail as JSON; "" = none since the settings were changed. */
 const LAST_MAIL = 'notify.last';
 
@@ -94,8 +110,19 @@ export class Notifier {
     });
   }
 
+  private stored(site: Site): StoredMail | null {
+    return JSON.parse(site.meta(LAST_MAIL) || 'null') as StoredMail | null;
+  }
   lastMail(site: Site): LastMail | null {
-    return JSON.parse(site.meta(LAST_MAIL) || 'null') as LastMail | null;
+    const { why: _, ...last } = this.stored(site) ?? {};
+    return 'at' in last ? (last as LastMail) : null;
+  }
+  /** What keeps mail from going out, while it is on: a sentence that everybody may read. */
+  problem(site: Site): { why: MailProblem; text: string } | null {
+    if (['none', 'log'].includes(site.settings().notifications?.provider ?? 'none')) return null;
+    const last = this.stored(site);
+    const why = this.obstacle(site) ? 'setup' : last && !last.ok ? last.why ?? 'unknown' : undefined;
+    return why ? { why, text: PROBLEMS[why] ?? PROBLEMS.unknown } : null;
   }
 
   /** The settings changed: how a mail went before says nothing about them. */
@@ -103,8 +130,8 @@ export class Notifier {
     if (site.meta(LAST_MAIL)) site.setMeta(LAST_MAIL, '');
   }
 
-  private remember(site: Site, kind: LastMail['kind'], to: string[], error?: { message: string; fix?: string }): void {
-    site.setMeta(LAST_MAIL, JSON.stringify({ at: site.iso(), kind, ok: !error, to, error: error?.message ?? null, fix: error?.fix ?? null } satisfies LastMail));
+  private remember(site: Site, kind: LastMail['kind'], to: string[], error?: { message: string; fix?: string; why?: MailProblem }): void {
+    site.setMeta(LAST_MAIL, JSON.stringify({ at: site.iso(), kind, ok: !error, to, error: error?.message ?? null, fix: error?.fix ?? null, ...(error?.why ? { why: error.why } : {}) } satisfies StoredMail));
   }
 
   /** notify_next_at of a lead whose delivery starts now: the queue takes it up at this time if nothing was recorded until then. */
@@ -204,15 +231,15 @@ export class Notifier {
     }
     const def = liveForm(site, row.form_id, { draft: true }) ?? ({ id: row.form_id, fields: [] } as FormDef);
     const to = recipientsFor(def, site);
-    const result = (error?: { message: string; fix?: string }) => this.remember(this.platform.site(slug), 'lead', to, error);
-    const refuse = (message: string): DeliveryResult => {
+    const result = (error?: { message: string; fix?: string; why: MailProblem }) => this.remember(this.platform.site(slug), 'lead', to, error);
+    const refuse = (message: string, why: MailProblem): DeliveryResult => {
       record({ notify_error: message }, false);
-      result({ message });
+      result({ message, why });
       return 'failed';
     };
-    if (!mailer) return refuse(reason ?? 'Notifications are not configured.');
+    if (!mailer) return refuse(reason ?? 'Notifications are not configured.', 'setup');
     // The log provider writes the would-be message to the server log, so it needs nobody to send to.
-    if (!to.length && settings.notifications?.provider !== 'log') return refuse('No recipients: set them with an admin token, notifications.set {to}, or notify.to on the form.');
+    if (!to.length && settings.notifications?.provider !== 'log') return refuse('No recipients: set them with an admin token, notifications.set {to}, or notify.to on the form.', 'no_recipients');
     const lead = { fields: JSON.parse(row.fields) as Record<string, string | string[]>, locale: row.locale, page: row.page, createdAt: row.created_at };
     const siteInfo = { name: settings.name, defaultLocale: settings.defaultLocale, timezone: settings.timezone, origin: this.originOf(slug) };
     const mail = leadEmail(def, lead, siteInfo);
@@ -223,7 +250,7 @@ export class Notifier {
       missed = (await mailer.send({ to, from, ...(replyTo ? { replyTo } : {}), ...mail }))?.missed.slice(0, 500);
     } catch (e) {
       const msg = redact(String((e as Error)?.message ?? e), [secret]).slice(0, 500);
-      result({ message: msg, fix: (e as KzError).fix });
+      result({ message: msg, fix: (e as KzError).fix, why: whyFailed(e) });
       const retryable = !(e instanceof KzError) || (e.data as { retryable?: boolean } | undefined)?.retryable !== false;
       const delay = RETRY_BACKOFF_MS[attempts - 1];
       if (retryable && delay !== undefined) {
@@ -237,7 +264,7 @@ export class Notifier {
     }
     // Sent with an error: it went out, but not to everybody.
     record({ notified_at: site.iso(), notify_error: missed });
-    result(missed ? { message: missed } : undefined);
+    result(missed ? { message: missed, why: 'partly' } : undefined);
     const reply = autoReplyEmail(def, lead, siteInfo);
     if (reply) {
       try {
@@ -285,10 +312,10 @@ export class Notifier {
     } catch (e) {
       const err = e instanceof KzError ? e : new KzError('notify_failed', String((e as Error)?.message ?? e), 'Check the notification settings.');
       const shown = new KzError(err.code, redact(err.message, [secret]), err.fix, undefined, err.data);
-      this.remember(site, 'test', to, shown);
+      this.remember(site, 'test', to, { message: shown.message, fix: shown.fix, why: whyFailed(e) });
       throw shown;
     }
-    this.remember(site, 'test', to, missed ? { message: missed } : undefined);
+    this.remember(site, 'test', to, missed ? { message: missed, why: 'partly' } : undefined);
     return { to, subject, provider: cfg?.provider ?? 'none', ...(missed ? { missed } : {}) };
   }
 

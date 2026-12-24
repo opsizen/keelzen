@@ -25,6 +25,13 @@ const freeOnIPv4 = (port: number) => new Promise<void>((resolve, reject) => {
   const probe = net.createServer().once('error', reject).listen(port, '0.0.0.0', () => probe.close(() => resolve()));
 });
 
+/**
+ * The address to print for a server that listens on `host`: a concrete one by itself, because "localhost" can mean ::1 for a program while the
+ * server is only on 127.0.0.1. Every address of the machine (none, 0.0.0.0, ::) is localhost.
+ */
+export const reachedAt = (host: string | undefined, port: number): string =>
+  `http://${!host || host === '0.0.0.0' || host === '::' ? 'localhost' : net.isIPv6(host) ? `[${host}]` : host}:${port}`;
+
 /** Resolves when the server listens; rejects when it cannot (EADDRINUSE: the port is taken). */
 export async function startServer(o: ServeOptions): Promise<{ server: ServerType; close: () => Promise<void>; platform: Awaited<ReturnType<typeof createNodePlatform>>['platform'] }> {
   if (!o.host) await freeOnIPv4(o.port);

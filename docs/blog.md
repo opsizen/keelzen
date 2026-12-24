@@ -6,8 +6,8 @@ article, the lists and the feed at once.
 
 ## Set it up
 
-In the admin: **Set up a blog** on the dashboard. Or ask your agent, for example: *"Set up a blog with the categories News and Guides. Robin Example writes the articles."* It calls
-the tool `blog_setup`. From the shell the same is:
+In the admin: **Blog**, then **Set up a blog**. Or ask your agent, for example: *"Set up a blog with the categories News and Guides. Robin
+Example writes the articles."* It calls the tool `blog_setup`. From the shell the same is:
 
 ```sh
 npm run keelzen -- cmd blog.setup '{"categories":["News","Guides"],"authors":["Robin Example"]}' --site my-site
@@ -35,18 +35,19 @@ Then add `/blog` to the menu and publish.
 
 ## Write an article in the admin
 
-The **Blog** screen lists the articles of a language with status, date and categories. **New article** opens the editor:
+The screen **Blog** lists the articles of a language with date and categories, and the drafts apart. **New article** opens the editor:
 
 - Title, summary, cover and text. The text has headings, bold, italic, lists, quotes, links and pictures; no HTML is needed. Pictures come
   from the media of the site or from your computer.
 - Categories and author. Type a new name to add one.
-- Date, under **Details**: today for a new article; choose another day to move the article in the list.
-- Address, and a title and description for search engines. Empty ones are filled from the article.
+- Date: today for a new article; choose another day to move the article in the list.
+- Address, and under **In Google** a title and description for search engines. Empty ones are filled from the article.
 
-**Save draft** keeps the article out of the live site and shows it in the preview. An article that is already published keeps its live
-version until the next publish. **Publish** takes the whole draft of the site live, not only this article; when other changes are waiting,
-it lists every one of them and asks first. The files that the article itself uses are not in this question; every other new file is, also
-one with a similar name. The **Publish** screen has the same list, and agents get it with `publish.pending`.
+With **On the website** switched off the article is a draft: **Save** keeps it, and visitors never see it. An article that is already
+published keeps its live version until the next publish. **Publish** takes the whole draft of the site live, not only this article; when
+other changes are waiting, it lists every one of them and asks first. The files that the article itself uses are not in this question; every
+other new file is, also one with a similar name. **Publish** at the top of the admin opens the same list, and agents get it with
+`publish.pending`.
 
 A picture you upload is part of the draft too: until the next publish its address answers 404 to visitors, and only the admin and the
 preview show it. A publish takes every new picture of the media live, also one that so far only an article with the status Draft uses; the
@@ -67,7 +68,7 @@ it is. If somebody else saved the article while you were writing, even in the mo
 version; until you agree, theirs stays and yours is still in the form. Agents get the same with `ifUpdatedAt`, the `updatedAt` of the version
 they read: `entries.update` is then refused with the error `entry_changed` when the article was saved again since.
 
-A change you regret has an **Undo** in the list of draft changes on the **Publish** screen. Restoring the draft from an older version keeps
+A change you regret has an **Undo** on the screen **History**, under **All changes**. Going back to an older version with the draft keeps
 the articles with the status Draft and their text, also those that were published in that version. Their categories and author stay as well,
 even when that version did not have them yet. If a restored page needs the address of such an article, the article gets a new address and
 the admin names it.
@@ -92,18 +93,21 @@ the admin names it.
 ```
 
 - `summary` is shown on cards and in the feed, and is the description for search engines unless you set one with `seo.set`.
-- `cover` is on the card, on top of the article, in the feed, and the picture that is shown when somebody shares the link.
-  Apps show no SVG or AVIF there: such an article is shared with the share image of the site, which is set on the **SEO** screen or with
+- `cover` is on the card, on top of the article, in the feed, and the picture that is shown when somebody shares the link. Apps show no SVG
+  or AVIF there: such an article is shared with the share image of the site, which is set on the screen **Search engines** or with
   `site.update {"patch":{"seo":{"image":"/media/share.jpg"}}}`.
 - `body` is HTML. Pictures in it get their size and smaller AVIF/WebP versions like everywhere else, and each is loaded in the size it is
-  drawn at; `sizes` on an `<img>` overrides that. A missing file blocks publishing. A table that is wider than the screen scrolls by
+  drawn at; `sizes` on an `<img>` overrides that. `<img src="/media/room.jpg" mobile-src="/media/room-tall.jpg" alt="…">` shows another
+  picture on phones (windows up to 767 pixels), for example a tall cut; it works in every section, and `mobile-sizes` says how wide it is
+  drawn there when that is not the same as `sizes`. A missing file blocks publishing. A table that is wider than the screen scrolls by
   itself, also with the arrow keys, and a shadow shows at which edge it goes on.
 - `categories` and `author` take the slug or id of the entries.
 - `date` stands next to `title`, not in `fields`, and so do `slug` and `status`. It is a day (`2027-01-31`) or a full time with its offset
   (`2027-01-31T08:00:00-06:00`). Without it the article gets today's date in the time zone of the site. Articles are sorted by it. **A date
   in the future does not hold an article back**; keep it as `"status": "draft"` until it may go out.
 
-Change it with `entries.update`. Descriptions and photos of categories and authors are under **Items** in the admin.
+Change it with `entries.update`. Descriptions and photos of categories and authors are on the screen **Blog** too, under **Categories** and
+**Authors**.
 
 A category or author that articles refer to cannot be deleted, and an undo cannot take it away; the error names those articles.
 

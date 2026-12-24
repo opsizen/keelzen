@@ -1,6 +1,6 @@
 // <kz-video>: a silent loop, or with `controls` a player. The poster is a picture of the page like any other and keeps the place, so
 // nothing moves when the video comes. The loop waits in a <template>, which loads nothing: site.js takes it out (motion-js.ts).
-import { mediaItem, mediaSrc, isRaster, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
+import { mediaItem, mediaSrc } from '../core/media.js';
 import type { MediaItem } from '../core/schema.js';
 import { absUrl, escAttr, prune } from '../core/util.js';
 import { isVideo, PHONE, VIDEO_TYPES } from '../core/video.js';
@@ -12,15 +12,6 @@ export const HEAVY_VIDEO = 4 * 1024 * 1024;
 /** Chromium paints a player without a poster grey. With an empty one the picture behind it shows, in the size and format for the screen, and lazily. */
 const NOTHING = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const MB = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
-
-/** The mobile poster for the <picture> of the other one: its sizes in AVIF and WebP, then the file itself. */
-function phoneSources(ctx: RenderCtx, src: string, item: MediaItem | undefined): string {
-  const widths = item && ctx.canTransform && isRaster(item.mime) ? variantWidths(item.width) : [];
-  return [
-    ...VARIANT_FORMATS.filter(() => widths.length).map((fmt) => `<source media="${PHONE}" type="image/${fmt}" srcset="${widths.map((w) => `${variantUrl(item!.sha, w, fmt)} ${w}w`).join(', ')}" sizes="100vw">`),
-    `<source media="${PHONE}" srcset="${escAttr(mediaSrc(ctx.data, src))}">`,
-  ].join('');
-}
 
 export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }[]): string {
   const a = new Map(attrs.map((x) => [x.name, x.value.trim()]));
@@ -59,13 +50,11 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
   let picture = '';
   if (poster) {
     // The name of a player is on the player itself, so its poster has none; a loop has only the poster to tell what is seen.
-    const own = { src: poster, alt: player ? '' : a.get('alt'), sizes: get('sizes'), 'data-kz-priority': get('data-kz-priority') };
+    const own = {
+      src: poster, alt: player ? '' : a.get('alt'), sizes: get('sizes'), 'data-kz-priority': get('data-kz-priority'),
+      'mobile-src': phonePoster, 'mobile-sizes': get('mobile-sizes') ?? '100vw', // on a phone most videos are as wide as the window
+    };
     picture = imgHtml(ctx, Object.entries(own).flatMap(([name, value]) => (value === undefined ? [] : [{ name, value }])));
-    if (phonePoster) {
-      const sources = phoneSources(ctx, phonePoster, mediaItem(d, phonePoster));
-      if (!mediaItem(d, phonePoster)) ctx.warnings.push({ code: 'image_missing', message: `No media file ${phonePoster}` });
-      picture = picture.startsWith('<picture>') ? picture.replace('<picture>', () => '<picture>' + sources) : `<picture>${sources}${picture}</picture>`;
-    }
   }
   const sources = files.map((f) => `<source${f.phone ? ` media="${PHONE}"` : ''} src="${escAttr(f.src)}" type="${f.item.mime}">`).join('');
   const head = `<div${get('id') ? ` id="${escAttr(get('id')!)}"` : ''} class="${escAttr(['kz-video', get('class')].filter(Boolean).join(' '))}" style="${escAttr(style)}"`;

@@ -61,6 +61,56 @@ describe('the sign-in page', () => {
     expect(stored()).not.toMatch(/f{64}|right one|kz_/);
   });
 
+  describe('leads', () => {
+    const SITES = [{ slug: 'rose', name: 'Rose Nails', domains: ['rose.example'], createdAt: '2027-01-01T00:00:00Z' }, { slug: 'garden', name: 'Garden Club', domains: [], createdAt: '2027-01-02T00:00:00Z' }];
+    /** Somebody opens the admin at `hash`, signed in as a person who may publish; the server says which website this address belongs to. */
+    const enter = async (o: { site?: string; target?: string | null; sites?: typeof SITES; hash?: string }) => {
+      const commands = [['site.list', 'read'], ['site.get', 'read'], ['types.list', 'read'], ...['site.create', 'site.delete', 'site.domains.add', 'site.domains.remove', 'people.list'].map((x) => [x, 'admin'])];
+      answers['/api/commands'] = { commands: commands.map(([name, scope]) => ({ name, title: '', scope, write: false })) };
+      answers['auth.whoami'] = { ...ANN, scopes: ['publish'], site: o.site ?? null, target: o.site ?? o.target ?? null };
+      answers['site.list'] = { sites: o.site ? SITES.filter((x) => x.slug === o.site) : o.sites ?? SITES };
+      answers['site.get'] = { slug: 'rose', settings: { name: 'Rose Nails', locales: ['en'], defaultLocale: 'en', timezone: 'UTC' }, domains: ['rose.example'], published: 1 };
+      answers['types.list'] = { types: [] };
+      await open({ key: KEY, hash: o.hash });
+    };
+    /** The name of the website at the top left: a button only where there are others to choose from. */
+    const switcher = () => document.querySelector<HTMLElement>('.menu .switch')!;
+
+    it('to the website of the address, with the way to the others', async () => {
+      await enter({ target: 'rose' });
+      await waitFor(() => expect(location.hash).toBe('#/s/rose'));
+      await waitFor(() => expect(switcher()?.tagName).toBe('BUTTON'));
+      fireEvent.click(switcher());
+      await waitFor(() => expect([...document.querySelectorAll('.menu .drop-menu a')].map((x) => x.getAttribute('href'))).toEqual(['#/s/rose', '#/s/garden', '#/sites']));
+    });
+    it('to the list where the address belongs to none, without what only an admin may do', async () => {
+      await enter({});
+      await screen.findByRole('heading', { name: 'Sites' });
+      expect((await screen.findAllByRole('link', { name: 'Open' })).map((x) => x.getAttribute('href'))).toEqual(['#/s/rose', '#/s/garden']);
+      expect(screen.queryByRole('button', { name: /New site|Domain|Delete|Remove/ })).toBe(null);
+      expect(screen.queryByRole('link', { name: 'People' })).toBe(null);
+    });
+    it.each(['', '#/sites', '#/people', '#/s/garden/pages'])('to the only website of the person, also from %j, and nothing says that there are others', async (hash) => {
+      await enter({ site: 'rose', hash });
+      await waitFor(() => expect(location.hash).toBe('#/s/rose'));
+      await waitFor(() => expect(switcher()?.textContent).toContain('Rose Nails'));
+      expect(switcher().tagName).toBe('DIV');
+      expect(document.body.textContent).not.toContain('Garden');
+      expect(calls.some((c) => c.url.endsWith('site.list'))).toBe(false);
+    });
+    it('to the only website there is, without a switch that has nothing to offer', async () => {
+      await enter({ target: 'rose', sites: SITES.slice(0, 1) });
+      await waitFor(() => expect(switcher()?.textContent).toContain('Rose Nails'));
+      await waitFor(() => expect(calls.some((c) => c.url.endsWith('site.list'))).toBe(true));
+      expect(switcher().tagName).toBe('DIV');
+    });
+    it('to a word about it where there is no website yet', async () => {
+      await enter({ sites: [] });
+      await screen.findByText('As soon as an admin creates one, you can open it here.');
+      expect(screen.queryByRole('button', { name: 'New site' })).toBe(null);
+    });
+  });
+
   it.each([
     [refuse(429, 'too_many_tries', { data: { minutes: 7 } }), 'Too many tries. Try again in 7 minutes.'],
     [refuse(400, 'https_needed'), 'Passwords are only sent over https.'],
@@ -76,7 +126,7 @@ describe('the sign-in page', () => {
   it('takes an access token as the second way, or first while nobody has a password', async () => {
     await open();
     expect(screen.queryByPlaceholderText('kz_…')).toBe(null);
-    press('Use an access token');
+    press('Use a key');
     fireEvent.change(screen.getByPlaceholderText('kz_…'), { target: { value: 'kz_x' } });
     press('Sign in');
     await screen.findByRole('heading', { name: 'Sites' });
@@ -112,7 +162,7 @@ describe('a page that opens signed in', () => {
     await screen.findByRole('heading', { name: 'Sites' });
     expect(document.querySelector('meta[name="kz-session"]')).toBe(null);
     expect(calls.every((c) => c.headers['x-keelzen-session'] === KEY && !c.headers.authorization)).toBe(true);
-    press('Your account: Ann Miller');
+    press('Ann Miller'); // the menu of the person, in the bar
     answers['/api/session'] = {};
     press('Sign out');
     await screen.findByLabelText('Password');
@@ -124,6 +174,7 @@ describe('a page that opens signed in', () => {
     await open({ key: KEY });
     await screen.findByRole('heading', { name: 'Sites' });
     answers['/api/session'] = refuse(500, 'internal');
+    press('Ann Miller');
     press('Sign out');
     await screen.findByText(/the server says internal/);
     expect(screen.getByRole('heading', { name: 'Sites' })).toBeTruthy();
@@ -133,7 +184,7 @@ describe('a page that opens signed in', () => {
     await open({ key: KEY });
     await screen.findByRole('heading', { name: 'Sites' });
     answers['people.list'] = refuse(401, 'unauthorized');
-    fireEvent.click(screen.getByRole('link', { name: 'People' }));
+    fireEvent.click(screen.getAllByRole('link', { name: 'People' })[0]!);
     location.hash = '#/people';
     expect((await screen.findByRole('alert')).textContent).toBe('You are signed out. Please sign in again.');
   });
@@ -143,7 +194,8 @@ describe('a page that opens signed in', () => {
     answers['/api/session/devices'] = { devices: [{ ...device, id: 'ses_1', name: 'Chrome, Windows', here: true }, { ...device, id: 'ses_2', name: '', here: false }] };
     await open({ key: KEY });
     await screen.findByRole('heading', { name: 'Sites' });
-    press('Your account: Ann Miller');
+    press('Ann Miller');
+    press('Your account');
     expect((await screen.findByText('Unknown device')).closest('li')!.textContent).toContain('Sign out');
     expect(screen.getByText('Chrome, Windows').closest('li')!.textContent).toContain('this device');
     fireEvent.click(screen.getByText('Unknown device').closest('li')!.querySelector('button')!);
@@ -159,7 +211,7 @@ describe('an invitation', () => {
     answers['/api/invitation'] = { name: 'Ann Miller', email: 'ann@example.com', again: false, site: 'Rose Nails' };
     answers['/api/invitation/accept'] = ({ password }: any) => (password.length < 12 ? refuse(400, 'password_short', { field: 'password' }) : { key: KEY });
     await open({ hash });
-    await screen.findByText(/Hello Ann Miller, from now on you look after the website Rose Nails yourself/);
+    await screen.findByText(/Hello Ann Miller, you now have access to the website Rose Nails\./);
     expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('ann@example.com');
     expect((screen.getByLabelText(/New password/) as HTMLInputElement).autocomplete).toBe('new-password');
     type(/New password/, 'short');
@@ -186,7 +238,7 @@ describe('an invitation', () => {
     answers['/api/invitation'] = { name: 'Bo', email: 'bo@example.com', again: true, site: 'Rose Nails' };
     await open({ hash, key: KEY });
     await screen.findByText(/choose a new password/);
-    expect(screen.getByText(en['invite.other'])).toBeTruthy();
+    expect(screen.getByText(en['invite.signedIn'])).toBeTruthy();
   });
 });
 
@@ -213,12 +265,12 @@ describe('the screen People', () => {
     press('Make the link');
     expect(await screen.findByText(link)).toBeTruthy();
     expect(screen.getByText(en['people.mailOff'])).toBeTruthy();
-    expect(sent('people.invite').at(-1)).toEqual({ name: 'Cy', email: 'cy@example.com', role: 'publish', site: 'rose', send: true });
+    expect(sent('people.invite').at(-1)).toEqual({ name: 'Cy', email: 'cy@example.com', role: 'content', site: 'rose', send: true }); // the smaller right, until somebody chooses another
   });
 
   it('binds nobody who becomes an admin to one website', async () => {
     await start();
-    press('Edit: Bo');
+    press('Edit Bo');
     fireEvent.click(screen.getByRole('radio', { name: /^Admin/ }));
     expect((screen.getByLabelText('Website') as HTMLSelectElement).disabled).toBe(true);
     press('Save');
@@ -235,7 +287,7 @@ describe('the screen People', () => {
     expect(await screen.findByText('The link was sent to bo@example.com.')).toBeTruthy();
     press('Done');
     for (const [button, cmd] of [['Sign out everywhere', 'people.signOut'], ['Remove', 'people.remove']] as const) {
-      press('Edit: Bo');
+      press('Edit Bo');
       press(button);
       await screen.findByText(new RegExp(cmd === 'people.remove' ? 'Remove Bo\\?' : 'Sign Bo out'));
       expect(sent(cmd)).toEqual([]);

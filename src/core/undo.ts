@@ -14,7 +14,7 @@ import { readStored } from './stored.js';
 import { inLoop } from './urls.js';
 import { stableJson } from './util.js';
 
-export interface RevisionRow { id: number; at: string; actor: string; entity: string; entity_id: string; before: string | null; after: string | null; step: string | null; step_actor: string | null; undoes: string | null }
+export interface RevisionRow { id: number; at: string; actor: string; entity: string; entity_id: string; before: string | null; after: string | null; step: string | null; step_actor: string | null; step_app: string | null; undoes: string | null }
 /** A record and what it should be; undefined: it should not be there. */
 export interface Target { entity: string; id: string; value: unknown }
 /** A record that was put back, with the revision that did it. */
@@ -64,9 +64,14 @@ function contentOf(entity: string, id: string, v: any): string | undefined {
   }
 }
 
+/** Whether two states of a record have the same content. An item type of an older release says nothing about its order (Site.putType). */
+function same(entity: string, id: string, a: any, b: any): boolean {
+  const any = entity === 'type' && a && b && (a.order === undefined || b.order === undefined) ? { order: undefined } : undefined;
+  return contentOf(entity, id, any ? { ...a, ...any } : a) === contentOf(entity, id, any ? { ...b, ...any } : b);
+}
+
 /** The records that are not yet what they should be. `read` gives the record as it is now. */
-export const different = (targets: Target[], read: (t: Target) => unknown): Target[] =>
-  targets.filter((t) => contentOf(t.entity, t.id, read(t)) !== contentOf(t.entity, t.id, t.value));
+export const different = (targets: Target[], read: (t: Target) => unknown): Target[] => targets.filter((t) => !same(t.entity, t.id, read(t), t.value));
 
 /** Pages whose parents lead back to them. */
 function looped(site: Site): string[] {
@@ -113,7 +118,7 @@ export function scopeFor(entity: string, before: any, after: any): Scope {
   }
 }
 
-const isNow = (site: Site, entity: string, id: string, value: unknown) => contentOf(entity, id, KINDS[entity]!.get(site, id)) === contentOf(entity, id, value);
+const isNow = (site: Site, entity: string, id: string, value: unknown) => same(entity, id, KINDS[entity]!.get(site, id), value);
 
 /** The record is as it was before this revision. */
 export const isUndone = (site: Site, r: RevisionRow): boolean => isNow(site, r.entity, r.entity_id, decode(r.entity, r.before));

@@ -4,7 +4,10 @@ export const restore: Topic = {
   id: 'restore',
   title: 'Taking back more than your last commands',
   before: 'take back an older change, the live version or the whole draft',
-  text: () => `Take the smallest tool that does it. The first and the last change the draft only: publish afterwards.
+  text: () => `Look first: \`revisions_list {"since":"live"}\` says what changed since the last publish and who did it, and
+\`preview_render {"path":"/","as":"live"}\` shows what visitors see now.
+
+Take the smallest tool that does it. The first and the last change the draft only: publish afterwards.
 
 - \`revisions_revert\` with an \`id\` from \`revisions_list\`: one record of any change, also old, somebody else's, or an undo. It refuses
   when the record was changed again later; \`"force":true\` loses those later changes, so ask first.

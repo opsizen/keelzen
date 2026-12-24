@@ -53,6 +53,8 @@ ${NEAR},${NEAR} [pathLength]{animation:none}
 
 /** --kz-p is 1 wherever nothing moves it: a drawing that depends on it is then finished. */
 const PROGRESS = '@property --kz-p{syntax:"<number>";inherits:true;initial-value:1}@keyframes kz-progress{from{--kz-p:0}to{--kz-p:1}}';
+/** --kz-step-p: the same for one step of a scene, from the moment it takes its turn until the next one does. */
+const STEP_PROGRESS = '@property --kz-step-p{syntax:"<number>";inherits:true;initial-value:1}';
 /** Browsers without scroll timelines: the same animations stand still, and site.js moves them by their delay (--kz-t from 0 to 1). */
 const timeline = (sel: string) => `@supports (animation-timeline:view()){${sel}{animation:1ms linear both;animation-timeline:view()}}
 @supports not (animation-timeline:view()){.kz-js ${sel}{animation:1s linear calc(var(--kz-t,0)*-1s) both paused}}`;
@@ -74,15 +76,17 @@ ${kinds.includes('parallax') ? `:is(${FRAMES}) [data-kz-scroll=parallax]{scale:1
 /**
  * A scene: as long as its steps, while the one child stays on the screen below the header. Its steps lie in one place and take turns
  * by --kz-p: the old one goes first, then the new one comes, so two texts never stand on each other. In a window that is too low, or
- * when the scene does not fit (kz-flow, set by site.js), everything stands one below the other, as it does without motion.
+ * when the scene does not fit (kz-flow, set by site.js), everything stands one below the other, as it does without motion, and
+ * --kz-step-p is 1 in every step.
  */
 const HELD = '[data-kz-pin]:not(.kz-flow)';
-const PIN_CSS = `:where([data-kz-pin]) :where(:has(>[data-kz-step])){display:grid;gap:var(--kz-sp-l)}
+const PIN_CSS = `${STEP_PROGRESS}
+:where([data-kz-pin]) :where(:has(>[data-kz-step])){display:grid;gap:var(--kz-sp-l)}
 @media screen and (min-height:30rem) and (scripting:enabled) and (prefers-reduced-motion:no-preference){@supports selector(:has(*)){
 ${timeline(HELD)}
 ${HELD}[data-kz-pin]{animation-name:kz-progress;animation-range:contain;height:calc(100svh + var(--kz-n)*var(--kz-step,65svh));padding-block:0}
 :where(${HELD})>*{position:sticky;top:4.5rem;height:calc(100svh - 4.5rem);align-content:safe center}
-:where(${HELD}) [data-kz-step]{--kz-x:calc(var(--kz-p)*var(--kz-n) - var(--kz-s));--kz-come:clamp(0,var(--kz-x)*10 + var(--kz-a,0),1);--kz-stay:clamp(0,(1 - var(--kz-x))*10 + var(--kz-z,0),1);grid-area:1/1;opacity:min(var(--kz-come),var(--kz-stay));translate:0 calc((var(--kz-stay) - var(--kz-come))*1.25rem)}
+:where(${HELD}) [data-kz-step]{--kz-x:calc(var(--kz-p)*var(--kz-n) - var(--kz-s));--kz-step-p:clamp(0,var(--kz-x),1);--kz-come:clamp(0,var(--kz-x)*10 + var(--kz-a,0),1);--kz-stay:clamp(0,(1 - var(--kz-x))*10 + var(--kz-z,0),1);grid-area:1/1;opacity:min(var(--kz-come),var(--kz-stay));translate:0 calc((var(--kz-stay) - var(--kz-come))*1.25rem)}
 .kz-js :where(${HELD}) [data-kz-step]:not(.kz-active){pointer-events:none}
 }}`;
 

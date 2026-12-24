@@ -80,17 +80,20 @@ export function useSaveSettings(clash: boolean): (patch: Record<string, unknown>
 
 /**
  * While `dirty`: ask before another screen opens, and let the browser ask before the tab closes. For a way out that is not an address,
- * like closing a dialog, the returned function asks; true: nothing is unsaved, or the person agreed to lose it.
+ * like closing a dialog, the returned function asks; true: nothing is unsaved, or the person agreed to lose it. `keeps`: addresses of the same
+ * form, where the text stays and nobody has to be asked.
  */
-export function useUnsaved(dirty: boolean): () => Promise<boolean> {
+export function useUnsaved(dirty: boolean, keeps?: (to: string) => boolean): () => Promise<boolean> {
   const t = useT();
   const confirm = useConfirm();
   const ask = useCallback(() => confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') }), [confirm, t]);
+  const stays = useRef(keeps);
+  stays.current = keeps;
   // In the same step as the screen: once it says that everything is saved, nothing asks any more, also on a slow computer. And React runs it
   // again for somebody who agreed to leave and goes back before the next screen has loaded: the hidden form comes back with its text.
   useLayoutEffect(() => {
     if (!dirty) return;
-    const off = setGuard(() => ask()); // a function of its own for each form
+    const off = setGuard(() => ask(), (to) => !!stays.current?.(to)); // a function of its own for each form
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => { off(); window.removeEventListener('beforeunload', warn); };

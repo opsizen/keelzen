@@ -57,6 +57,26 @@ describe('publish, rollback, restore', () => {
     expect((await env.run('rollback', { snapshot: 99 })).ok).toBe(false);
   });
 
+  it('history.list goes on after a page until the first publish, and loses and repeats nothing', async () => {
+    env = await makeEnv();
+    for (let i = 1; i <= 7; i++) {
+      await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', `Version ${i}`) });
+      await env.ok('publish', { message: `Version ${i}` });
+    }
+    await env.ok('rollback', { snapshot: 2 });
+    const pages: any[] = [];
+    for (let before: number | undefined; before !== null; before = pages.at(-1).next) pages.push(await env.ok('history.list', { limit: 3, ...(before ? { before } : {}) }));
+    expect(pages.map((p) => p.snapshots.map((s: any) => s.id))).toEqual([[7, 6, 5], [4, 3, 2], [1]]);
+    expect(pages.map((p) => [p.total, p.next, p.live])).toEqual([[7, 5, 2], [7, 2, 2], [7, null, 2]]);
+    expect(pages.flatMap((p) => p.snapshots).filter((s: any) => s.published).map((s: any) => s.message)).toEqual(['Version 2']);
+    // A page that ends with the first publish says so, and a new publish in between moves nothing.
+    expect(await env.ok('history.list', { limit: 7 })).toMatchObject({ total: 7, next: null });
+    await env.ok('publish');
+    expect((await env.ok('history.list', { limit: 3, before: 5 })).snapshots.map((s: any) => s.id)).toEqual([4, 3, 2]);
+    expect(await env.ok('history.list', { before: 1 })).toMatchObject({ snapshots: [], total: 8, next: null });
+    expect((await env.run('history.list', { before: 0 })).ok).toBe(false);
+  });
+
   it('revisions record before and after of each change', async () => {
     env = await makeEnv();
     await env.ok('pages.update', { id: 'home', title: 'New title' });

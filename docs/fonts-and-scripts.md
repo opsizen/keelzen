@@ -40,6 +40,22 @@ with `{"id":"my-logo","code":"customElements.define('my-logo', class extends HTM
 - Do heavy work, like preparing WebGL, only when the element comes on the screen (`IntersectionObserver`), not when the page loads. One logo can
   hold up a phone for two seconds, and `validate` cannot see that: measure the page once with Lighthouse for phones.
 
+### A logo that moves
+
+An element can also be the logo in the header of every page:
+
+```sh
+npm run keelzen -- cmd site.update '{"patch":{"logo":{"src":"/media/logo.svg","alt":"Example Bakery","element":"my-logo"}}}' --site my-site
+```
+
+The header then has `<my-logo class="kzh-logo">` with the picture inside. People without JavaScript see the picture, and so does everybody until
+the script runs. The element keeps the room of the picture from the start, whatever the script puts in its place, so nothing jumps: draw in the
+same shape. It is 2.75rem high; the stylesheet of the site changes that with `.kzh-brand .kzh-logo{height:3.5rem}`.
+
+- Only an element that a script of the site defines can be the logo, and it needs a picture from the media library.
+- It takes the scope `design` to choose it, like every change of the logo, and `admin` to set the script.
+- When the script is deleted the header shows the picture again, and `validate` says so. `"element":null` takes the element out.
+
 ## Who may do what
 
 A script runs in the browser of every visitor. Read it before you set it, like a program that you install.
@@ -73,8 +89,8 @@ What you should know:
 
 - **The live site and the admin share an address** when you open the admin at `https://your-domain/admin/`. A script on a *published* page
   is then a neighbour of the admin. This is why only an admin sets scripts. **Sign in to the admin with email and password** ([people.md](people.md)):
-  no script can use that session. An access token that you sign in with is stored in the browser instead (after **Remember on this device**, or for
-  the tab), where such a script can read it; leave tokens to agents and programs. On a server with several sites, or when somebody else writes the
+  no script can use that session. A key that you sign in with is stored in the browser instead (after **Remember on this device**, or for
+  the tab), where such a script can read it; leave keys to agents and programs. On a server with several sites, or when somebody else writes the
   scripts, also open the admin under an address that shows no such site, because a script could draw a page that looks like the sign-in, and a
   password manager may fill in a form that such a script draws, for it goes by the address. It can also open the page that connects an app and
   read what is on it. It gets no page of the draft; a picture of the draft it can show, and so read, when it knows the address and the admin

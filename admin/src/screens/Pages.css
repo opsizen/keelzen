@@ -1,0 +1,5 @@
+/* The pages in their tree. */
+.pgs .pgs{padding-inline-start:28px}.pgs li:not(:first-child),.pgs .pgs li{border-top:1px solid var(--line)}
+.pg{display:flex;align-items:center;gap:14px;padding:12px 12px 12px 20px}.pg :is(.not-live,.pg-l>*){position:relative}.pg .row{gap:3px 8px}.pg-t{font-size:15px;font-weight:620;overflow-wrap:anywhere}.pg-s.row{margin-top:2px;column-gap:14px}
+.pg-l.row{gap:5px}.pg-l>*{display:inline-flex;align-items:center;gap:3px;min-height:28px;padding:3px 9px;border:1px solid var(--line-2);border-radius:99px;font-size:12px;font-weight:600;line-height:1.3}.pg-l>button{border-style:dashed}.pg-l>:is(button,.draft){color:var(--muted)}.pg-l>button:hover{color:var(--ink);border-color:var(--muted)}
+@media (max-width:760px){.pg{gap:12px;padding:12px 4px 12px 14px}.pgs .pgs{padding-inline-start:16px}.pg-l{flex-direction:column}.pg-l>*{min-height:32px;padding-inline:10px}}

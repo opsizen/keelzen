@@ -38,10 +38,10 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
     f.style.transform = `scale(${scale})`;
     if (box.current) box.current.style.height = `${760}px`;
   }, [width, scale, version, visitor]);
-  const src = previewUrl(path, site, visitor) + `&v=${version}` + (anchor ? `#${anchor}` : '');
+  const src = previewUrl(path, site, visitor ? 'visitor' : undefined) + `&v=${version}` + (anchor ? `#${anchor}` : '');
   return (
-    <div className="preview">
-      <div className="preview-bar">
+    <div>
+      <div className="row pv-bar">
         <div className="seg" role="group" aria-label={t('preview.width')}>
           <button type="button" className={width === 1440 ? 'on' : ''} aria-pressed={width === 1440} onClick={() => setWidth(1440)}><Icon name="monitor" size={15} />1440</button>
           <button type="button" className={width === 390 ? 'on' : ''} aria-pressed={width === 390} onClick={() => setWidth(390)}><Icon name="phone" size={15} />390</button>

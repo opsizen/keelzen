@@ -1,10 +1,42 @@
 // Formatting with the current site's time zone and currency, in the user's UI language.
 import { useMemo } from 'react';
-import { makeFmt, useI18n } from '../i18n';
+import { makeFmt, tagOf, useI18n } from '../i18n';
+import { DAY_CODES, weekHours, type DayCode, type HoursSource } from '../../../src/core/hours';
+import { rowOf } from './langs';
 import { useSite } from './session';
 
 export function useSiteFmt() {
   const { lang } = useI18n();
   const s = useSite();
   return useMemo(() => makeFmt(lang, { timeZone: s.info?.settings.timezone, currency: s.info?.settings.currency }), [lang, s.info?.settings.timezone, s.info?.settings.currency]);
+}
+
+/** The name of a day of the week in the language of the admin; `short` like "Mon". */
+export const dayName = (lang: string, day: DayCode, short = false) => new Intl.DateTimeFormat(tagOf(lang), { weekday: short ? 'short' : 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 1 + DAY_CODES.indexOf(day))));
+/** "HH:MM" as the language writes an hour. */
+export const clock = (lang: string, hhmm: string) => new Intl.DateTimeFormat(tagOf(lang), { timeStyle: 'short', timeZone: 'UTC' }).format(new Date(`2024-01-01T${hhmm}:00Z`)).replace(/\s/g, '\u00a0');
+
+/** Opening hours by day, as a text for each. */
+export const hoursByDay = (rows: unknown, lang: string, closed: string): Map<DayCode, string> =>
+  new Map(weekHours({ hours: rows as HoursSource['hours'] }).map((d) => [d.day, d.state === 'open' ? rowOf(d.ranges.map((r) => span(lang, r.opens, r.closes)), lang) : closed]));
+
+/** From one hour to another, like "10 AM – 7 PM": minutes only when there are some. */
+export function span(lang: string, from: string, to: string): string {
+  const at = (hhmm: string) => new Date(`2024-01-01T${hhmm}:00Z`);
+  const f = new Intl.DateTimeFormat(tagOf(lang), { hour: 'numeric', ...(from.endsWith(':00') && to.endsWith(':00') && lang === 'en' ? {} : { minute: '2-digit' }), timeZone: 'UTC' });
+  // Japanese has a range of its own in Intl, "10時00分~19時00分", which nobody writes on a door.
+  if (lang === 'ja') return `${f.format(at(from))}～${f.format(at(to))}`;
+  return to < from ? `${f.format(at(from))} – ${f.format(at(to))}` : f.formatRange(at(from), at(to));
+}
+
+/** What the business does now, for one line: open until, opens at, or closed today. Undefined when no hours are set. */
+export function openNow(b: HoursSource | undefined, timeZone: string, now = new Date()): { k: 'open' | 'opens' | 'closed'; at?: string } | undefined {
+  if (!b?.hours?.length) return undefined;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now).map((x) => [x.type, x.value]));
+  const at = `${p.hour}:${p.minute}`;
+  const day = weekHours(b).find((d) => p.weekday!.startsWith(d.day));
+  if (day?.state !== 'open') return { k: 'closed' };
+  const inside = day.ranges.find((r) => at >= r.opens && (at < r.closes || r.closes < r.opens));
+  const next = day.ranges.find((r) => at < r.opens);
+  return inside ? { k: 'open', at: inside.closes } : next ? { k: 'opens', at: next.opens } : { k: 'closed' };
 }

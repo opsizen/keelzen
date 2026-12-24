@@ -1,125 +1,110 @@
-// Pages: one row per translation group, one column per locale (translation status), create, translate, delete.
-import { useState } from 'react';
-import { useSession, useSite } from '../lib/session';
-import { useTyped } from '../lib/editing';
+// The pages of the website as they lie under each other: what each one is called, whether visitors see it, who worked on it last and in which
+// languages it is there.
+import { useMemo, useState } from 'react';
+import { openPreview, previewUrl } from '../lib/api';
+import { useSiteFmt } from '../lib/fmt';
+import { langName } from '../lib/langs';
+import { useLiveMaybe } from '../lib/live';
+import { pageTree, type PageRow } from '../lib/pageTree';
 import { goSaved, siteHref } from '../lib/router';
-import { useT } from '../i18n';
-import { FormModal, useCreate } from '../ui/FormModal';
-import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
-import { translationMatrix, type PageSummary } from './shared';
+import { useSession, useSite } from '../lib/session';
+import { useI18n } from '../i18n';
+import { Btn, Empty, ErrorBox, Icon, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Drawing, Drop, NotLive, SideLook, Tile, usePointed, useWho } from '../ui/parts';
+import { useUndoBar } from '../ui/UndoBar';
+import { CreatePage, TranslatePage } from './PageDialogs';
+import type { PageSummary } from './shared';
+import './Pages.css';
+
+type Pick = 'all' | 'waits' | 'drafts';
+/** So long the list says who changed a page; later it tells nobody anything. */
+const NEWS = 7 * 864e5;
 
 export default function Pages() {
-  const t = useT();
+  const { t, lang } = useI18n();
   const s = useSession();
   const site = useSite();
   const run = useAction();
   const confirm = useConfirm();
-  const locales = site.info!.settings.locales;
-  const pages = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list'), [site.slug]);
-  const [creating, setCreating] = useState(false);
-  const [translating, setTranslating] = useState<{ page: PageSummary; locale: string } | null>(null);
+  const live = useLiveMaybe();
+  const fmt = useSiteFmt();
+  const who = useWho();
+  const { locales } = site.info!.settings;
+  const list = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list'), [site.slug]);
+  const { offer, bar } = useUndoBar(list.reload);
+  const [creating, setCreating] = useState<{ under?: PageSummary }>();
+  const [translating, setTranslating] = useState<{ page: PageSummary; locale: string }>();
   const [q, setQ] = useState('');
-  const del = async (p: PageSummary) => {
-    if (!(await confirm(t('pages.confirmDelete', { title: p.title }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('pages.delete', { id: p.id }), t('pages.deleted'))) pages.reload();
-  };
-  const rows = pages.data ? translationMatrix(pages.data.pages, locales).filter((r) => !q || Object.values(r.byLocale).some((p) => p && (p.title + ' ' + (p.path ?? '') + ' ' + p.id).toLowerCase().includes(q.toLowerCase()))) : [];
-  return (
-    <>
-      <PageHead title={t('nav.pages')} sub={t('pages.sub')} actions={s.can('pages.create') && <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>{t('pages.new')}</Btn>} />
-      {pages.error ? <ErrorBox error={pages.error} onRetry={pages.reload} /> : !pages.data ? <Loading /> : pages.data.pages.length === 0 ? (
-        <Card><Empty icon="page" title={t('pages.empty')}>{t('pages.emptyHint')}</Empty></Card>
-      ) : (
-        <Card pad={false} title={<input className="inp sm" type="search" placeholder={t('common.filter')} aria-label={t('common.filter')} value={q} onChange={(e) => setQ(e.target.value)} />}>
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr>{locales.map((l) => <th key={l}>{l.toUpperCase()}{l === site.info!.settings.defaultLocale ? ` · ${t('common.default')}` : ''}</th>)}</tr></thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.group}>
-                    {locales.map((l) => {
-                      const p = r.byLocale[l];
-                      const src = Object.values(r.byLocale).find(Boolean)!;
-                      return (
-                        <td key={l}>
-                          {p ? (
-                            <div className="cell-page">
-                              <a href={siteHref(site.slug, 'pages', p.id)}><b>{p.title}</b></a>
-                              <div className="sub mono">{p.path ?? '—'}</div>
-                              <div className="row">
-                                <Tag kind={p.status === 'published' ? 'ok' : 'mute'}>{t('status.' + p.status)}</Tag>
-                                <span className="sub">{t('pages.sectionsCount', { n: p.sections.length })}</span>
-                                {s.can('pages.delete') && <button type="button" className="icon-btn" aria-label={t('common.delete') + ' ' + p.title} onClick={() => del(p)}><Icon name="trash" size={15} /></button>}
-                              </div>
-                            </div>
-                          ) : s.can('pages.translate') ? (
-                            <Btn small icon="plus" onClick={() => setTranslating({ page: src, locale: l })}>{t('pages.translate')}</Btn>
-                          ) : <Tag kind="warn">{t('pages.missing')}</Tag>}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-      {creating && <CreatePage onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); goSaved(siteHref(site.slug, 'pages', id)); }} />}
-      {translating && <TranslatePage {...translating} onClose={() => setTranslating(null)} onDone={(id) => { setTranslating(null); goSaved(siteHref(site.slug, 'pages', id)); }} />}
-    </>
-  );
-}
+  const [pick, setPick] = useState<Pick>('all');
+  const [look, pointed] = usePointed<PageSummary>();
 
-const slugify = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0111/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  const pages = list.data?.pages;
+  const tree = useMemo(() => pageTree(pages ?? [], locales, site.locale), [pages, locales, site.locale]);
+  const flat = useMemo(() => { const out: PageRow[] = []; const walk = (rows: PageRow[]) => rows.forEach((r) => { out.push(r); walk(r.under); }); walk(tree); return out; }, [tree]);
+  /** What of a page is not live yet: the page itself or a section on it. Before the first publish that is everything, and the bar at the top says it. */
+  const changeOf = (p: PageSummary) => (live?.pending?.live ? live.changes : []).find((c) => c.key === `page:${p.id}` || (c.key.startsWith('section:') && p.sections.includes(c.key.slice(8))));
+  const last = (p: PageSummary) => live?.revisions.find((r) => (r.entity === 'page' && r.entityId === p.id) || (r.entity === 'section' && p.sections.includes(r.entityId)));
+  const is: Record<Pick, (p: PageSummary) => boolean> = { all: () => true, waits: (p) => !!changeOf(p), drafts: (p) => p.status === 'draft' };
+  const has = (r: PageRow, x: Pick) => Object.values(r.byLocale).some((p) => p && is[x](p));
+  const words = q.trim().toLowerCase();
+  const found = flat.filter((r) => has(r, pick) && (!words || Object.values(r.byLocale).some((p) => p && `${p.title} ${p.path ?? ''} ${p.id}`.toLowerCase().includes(words))));
+  const listed = !words && pick === 'all';
+  const seen = (look && pages?.find((p) => p.id === look.id)) ?? found[0]?.page;
 
-function CreatePage({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
-  const t = useT();
-  const site = useSite();
-  const { errs, busy, create } = useCreate(['title', 'slug', 'locale', 'seo.description']);
-  const { form: f, set, dirty } = useTyped({ title: '', slug: '', locale: site.locale, status: 'draft', description: '' });
-  const slug = f.slug || slugify(f.title);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const r = await create(() => site.call<PageSummary>('pages.create', { title: f.title, slug, locale: f.locale, status: f.status, ...(f.description ? { seo: { description: f.description } } : {}) }), t('pages.created'));
-    if (r) onDone(r.id);
+  const del = async (r: PageRow) => {
+    const { page: p, under } = r;
+    if (!(await confirm(under.length ? t('pages.confirmDeleteOver', { title: p.title, n: under.length }) : t('pages.confirmDelete', { title: p.title }), { danger: true, ok: t('common.delete') }))) return;
+    if (!(await run(() => site.call('pages.delete', { id: p.id }), ''))) return;
+    list.reload();
+    offer(t('pages.deletedOf', { title: p.title }));
   };
-  return (
-    <FormModal dirty={dirty} title={t('pages.new')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form="create-page" busy={busy} disabled={!f.title}>{t('common.create')}</Btn>}>
-      <form id="create-page" className="form" onSubmit={submit}>
-        <Field label={t('pages.title')} error={errs.title}><input className="inp" required autoFocus value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label={t('pages.slug')} hint={t('pages.slugNewHint')} error={errs.slug}><input className="inp mono" value={f.slug} placeholder={slug} onChange={(e) => set({ slug: e.target.value })} /></Field>
-        <div className="grid g2">
-          <Field label={t('common.language')} error={errs.locale}>
-            <select className="inp" value={f.locale} onChange={(e) => set({ locale: e.target.value })}>{site.info!.settings.locales.map((l) => <option key={l}>{l}</option>)}</select>
-          </Field>
-          <Field label={t('common.status')}>
-            <select className="inp" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="draft">{t('status.draft')}</option><option value="published">{t('status.published')}</option></select>
-          </Field>
+  const line = (r: PageRow) => {
+    const { page: p } = r;
+    const [change, rev] = [changeOf(p), last(p)];
+    const others = locales.filter((l) => l !== p.locale);
+    return (
+      <div className="pg" {...pointed(p)}>
+        <Tile kind="page" icon={p.slug || p.parent ? 'page' : 'home'} size={34} />
+        <div className="grow">
+          <div className="row wrap"><a className="pg-t whole" href={siteHref(site.slug, 'pages', p.id)}>{p.title}</a>{p.locale !== site.locale && <Tag>{t('pages.onlyIn', { language: langName(p.locale, lang) })}</Tag>}{p.status === 'draft' && <Tag>{t('status.draft')}</Tag>}{change && <NotLive of={change.key} />}</div>
+          <p className="sub row wrap pg-s"><span className="wrap-any">{p.path ?? t('view.none')}</span>{rev && (change || Date.now() - Date.parse(rev.at) < NEWS) && <span>{t('pages.lastBy', { who: who(rev.who), when: fmt.relative(rev.at) })}</span>}</p>
         </div>
-        <Field label={t('seo.description')} hint={t('seo.descriptionHint')} error={errs['seo.description']}><textarea className="inp" rows={2} maxLength={400} value={f.description} onChange={(e) => set({ description: e.target.value })} /></Field>
-      </form>
-    </FormModal>
-  );
-}
-
-function TranslatePage({ page, locale, onClose, onDone }: { page: PageSummary; locale: string; onClose: () => void; onDone: (id: string) => void }) {
-  const t = useT();
-  const site = useSite();
-  const { errs, busy, create } = useCreate(['title', 'slug']);
-  const { form: f, set, dirty } = useTyped({ title: page.title, slug: page.slug });
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const r = await create(() => site.call<PageSummary>('pages.translate', { id: page.id, locale, ...f }), t('pages.translated'));
-    if (r) onDone(r.id);
+        {others.length > 0 && <span className="row wrap pg-l">{others.map((l) => {
+          const o = r.byLocale[l];
+          const name = langName(l, lang);
+          return o ? <a key={l} className={o.status === 'draft' ? 'draft' : ''} href={siteHref(site.slug, 'pages', o.id)} title={t(o.status === 'draft' ? 'pages.inDraft' : 'pages.in', { language: name })} aria-label={t('pages.openIn', { title: p.title, language: name })}>{l.toUpperCase()}</a>
+            : s.can('pages.translate') ? <button key={l} type="button" title={t('pages.lacks', { language: name })} aria-label={t('pages.translateTo', { title: p.title, language: name })} onClick={() => setTranslating({ page: p, locale: l })}><Icon name="plus" size={12} />{l.toUpperCase()}</button> : <span key={l} title={t('pages.lacks', { language: name })}>{l.toUpperCase()}</span>;
+        })}</span>}
+        <Drop className="icon-btn" label={<><Icon name="dots" /><span className="vh">{t('sections.more', { name: p.title })}</span></>}>{(close) => <>
+          <a className="drop-i" href={siteHref(site.slug, 'pages', p.id)}><Icon name="edit" size={17} />{t('common.edit')}</a>
+          {p.path && <a className="drop-i" href={previewUrl(p.path, site.slug)} target="_blank" rel="noopener noreferrer" onClick={() => { close(); void openPreview(site.slug); }}><Icon name="ext" size={17} />{t('view.tab')}</a>}
+          {s.can('pages.create') && p.slug && <button type="button" className="drop-i" onClick={() => { close(); setCreating({ under: p }); }}><Icon name="plus" size={17} />{t('pages.newBelow')}</button>}
+          {s.can('pages.delete') && <button type="button" className="drop-i bad" onClick={() => { close(); void del(r); }}><Icon name="trash" size={17} />{t('common.delete')}</button>}
+        </>}</Drop>
+      </div>
+    );
   };
+  const branch = (rows: PageRow[]) => <ul className="pgs">{rows.map((r) => <li key={r.group}>{line(r)}{listed && r.under.length > 0 && branch(r.under)}</li>)}</ul>;
+  const add = s.can('pages.create') && <Btn kind="pri" icon="plus" onClick={() => setCreating({})}>{t('pages.new')}</Btn>;
+  const done = (id: string) => { setCreating(undefined); setTranslating(undefined); goSaved(siteHref(site.slug, 'pages', id)); };
   return (
-    <FormModal dirty={dirty} title={t('pages.translateTo', { title: page.title, locale: locale.toUpperCase() })} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form="tr-page" busy={busy}>{t('pages.translate')}</Btn>}>
-      <form id="tr-page" className="form" onSubmit={submit}>
-        <p className="hint">{t('pages.translateHint')}</p>
-        <Field label={t('pages.title')} error={errs.title}><input className="inp" autoFocus value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label={t('pages.slug')} hint={t('pages.slugHint')} error={errs.slug}><input className="inp mono" value={f.slug} onChange={(e) => set({ slug: e.target.value })} /></Field>
-      </form>
-    </FormModal>
+    <div className="with-side">
+      <div className="main-c">
+        <PageHead title={t('nav.pages')} sub={flat.length > 0 && t('pages.count', { n: flat.length })} actions={add} />
+        {list.error ? <ErrorBox error={list.error} onRetry={list.reload} /> : !pages ? <Loading /> : !pages.length ? <div className="box nothing"><Drawing of="harbour" /><b>{t('pages.empty')}</b><p>{t('pages.emptyHint')}</p></div> : (
+          <>
+            {(flat.length > 5 || pick !== 'all') && <div className="row sift">
+              <div className="picks" role="group" aria-label={t('common.status')}>{(['all', 'waits', 'drafts'] as const).filter((x) => x === 'all' || x === pick || flat.some((r) => has(r, x))).map((x) => <button key={x} type="button" className={pick === x ? 'on' : ''} aria-pressed={pick === x} onClick={() => setPick(x)}>{t('pages.pick.' + x)} <span>{flat.filter((r) => has(r, x)).length}</span></button>)}</div>
+              <label className="find-in"><Icon name="search" size={16} /><input type="search" value={q} placeholder={t('pages.find')} aria-label={t('pages.find')} onChange={(e) => setQ(e.target.value)} /></label>
+            </div>}
+            <section className="box" aria-label={t('nav.pages')}>{listed ? branch(tree) : found.length ? branch(found) : <Empty icon="search" title={t('pages.nothing')} action={<Btn onClick={() => { setQ(''); setPick('all'); }}>{t('pages.showAll')}</Btn>} />}</section>
+          </>
+        )}
+        {bar}
+      </div>
+      {seen?.path && <SideLook of={{ ...seen, path: seen.path }} />}
+      {creating && <CreatePage under={creating.under} onClose={() => setCreating(undefined)} onDone={done} />}
+      {translating && <TranslatePage {...translating} onClose={() => setTranslating(undefined)} onDone={done} />}
+    </div>
   );
 }

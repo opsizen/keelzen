@@ -1,0 +1,8 @@
+/* Search engines: the table where every text is a field, and beside it the page as a search result and as a shared link. */
+.seo-t{table-layout:fixed}.seo-t th{padding-inline:14px;border-top:1px solid var(--line);background:var(--surface-2)}.seo-t td{padding:8px 4px;vertical-align:top}.seo-t tr.on{background:var(--surface-2)}
+.seo-t :is(th,td):first-child{width:24%;padding-inline:16px 8px}.seo-t th:nth-child(2){width:28%}.seo-t .s-on{width:92px;text-align:center}
+.s-page>button{width:100%;padding:6px 0;overflow-wrap:anywhere}.s-page small{display:block}.moved .cell{background-color:var(--keel-soft)}.off .cell{opacity:.5}
+.seo-m{display:block;padding:0 10px 2px;color:var(--warn);font-size:12.5px}
+.look .found{border:0}.seo-s :is(small,b){display:block}.seo-s>div{padding:12px 16px;border-top:1px solid var(--line);overflow-wrap:anywhere}.seo-s>:is(img,.seo-n){display:block;width:100%;aspect-ratio:1.91;object-fit:cover;background:var(--surface-2)}.seo-s>.seo-n{display:grid;place-content:center;justify-items:center;gap:6px;color:var(--muted);font-size:13px}
+.seo-o{display:grid;gap:14px;padding:8px 0 4px}.seo-o b{overflow-wrap:anywhere}.seo-o b+.sub:not(.block){margin-inline-start:8px}
+@media (max-width:760px){.seo-do .tile,.seo-t :is(thead,.s-title,.s-description){display:none}.seo-t tr{display:flex;border-bottom:1px solid var(--line)}.seo-t tr:last-child{border:0}.seo-t tr.on{background:none}.seo-t .s-page{flex:1;width:auto}.seo-t .s-on{width:auto;padding-inline-end:12px}.seo-t td{border:0}}

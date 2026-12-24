@@ -3,10 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiError, type Scope } from '../src/lib/api';
 import { dayStart, lastDayOf, quarters, untilAfter } from '../src/lib/business';
-import { navItems } from '../src/lib/nav';
+import { navGroups } from '../src/lib/nav';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import Business from '../src/screens/Business';
-import Seo from '../src/screens/Seo';
 import Settings from '../src/screens/Settings';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 
@@ -18,12 +17,13 @@ const BUSINESS = { type: 'NailSalon', phone: '+15555550123', phoneDisplay: '(555
 const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 
 /** The screen for a key with this scope; what is saved comes back from the server. `answer`: what site.update says. */
-function open(more: Record<string, unknown> = {}, { scope = 'content' as Scope, locales = ['en'], locale = 'en', answer = (): unknown => ({}), ui = <Business /> } = {}) {
+function open(more: Record<string, unknown> = {}, { scope = 'content' as Scope, locales = ['en'], locale = 'en', answer = (): unknown => ({}), ui = <Business />, forms = [] as { kind: string }[] } = {}) {
   const saved: any[] = [];
   let settings: any = { name: 'Salon', locales, defaultLocale: 'en', timezone: 'America/Chicago', business: BUSINESS, ...more };
   const session = makeSession({ id: 't', name: 'n', scopes: [scope], site: 'salon' }, [{ name: 'site.update', title: '', scope: 'content', write: true }, { name: 'publish', title: '', scope: 'publish', write: true }], () => {});
   const merge = (a: any, p: any): any => (p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries({ ...(typeof a === 'object' ? a : {}), ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, merge(a?.[k], v)])) }).filter(([, v]) => v !== null)) : p);
   const call = async (name: string, input: any): Promise<any> => {
+    if (name === 'forms.list') return { forms };
     if (name !== 'site.update') return { pages: [{ path: '/contact', title: 'Contact' }] };
     const r = answer();
     saved.push(plain(input.patch));
@@ -31,18 +31,21 @@ function open(more: Record<string, unknown> = {}, { scope = 'content' as Scope, 
     return r;
   };
   const tree = () => {
-    const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: () => { if (view) act(() => view!.rerender(tree())); }, locale, setLocale: () => {}, call };
+    const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: () => { if (view) act(() => view!.rerender(tree())); }, renew: async () => {}, epoch: 0, locale, setLocale: () => {}, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
   let view: ReturnType<typeof render> | undefined; // the screen reads the settings again when it opens
   view = render(tree());
   return saved;
 }
-const shown = (name: string) => (screen.getByLabelText(name) as HTMLSelectElement).selectedOptions[0]!.textContent;
-const field = (name: string | RegExp) => screen.getByLabelText(name) as HTMLInputElement;
+const shown = (name: string) => { const x = screen.getByLabelText(name) as HTMLSelectElement; return [...x.options].find((o) => o.value === x.value)!.textContent; };
+const field = (name: string | RegExp) => screen.getByLabelText(name, { selector: 'input,select' }) as HTMLInputElement;
 const put = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const save = () => press('Save');
+const toggle = (day: string) => fireEvent.click(screen.getByRole('switch', { name: `${day}: open` }));
+/** A choice in the menu at the end of a day. */
+const pick = (day: string, name: string | RegExp) => { press(`More for ${day}`); press(name); };
 /** What stands at the field instead of its hint. */
 const wrong = (name: string | RegExp) => field(name).closest('.field')!.querySelector('.err')?.textContent;
 
@@ -54,28 +57,25 @@ describe('the opening hours', () => {
     save();
     await screen.findByText(/after somebody who may publish does so/);
     expect(saved).toEqual([{ business: { hours: [...HOURS.slice(0, 2), { days: ['Su'], opens: '11:00', closes: '17:00' }] } }]);
-    expect(screen.queryByRole('link', { name: 'Check and publish' })).toBe(null);
     expect(field('Sunday: closes').value).toBe('17:00');
-    save(); // nothing changed since
-    await act(async () => {});
-    expect(saved).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBe(null); // nothing changed since
   });
 
   it('closed, not listed, two periods, and the same as the day above', async () => {
     const saved = open();
-    put('Monday: open or closed', 'closed');
-    press('Same as above (Tuesday)');
-    press('Add a period on Wednesday, for example after a break');
+    toggle('Monday');
+    pick('Tuesday', 'Same hours as Monday');
+    pick('Wednesday', /^Add a period/);
     expect(document.activeElement).toBe(field('Wednesday, period 2: opens'));
     put('Wednesday, period 1: closes', '12:00');
     put('Wednesday, period 2: opens', '13:00');
     put('Wednesday, period 2: closes', '18:00');
-    press('Same as above (Thursday)');
+    pick('Thursday', 'Same hours as Wednesday');
     press('Remove period 2 of Thursday');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Add a period on Thursday/ }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More for Thursday' }));
     put('Friday: closes', '02:00');
     expect(within(screen.getByRole('group', { name: 'Friday' })).getByText('until 2:00 AM on Saturday')).toBeTruthy();
-    put('Saturday: open or closed', 'unknown');
+    pick('Saturday', 'Leave this day out of the list');
     save();
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toEqual({ business: { hoursUnlisted: 'unknown', hours: [
@@ -84,20 +84,32 @@ describe('the opening hours', () => {
     ] } });
   });
 
+  it('the hours of one day for the whole week, and back to what is stored', async () => {
+    const saved = open();
+    pick('Saturday', 'Use these hours for every day');
+    expect([shown('Monday: opens'), shown('Sunday: closes')]).toEqual(['9:00 AM', '7:00 PM']);
+    press('Discard');
+    expect([shown('Monday: opens'), shown('Sunday: closes')]).toEqual(['9:30 AM', '6:00 PM']);
+    toggle('Sunday');
+    toggle('Sunday'); // opens again with the hours that it had
+    expect([shown('Sunday: opens'), screen.queryByRole('button', { name: 'Save' })]).toEqual(['11:00 AM', null]);
+    expect(saved).toEqual([]);
+  });
+
   it('a site without hours says nothing about a day until somebody does; one open day closes no other', async () => {
     const saved = open({ business: { type: 'LocalBusiness' } });
-    expect(field('Tuesday: open or closed').value).toBe('unknown');
-    put('Tuesday: open or closed', 'open');
+    expect(within(screen.getByRole('group', { name: 'Tuesday' })).getAllByText('Not listed')).toBeTruthy();
+    toggle('Tuesday');
     save();
     await waitFor(() => expect(saved).toEqual([{ business: { hoursUnlisted: 'unknown', hours: [{ days: ['Tu'], opens: '09:00', closes: '17:00' }] } }]));
-    put('Tuesday: open or closed', 'unknown');
+    pick('Tuesday', 'Leave this day out of the list');
     save();
     await waitFor(() => expect(saved[1]).toEqual({ business: { hours: null } }));
   });
 
-  it('shows the times as the site does in its language, and keeps one that is no quarter of an hour', () => {
+  it('writes the times as the person reads them, whatever the language of the site, and keeps one that is no quarter of an hour', () => {
     open({ business: { hours: [{ days: ['Mo'], opens: '09:10', closes: '23:59' }] } }, { locales: ['en', 'vi'], locale: 'vi' });
-    expect(['Monday: opens', 'Monday: closes'].map(shown)).toEqual(['9:10', '23:59']);
+    expect(['Monday: opens', 'Monday: closes'].map((x) => shown(x)!.replace(/\s/g, ' '))).toEqual(['9:10 AM', '11:59 PM']);
     expect(quarters('09:10')).toHaveLength(97);
   });
 
@@ -109,7 +121,7 @@ describe('the opening hours', () => {
     expect(document.activeElement).toBe(field('Sunday: opens'));
     put('Sunday: closes', '17:00');
     expect(field('Sunday: opens').getAttribute('aria-invalid')).toBe('false');
-    press(/^Add a period on Sunday/);
+    pick('Sunday', /^Add a period/);
     put('Sunday, period 2: opens', '16:00');
     save();
     expect(screen.getByText('This starts before another period of the day has ended.').id).toBe(field('Sunday, period 2: opens').getAttribute('aria-describedby'));
@@ -154,14 +166,39 @@ describe('phone, email and address', () => {
     await waitFor(() => expect(saved).toEqual([{ business: { address: { street: '5 New Road', locality: 'Springfield', region: null, postalCode: null, country: null }, geo: null, mapEmbed: 'https://maps.example.com/embed?a=1&b=2' } }]));
   });
 
-  it('says when requests still go to the email address from before, and offers the publish to who may', async () => {
+  it('asks for the parts of the address in the order of the country, once that is written', async () => {
+    open();
+    const parts = () => [...document.querySelectorAll('.biz-a .field')].map((x) => x.querySelector('.lbl')!.textContent!.replace(/\W.*/, ''));
+    expect(parts()).toEqual(['Street', 'City', 'State', 'Postal', 'Country']);
+    const country = field(/^Country/);
+    act(() => country.focus());
+    put(/^Country/, 'JP');
+    expect(parts()).toEqual(['Street', 'City', 'State', 'Postal', 'Country']);
+    act(() => country.blur());
+    expect(parts()).toEqual(['Postal', 'State', 'City', 'Street', 'Country']);
+  });
+
+  it('a number without the code of the country says what that means', () => {
+    open();
+    put(/^Phone(?! as)/, '(555) 555-0100');
+    expect(screen.getByText(/^Without the country code, like \+1/)).toBeTruthy();
+    put(/^Phone(?! as)/, '+1 555 555 0100');
+    expect(screen.queryByText(/^Without the country code/)).toBe(null);
+  });
+
+  it('says when requests still go to the email address from before', async () => {
     open({}, { scope: 'publish', answer: () => ({ warnings: ['…'] }) });
     put(/^Email/, 'new@example.com');
     save();
     await screen.findByText(/still go to the email address from before/);
-    expect(screen.getByRole('link', { name: 'Check and publish' }).getAttribute('href')).toBe('#/s/salon/publish');
-    put(/^Email/, 'newer@example.com');
-    expect(screen.queryByRole('link', { name: 'Check and publish' })).toBe(null);
+    expect(screen.getByText('Saved. Visitors see it after you publish.')).toBeTruthy();
+  });
+
+  it('the Enter key in a field saves', async () => {
+    const saved = open();
+    put(/^Email/, 'desk@example.com');
+    fireEvent.keyDown(field(/^Email/), { key: 'Enter' });
+    await waitFor(() => expect(saved).toEqual([{ business: { email: 'desk@example.com' } }]));
   });
 
   it('what the server refuses stands at its field', async () => {
@@ -176,32 +213,77 @@ describe('the line at the top of every page', () => {
   const UNTIL = '2099-02-20T00:00:00-06:00';
   it('has a text in each language; its end is the last day in the time zone of the site', async () => {
     const saved = open({ announcement: { text: 'New owners', until: UNTIL } }, { locales: ['en', 'vi'] });
-    expect([field('Text (EN)').value, field(/^Text \(VI\)/).value, field(/^Last day/).value]).toEqual(['New owners', 'New owners', '2099-02-19']);
-    expect(screen.getByText('Gone from February 20, 2099 at 12:00 AM on.')).toBeTruthy();
-    put(/^Text \(VI\)/, 'Chủ mới');
+    expect([field('Text (English)').value, field(/^Text \(Vietnamese\)/).value, field(/^Last day/).value]).toEqual(['New owners', 'New owners', '2099-02-19']);
+    expect(screen.getByText('Gone from Feb 20, 2099, 12:00 AM on.')).toBeTruthy();
+    put(/^Text \(Vietnamese\)/, 'Chủ mới');
     save();
     await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'New owners', vi: 'Chủ mới' }, href: null, until: UNTIL } }]));
     put(/^Last day/, '2099-07-04');
-    put(/^Link/, 'example.com/new');
+    put('Link', 'example.com/new');
+    fireEvent.blur(field('Link'));
     save();
     await waitFor(() => expect(saved[1]).toEqual({ announcement: { href: 'https://example.com/new', until: '2099-07-05T00:00:00-05:00' } }));
-    put('Text (EN)', '');
-    put(/^Text \(VI\)/, ' ');
+    put('Text (English)', '');
+    put(/^Text \(Vietnamese\)/, ' ');
     save();
     await waitFor(() => expect(saved[2]).toEqual({ announcement: null }));
-    expect([field(/^Link/).value, field(/^Last day/).value]).toEqual(['', '']);
+    expect([field('Link').value, field(/^Last day/).value]).toEqual(['', '']);
   });
 
   it('is new with a text only, and says when it has ended', async () => {
     const saved = open();
     put(/^Last day/, '2020-01-31');
-    expect(screen.getByText('Ended on February 1, 2020 at 12:00 AM. Visitors no longer see it.')).toBeTruthy();
+    expect(screen.getByText('Ended on Feb 1, 2020, 12:00 AM. Visitors no longer see it.')).toBeTruthy();
     save();
     expect(wrong(/^Text/)).toContain('Write the text of the line');
     put(/^Text/, 'Closed today');
     put(/^Last day/, '');
     save();
     await waitFor(() => expect(saved).toEqual([{ announcement: { text: 'Closed today', href: null, until: null } }]));
+  });
+
+  it('says a holiday in the languages of the site, with its end; the week stays as it is', async () => {
+    const saved = open({ announcement: { text: 'New owners' } }, { locales: ['en', 'vi', 'nl'] });
+    press('Close or change a day');
+    put(/^First day/, '2099-12-24');
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/^Last day/), { target: { value: '2099-12-26' } });
+    expect(await screen.findByText('We are closed from Thursday, December 24 to Saturday, December 26.')).toBeTruthy();
+    expect(screen.getByText(/Please write it yourself for: Dutch\. It replaces the line “New owners”\./)).toBeTruthy();
+    press('Use this line');
+    put(/^Text \(Dutch\)/, 'Wij zijn gesloten.');
+    save();
+    await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'We are closed from Thursday, December 24 to Saturday, December 26.', vi: 'Chúng tôi nghỉ từ Thứ Năm, 24 tháng 12 đến hết Thứ Bảy, 26 tháng 12.', nl: 'Wij zijn gesloten.' }, href: null, until: '2099-12-27T00:00:00-06:00' } }]));
+  });
+
+  it('says other hours of one day', async () => {
+    open();
+    press('Close or change a day');
+    put(/^First day/, '2099-12-24');
+    press('Other hours');
+    put('To', '14:00');
+    expect(await screen.findByText('Other hours on Thursday, December 24: 9:30 AM to 2:00 PM.')).toBeTruthy();
+    press('Use this line');
+    expect([field(/^Text/).value, field(/^Last day/).value]).toEqual(['Other hours on Thursday, December 24: 9:30 AM to 2:00 PM.', '2099-12-24']);
+  });
+
+  it('starts with the hours of that day of the week, until somebody writes others, and says that the booking form knows nothing of it', async () => {
+    open({}, { forms: [{ kind: 'contact' }, { kind: 'booking' }] });
+    press('Close or change a day');
+    press('Other hours');
+    const times = () => [shown('From'), shown('To')];
+    put(/^First day/, '2099-12-26'); // a Saturday
+    expect(times()).toEqual(['9:00 AM', '7:00 PM']);
+    put(/^First day/, '2099-12-27');
+    expect(times()).toEqual(['11:00 AM', '6:00 PM']);
+    put('To', '15:00');
+    put(/^First day/, '2099-12-28');
+    expect(times()).toEqual(['11:00 AM', '3:00 PM']);
+    expect(await screen.findByText(/^The appointment form does not know about this day/)).toBeTruthy();
+    cleanup();
+    open({}, { forms: [{ kind: 'contact' }] });
+    press('Close or change a day');
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(screen.queryByText(/^The appointment form/)).toBe(null);
   });
 
   it.each(['America/Chicago', 'Asia/Ho_Chi_Minh', 'UTC', 'America/Havana', 'Africa/Cairo', 'Asia/Kathmandu', 'Pacific/Kiritimati'])('a day begins once in %s, also when the clocks change', (tz) => {
@@ -215,15 +297,12 @@ describe('the line at the top of every page', () => {
 });
 
 describe('a key with the scope "content"', () => {
-  it('has the screen Business, and reads the settings and SEO without changing them', async () => {
-    const names = (scope: Scope) => navItems(makeSession({ id: 't', name: 'n', scopes: [scope], site: 'salon' }, [{ name: 'site.update', title: '', scope: 'content', write: true }], () => {}).can, []).map((n) => n.id);
+  it('has the screen Business, and reads the settings without changing them', async () => {
+    const names = (scope: Scope) => navGroups(makeSession({ id: 't', name: 'n', scopes: [scope], site: 'salon' }, [{ name: 'site.update', title: '', scope: 'content', write: true }], () => {}).can, []).flatMap((g) => g.items).map((n) => n.id);
     expect([names('content'), names('read')]).toEqual([['business'], []]);
-    for (const [ui, name] of [[<Settings />, 'Save'], [<Seo />, 'Save']] as const) {
-      open({}, { ui });
-      expect(screen.getByRole('button', { name }).closest('fieldset')!.disabled).toBe(true);
-      cleanup();
-      open({}, { ui, scope: 'design' });
-      expect(screen.getByRole('button', { name }).closest('fieldset')!.disabled).toBe(false);
+    for (const [scope, closed] of [['content', true], ['design', false]] as const) {
+      open({}, { ui: <Settings />, scope });
+      expect(screen.getByLabelText('Name of the website').closest('fieldset')!.disabled).toBe(closed);
       cleanup();
     }
   });

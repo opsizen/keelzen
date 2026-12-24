@@ -20,11 +20,11 @@ docker logs keelzen
 
 The log ends with an address like `http://localhost:8080/_kz/setup?key=...`. The key in it keeps strangers from setting up your
 installation before you do. Open the address (on a server with the name of the server instead of `localhost`), name your site, and
-store the **admin token** that the next page shows once. Then:
+store the **admin key** that the next page shows once. Then:
 
 - the site is on `http://localhost:8080/`; visitors see only that it is not published yet, until its first publish
-- the admin is on `http://localhost:8080/admin/`: sign in with the email and password you chose, or with the token
-- agents connect to `http://localhost:8080/mcp` with the header `Authorization: Bearer <token>`
+- the admin is on `http://localhost:8080/admin/`: sign in with the email and password you chose, or with the admin key
+- agents connect to `http://localhost:8080/mcp` with the header `Authorization: Bearer <key>`
 
 `-v keelzen-data:/data` keeps all your data in the volume `keelzen-data`, outside the container. Leave it out and the data is lost to you
 when the container is replaced.
@@ -49,7 +49,7 @@ docker exec keelzen node dist/entry/cli.js token create --name claude --scopes p
 
 Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front of the port and let it pass on the `Host` header and
 `X-Forwarded-Proto`. Start the container with `-p 127.0.0.1:8080:8080`, so that only the proxy on the same machine reaches it. Then
-add your domain on the **Sites** screen of the admin.
+add your domain in the admin: **Settings**, **Address of the website**.
 
 ## Upgrade
 

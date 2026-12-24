@@ -5,7 +5,6 @@ import { applyOps } from '../../src/core/html/ops';
 import { ApiError } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import PageEdit from '../src/screens/PageEdit';
-import SectionEditor from '../src/screens/SectionEditor';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 
 vi.mock('../src/ui/CodeEditor', () => ({ default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <textarea aria-label="code" value={value} onChange={(e) => onChange(e.target.value)} /> }));
@@ -31,22 +30,23 @@ function open(ui: React.ReactNode, before: (n: number) => void = () => {}) {
       if (input.ifUpdatedAt !== `v${db.stamp}`) throw new ApiError({ code: 'page_changed', message: 'Page changed.' });
       db.page = { title: input.title ?? db.page.title, sections: input.sections ?? db.page.sections };
       db.stamp++;
-      return pageNow();
+      return { id: 'about', title: db.page.title }; // like the server: without the new updatedAt
     }
     if (input.ifVersion !== db.html) throw new ApiError({ code: 'section_changed', message: 'Section changed.' });
     db.html = name === 'sections.update' ? input.html : applyOps(db.html, input.ops, 's');
     return { id: 's' };
   };
   const settings = { name: 'Demo', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' };
-  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: [], published: 1 }, types: [], error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call };
+  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: [], published: 1 }, types: [], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'en', setLocale: () => {}, call };
   const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, ['sections.update', 'sections.patch', 'pages.update'].map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return db;
 }
+const details = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Page details' }));
 const type = async (was: string, now: string) => fireEvent.change(await screen.findByDisplayValue(was), { target: { value: now } });
 
 describe('section editor', () => {
-  const editor = <SectionEditor pageId="about" sectionId="s" />;
+  const editor = <PageEdit id="about" section="s" />;
 
   it('keeps the same text that somebody saved in that moment, until the person decides', async () => {
     const db = open(editor, (n) => { if (n === 1) db.html = section('By Kim', 'Text'); });
@@ -94,6 +94,7 @@ describe('page editor', () => {
 
   it('asks before it replaces the title that somebody saved meanwhile', async () => {
     const db = open(editor, (n) => { if (n === 1) kim(db, { title: 'By Kim' }); });
+    await details();
     await type('About', 'Mine');
     fireEvent.submit(document.querySelector('form')!);
     await screen.findByText(/Somebody else changed this page/);
@@ -108,11 +109,27 @@ describe('page editor', () => {
 
   it('moving a section never drops one that somebody added meanwhile, and shows it', async () => {
     const db = open(editor, (n) => { if (n === 1) kim(db, { sections: ['s', 'b', 'new'] }); });
-    const down = async () => fireEvent.click((await screen.findAllByRole('button', { name: 'Move down' }))[0]!);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sections' }));
+    const down = async () => { fireEvent.click((await screen.findAllByRole('button', { name: /^More for/ }))[0]!); fireEvent.click(await screen.findByRole('button', { name: 'Move down' })); };
     await down();
-    await screen.findByText('new');
+    await waitFor(() => expect(document.querySelector('[data-id=new]')).toBeTruthy());
     expect(db.page.sections).toEqual(['s', 'b', 'new']);
     await down();
     await waitFor(() => expect(db.page.sections).toEqual(['b', 's', 'new']));
+  });
+
+  it('stores an order from the keyboard before what is saved right after it, without a question, and also when somebody leaves at once', async () => {
+    const db = open(editor);
+    await details();
+    await type('About', 'Mine');
+    const move = async (key: string) => { fireEvent.click(await screen.findByRole('tab', { name: 'Sections' })); fireEvent.keyDown((await screen.findAllByRole('button', { name: /^Move “/ }))[0]!, { key }); };
+    await move('ArrowDown');
+    await press(/^Save/);
+    await waitFor(() => expect(db.page).toEqual({ title: 'Mine', sections: ['b', 's'] }));
+    await waitFor(() => expect(screen.queryByText(/not saved/)).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await move('ArrowDown');
+    cleanup();
+    await waitFor(() => expect(db.page.sections).toEqual(['s', 'b']));
   });
 });

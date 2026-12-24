@@ -27,7 +27,7 @@ function fieldLines(v: unknown, field?: string): Line[] {
   if (!isObject(v)) return String(v).split('\n').map((text) => ({ field, text }));
   const under = (k: string) => (field ? `${field}.${k}` : k);
   if (!Array.isArray(v)) return fieldsOf(v).flatMap(([k, x]) => fieldLines(x, under(k)));
-  if (!v.some(isObject)) return v.length ? [{ field, text: v.join(', ') }] : [];
+  if (!v.some(isObject)) return v.length ? [{ field, text: v.join(' · ') }] : [];
   // One line for each item, so that a changed address still says which link it belongs to.
   return v.flatMap((item) => {
     if (!isObject(item) || Array.isArray(item)) return fieldLines(item, field);

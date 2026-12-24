@@ -33,7 +33,7 @@ define({
 
 define({
   name: 'scripts.set', title: 'Create or replace a script', scope: 'admin', write: true, atomic: true,
-  description: `One JavaScript file that belongs to the site: it defines custom elements that sections can use (<my-logo></my-logo>), or gives pages a behaviour. It runs in the browser of every visitor, with the rights of the site, so read the code first and set only what the owner wants. Up to ${MAX_SCRIPT_BYTES / 1000} KB, one plain file without import or export. It loads with defer from the site itself, on the pages that use one of its elements; without elements, or with everywhere:true, on every page. elements is read from the code when that says customElements.define("my-logo", …); name them yourself when the code computes the names. The content policy stays: no code from other servers, no eval. Pages must be readable without it. Part of the draft: preview it, then publish.`,
+  description: `One JavaScript file that belongs to the site: it defines custom elements that sections can use (<my-logo></my-logo>) and that can be the logo of the header (site.update, logo.element), or gives pages a behaviour. It runs in the browser of every visitor, with the rights of the site, so read the code first and set only what the owner wants. Up to ${MAX_SCRIPT_BYTES / 1000} KB, one plain file without import or export. It loads with defer from the site itself, on the pages that use one of its elements; without elements, or with everywhere:true, on every page. elements is read from the code when that says customElements.define("my-logo", …); name them yourself when the code computes the names. The content policy stays: no code from other servers, no eval. Pages must be readable without it. Part of the draft: preview it, then publish.`,
   input: o({
     id: idStr, code: z.string().min(1),
     elements: z.array(z.string()).max(20).optional().describe('Custom elements that the code defines, for example ["my-logo"].'),
@@ -58,7 +58,7 @@ define({
     }
     const def: SiteScript = { code: input.code, elements, ...(input.everywhere ? { everywhere: true } : {}), ...(input.description ? { description: input.description } : {}) };
     site.putScript(actor, input.id, def);
-    const warnings = scriptWarnings(input.code);
+    const warnings = scriptWarnings(input.code, ctx.platform.ports.jsFault);
     const unnamed = found.names.filter((name) => !elements.includes(name));
     if (unnamed.length) warnings.push(`The code also defines ${unnamed.map((n) => `<${n}>`).join(', ')}, which elements does not name: a page that has only that element does not load the script.`);
     return { ...scriptView(site, input.id, def), created: isNew, url: scriptUrl(input.id, def), ...(warnings.length ? { warnings } : {}) };

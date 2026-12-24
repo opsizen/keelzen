@@ -1,0 +1,29 @@
+/* Home: the site on the line of the water, then what waits and what happened, and beside it what somebody changes most. */
+.home{display:grid;gap:20px;grid-template:"site site" "a b"/minmax(0,1fr) minmax(0,1fr);align-items:start;width:100%;max-width:1760px;margin-inline:auto}
+.harbour,.home-wait{grid-area:site;border-radius:var(--r-l);background:var(--hull)}.home-wait{height:480px}
+.home-a{grid-area:a}.home-b{grid-area:b}.home>.stack{gap:20px}.home:has(.home-a:empty){grid-template:"site" "b"/minmax(0,1fr)}
+@container deck (min-width:1440px){.home{grid-template:"site a" auto "b a" 1fr/minmax(0,1.9fr) minmax(400px,1fr)}.ways{display:grid;grid-template-columns:1fr 1fr}}
+.harbour{overflow:hidden;color:var(--on-hull);box-shadow:var(--sh-2);height:100%;display:flex;flex-direction:column}
+.above{flex:1;display:grid;grid-template-columns:minmax(260px,.8fr) minmax(0,1.2fr);gap:24px;padding:36px 36px 0}
+.harbour-t{align-self:center;padding-bottom:36px;min-width:0}.harbour h1{font-size:clamp(28px,3.3cqi,46px);line-height:1.08}:root:not(:lang(ja),:lang(zh),:lang(hi)) .harbour h1{letter-spacing:-.034em}
+.harbour-s{display:grid;gap:6px;margin:16px 0 24px;color:var(--on-hull-2);font-size:15px}
+.frames{position:relative;align-self:end;padding-inline-end:9%;min-width:0}
+.frame{display:block;aspect-ratio:1.62;background:#fff;overflow:hidden;border-radius:10px 10px 0 0;box-shadow:0 0 0 6px var(--hull-2)}.phone{position:absolute;bottom:0;inset-inline-end:0;width:23%;aspect-ratio:auto;box-shadow:0 0 0 5px #06101a,-14px 0 40px rgb(6 16 26/.45);opacity:0;transition:opacity .4s}.phone.on{opacity:1}
+.frames-go{position:absolute;inset-block-start:14px;inset-inline-start:14px;padding:8px 12px;border-radius:var(--r);background:var(--hull);font-weight:600;opacity:0;transition:opacity .12s}a.frames:is(:hover,:focus-visible) .frames-go{opacity:1}
+.water{height:11px;border-top:2px solid var(--on-hull);background:var(--ruler) repeat-x}.water,.below{transition:background-color .15s}.waits :is(.water,.below){background-color:var(--keel)}.waits:has(.below:hover) :is(.water,.below){background-color:var(--keel-2)}
+.below{display:flex;align-items:center;gap:18px;width:100%;padding:14px 24px 20px 36px;color:var(--on-keel)}
+.below.calm{color:var(--on-hull-2);gap:4px 12px;padding-block:12px 16px;flex-wrap:wrap}.calm b,.next b{color:var(--on-hull)}
+.below-t{flex:1;min-width:0}.below-t b{font-size:18px;font-weight:680}.below-t>span{display:flex;flex-wrap:wrap;gap:0 18px}.faces{display:flex;gap:5px}.faces .face{background:var(--on-hull);color:#0b1e2d}
+.reqs,.ways{padding:0 8px 10px}.reqs li,.way{display:flex;align-items:center;gap:14px;padding:12px;border-radius:var(--r)}.reqs .row{flex:1;gap:14px;margin:-12px;padding:12px}.reqs li:hover,.way:hover{background:var(--surface-2)}
+:is(.reqs,.way,.better,.steps-l) b{display:block;overflow-wrap:anywhere}.wish-l,.way .grow>span,:is(.lately,.better) p{color:var(--ink-2);overflow-wrap:anywhere}
+.wish-l span+span::before{content:" · "}.round{border:1px solid var(--line-2);border-radius:50%}.way-p{height:44px}
+:is(.lately,.better) .rows{padding-bottom:12px}.lately .rows>li{align-items:flex-start}.who-l{gap:0 8px}.who-l b{color:var(--ink);font-size:15px}
+.steps-l{display:grid;gap:4px}.steps-l li{gap:12px;padding:7px 10px;border-radius:var(--r);color:var(--on-hull-2);font-size:13px}.steps-l b{font-size:14px}.steps-l .next{background:var(--hull-2);padding-block:12px}
+.step-n{width:22px;height:22px;border-radius:50%;border:1.5px solid}.done .step-n{background:var(--on-hull);color:var(--hull)}.next .step-n{border-color:var(--signal);background:var(--signal);box-shadow:inset 0 0 0 4px var(--hull-2)}
+@container deck (min-width:761px) and (max-width:900px){.home{grid-template:"site" "a" "b"/minmax(0,1fr)}}
+@media (max-width:760px){
+  .home,.home:has(.home-a:empty){grid-template:none/minmax(0,1fr);gap:16px}.home>*{grid-area:auto!important}.home>.stack{display:contents}.lately{order:1}.better{order:2}
+  .above{grid-template-columns:minmax(0,1fr);padding:24px 20px 0;gap:0}.harbour-t{padding-bottom:22px}.harbour-s{margin:10px 0 18px}.frames{padding-inline:4px}.frames-go,.reqs time{display:none}
+  .below{padding:12px 20px 18px;flex-wrap:wrap}.faces{order:1}.below .btn{order:2;margin-inline-start:auto}.below-t{flex-basis:100%}
+}
+.lately .told{display:block}.below .told.sub{color:inherit;opacity:.85}

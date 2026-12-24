@@ -14,7 +14,7 @@ export interface Vector {
   el: Node;
 }
 
-const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'data', 'xlink:href', 'poster', 'background', 'ping', 'manifest', 'codebase', 'cite', 'longdesc', 'srcset', 'srcdoc', 'content']);
+const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'data', 'xlink:href', 'poster', 'background', 'ping', 'manifest', 'codebase', 'cite', 'longdesc', 'srcset', 'srcdoc', 'content', 'mobile-src']);
 const BAD_TAGS = new Set(['object', 'embed', 'base', 'applet', 'frame', 'frameset', 'link', 'meta']);
 /** SVG animation (SMIL) tags and the attributes whose values get assigned to the target attribute. */
 const SMIL_TAGS = new Set(['animate', 'set', 'animatemotion', 'animatetransform']);

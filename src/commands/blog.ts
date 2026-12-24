@@ -127,7 +127,8 @@ function namedEntries(ctx: RunCtx, type: 'category' | 'author', name: z.infer<ty
   const names = Object.entries(typeof name === 'string' ? { [def]: name } : name).sort(([a], [b]) => Number(b === def) - Number(a === def));
   let first: Entry | undefined;
   for (const [locale, title] of names) {
-    const old = ctx.site.entries(type).find((e) => e.locale === locale && (e.title === title || e.slug === slugify(title) || e.group === first?.group));
+    const slug = slugify(title);
+    const old = ctx.site.entries(type).find((e) => e.locale === locale && (e.title === title || (slug && e.slug === slug) || e.group === first?.group));
     const entry = old ?? createEntry(ctx, { type, title, locale, status: 'published', fields: {}, sections: [], seo: {}, order: 0, ...(first ? { translationOf: first.id } : {}) });
     first ??= entry;
     note(`entry ${entry.id}`, !old);

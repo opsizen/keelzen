@@ -144,6 +144,18 @@ describe('on a page', () => {
     expect(html).toMatch(/<img src="\/media\/poster\.webp" alt=""[^>]*loading="lazy"/);
   });
 
+  it('mobile-sizes says how wide the poster of phones is drawn, which is else the window', async () => {
+    const phone = async (attrs: string) => {
+      await site([`<h1>Hi</h1><kz-video ${ATTRS} mobile-poster="/media/tall.webp" sizes="50vw"${attrs} alt=""></kz-video>`]);
+      const html = await home();
+      env.close();
+      expect(html).not.toContain('mobile-');
+      return [...html.matchAll(/<source media="\(max-width:767px\)" type="image\/\w+"[^>]* sizes="([^"]*)" width="720" height="1280">/g)].map((m) => m[1]);
+    };
+    expect(await phone('')).toEqual(['100vw', '100vw']);
+    expect(await phone(' mobile-sizes="(max-width: 480px) 60vw, 240px"')).toEqual(['(max-width: 480px) 60vw, 240px', '(max-width: 480px) 60vw, 240px']);
+  });
+
   it('a player loads nothing by itself, and only one with a title is a VideoObject', async () => {
     await site([`<h1>Hi</h1><kz-video ${ATTRS} controls alt="Without title"></kz-video>`]);
     let html = await home();
@@ -274,6 +286,24 @@ describe.skipIf(!chrome)('in a browser', () => {
       expect(await page.locator('.kz-video-btn').count()).toBe(0);
       expect(await page.locator('.kz-video picture').evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
     });
+  });
+
+  it('a file that shows no picture and reports no error makes room for the next one; the last one is waited for', async () => {
+    await site([`<h1>Hi</h1><kz-video ${ATTRS} alt="A clip"></kz-video>`]);
+    await env.ok('publish', {});
+    // An answer that never comes looks the same to the page as a file that the browser takes and never decodes.
+    const silent = (what: string) => async (page: Page) => { await page.route(what, () => undefined); };
+    await open({}, async (page, asked) => {
+      await expect.poll(async () => (await state(page)).file, { timeout: 15_000 }).toBe('clip.mp4');
+      await page.getByRole('button', { name: 'Pause the video' }).waitFor();
+      expect(asked[0]).toBe('/media/clip.webm');
+    }, silent('**/clip.webm'));
+    await stop!();
+    await open({}, async (page) => {
+      await expect.poll(async () => (await state(page)).file, { timeout: 15_000 }).toBe('clip.mp4');
+      await page.waitForTimeout(6000);
+      expect(await page.locator('video').count()).toBe(1);
+    }, silent('**/clip.*'));
   });
 
   it('it loads when it comes near the screen, the phone its own file', async () => {

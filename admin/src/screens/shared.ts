@@ -96,7 +96,9 @@ export function mcpConfigs(origin: string, token: string, name = 'keelzen', site
 
 /** Fields of an item type declaration (types.set) used to generate entry forms. */
 export interface TypeField { name: string; label: string; type: 'text' | 'richtext' | 'number' | 'money' | 'bool' | 'date' | 'select' | 'image' | 'url' | 'ref'; required?: boolean; options?: { slug: string; name: Localized }[]; to?: string; many?: boolean }
-export interface ItemType { id: string; name: string; kind?: 'article' | 'category' | 'author'; fields: TypeField[]; url?: string; template?: string; card?: string; sort?: string; entries?: number }
+/** A page, or the page of an entry, that shows entries of the type. */
+export interface ShownOn { kind: 'page' | 'entry'; id: string; title: string; locale: string; path: string | null }
+export interface ItemType { id: string; name: string; kind?: 'article' | 'category' | 'author'; fields: TypeField[]; url?: string; template?: string; card?: string; sort?: string; order?: number; entries?: number; usedOn?: ShownOn[] }
 
 /** An entry as entries.get returns it; entries.list leaves out seo. */
 export interface Entry { id: string; type: string; locale: string; group: string; slug: string; title: string; status: 'draft' | 'published'; order: number; fields: Record<string, unknown>; path: string | null; date?: string; seo?: { title?: string; description?: string }; updatedAt?: string }
@@ -120,7 +122,6 @@ export function coerceField(f: TypeField, raw: string | boolean): unknown {
   if (f.type === 'bool') return !!raw;
   const s = String(raw);
   if (s.trim() === '') return null;
-  if (f.type === 'ref' && f.many) return s.split(','); // the form keeps the chosen groups as "a,b"
-  if (f.type === 'number' || f.type === 'money') { const n = Number(s); return Number.isFinite(n) ? n : s; }
+  if (f.type === 'number' || f.type === 'money') { const n = Number(s.replace(/^(-?\d+),(\d{1,2})$/, '$1.$2')); return Number.isFinite(n) ? n : s; }
   return s;
 }

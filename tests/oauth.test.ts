@@ -10,6 +10,7 @@ import { ClientDocuments, isDocumentUrl, isLoopback, readClient, sameRedirect, v
 import type { SafeFetchOptions } from '../src/core/ports.js';
 import { startServer } from '../src/entry/node.js';
 import { OAUTH_LIMITS } from '../src/http/oauth.js';
+import { uiLocales } from '../src/i18n/index.js';
 import { instructions, toolList } from '../src/mcp/server.js';
 import { ADMIN, freePort, makeEnv, type Env } from './helpers.js';
 import { approve, CALLBACK, connectAndWork, DOCUMENT, DOCUMENT_URL, formOf, pkce, type Send } from './oauth-client.js';
@@ -102,7 +103,7 @@ describe('discovery', () => {
       issuer: ORIGIN, authorization_endpoint: ORIGIN + AUTHORIZE, token_endpoint: `${ORIGIN}/_kz/oauth/token`, registration_endpoint: `${ORIGIN}/_kz/oauth/register`, revocation_endpoint: `${ORIGIN}/_kz/oauth/revoke`,
       response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'], revocation_endpoint_auth_methods_supported: ['none'], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
-      scopes_supported: ['read', 'content', 'design', 'publish', 'offline_access'], ui_locales_supported: ['en', 'vi'],
+      scopes_supported: ['read', 'content', 'design', 'publish', 'offline_access'], ui_locales_supported: uiLocales(),
     });
   });
 
@@ -211,7 +212,7 @@ describe('who may ask', () => {
     for (const uri of ['https://app.example.com/cb', ...hosts.map((h) => `http://${h}:4000/cb`)]) expect(validRedirect(uri), uri).toBe(true);
     const own = named.find((x) => x.endsWith('…'))!.replace('…', 'app/callback');
     expect([own, validRedirect(own)]).toEqual(['cursor://app/callback', false]);
-    expect(text).toContain('takes a token in the header');
+    expect(text).toContain('takes a key in the header');
   });
 
   it('limits registrations by address and in total, and removes the ones that were never used', async () => {
@@ -259,7 +260,7 @@ describe('the approval page', () => {
     env = await makeEnv();
     serveDocument(env);
     const url = ask(pkce().challenge, { state: 'a b+c&d' });
-    const vi = await (await browser(env, { 'accept-language': 'fr-FR, vi-VN;q=0.8, en;q=0.5' })(url)).text();
+    const vi = await (await browser(env, { 'accept-language': 'pt-BR, vi-VN;q=0.8, en;q=0.5' })(url)).text();
     expect(vi).toContain('<html lang="vi">');
     expect(vi).toContain('Soạn thay đổi, tôi tự xuất bản');
     const link = /<a href="([^"]*)" lang="en"/.exec(vi)![1]!.replace(/&amp;/g, '&');
@@ -369,7 +370,7 @@ describe('the approval page', () => {
       const r = await approve(browser(env, { 'x-test-ip': '198.51.100.7' }), ask(pkce().challenge), { key });
       expect([r.status, r.headers.get('location')]).toEqual([403, null]);
       const html = await r.text();
-      expect(html).toContain('This access key is wrong');
+      expect(html).toContain('This key is wrong');
       if (key) expect(html).not.toContain(key);
     }
     const small = env.token(['content']);

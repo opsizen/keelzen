@@ -4,7 +4,7 @@ import { KzError } from './errors.js';
 import { randomHex } from './util.js';
 import { sha256Hex } from './sha256.js';
 import { t } from '../i18n/index.js';
-import { pageSent, validateSubmission, WIRE } from './forms.js';
+import { pageSent, validateSubmission, visitorLocale, WIRE } from './forms.js';
 import { liveForm } from './form-data.js';
 import type { Site } from './site.js';
 import type { Platform } from './platform.js';
@@ -85,8 +85,7 @@ export function acceptLead(platform: Platform, site: Site, bodyIn: Record<string
   const body = legacyWire(bodyIn);
   const s = site.settings();
   const formId = s1(body[WIRE.form]) || 'contact';
-  const reqLocale = s1(body[WIRE.locale]);
-  const locale = s.locales.includes(reqLocale) ? reqLocale : s.defaultLocale;
+  const locale = visitorLocale(body, s);
   const visitor = sha256Hex(`${site.slug}|${meta.ip ?? 'unknown'}`).slice(0, 24);
   const allowed = takeRate(site.db, [{ key: 'v:' + visitor, ...LEAD_LIMITS.perVisitor }, { key: 's:' + site.slug, ...LEAD_LIMITS.perSite }], platform.now().getTime());
   if (!allowed) throw new KzError('rate_limited', t(locale, 'lead.rate_limited'), 'Wait a few minutes before sending again.');

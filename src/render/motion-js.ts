@@ -4,7 +4,8 @@
 /**
  * Loops: the <video> waits in a <template>. After the page has loaded, and when its place comes near the screen, it goes on top of the
  * poster; it plays only while it is on the screen. A file that breaks off, as when the graphics card cannot decode it, makes room for
- * the next one, and the last one for the poster. With reduced motion or Save-Data it never leaves the template.
+ * the next one, and the last one for the poster. So does one without a picture five seconds after it should play, as long as another is
+ * there: WebKit takes some WebM files, shows nothing of them and reports no error. With reduced motion or Save-Data it never leaves the template.
  * The button stands beside the content when the video is the ground of a section, where the content would lie on top of it.
  */
 export const VIDEO_JS = `(()=>{
@@ -12,13 +13,14 @@ const boxes=document.querySelectorAll('[data-kz-video]');if(!boxes.length)return
 const calm=matchMedia('(prefers-reduced-motion:reduce),(prefers-reduced-data:reduce)');
 const load=box=>{
 const v=box.querySelector('template').content.firstElementChild.cloneNode(true),b=box.querySelector('.kz-video-btn'),name=b.getAttribute('aria-label');
-let off=false,here=false;
-const go=()=>{if(off||!here||calm.matches)v.pause();else v.play().catch(e=>{if(e.name==='NotAllowedError')say(true)})};
+let off=false,here=false,wait;
+const go=()=>{clearTimeout(wait);if(off||!here||calm.matches)v.pause();else{v.play().catch(e=>{if(e.name==='NotAllowedError')say(true)});wait=setTimeout(()=>{if(v.readyState<2&&v.children[1])next()},5e3)}};
+const next=()=>{for(const s of [...v.children])if(s.src===v.currentSrc)s.remove();if(v.firstElementChild){v.load();go()}else{v.remove();b.remove()}};
 const say=x=>{off=x;b.toggleAttribute('data-off',off);b.setAttribute('aria-label',off?b.dataset.play:name);b.hidden=false};
 for(const s of v.querySelectorAll('[media]'))if(!matchMedia(s.media).matches)s.remove();
 v.muted=true;
 v.addEventListener('playing',()=>{v.setAttribute('data-on','');b.hidden=false});
-v.addEventListener('error',()=>{v.removeAttribute('data-on');for(const s of [...v.children])if(s.src===v.currentSrc)s.remove();if(v.firstElementChild){v.load();go()}else{v.remove();b.remove()}});
+v.addEventListener('error',()=>{v.removeAttribute('data-on');next()});
 b.addEventListener('click',e=>{e.preventDefault();say(!off);go()});
 const g=box.closest('.kz-cover-bg');if(g)g.parentNode.append(b);
 box.append(v);v.load();

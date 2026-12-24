@@ -8,7 +8,7 @@ import { expect } from 'vitest';
 import { fontFile } from './font-file.js';
 import { approve, CALLBACK, pkce, type Send } from './oauth-client.js';
 import { Browser, PASSWORD, sendTo } from './people-client.js';
-import { commands, root } from './releases.js';
+import { commands, PNG, root } from './releases.js';
 
 /** A running installation with the site of `fill`. */
 export interface On {
@@ -77,9 +77,9 @@ async function connect(on: On, who: { key: string } | { email: string; password:
   return (await json(await fetch(`${on.url}/_kz/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id, redirect_uri: CALLBACK, resource }) }))).access_token;
 }
 /** What an app that is connected can do: true, or the status that refuses it. */
-async function asApp(on: On, token: string): Promise<unknown> {
+async function asApp(on: On, token: string, name = 'site_get', input: object = {}): Promise<unknown> {
   const r = await fetch(`${on.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'site_get', arguments: {} } }) });
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }) });
   return r.status === 200 ? ((await r.json()) as any).result.structuredContent.ok : r.status;
 }
 
@@ -231,7 +231,8 @@ export const NEW: NewThing[] = [
       const html = await page(on, '/logo');
       expect(html).toContain('/_kz/site/my-logo.');
       expect(html).not.toContain('/_kz/site/gone.');
-      return [(await on.cmd('scripts.list')).scripts, await main(on, '/logo')];
+      // Without the time: a release that knows scripts writes this one again when it takes changes back.
+      return [(await on.cmd('scripts.list')).scripts.map(({ at: _, ...x }: any) => x), await main(on, '/logo')];
     },
     older: async (on) => {
       const html = await page(on, '/logo');
@@ -265,6 +266,90 @@ export const NEW: NewThing[] = [
       const { browser } = on.kept.ann as { browser: Browser };
       expect((await browser.at(sendTo(on.url)).cmd('auth.whoami')).status).toBe(401);
       expect(await asApp(on, on.kept.annsApp)).toBe(401);
+    },
+  },
+  {
+    since: '1.0.4', what: 'item types in an order of their own',
+    make: async (on) => {
+      for (const [id, order] of [['team', 1], ['car', 2]] as const) await on.cmd('types.set', { id, def: { name: id, fields: [{ name: 'role', label: 'Role', type: 'text' }], order } });
+    },
+    read: async (on) => {
+      const types = (await on.cmd('types.list')).types.map((t: any) => [t.id, t.name, t.order]).filter(([id]: string[]) => ['team', 'car'].includes(id!));
+      expect(types.map(([id]: string[]) => id)).toEqual(['team', 'car']);
+      return types;
+    },
+    older: async (on) => {
+      await on.cmd('types.set', { id: 'team', def: { name: 'Our team', fields: [] } });
+      await on.cmd('entries.create', { type: 'team', title: 'Robin' });
+    },
+  },
+  {
+    since: '1.0.4', what: 'a page, an entry and a picture whose names have no Latin letters',
+    make: async (on) => {
+      on.kept.page = (await on.cmd('pages.create', { title: '关于我们', sections: [] })).id;
+      await on.cmd('types.set', { id: 'treatment', def: { name: '项目', fields: [{ name: 'price', label: '价格', type: 'money' }] } });
+      on.kept.entry = (await on.cmd('entries.create', { type: 'treatment', title: '法式美甲', fields: { price: 30 } })).id;
+    },
+    read: async (on) => {
+      expect([on.kept.page, on.kept.entry]).toEqual([expect.stringMatching(/^page-\d+$/), expect.stringMatching(/^treatment-\d+$/)]);
+      return [(await on.cmd('pages.get', { id: on.kept.page })).title, (await on.cmd('entries.get', { id: on.kept.entry })).title];
+    },
+    older: async (on) => {
+      await on.cmd('pages.update', { id: on.kept.page, navTitle: '关于' });
+      expect((await on.cmd('entries.get', { id: on.kept.entry })).title).toBe('法式美甲');
+    },
+  },
+  {
+    since: '1.0.4', what: 'an element of a script as the logo in the header',
+    make: (on) => on.cmd('site.update', { patch: { logo: { src: '/media/team/photo.png', alt: 'Bakery', element: 'my-logo' } } }),
+    read: async (on) => {
+      const brand = /<a class="kzh-brand".*?<\/a>/s.exec(await page(on, '/'))![0];
+      expect(brand).toMatch(/<my-logo[^>]*>.*<img[^>]*alt="Bakery"/s);
+      return [(await on.cmd('site.get')).settings.logo, brand];
+    },
+    older: async (on) => {
+      const { html } = await on.cmd('preview.render', { path: '/', full: true });
+      expect(/<a class="kzh-brand".*?<\/a>/s.exec(html)![0]).toMatch(/^(?!.*my-logo).*<img[^>]*alt="Bakery"/s);
+      await on.cmd('site.update', { patch: { logo: { alt: 'Our bakery' } } });
+    },
+  },
+  {
+    since: '1.0.4', what: 'another picture for phones, in a section and as the poster of a video, and movement inside one step of a scene',
+    make: async (on) => {
+      await on.cmd('theme.setCss', { css: `${(await on.cmd('theme.getCss')).css}.bar{transform:scaleX(var(--kz-step-p,1))}` });
+      await on.cmd('media.upload', { path: 'tall.png', data: PNG, alt: 'The shelf, tall' });
+      await newPage(on, 'phones', 'Phones', '<img src="/media/team/photo.png" mobile-src="/media/tall.png" mobile-sizes="50vw" alt="The shelf"><kz-video mp4="/media/clip.mp4" poster="/media/team/photo.png" mobile-poster="/media/tall.png" mobile-sizes="50vw" alt="A clip"><p>Text of the clip</p></kz-video><div data-kz-pin><ol><li data-kz-step><i class="bar"></i>First</li><li data-kz-step>Second</li></ol></div>');
+    },
+    read: async (on) => {
+      const { html } = await on.cmd('sections.get', { id: 'phones-text' }), shown = await main(on, '/phones');
+      expect(html).toContain('mobile-src="/media/tall.png" mobile-sizes="50vw"');
+      expect(shown.match(/<source media="[^"]*" srcset="[^"]*tall/g)).toHaveLength(2);
+      expect(await page(on, '/')).toContain('var(--kz-step-p,1)');
+      return [html, shown, (await on.cmd('theme.getCss')).css];
+    },
+    older: async (on) => {
+      const { html } = await on.cmd('preview.render', { path: '/phones' });
+      expect(html).toMatch(/<img[^>]*src="\/media\/team\/photo\.png[^"]*"[^>]*alt="The shelf"/);
+      expect(html).toContain('First');
+      await on.cmd('sections.patch', { id: 'phones-text', ops: [{ op: 'setText', path: '0.0', text: 'All pictures' }] });
+    },
+  },
+  {
+    since: '1.0.4', what: 'who changed what since a version, also an app that is no longer connected',
+    make: async (on) => {
+      const apps = async () => (await on.cmd('auth.apps.list')).apps.map((a: any) => a.id) as string[];
+      const others = await apps(), app = await connect(on, { key: on.token });
+      on.kept.version = (await on.cmd('publish', { message: 'Before the app' })).snapshot;
+      expect(await asApp(on, app, 'pages_create', { slug: 'by-the-app', title: 'By the app' })).toBe(true);
+      expect(await asApp(on, app, 'fonts_upload', { family: 'brand-sans', data: fontFile({ weight: 400 }).toString('base64'), license: 'SIL Open Font License 1.1' })).toBe(true);
+      await on.cmd('auth.apps.revoke', { id: (await apps()).find((id) => !others.includes(id)) });
+    },
+    read: async (on) => {
+      const { revisions } = await on.cmd('revisions.list', { since: on.kept.version, limit: 200 });
+      const first = revisions.slice(-2).map((r: any) => [r.entity, r.entityId, r.by.kind, r.by.name, r.by.for?.name]);
+      expect(first).toEqual([['font', 'brand-sans', 'app', 'Example Assistant', 'admin'], ['page', 'by-the-app', 'app', 'Example Assistant', 'admin']]);
+      expect((await on.cmd('revisions.list', { since: 'live' })).total).toBe(0);
+      return revisions.slice(-2);
     },
   },
 ];

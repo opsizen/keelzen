@@ -2,8 +2,8 @@
 // edits the section as HTML and as texts, leaves forms with typed text, creates what the server refuses, saves settings that somebody
 // else changed, publishes, checks the live page, sets up the blog, types on right after dialogs while the page is busy, marks words of a
 // long article with the mouse, writes an article without HTML, undoes a change, rolls back and restores the draft, changes the opening
-// hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, and takes screenshots at 1440
-// and 390 px (failed.png: the moment when a step failed).
+// hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, signs in
+// as a person for every website at two addresses, and takes screenshots at 1440 and 390 px (failed.png: the moment when a step failed).
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
 // npx playwright-core install webkit. Exits non-zero on the first failed step.
@@ -83,8 +83,11 @@ try {
     shooting = false;
   };
   const toast = (re) => page.locator('.toast', { hasText: re }).first().waitFor({ timeout: 10000 });
-  /** The open editor has nothing unsaved; a message from an earlier save does not count. */
-  const saved = () => page.locator('.page-h').getByText('Saved', { exact: true }).waitFor({ timeout: 10000 });
+  /** Nothing typed is left to save, on an article as well as on a page; a message from an earlier save does not count. */
+  const saved = async () => {
+    await page.locator('.write-s.un').waitFor({ state: 'detached', timeout: 10000 });
+    await page.getByText(/changes? (is|are) not saved/).waitFor({ state: 'detached', timeout: 10000 });
+  };
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const apiCall = async (name, input = {}) => {
     const r = await fetch(`${base}/api/cmd/${name}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-keelzen-site': 'demo' }, body: JSON.stringify(input) });
@@ -93,6 +96,17 @@ try {
     return j.data;
   };
   const dialog = page.locator('dialog[open]');
+  const panel = page.locator('dialog.panel[open]');
+  const tab = (name) => page.getByRole('tab', { name, exact: true });
+  /** The picture of a page beside its texts; it has no scripts, so it lies in the document as it is. */
+  const look = page.frameLocator('iframe[title="How the page looks"]');
+  const goLive = panel.getByRole('button', { name: /^Publish \d+ changes?$/ });
+  const toMenu = (name) => page.locator('nav.m').getByRole('link', { name, exact: true }).click();
+  /** Opens the panel of changes from the bar, and waits for its list. */
+  const openPanel = async () => {
+    await page.locator('.bar .state-n').click();
+    await panel.locator('.ch').first().waitFor({ timeout: 15000 });
+  };
   const button = (name, root = page) => root.getByRole('button', { name, exact: true });
   const live = async (at) => {
     const r = await fetch(base + at);
@@ -108,14 +122,12 @@ try {
   await step('sign in with the admin token', async () => {
     await page.getByPlaceholder('kz_…').fill(token);
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await page.getByRole('heading', { name: 'Sites' }).waitFor();
-    await shot('02-sites-1440');
+    await page.waitForURL(/#\/s\/demo$/); // the only site there is
   });
-  await step('open the site dashboard', async () => {
-    await page.getByRole('link', { name: 'Demo Nails' }).first().click();
-    await page.getByText('Live snapshot').waitFor();
-    await page.locator('.kpi .v').first().waitFor();
-    await shot('03-dashboard-1440');
+  await step('a new site opens with its first steps', async () => {
+    await page.getByText('A few steps, and visitors can come.').waitFor();
+    await page.getByText('0 of').or(page.getByText('1 of')).first().waitFor();
+    await shot('03-home-new-1440');
   });
   await inChromium('before the first publish visitors and search engines see only that the website is not published', async () => {
     for (const at of ['/', '/services']) {
@@ -140,72 +152,83 @@ try {
     });
   }
   await inChromium('create a page', async () => {
-    await page.locator('nav.side').getByRole('link', { name: 'Pages' }).click();
-    await page.getByRole('button', { name: 'New page' }).click();
-    const dlg = page.locator('dialog[open]');
-    await dlg.waitFor();
+    await toMenu('Pages');
+    await button('New page').click();
+    await dialog.waitFor();
     await page.keyboard.type('Services'); // the title has the focus
-    check((await dlg.getByLabel(/^Title/).inputValue()) === 'Services', 'the typed title is not in its field');
-    await dlg.getByLabel('Status').selectOption('published');
-    await dlg.getByLabel('Meta description').fill('Manicures, pedicures and nail art in a bright, relaxing salon. Book online in a minute.');
-    await dlg.getByRole('button', { name: 'Create' }).click();
-    await page.getByRole('heading', { name: 'Services' }).waitFor();
+    check((await dialog.getByLabel('Title', { exact: true }).inputValue()) === 'Services', 'the typed title is not in its field');
+    await dialog.getByRole('switch').click();
+    await button('Create', dialog).click();
+    await page.getByRole('heading', { name: 'Services', level: 1 }).waitFor();
     await toast(/Page created/);
+    await tab('Page details').click();
+    await page.getByLabel(/^Description/).fill('Manicures, pedicures and nail art in a bright, relaxing salon. Book online in a minute.');
+    await page.keyboard.press('Control+S');
+    await saved();
+    await tab('Sections').click();
   });
   await inChromium('add a section and edit its HTML in CodeMirror', async () => {
-    await page.getByRole('button', { name: 'Add section' }).click();
-    await page.locator('.text-group').first().waitFor({ timeout: 15000 }); // the texts come first
-    await page.getByRole('tab', { name: 'HTML' }).click();
+    await button('Add section').click();
+    await button('Text', dialog).click();
+    await page.locator('.fg').first().waitFor({ timeout: 15000 }); // the texts come first
+    await tab('HTML').click();
     await page.locator('.cm-content').waitFor({ timeout: 15000 });
     await page.locator('.cm-content').click();
     await page.keyboard.press('Control+A');
     await page.keyboard.insertText('<section data-kz-section="services-1" class="kz-section">\n  <div class="kz-container kz-stack">\n    <h1>Our nail services</h1>\n    <p>Gel manicures, spa pedicures and nail art by <strong>friendly</strong>  technicians.</p>\n    <!-- a note -->\n    <a  class=\'kz-btn\' href="/services" >Book now</a>\n  </div>\n</section>\n');
     await page.keyboard.press('Control+S');
     await saved();
-    await page.frameLocator('.preview iframe').getByRole('heading', { name: 'Our nail services' }).waitFor({ timeout: 10000 });
+    await look.locator('h1', { hasText: 'Our nail services' }).waitFor({ timeout: 10000 });
     await shot('04-section-editor-1440');
-    // The sidebar column runs down the whole page, also when the page is taller than the window.
-    const [col, body] = await page.evaluate(() => ['.side-col', '.body'].map((q) => document.querySelector(q).getBoundingClientRect().height));
-    if (Math.abs(col - body) > 1) throw new Error(`sidebar column is ${col}px tall, page body ${body}px`);
+    // The menu stays where it is, also at the end of a long page.
+    const [top, below] = await page.evaluate(() => { scrollTo(0, 1e6); const r = document.querySelector('.menu').getBoundingClientRect(); scrollTo(0, 0); return [r.top, r.bottom - innerHeight]; });
+    check(Math.abs(top) <= 1 && Math.abs(below) <= 1, `the menu is ${top} px from the top and ${below} px from the end of the window`);
   });
   await inChromium('unsafe HTML is rejected with its fix shown inline', async () => {
     await page.locator('.cm-content').click();
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText('<script>alert(1)</script>');
     await page.keyboard.press('Control+S');
-    await page.locator('.alert.bad').waitFor();
-    const txt = await page.locator('.alert.bad').innerText();
+    await page.locator('.note.bad').waitFor();
+    const txt = await page.locator('.note.bad').innerText();
     if (!/How to fix/.test(txt)) throw new Error('no fix shown: ' + txt);
-    await page.getByRole('button', { name: 'Revert' }).click();
-    await page.locator('dialog[open]').getByRole('button', { name: 'Revert' }).click();
+    await button('Discard').click();
+    await button('Discard', dialog).click();
+    await saved();
   });
   await inChromium('edit a heading and a button in the text view; the rest of the markup keeps every byte', async () => {
     const before = (await apiCall('sections.get', { id: 'services-1' })).html;
-    await page.getByRole('tab', { name: 'Text' }).click();
-    await page.getByRole('group', { name: 'Heading 1' }).getByRole('textbox').fill('Nail services & prices');
-    await page.getByRole('group', { name: 'Button' }).getByRole('textbox').fill('Book a visit');
+    await tab('Text').click();
+    await page.getByRole('textbox', { name: 'Heading', exact: true }).fill('Nail services & prices');
+    await page.getByRole('textbox', { name: 'Button', exact: true }).fill('Book a visit');
     await page.getByLabel('Link address').fill('example.com/book');
     await page.keyboard.press('Control+S');
     await saved();
-    await page.frameLocator('.preview iframe').getByRole('heading', { name: 'Nail services & prices' }).waitFor({ timeout: 10000 });
+    await look.locator('h1', { hasText: 'Nail services & prices' }).waitFor({ timeout: 10000 });
     const after = (await apiCall('sections.get', { id: 'services-1' })).html;
     const want = before.replace('Our nail services', 'Nail services &amp; prices').replace('Book now', 'Book a visit').replace('href="/services"', 'href="https://example.com/book"');
     check(want !== before && after === want, `the section is now ${after}`);
     await shot('04b-section-text-1440');
   });
   await inChromium('leaving with unsaved text asks first', async () => {
-    const field = page.getByRole('group', { name: 'Heading 1' }).getByRole('textbox');
+    const field = page.getByRole('textbox', { name: 'Heading', exact: true });
     await field.fill('Half a thought');
-    await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
+    await toMenu('Pictures & files');
     await button('Cancel', dialog).click();
     check((await field.inputValue()) === 'Half a thought', 'the text is gone');
-    // Back asks at once, however often somebody stayed; staying leaves the address and the way back as they were.
-    const at = page.url();
+    // The page and its sections are one form: between them nobody is asked, and the text stays.
+    const [list, one] = ['#/s/demo/pages/services', page.url().split('/admin/')[1]];
+    const unsaved = page.getByText('1 change is not saved');
+    await page.goBack();
+    await field.waitFor({ state: 'detached' });
+    await unsaved.waitFor();
+    check(page.url().endsWith(list), `Back opened ${page.url()}`);
+    // Back out of the page asks at once, however often somebody stayed; staying leaves the address and the way back as they were.
     for (let i = 0; i < 2; i++) {
       await page.goBack();
       await button('Cancel', dialog).click();
       await dialog.waitFor({ state: 'detached' });
-      check(page.url() === at && (await field.inputValue()) === 'Half a thought', `after Back and Cancel the address is ${page.url()}`);
+      check(page.url().endsWith(list) && await unsaved.isVisible(), `after Back and Cancel the address is ${page.url()}`);
     }
     // Cancel in the moment the question comes, and Back again at once, faster than a hand: each press asks.
     const asked = await page.evaluate(async () => {
@@ -226,31 +249,35 @@ try {
     check(asked === 5, `Back asked ${asked} times and then no more`);
     await button('Cancel', dialog).click();
     await dialog.waitFor({ state: 'detached' });
-    check(page.url() === at && (await field.inputValue()) === 'Half a thought', `after five times Cancel and Back the address is ${page.url()}`);
-    // And then Back with Leave opens the screen from before, and Forward this one again.
+    check(page.url().endsWith(list) && await unsaved.isVisible(), `after five times Cancel and Back the address is ${page.url()}`);
+    // And then Back with Leave opens the screen from before, and Forward this one again, without the text.
     const number = () => page.evaluate(() => history.state.step);
     const n = await number();
     await page.goBack();
     await button('Leave', dialog).click();
-    await field.waitFor({ state: 'detached' });
-    check(page.url().endsWith('#/s/demo/pages/services') && (await number()) === n - 1, `Back and Leave opened ${page.url()} (step ${await number()} after ${n}), not the page`);
+    await unsaved.waitFor({ state: 'detached' });
+    check(page.url().endsWith('#/s/demo/pages') && (await number()) === n - 1, `Back and Leave opened ${page.url()} (step ${await number()} after ${n}), not the list`);
     await page.goForward();
-    await page.getByRole('tab', { name: 'Text' }).click();
+    await page.getByRole('heading', { name: 'Services', level: 1 }).waitFor();
+    check((await unsaved.count()) === 0, 'the text is still there');
+    await page.goForward();
+    await field.waitFor();
+    check(page.url().endsWith(one) && (await field.inputValue()) === 'Nail services & prices', `Forward opened ${page.url()}`);
     await field.fill('Half a thought');
     // Back after Leave, before the next screen has loaded: the text is still there, so it is asked about again.
     let load;
     const held = new Promise((r) => { load = r; });
     await page.route('**/assets/Media-*.js', async (r) => { await held; await r.continue(); });
-    await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
+    await toMenu('Pictures & files');
     await button('Leave', dialog).click();
     await field.waitFor({ state: 'hidden' });
     await page.goBack();
     await field.waitFor();
     check((await field.inputValue()) === 'Half a thought', 'the text went before the next screen came');
-    await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
+    await toMenu('Pictures & files');
     await button('Leave', dialog).click();
     load();
-    await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Pictures & files', exact: true }).waitFor();
     await page.unroute('**/assets/Media-*.js');
   });
   const leave = page.getByText('Leave without saving? Your changes will be lost.');
@@ -268,64 +295,68 @@ try {
     await button('Leave', dialog).click();
     await field.waitFor({ state: 'detached' });
   };
-  const toMenu = (name) => () => page.locator('nav.side').getByRole('link', { name, exact: true }).click();
+  /** The line in the main language; the settings write each language for itself. */
+  const tagline = async () => { const x = (await apiCall('site.get')).settings.tagline; return typeof x === 'string' ? x : x?.en; };
   await inChromium('page settings, SEO and site settings ask before typed text is lost', async () => {
-    await toMenu('Pages')();
-    await page.getByRole('link', { name: 'Services' }).click();
-    await page.locator('.sec-list li').first().waitFor();
-    await asks(page.getByLabel('SEO title'), 'Half a title', () => page.goBack());
-    await toMenu('SEO')();
-    await asks(page.getByLabel('Title template'), '%s at %site', toMenu('Media'));
-    await toMenu('Settings')();
-    await asks(page.getByLabel('Tagline'), 'Half a tagline', toMenu('Media'));
+    await toMenu('Pages');
+    await page.getByRole('link', { name: 'Services', exact: true }).click();
+    await tab('Page details').click();
+    await asks(page.getByLabel(/^Another title for Google/), 'Half a title', () => page.goBack());
+    await toMenu('Search engines');
+    await asks(page.getByLabel('Title in search results: Services'), 'Half a title', () => toMenu('Pictures & files'));
+    await toMenu('Settings');
+    await asks(page.getByLabel(/^Tagline/), 'Half a tagline', () => toMenu('Pictures & files'));
     // A saved form does not ask.
-    await toMenu('Settings')();
-    await page.getByLabel('Tagline').fill('Nails and more');
+    await toMenu('Settings');
+    await page.getByLabel(/^Tagline/).fill('Nails and more');
     await page.locator('.toast', { hasText: 'Saved' }).first().waitFor({ state: 'detached' }); // the message of an earlier save
     await button('Save').click();
     await toast(/Saved/);
-    await toMenu('Media')();
-    await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
-    check((await apiCall('site.get')).settings.tagline === 'Nails and more', 'the tagline was not saved');
+    await toMenu('Pictures & files');
+    await page.getByRole('heading', { name: 'Pictures & files', exact: true }).waitFor();
+    check((await tagline()) === 'Nails and more', 'the tagline was not saved');
   });
   await inChromium('a screen from the side menu starts at its top, and Back leads to the screen before', async () => {
     await page.setViewportSize({ width: 1440, height: 700 });
-    await toMenu('Design')();
+    await toMenu('Design');
     await page.getByText('Fonts of this site').waitFor();
     await page.evaluate(() => scrollTo(0, 1e6));
     check((await page.evaluate(() => scrollY)) > 300, 'the page is too short for this step');
-    await toMenu('Settings')(); // it was open before, so it stands there at once, as long as it is
-    await page.getByLabel('Tagline').waitFor();
+    await toMenu('Settings'); // it was open before, so it stands there at once, as long as it is
+    await page.getByLabel(/^Tagline/).waitFor();
     const y = await page.evaluate(() => scrollY);
     check(y === 0, `the screen starts at ${y} px`);
     await page.goBack();
     await page.getByText('Fonts of this site').waitFor();
     await page.goForward();
-    await page.getByLabel('Tagline').waitFor();
+    await page.getByLabel(/^Tagline/).waitFor();
     await page.setViewportSize({ width: 1440, height: 900 });
   });
   await inChromium('moving a section keeps the typed title and SEO text of the page', async () => {
     const { id } = await apiCall('sections.create', { page: 'services', html: '<section><h2>Second</h2></section>' });
     await page.goto(`${base}/admin/#/s/demo/pages/services`);
-    await page.getByLabel('Title', { exact: true }).fill('Our services');
-    await page.getByLabel('SEO title').fill('Nail services in town');
-    await button('Move down').first().click();
-    await toast(/Order saved/);
-    await page.locator('.sec-list li').first().getByRole('link', { name: id, exact: true }).waitFor();
-    const typed = [await page.getByLabel('Title', { exact: true }).inputValue(), await page.getByLabel('SEO title').inputValue()];
+    await tab('Page details').click();
+    const [title, found] = [page.getByLabel('Title', { exact: true }), page.getByLabel(/^Another title for Google/)];
+    await title.fill('Our services');
+    await found.fill('Nail services in town');
+    await tab('Sections').click();
+    await button('Move “Nail services & prices”').press('ArrowDown');
+    await page.locator('.secs li:first-child', { hasText: 'Second' }).waitFor();
+    await tab('Page details').click();
+    const typed = [await title.inputValue(), await found.inputValue()];
     check(typed.join('|') === 'Our services|Nail services in town', `the form says ${typed}`);
     await shot('04c-page-moved-1440');
-    await button('Save').first().click();
-    await page.locator('.page-h').getByText('Unsaved changes').waitFor({ state: 'detached' });
-    const saved = await apiCall('pages.get', { id: 'services' });
-    check(saved.title === 'Our services' && saved.seo.title === 'Nail services in town' && saved.sections[0] === id, JSON.stringify(saved));
+    await page.keyboard.press('Control+S');
+    await saved();
+    const now = await apiCall('pages.get', { id: 'services' });
+    check(now.title === 'Our services' && now.seo.title === 'Nail services in town' && now.sections[0] === id, JSON.stringify(now));
     await apiCall('sections.delete', { id });
     await apiCall('pages.update', { id: 'services', title: 'Services', seo: { title: null } });
   });
   await inChromium('the form of an entry asks before typed text is lost, and has a date', async () => {
     await apiCall('types.set', { id: 'team', def: { name: 'Team', fields: [{ name: 'photo', label: 'Photo', type: 'image' }] } });
     await page.goto(`${base}/admin/#/s/demo/items/team`);
-    const title = dialog.getByLabel('Title');
+    const title = dialog.getByLabel('Name', { exact: true });
     const typed = async () => { await button('New entry').click(); await title.waitFor(); await page.keyboard.type('Robin'); };
     await typed();
     // Esc in the picture chooser closes only the chooser.
@@ -351,7 +382,8 @@ try {
     await button('Leave', dialog).click();
     await title.waitFor({ state: 'detached' });
     await typed();
-    await dialog.getByLabel('Date').fill('2027-03-04');
+    await dialog.getByText('Place, date and address').click();
+    await dialog.getByLabel(/^Date/).fill('2027-03-04');
     await button('Save', dialog).click();
     await title.waitFor({ state: 'detached' });
     const { entries } = await apiCall('entries.list', { type: 'team' });
@@ -366,12 +398,12 @@ try {
     const translated = await apiCall('pages.create', { slug: 'dich-vu', locale: 'vi', title: 'Dịch vụ của tiệm' });
     const input = (label) => dialog.first().locator('.field', { hasText: new RegExp(`^${label}`) }).locator('input');
     const CASES = [
-      ['page', 's/demo/pages', () => button('New page').click(), { Title: 'What we do', Slug: 'services' }, 'Create', 'The page “Services” has this address already.'],
-      ['server', 's/demo/pages', () => button('New page').click(), { Title: 'For the staff', Slug: 'admin' }, 'Create', 'Keelzen uses this address itself.'],
-      ['translation', 's/demo/pages', () => page.locator('tr', { hasText: 'Services' }).getByRole('button', { name: 'Translate' }).click(), { Title: 'Dịch vụ', Slug: 'dich-vu' }, 'Translate', 'The page “Dịch vụ của tiệm” has this address already.'],
-      ['entry', 's/demo/items/team', () => button('New entry').click(), { Title: 'Another Robin', Slug: 'robin' }, 'Save', 'The entry “Robin” has this address already.'],
-      ['site', '', () => button('New site').click(), { Name: 'Another shop', 'Site id': 'demo' }, 'Create', 'Another site has this id already.'],
-      ['domain', '', () => page.getByRole('button', { name: 'Domain' }).first().click(), { Domain: 'not a domain' }, 'Add', 'This is not a domain.'],
+      ['page', 's/demo/pages', () => button('New page').click(), { Title: 'What we do', Address: 'services' }, 'Create', 'The page “Services” has this address already.'],
+      ['server', 's/demo/pages', () => button('New page').click(), { Title: 'For the staff', Address: 'admin' }, 'Create', 'Keelzen uses this address itself.'],
+      ['translation', 's/demo/pages', () => button('“Services” in Vietnamese').click(), { Title: 'Dịch vụ', Address: 'dich-vu' }, 'Translate', 'The page “Dịch vụ của tiệm” has this address already.'],
+      ['entry', 's/demo/items/team', async () => { await button('New entry').click(); await dialog.getByText('Place, date and address').click(); }, { Name: 'Another Robin', Address: 'robin' }, 'Save', 'The entry “Robin” has this address already.'],
+      ['site', 'sites', () => button('New site').click(), { Name: 'Another shop', 'Site id': 'demo' }, 'Create', 'Another site has this id already.'],
+      ['domain', 'sites', () => page.getByRole('button', { name: 'Domain' }).first().click(), { Domain: 'not a domain' }, 'Add', 'This is not a domain.'],
     ];
     for (const [width, height] of [[390, 844], [1440, 900]]) {
       await page.setViewportSize({ width, height });
@@ -403,12 +435,11 @@ try {
     await page.reload();
   });
   await inChromium('saving the settings asks before it overwrites what somebody else saved, and says who', async () => {
-    const tagline = async () => (await apiCall('site.get')).settings.tagline;
     const asked = dialog.getByText(/ changed the settings on .+, after you opened them/);
     for (const [width, height] of [[390, 844], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       const [mine, theirs] = [`Mine at ${width}`, `Theirs at ${width}`];
-      await page.getByLabel('Tagline').fill(mine);
+      await page.getByLabel(/^Tagline/).fill(mine);
       await apiCall('site.update', { patch: { tagline: theirs } });
       await button('Save').click();
       await asked.waitFor();
@@ -416,7 +447,7 @@ try {
       await shot(`04g-settings-ask-${width}`);
       await button('Cancel', dialog).click();
       check((await tagline()) === theirs, 'it was saved without asking');
-      check((await page.getByLabel('Tagline').inputValue()) === mine, 'the typed text is gone');
+      check((await page.getByLabel(/^Tagline/).inputValue()) === mine, 'the typed text is gone');
       await button('Save').click();
       await button('Overwrite', dialog).click();
       for (let i = 0; (await tagline()) !== mine; i++) {
@@ -428,30 +459,33 @@ try {
   await inChromium('agent adds a contact form (API)', async () => {
     await apiCall('forms.set', { id: 'contact', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'phone', label: 'Phone', type: 'tel', required: true }, { name: 'message', label: 'Message', type: 'textarea' }] });
   });
-  await inChromium('publish the draft', async () => {
-    await page.locator('nav.side').getByRole('link', { name: 'Publish' }).click();
-    await page.getByText('Ready to publish').waitFor({ timeout: 15000 });
-    await page.locator('.pending li', { hasText: 'Services' }).first().waitFor();
-    await page.getByLabel('Message').fill('Add services page');
+  await inChromium('publish the draft from the panel of changes', async () => {
+    const note = async () => { await button('Add a note for the history', panel).click(); await page.keyboard.type('Add services page'); };
+    await openPanel();
+    await panel.locator('.ch', { hasText: 'Services' }).first().waitFor();
+    await note();
     // Somebody else saves while the list is on the screen: it is shown before it can go live.
     await apiCall('pages.create', { slug: 'later', title: 'Saved later' });
-    await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await page.locator('.pending li', { hasText: 'just saved' }).getByText('Saved later').waitFor();
+    await goLive.click();
+    await panel.locator('.ch', { hasText: 'just saved' }).getByText('Saved later').waitFor();
     check((await fetch(base + '/later')).status === 503, 'a change that nobody saw is live');
     await shot('05a-publish-again-1440');
     await apiCall('pages.delete', { id: 'later' });
     await page.reload();
-    await page.getByText('Ready to publish').waitFor({ timeout: 15000 });
-    await page.getByLabel('Message').fill('Add services page');
-    await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    await toast(/Published snapshot #1/);
+    await openPanel();
+    await note();
+    await goLive.click();
+    await panel.getByText('Your changes are live').waitFor();
     await shot('05-publish-1440');
+    await button('Close', panel).click();
+    const { snapshots } = await apiCall('history.list', {});
+    check(snapshots.length === 1 && snapshots[0].message === 'Add services page', JSON.stringify(snapshots));
   });
-  await inChromium('Cloudflare panel shows preflight results (no credentials here)', async () => {
-    await page.getByRole('heading', { name: 'Publish to Cloudflare' }).waitFor();
-    await page.getByRole('button', { name: 'Check account' }).click();
+  await inChromium('the copy at Cloudflare stands in the settings and says what is missing (no credentials here)', async () => {
+    await page.goto(`${base}/admin/#/s/demo/settings/cloudflare`);
+    await button('Check account').click();
     await page.getByText('Account checks').waitFor({ timeout: 15000 });
-    await page.locator('.issues li', { hasText: 'credentials' }).first().waitFor();
+    await page.locator('main li', { hasText: 'credentials' }).first().waitFor();
     await shot('05c-cloudflare-1440');
   });
   await inChromium('live site serves the new page', async () => {
@@ -463,9 +497,10 @@ try {
     const r = await fetch(base + '/_kz/lead', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ form: 'contact', name: 'Ann Lee', phone: '+15555550100', message: 'Gel manicure on Saturday?' }) });
     const j = await r.json();
     if (!j.ok) throw new Error('lead rejected: ' + JSON.stringify(j));
-    await page.locator('nav.side').getByRole('link', { name: 'Forms & leads' }).click();
-    await page.getByText('Ann Lee').first().waitFor();
-    await page.locator('table.tbl select').first().selectOption('contacted');
+    await toMenu('Requests');
+    await page.locator('.inbox-r').getByText('Ann Lee').waitFor();
+    await page.locator('.req blockquote', { hasText: 'Gel manicure' }).waitFor();
+    await page.locator('.track').getByRole('button', { name: 'Contacted' }).click();
     for (let i = 0; i < 40; i++) {
       if ((await apiCall('leads.list', { status: 'contacted', limit: 1 })).total === 1) break;
       if (i === 39) throw new Error('status did not change');
@@ -474,20 +509,20 @@ try {
     await shot('05b-leads-1440');
   });
   await inChromium('email about requests: a warning while nobody is told, then settings, and a test that fails and one that works', async () => {
-    const card = page.locator('.card', { hasText: 'Email about new requests' });
+    const card = page.locator('.box', { hasText: 'Email about new requests' });
     /** Pictures of this state at both widths; nothing is wider than the phone. */
     const both = async (name) => {
       await shot(`${name}-1440`);
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(400); // the menu slides away
-      const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('dialog[open], main .card')].filter((el) => el.getBoundingClientRect().right > 391 || (!el.querySelector('table') && el.scrollWidth > el.clientWidth + 1)).map((el) => el.className || el.localName));
+      const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('dialog[open], main .box')].filter((el) => el.getBoundingClientRect().right > 391 || (!el.querySelector('table') && el.scrollWidth > el.clientWidth + 1)).map((el) => el.className || el.localName));
       check(!wide.length, `${name}: ${wide.join(', ')} is wider than the phone`);
       await shot(`${name}-390`);
       await page.setViewportSize({ width: 1440, height: 900 });
     };
     const { id } = await apiCall('sections.create', { page: 'services', html: '<section class="kz-section"><div class="kz-container"><kz-form name="contact"></kz-form></div></section>' });
-    await page.reload();
-    await card.getByText('Nobody is told when somebody sends this form: contact.').waitFor();
+    await toMenu('Forms');
+    await card.getByText('Nobody gets an email when somebody sends: Contact form.').waitFor();
     await both('05d-email-off');
     await card.getByRole('button', { name: 'Set up email' }).click();
     await dialog.getByLabel('Sent through').selectOption('webhook');
@@ -495,10 +530,10 @@ try {
     await dialog.getByLabel('Webhook address').fill('https://hooks.invalid/requests'); // ".invalid" never exists: the test fails without the internet
     await both('05e-email-settings');
     await dialog.getByRole('button', { name: 'Save' }).click();
-    await card.getByText('▲ On').waitFor();
+    await card.getByText('On', { exact: true }).waitFor();
     await both('05f-email-on');
     await card.getByRole('button', { name: 'Send a test' }).click();
-    await card.getByText('▼ Test not sent').waitFor();
+    await card.getByText('Test not sent').waitFor();
     check(!(await page.content()).includes('hooks.invalid'), 'the stored webhook address is shown again');
     await both('05g-email-failed');
     await apiCall('notifications.set', { provider: 'log' });
@@ -509,27 +544,29 @@ try {
     await page.reload();
   });
   await inChromium('design, media, agents screens render', async () => {
-    for (const [nav, marker, file] of [['Design', 'Contrast', '06-design-1440'], ['Media', 'No media yet', '07-media-1440'], ['Agents & tokens', 'Connect an AI agent', '08-agents-1440'], ['Settings', 'Default language', '09-settings-1440']]) {
-      await page.locator('nav.side').getByRole('link', { name: nav }).click();
+    for (const [nav, marker, file] of [['Design', 'How well each text reads', '06-design-1440'], ['Pictures & files', 'No pictures yet', '07-media-1440'], ['Assistants & keys', 'Connect your first assistant', '08-agents-1440'], ['Settings', 'Name of the website', '09-settings-1440']]) {
+      await toMenu(nav);
       await page.getByText(marker).first().waitFor();
       await shot(file);
     }
   });
   await inChromium('the MCP address shown works from here, also with a domain that does not point here', async () => {
     await apiCall('site.domains.add', { domain: 'example.com' });
-    await page.goto(`${base}/admin/#/s/demo/agents`);
+    await page.goto(`${base}/admin/#/s/demo/agents/connect`);
     await page.reload();
     // ChatGPT cannot open the address of this computer, so it is offered the domain.
-    await page.locator('pre.code', { hasText: 'https://example.com/mcp' }).waitFor();
-    await page.getByRole('tab', { name: 'Other MCP clients' }).click();
-    await page.getByRole('radio', { name: 'https://example.com/mcp' }).waitFor();
-    await page.getByRole('button', { name: 'Fill in my token' }).click();
+    await page.locator('.cn-a code', { hasText: 'https://example.com/mcp' }).waitFor();
+    await shot('08b-connect-1440');
+    await tab('Another program').click();
+    await button('Any other').click();
+    await page.getByRole('radio', { name: /example\.com/ }).waitFor();
+    await button('Fill in my key').click();
     const cfg = JSON.parse(await page.locator('pre.code').innerText());
     const r = await fetch(cfg.url, { method: 'POST', headers: { ...cfg.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'site_get', arguments: {} } }) });
     const text = await r.text();
     if (r.status !== 200 || !text.includes('Demo Nails')) throw new Error(`${cfg.url} -> ${r.status} ${text.slice(0, 200)}`);
-    await page.getByRole('button', { name: 'Hide token' }).click();
-    await shot('08b-agents-domain-1440');
+    await button('Hide my key').click();
+    await shot('08c-connect-program-1440');
     await apiCall('site.domains.remove', { domain: 'example.com' });
   });
   await inChromium('an app gets access on the approval page without JavaScript, stands in the admin, and loses it there', async () => {
@@ -557,11 +594,11 @@ try {
         }
       }
       check(await approval.getByRole('radio', { name: 'Prepare changes, I publish them myself' }).isChecked(), 'the smaller choice is not the one that is made');
-      await approval.getByLabel('Access key of this website').fill('kz_' + 'x'.repeat(32));
+      await approval.getByLabel('Key of this website').fill('kz_' + 'x'.repeat(32));
       await approval.keyboard.press('Enter');
-      await approval.getByRole('alert').getByText('This access key is wrong').waitFor();
+      await approval.getByRole('alert').getByText('This key is wrong').waitFor();
       await approval.screenshot({ path: path.join(out, '32-approval-wrong-key-390.png'), fullPage: true });
-      await approval.getByLabel('Access key of this website').fill(token);
+      await approval.getByLabel('Key of this website').fill(token);
       await approval.getByRole('button', { name: 'Allow' }).click();
       await approval.getByText('Back in the app').waitFor();
       const back = new URLSearchParams(answers[0].split('?')[1]);
@@ -572,20 +609,20 @@ try {
 
       await page.goto(`${base}/admin/#/s/demo/agents`);
       await page.reload();
-      const row = page.locator('tr', { hasText: 'Example Assistant' }).filter({ hasText: 'connected with the token' });
-      await row.getByText('Prepare changes').waitFor();
-      check((await page.locator('main').innerText()).includes('Example Assistant (admin)'), 'the journal does not name the app');
+      const row = page.locator('tr', { hasText: 'Example Assistant' }).filter({ hasText: 'Connected with the key' });
+      await row.getByText('Change the design too, but not publish').waitFor();
+      await page.getByText('Technical log').click();
+      await page.locator('td', { hasText: 'Example Assistant (admin)' }).first().waitFor();
       await shot('33-connected-apps-1440');
-      await page.getByRole('tab', { name: 'Claude', exact: true }).click();
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(300);
       const w = await page.evaluate(() => document.documentElement.scrollWidth);
       check(w <= 392, `the agents screen overflows: ${w}px`);
       await shot('34-connected-apps-390');
       await page.setViewportSize({ width: 1440, height: 900 });
-      await row.getByRole('button', { name: 'End access' }).click();
-      await dialog.getByRole('button', { name: 'End access' }).click();
-      await page.getByText('No connected apps').waitFor();
+      await button('End access Example Assistant').click();
+      await button('End access', dialog).click();
+      await page.getByRole('heading', { name: /^Connect (your first|an) assistant$/ }).waitFor();
       check((await use()).status === 401, 'the app still has access');
       check(!errors.filter((e) => !/status of 403/.test(e)).length, errors.join(' | '));
     } finally {
@@ -593,30 +630,49 @@ try {
       app.close();
     }
   });
+  await inChromium('a new key is shown once, closing without a copy asks, and it ends with one button', async () => {
+    await page.goto(`${base}/admin/#/s/demo/agents`);
+    await page.reload();
+    await button('New key').click();
+    await page.keyboard.type('Weekly backup'); // the name has the focus
+    await dialog.getByRole('radio', { name: 'Look, change nothing' }).check();
+    await button('Create', dialog).click();
+    await dialog.getByText('The key “Weekly backup” is ready').waitFor();
+    const key = await dialog.locator('code').innerText();
+    const use = () => fetch(`${base}/api/cmd/site.get`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'x-keelzen-site': 'demo' }, body: '{}' });
+    check((await use()).status === 200, 'the new key does not work');
+    await button('Done', dialog).click();
+    await dialog.getByText('You have not copied the key').waitFor();
+    await button('Close', dialog.last()).last().click();
+    await dialog.first().waitFor({ state: 'detached' });
+    check(!(await page.content()).includes(key), 'the key is still on the page');
+    await button('End the key Weekly backup').click();
+    await button('End the key', dialog).click();
+    await toast(/The key no longer works/);
+    check((await use()).status === 401, 'the key still works');
+  });
   await inChromium('upload a picture that is bigger than one request takes', async () => {
-    await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
+    await toMenu('Pictures & files');
     // A real PNG header, then filler up to 9 MB.
     const png = Buffer.alloc(9 * 1024 * 1024, 7);
     png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
-    await page.locator('input[type=file]').setInputFiles({ name: 'Big Picture.png', mimeType: 'image/png', buffer: png });
-    await page.locator('.media-card', { hasText: 'big-picture.png' }).waitFor({ timeout: 30000 });
+    await page.locator('main input[type=file]').first().setInputFiles({ name: 'Big Picture.png', mimeType: 'image/png', buffer: png });
+    await page.locator('.file-c', { hasText: 'big-picture.png' }).waitFor({ timeout: 30000 });
     check((await fetch(base + '/media/big-picture.png')).status === 404, 'a picture is public before it is published');
     const back = Buffer.from(await (await fetch(base + '/media/big-picture.png', { headers: { authorization: `Bearer ${token}` } })).arrayBuffer());
     if (!back.equals(png)) throw new Error(`read back ${back.length} other bytes`);
   });
   await inChromium('command palette jumps to a section (Ctrl+K)', async () => {
     await page.keyboard.press('Control+K');
-    await page.getByPlaceholder('Jump to a page, section or screen…').fill('services-1');
+    await page.getByPlaceholder(/^Search or do something/).fill('services-1');
     await dialog.getByRole('option', { name: 'services-1' }).waitFor(); // the pages come from the server
     await page.keyboard.press('Enter');
-    await page.locator('.text-group').first().waitFor({ timeout: 15000 });
+    await page.locator('.fg').first().waitFor({ timeout: 15000 });
   });
   await step('set up the blog from the admin', async () => {
-    await page.locator('nav.side').getByRole('link', { name: 'Dashboard' }).click();
-    check((await page.locator('nav.side').getByRole('link', { name: 'Blog' }).count()) === 0, 'the menu shows a blog that does not exist');
-    await page.getByRole('link', { name: 'Set up a blog' }).click();
+    await toMenu('Blog');
     await button('Set up a blog').click();
-    await page.locator('nav.side').getByRole('link', { name: 'Blog' }).waitFor();
+    await page.getByText('Your blog is ready at /blog').waitFor();
     await page.getByText('No articles in this language').waitFor();
     await shot('16-blog-empty-1440');
   });
@@ -633,8 +689,8 @@ try {
       await dialog.waitFor();
       await typeWhileBusy('Escape', text);
     };
-    await page.getByRole('link', { name: 'New article' }).click();
-    const title = page.getByLabel('Title *');
+    await page.getByRole('link', { name: 'New article' }).first().click();
+    const title = page.getByRole('textbox', { name: 'Title', exact: true });
     await title.click();
     await page.keyboard.type('Soft ');
     await throughPalette('colors');
@@ -665,9 +721,9 @@ try {
     await page.keyboard.press('Control+End');
     await throughPalette(' End');
     check((await code.innerText()).endsWith('</p> End'), `the HTML view: ${await code.innerText()}`);
-    await toMenu('Blog')();
+    await toMenu('Blog');
     await button('Leave', dialog).click();
-    await page.getByRole('link', { name: 'New article' }).waitFor();
+    await page.getByRole('link', { name: 'New article' }).first().waitFor();
   });
   await step('the mouse marks the words under it in a long article, wherever the focus was before, and the page stays where it is', async () => {
     const body = Array.from({ length: 9 }, (_, p) => `<p>${Array.from({ length: 55 }, (_, w) => `p${p + 1}w${w + 1}`).join(' ')}</p>`).join('');
@@ -749,7 +805,7 @@ try {
         const now = await editor.innerText();
         check(now === want, `${name}: the text is now ${now}`);
       };
-      const save = async () => { await button('Save draft').click(); await saved(); };
+      const save = async () => { await button('Save').click(); await saved(); };
       const other = view === 'HTML' ? 'Text' : 'HTML';
       const open = async () => {
         await apiCall('entries.update', { id, fields: { body } });
@@ -757,32 +813,32 @@ try {
         await shown();
       };
       const leaveIt = async () => {
-        await toMenu('Blog')();
+        await toMenu('Blog');
         await button('Leave', dialog).click();
-        await page.getByRole('link', { name: 'New article' }).waitFor();
+        await page.getByRole('link', { name: 'New article' }).first().waitFor();
       };
 
       await open();
       await press('a drag', 'opening the article', async () => undefined, { from: 0 });
-      await press('a double click', 'Save draft', save);
-      await press('a drag', 'Save draft, back to the beginning', save, { from: 8, to: 2 });
-      await press('a drag', 'Save draft, with a word marked', save, { marked: true });
+      await press('a double click', 'Save', save);
+      await press('a drag', 'Save, back to the beginning', save, { from: 8, to: 2 });
+      await press('a drag', 'Save, with a word marked', save, { marked: true });
       for (const [way, leave] of [
-        ['Save draft', save],
-        ['Publish and Cancel', async () => { await button('Publish').click(); await button('Cancel', dialog).click(); }],
+        ['Save', save],
+        ['the panel of changes', async () => { await openPanel(); await button('Close', panel).click(); await panel.waitFor({ state: 'detached' }); }],
         ['a category', () => page.getByRole('checkbox', { name: 'Stories' }).click()],
-        ['the status', async () => { await page.getByLabel('Status').focus(); await page.getByLabel('Status').selectOption('published'); }],
+        ['the switch for visitors', () => page.getByRole('switch', { name: 'On the website' }).click()],
         ['a field at the side', async () => { await page.getByLabel('Title for search engines').click(); await page.keyboard.type('S'); }],
         ...(view === 'HTML' ? [] : [['the link dialog and Cancel', async () => { await button('Link').click(); await button('Cancel', dialog).click(); }]]),
-        ['the command palette and Esc', async () => { await page.locator('.search-btn').click(); await dialog.waitFor(); await page.keyboard.press('Escape'); }],
-        ['the side menu and Cancel', async () => { await toMenu('Media')(); await button('Cancel', dialog).click(); }],
+        ['the command palette and Esc', async () => { await page.locator('.find').click(); await dialog.waitFor(); await page.keyboard.press('Escape'); }],
+        ['the side menu and Cancel', async () => { await toMenu('Pictures & files'); await button('Cancel', dialog).click(); }],
         [`the view ${other} and back`, async () => { await button(other).click(); await editor.waitFor({ state: 'detached' }); await button(view).click(); await editor.waitFor(); }],
-        ['another screen and back', async () => { await toMenu('Media')(); await button('Leave', dialog).click(); await page.getByRole('heading', { name: 'Media', exact: true }).waitFor(); await page.goBack(); await shown(); }],
+        ['another screen and back', async () => { await toMenu('Pictures & files'); await button('Leave', dialog).click(); await page.getByRole('heading', { name: 'Pictures & files', exact: true }).waitFor(); await page.goBack(); await shown(); }],
       ]) await press('a drag', way, leave);
       await leaveIt();
       await open();
       // Everything from the old cursor on.
-      await press('Shift and a click', 'Save draft', save);
+      await press('Shift and a click', 'Save', save);
       // A dialog over the text, while the cursor is out of sight.
       const cursor = await find('p1w3', false);
       await page.mouse.click(cursor.x, cursor.y);
@@ -805,7 +861,7 @@ try {
   // picture, because some load lazily. Not scrollIntoViewIfNeeded: that waits for two frames, and WebKit hardly draws such a preview.
   const loaded = async (img, width) => {
     const show = (x) => x.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    const preview = page.locator('.preview iframe');
+    const preview = page.locator('.preview-box iframe');
     if (await preview.count()) await show(preview);
     await show(img);
     for (let i = 0, w; !(w = await img.evaluate((x) => (x.complete ? x.naturalWidth : 0))) || (width && w !== width); i++) {
@@ -814,12 +870,12 @@ try {
     }
   };
   await step('write an article with a cover, heading, link, list and picture, without HTML', async () => {
-    await page.getByRole('link', { name: 'New article' }).click();
-    await page.getByLabel('Title *').fill('Colors of the season');
+    await page.getByRole('link', { name: 'New article' }).first().click();
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Colors of the season');
     await page.getByRole('textbox', { name: /^Summary/ }).fill('Three soft colors for spring.');
     await page.getByRole('button', { name: 'Choose picture: Cover picture' }).click();
     await dialog.locator('input[type=file]').setInputFiles(picture('Cover.png'));
-    await page.locator('.pic', { hasText: '/media/cover.png' }).waitFor();
+    await page.locator('.pic', { hasText: 'cover.png' }).waitFor();
     const body = page.locator('.ProseMirror');
     await body.click();
     await button('Heading').click();
@@ -847,13 +903,13 @@ try {
     await button('Insert picture', dialog).click();
     await body.locator('img[src^="/media/cover-2.png"]').waitFor();
     await page.locator('.ProseMirror:focus').waitFor();
-    await page.getByLabel('Add to Categories').fill('News');
+    await page.getByRole('textbox', { name: 'Add to Categories' }).fill('News');
     await page.keyboard.press('Enter');
     await page.getByRole('checkbox', { name: 'News' }).waitFor();
     check(await page.getByRole('checkbox', { name: 'News' }).isChecked(), 'the new category is not chosen');
     await page.getByLabel('Date').fill('2027-03-04');
     await shot('17-article-1440');
-    await button('Save draft').click();
+    await button('Save').click();
     await saved();
     await page.waitForURL(/#\/s\/demo\/blog\/edit\/./);
     const { entries } = await apiCall('entries.list', { type: 'article' });
@@ -862,38 +918,43 @@ try {
     check(entries[0].fields.body === want, `the body is ${entries[0].fields.body}`);
     // Nobody else can load the new pictures yet; the form, the text and the preview show them.
     for (const p of ['/media/cover.png', '/media/cover-2.png']) check((await fetch(base + p)).status === 404, `${p} is public before it is published`);
-    const frame = page.frameLocator('.preview iframe');
-    for (const img of [page.locator('.pic-thumb img').first(), body.locator('img'), frame.locator('img[src^="/media/cover.png"]').first(), frame.locator('img[src^="/media/cover-2.png"]')]) await loaded(img);
+    await button('Preview').click();
+    const frame = page.frameLocator('.preview-box iframe');
+    for (const img of [page.locator('.cover img'), body.locator('img'), frame.locator('img[src^="/media/cover.png"]').first(), frame.locator('img[src^="/media/cover-2.png"]')]) await loaded(img);
   });
-  await step('publishing the article lists the other changes first', async () => {
+  await step('Publish on the article opens the list of all that goes live, with the article on top, and nothing is live before a yes', async () => {
     const snapshots = async () => (await apiCall('history.list', {})).snapshots.length;
     const n = await snapshots();
-    await button('Publish').click();
-    await dialog.getByText('This goes live too').waitFor();
-    const list = await dialog.locator('.pending').innerText();
-    check(/Page Blog/.test(list) && /News/.test(list) && !/Colors of the season|cover/.test(list), `the list says ${list}`);
-    await shot('18-goes-live-too-1440');
-    await button('Cancel', dialog).click();
+    const publish = button('Publish', page.locator('.write-h'));
+    await publish.click();
+    await panel.locator('.ch').first().waitFor();
+    check((await panel.locator('.ch').first().innerText()).includes('Colors of the season'), 'the article is not on top');
+    const list = await panel.innerText();
+    for (const x of ['Blog', 'News', 'cover.png', 'cover-2.png']) check(list.includes(x), `the list has no ${x}: ${list}`);
+    await shot('18-goes-live-1440');
+    await button('Close', panel).click();
     check((await snapshots()) === n, 'it was published without asking');
-    await button('Publish').click();
-    await dialog.getByText('This goes live too').waitFor();
+    await publish.click();
+    await panel.locator('.ch').first().waitFor();
     // Somebody else saves a page while the list is open.
     await apiCall('pages.update', { id: 'services', seo: { description: 'Saved while the list was open.' } });
-    await button('Publish all', dialog).click();
-    await dialog.locator('.pending li', { hasText: 'just saved' }).getByText('Services', { exact: true }).waitFor();
+    await goLive.click();
+    await panel.locator('.ch', { hasText: 'just saved' }).getByText('Services', { exact: true }).waitFor();
     check((await snapshots()) === n, 'it was published with a change that nobody saw');
     await shot('18b-goes-live-again-1440');
-    await button('Publish all', dialog).click();
-    await toast(/Published snapshot/);
+    await goLive.click();
+    await panel.getByText('Your changes are live').waitFor();
     check((await snapshots()) === n + 1, 'nothing was published');
+    await button('Close', panel).click();
   });
   await step('the article is on /blog, in the feed, and whole on its own page', async () => {
     for (const at of ['/blog', '/blog/feed.xml', '/blog/category/news']) check((await live(at)).includes('Colors of the season'), `${at} does not show the article`);
     const html = await live('/blog/colors-of-the-season');
     for (const part of ['Soft colors first</h2>', 'href="/services"', '<li>Blush</li>', 'alt="Three bottles of polish"', '/media/cover.png', 'Three soft colors for spring.', 'News']) check(html.includes(part), `the article has no ${part}`);
-    await page.locator('nav.side').getByRole('link', { name: 'Blog' }).click();
-    await page.getByRole('searchbox', { name: 'Search articles' }).fill('news');
-    await page.locator('table.tbl tr', { hasText: 'Colors of the season' }).getByText('Published').waitFor();
+    await toMenu('Blog');
+    const row = page.locator('.arts li', { hasText: 'Colors of the season' });
+    await row.getByText('News').waitFor();
+    check((await row.getByText(/Draft|not live yet/).count()) === 0, 'the list calls a live article a draft');
     await shot('19-blog-1440');
   });
   const tagged = '<p class="kz-lead">Open  every day <kz-icon name="star"></kz-icon></p>\n<p>Come in.</p>';
@@ -904,8 +965,8 @@ try {
     await page.goto(`${base}/admin/#/s/demo/blog/edit/${e.id}`);
     await page.getByText(/open as HTML because .*<kz-icon>/).waitFor();
     await page.locator('.cm-content').waitFor();
-    await page.getByLabel('Title *').fill('New opening hours');
-    await button('Save draft').click();
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('New opening hours');
+    await button('Save').click();
     await saved();
     const now = await apiCall('entries.get', { id: e.id });
     check(now.title === 'New opening hours' && now.fields.body === stored, JSON.stringify(now));
@@ -913,12 +974,12 @@ try {
     await page.locator('.cm-content').click();
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText('<p>Bye.</p>');
-    await button('Save draft').click();
+    await button('Save').click();
     for (let i = 0; (await apiCall('entries.get', { id: e.id })).fields.body !== stored + '<p>Bye.</p>'; i++) {
       check(i < 50, 'the edited HTML was not saved as written');
       await page.waitForTimeout(100);
     }
-    await page.locator('.page-h').getByText('Unsaved').waitFor({ state: 'detached' });
+    await saved();
   });
   await step('saving asks before it overwrites what somebody else saved', async () => {
     const { entries } = await apiCall('entries.list', { type: 'article' });
@@ -926,11 +987,11 @@ try {
     await page.goto(`${base}/admin/#/s/demo/blog/edit/${id}`);
     await page.locator('.ProseMirror h2').waitFor();
     await apiCall('entries.update', { id, fields: { summary: 'Written by an agent.' } });
-    await page.getByLabel('Title *').fill('Colors of the year');
-    await button('Save draft').click();
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Colors of the year');
+    await button('Save').click();
     await button('Cancel', dialog).click();
     check((await apiCall('entries.get', { id })).title === 'Colors of the season', 'it was saved without asking');
-    await button('Save draft').click();
+    await button('Save').click();
     await button('Overwrite', dialog).click();
     await saved();
     const e = await apiCall('entries.get', { id });
@@ -950,26 +1011,53 @@ try {
     check(!/style=|Word|color/.test(html.replace('Soft colors first', '')), html);
     await button('Undo').click();
   });
-  await inChromium('undo a change with the button on the Publish screen; the other changes stay', async () => {
+  await inChromium('take back a change in the history; the other changes stay', async () => {
     const html = (await apiCall('sections.get', { id: 'services-1' })).html;
     await apiCall('sections.patch', { id: 'services-1', ops: [{ op: 'setText', path: '0.0', text: 'A mistake' }] });
     await apiCall('pages.create', { slug: 'team', title: 'Our team' });
-    await page.locator('nav.side').getByRole('link', { name: 'Publish' }).click();
-    await button('Undo: Section services-1').first().click();
-    const side = async (name) => (await dialog.getByRole('region', { name }).locator('li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join('|');
-    await dialog.getByRole('region', { name: 'After' }).waitFor();
-    check((await side('Before')) === 'Heading 1 Nail services & prices' && (await side('After')) === 'Heading 1 A mistake', `it shows ${await side('Before')} -> ${await side('After')}`);
+    await page.waitForTimeout(1100); // the admin reads what happened when the history is opened, though not twice in a second
+    await toMenu('History');
+    await button('All changes').click();
+    await page.locator('.hist-c li', { hasText: 'A mistake' }).getByRole('button', { name: 'Undo: Services' }).click();
+    const side = async (name) => (await dialog.locator('section', { has: page.getByRole('heading', { name, exact: true }) }).locator('li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join('|');
+    await dialog.getByRole('heading', { name: 'This comes back' }).waitFor();
+    const [goes, comes] = [await side('This goes away'), await side('This comes back')];
+    check(goes.endsWith('A mistake') && comes.endsWith('Nail services & prices') && !/\|/.test(goes + comes), `it shows ${goes} -> ${comes}`);
     check(!/<\w/.test(await dialog.innerText()), 'the undo window shows HTML');
     await shot('25-undo-1440');
-    await button('Show the HTML', dialog).click();
+    await button('Show it as code', dialog).click();
     await dialog.locator('pre', { hasText: '<h1>A mistake</h1>' }).waitFor();
     await shot('25b-undo-html-1440');
     await button('Undo', dialog).click();
-    await toast(/Change undone/);
+    await toast(/Undone/);
     check((await apiCall('sections.get', { id: 'services-1' })).html === html, 'the section is not as it was');
     check((await apiCall('pages.get', { id: 'team' })).title === 'Our team', 'the page made after the mistake is gone');
   });
-  await inChromium('a rollback says that the draft is newer and offers to restore it; drafts survive', async () => {
+  await inChromium('a new font and a new script count in the bar, stand in the list of changes, and go back from there', async () => {
+    const waiting = async () => { const now = await apiCall('publish.pending'); return now.added.length + now.changed.length + now.removed.length; };
+    const inBar = async () => Number(/\d+/.exec(await page.locator('.bar .state-n').innerText())?.[0] ?? 0);
+    await page.reload();
+    await page.locator('.bar .state-n').waitFor();
+    const before = await inBar(); // a new page and its sections are one change there
+    await apiCall('scripts.set', { id: 'door-bell', code: 'customElements.define("door-bell", class extends HTMLElement {});', description: 'A bell' });
+    await apiCall('fonts.upload', { family: 'brand-sans', name: 'Brand Sans', data: fs.readFileSync(path.join(root, 'assets/fonts/inter-latin-400-normal.woff2')).toString('base64') });
+    const n = await waiting();
+    await page.reload();
+    await page.locator('.bar .state-n').waitFor();
+    check((await inBar()) === before + 2, `the bar says ${await inBar()}, before it was ${before}`);
+    await openPanel();
+    for (const name of ['Brand Sans', 'door-bell']) await panel.locator('.ch', { hasText: name }).waitFor();
+    await shot('25c-files-wait-1440');
+    for (const name of ['Brand Sans', 'door-bell']) {
+      await panel.locator('.ch', { hasText: name }).getByRole('button', { name: /^Undo/ }).click();
+      await panel.locator('.ch.gone', { hasText: name }).getByRole('button', { name: /^Put it back/ }).waitFor();
+    }
+    check((await waiting()) === n - 2, 'more or less than the two went back');
+    check((await apiCall('scripts.list')).scripts.length === 0 && !(await apiCall('fonts.list')).fonts.some((f) => f.site), 'the font or the script is still there');
+    check((await inBar()) === before, `the bar still says ${await inBar()}`);
+    await button('Close', panel).click();
+  });
+  await inChromium('going back to an older version says what happens to the newer changes, and takes them back when asked; drafts survive', async () => {
     await apiCall('publish', { message: 'With a team page' });
     await apiCall('pages.create', { slug: 'soon', title: 'Not ready yet', status: 'draft' });
     // Both are published in the version that comes back, and somebody is rewriting them.
@@ -977,14 +1065,16 @@ try {
     await apiCall('pages.update', { id: 'services', status: 'draft' });
     await apiCall('sections.patch', { id: 'services-1', ops: [{ op: 'setText', path: '0.0', text: 'Services, rewritten' }] });
     await apiCall('entries.update', { id: article, status: 'draft', fields: { summary: 'Summary, rewritten' } });
-    await page.reload();
     const { snapshots } = await apiCall('history.list', {});
-    await page.locator('table.tbl tr', { hasText: `#${snapshots[1].id}` }).getByRole('button', { name: 'Roll back' }).click();
-    await button('Roll back', dialog).click();
-    await dialog.getByText('The draft still holds the newer state').waitFor();
-    await shot('26-rolled-back-1440');
-    await button('Restore draft', dialog).click();
-    await dialog.getByText('Kept, because a snapshot holds no drafts').waitFor();
+    await page.goto(`${base}/admin/#/s/demo/history/${snapshots[1].id}`);
+    await page.reload();
+    await button('Go back to this version').click();
+    await dialog.getByRole('radio', { name: /^Keep them here/ }).waitFor();
+    check(await dialog.getByRole('radio', { name: /^Keep them here/ }).isChecked(), 'the newer changes go away unless somebody notices');
+    await dialog.getByRole('radio', { name: /^Undo them too/ }).check();
+    await shot('26-go-back-1440');
+    await button('Go back to this version', dialog).click();
+    await dialog.getByText('Drafts that stayed').waitFor();
     for (const title of ['Not ready yet', 'Colors of the year', 'Our team']) await dialog.getByText(title).waitFor();
     await shot('27-restored-1440');
     await button('OK', dialog).click();
@@ -997,29 +1087,30 @@ try {
     check((await live('/services')).includes('Nail services'), 'the live page shows the draft');
   });
   await inChromium('Vietnamese UI', async () => {
-    await page.locator('.top .lang select').selectOption('vi');
-    await page.locator('nav.side').getByRole('link', { name: 'Tổng quan' }).click();
-    await page.getByText('Bản đang chạy').waitFor();
-    await shot('10-dashboard-vi-1440');
+    const language = async (name, to) => { await page.locator('.me-btn').click(); await page.getByLabel(name, { exact: true }).selectOption(to); await page.keyboard.press('Escape'); };
+    await language('Interface language', 'vi');
+    await toMenu('Trang chính');
+    await page.getByRole('heading', { name: 'Bạn hay sửa' }).waitFor();
+    await shot('10-home-vi-1440');
     const { entries } = await apiCall('entries.list', { type: 'article' });
-    for (const [hash, marker, file] of [['blog', 'Bài viết của blog|Các bài viết', '20-blog-vi-1440'], [`blog/edit/${entries[0].id}`, 'Địa chỉ và tìm kiếm', '21-article-vi-1440'], ['pages/services/sections/services-1', 'Địa chỉ liên kết|Nội dung', '22-section-vi-1440'], ['publish', 'Những gì sẽ lên site', '23-publish-vi-1440'], ['settings', 'Biểu tượng site', '24-settings-vi-1440'], ['business', 'Giờ mở cửa', '25-business-vi-1440']]) {
+    for (const [hash, marker, file] of [['blog', 'Tin tức, mẹo và câu chuyện', '20-blog-vi-1440'], [`blog/edit/${entries[0].id}`, 'Trên Google', '21-article-vi-1440'], ['pages/services/sections/services-1', 'Địa chỉ liên kết|Nội dung', '22-section-vi-1440'], ['history', 'Đã thay đổi gì', '23-history-vi-1440'], ['settings', 'Biểu tượng trên thẻ trình duyệt', '24-settings-vi-1440'], ['business', 'Giờ mở cửa', '25-business-vi-1440']]) {
       await page.goto(`${base}/admin/#/s/demo/${hash}`);
       await page.getByText(new RegExp(marker)).first().waitFor();
       await page.waitForTimeout(300);
       // The list of warnings names places like settings.icon.
       const text = await page.locator('main').evaluate((m) => { const c = m.cloneNode(true); for (const x of c.querySelectorAll('.issues')) x.remove(); return c.textContent; });
-      const raw = text.match(/\b(blog|body|business|common|kind|pending|pic|publish|sections|settings|text)\.[a-z]\w*/i);
+      const raw = text.match(/\b(blog|body|business|common|home|kind|list|log|panel|pending|pic|publish|sections|settings|state|text|write)\.[a-z]\w*/);
       check(!raw, `${hash} shows the key ${raw?.[0]}`);
       await shot(file);
     }
-    await page.locator('.top .lang select').selectOption('en');
+    await language('Ngôn ngữ giao diện', 'en');
   });
   await inChromium('phone width (390): no horizontal overflow, menu works', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { entries } = await apiCall('entries.list', { type: 'article' });
     for (const [hash, file] of [['blog', '16-blog-390'], ['blog/new', '17-article-new-390'], ...entries.map((e, i) => [`blog/edit/${e.id}`, `18-article-${i + 1}-390`]), ['settings', '19-settings-390'], ['business', '19b-business-390'], ['seo', '20-seo-390'], ['', '11-dashboard-390'], ['pages', '12-pages-390'], ['pages/services/sections/services-1', '13-editor-390'], ['publish', '14-publish-390'], ['leads', '15-leads-390']]) {
       await page.goto(`${base}/admin/#/s/demo/${hash}`);
-      await page.locator('.page-h h1').waitFor();
+      await page.locator('main :is(h1, h2, .title):visible').first().waitFor(); // while a section is open, its name stands there and not that of the page
       await page.waitForTimeout(300);
       const w = await page.evaluate(() => document.documentElement.scrollWidth);
       if (w > 392) throw new Error(`${hash || 'dashboard'} overflows: ${w}px`);
@@ -1032,14 +1123,69 @@ try {
     }
     await page.goto(`${base}/admin/#/s/demo/blog/new`);
     await page.getByRole('button', { name: 'Choose picture: Cover picture' }).click();
-    await dialog.locator('.media-card').first().waitFor();
+    await dialog.locator('.file-c').first().waitFor();
     const box = await dialog.evaluate((d) => [d.getBoundingClientRect().right, d.scrollWidth - d.clientWidth]);
     check(box[0] <= 390 && box[1] <= 0, `the picture chooser is too wide: ${box}`);
     await shot('21-pictures-390');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Menu' }).click();
-    await page.locator('nav.side.open').getByRole('link', { name: 'Media' }).click();
-    await page.locator('.media-card').first().waitFor();
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.locator('dialog.sheet').getByRole('link', { name: 'People' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Content' }).click();
+    await page.locator('dialog.sheet').getByRole('link', { name: 'Pictures & files' }).click();
+    await page.locator('.file-c').first().waitFor();
+  });
+  await inChromium('old addresses get a page from the list, many come in by paste, and the check says what works', async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${base}/admin/#/s/demo/redirects`);
+    await page.reload();
+    await page.getByLabel('Old address').fill('/our-news.html');
+    const to = page.getByRole('combobox', { name: 'Leads to' });
+    await to.focus();
+    await page.keyboard.type('blog');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    check((await to.inputValue()) === '/blog', `the page chosen by keyboard is ${await to.inputValue()}`);
+    await button('Add').click();
+    await toast(/Added/);
+    await button('Paste many').click();
+    await page.keyboard.insertText('/a.html\t/blog\nRedirect 301 /b.html /nowhere\n/c.html');
+    await dialog.getByText('No new address').waitFor();
+    await shot('28a-redirects-paste-1440');
+    await button('Add 2 redirects', dialog).click();
+    await toast(/Added 2 redirects/);
+    await apiCall('publish', { message: 'Old addresses' });
+    await page.reload();
+    await button('Check them').click();
+    const row = (from) => page.locator('main li', { hasText: from });
+    await row('/our-news.html').getByText('Works', { exact: true }).waitFor();
+    await row('/b.html').getByText('No page there').waitFor();
+    await shot('28b-redirects-1440');
+    await button('Delete /b.html').click();
+    await button('Delete', dialog).click();
+    await row('/b.html').waitFor({ state: 'detached' });
+    const { redirects } = await apiCall('redirects.list', {});
+    check(redirects.length === 2, JSON.stringify(redirects));
+    for (const { from } of redirects) await apiCall('redirects.delete', { from });
+  });
+  await inChromium('the search texts of several pages are written in one table and saved together', async () => {
+    await toMenu('Search engines');
+    await page.reload();
+    await page.getByRole('textbox', { name: 'Title in search results: Services', exact: true }).fill('Nail services in town');
+    const first = page.getByRole('textbox', { name: /^Text in search results: / }).first();
+    await first.focus();
+    await page.keyboard.press('Enter'); // on to the next page
+    const second = await page.evaluate(() => document.activeElement.getAttribute('aria-label'));
+    check(/^Text in search results: /.test(second) && second !== (await first.getAttribute('aria-label')), `Enter leads to ${second}`);
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('What is new in the salon, season by season.');
+    await page.locator('main aside').getByText('What is new in the salon').first().waitFor(); // as Google shows it
+    await shot('28c-search-1440');
+    await button('Save').click();
+    await toast(/Saved/);
+    const { pages } = await apiCall('pages.list', {});
+    const seo = await Promise.all(pages.filter((p) => p.locale === 'en').map(async (p) => (await apiCall('pages.get', { id: p.id })).seo));
+    check(seo.some((x) => x.title === 'Nail services in town') && seo.some((x) => x.description === 'What is new in the salon, season by season.'), JSON.stringify(seo));
   });
   await inChromium('the draft pictures of a second site show in the admin on the address of the first', async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1056,24 +1202,25 @@ try {
     await second('media.upload', { path: 'cover.png', data: testPng(320, 200).toString('base64'), alt: 'Shelves' });
     const { id } = await second('entries.create', { type: 'article', title: 'Second story', status: 'draft', fields: { cover: '/media/cover.png', body: '<p>Look:</p><img src="/media/cover.png" alt="Shelves">' } });
     await page.goto(`${base}/admin/#/s/second/media`);
-    await loaded(page.locator('.media-card img'), 320);
+    await loaded(page.locator('.file-c img'), 320);
     await page.goto(`${base}/admin/#/s/second/blog/edit/${id}`);
-    for (const img of [page.locator('.pic-thumb img').first(), page.locator('.ProseMirror img'), page.frameLocator('.preview iframe').locator('main img').first()]) await loaded(img, 320);
+    await button('Preview').click();
+    for (const img of [page.locator('.cover img'), page.locator('.ProseMirror img'), page.frameLocator('.preview-box iframe').locator('main img').first()]) await loaded(img, 320);
     await shot('28-second-site-1440');
     check((await fetch(`${base}/media/cover.png?site=second`)).status === 404, 'a visitor gets the draft picture of the second site');
   });
-  await inChromium('publishing an article lists a new file whose name is only a part of the name of its cover', async () => {
+  await inChromium('Publish on an article names its new cover, and also a new file whose name is a part of the name of the cover', async () => {
     await apiCall('publish', { message: 'Nothing else is waiting' });
     await apiCall('media.upload', { path: 'flyer.svg.png', data: testPng(320, 200).toString('base64'), alt: 'Flyer' });
     await apiCall('media.upload', { path: 'flyer.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>').toString('base64'), alt: 'Not for the public yet' });
     const { id } = await apiCall('entries.create', { type: 'article', title: 'Our flyer', status: 'draft', fields: { cover: '/media/flyer.svg.png', body: '<p>Here it is.</p>' } });
     await page.goto(`${base}/admin/#/s/demo/blog/edit/${id}`);
-    await button('Publish').click();
-    await dialog.getByText('This goes live too').waitFor();
-    const files = await dialog.locator('.pending code').allInnerTexts();
-    check(files.join('|') === 'flyer.svg', `the list says ${files}`);
+    await button('Publish', page.locator('.write-h')).click();
+    await panel.locator('.ch', { hasText: 'flyer.svg.png' }).waitFor();
+    const files = (await panel.locator('.ch-t span').allInnerTexts()).filter((x) => x.startsWith('flyer')).sort();
+    check(files.join('|') === 'flyer.svg|flyer.svg.png', `the list says ${files}`);
     await shot('29-similar-file-1440');
-    await button('Cancel', dialog).click();
+    await button('Close', panel).click();
     check((await fetch(base + '/media/flyer.svg')).status === 404, 'the file is public without a yes');
   });
   await inChromium('a restored page and a draft article that took its address can both be opened', async () => {
@@ -1083,17 +1230,19 @@ try {
     const { snapshot } = await apiCall('publish', { message: 'With a spring page' });
     await apiCall('pages.delete', { id: 'spring' });
     const { id } = await apiCall('entries.create', { type: 'article', slug: 'spring', title: 'Spring article', status: 'draft', fields: { body: '<p>Text of the spring article</p>' } });
-    await page.goto(`${base}/admin/#/s/demo/publish`);
-    await page.locator('table.tbl tr', { hasText: `#${snapshot}` }).getByRole('button', { name: 'Restore draft' }).click();
-    await button('Restore draft', dialog).click();
-    await dialog.getByText('has the address spring, so this draft is now spring-draft').waitFor();
+    await page.goto(`${base}/admin/#/s/demo/history/${snapshot}`);
+    await page.locator('.hist-d').getByRole('button', { name: 'More about this version' }).click();
+    await page.getByRole('button', { name: /^Go on working from here/ }).click();
+    await button('Go on working from here', dialog).click();
+    await dialog.getByText('has the address spring again, so this draft is now at spring-draft').waitFor();
     await shot('30-new-address-1440');
     await button('OK', dialog).click();
-    const frame = page.frameLocator('.preview iframe');
+    const frame = page.frameLocator('.preview-box iframe');
     await page.goto(`${base}/admin/#/s/demo/blog/edit/${id}`);
+    await button('Preview').click();
     await frame.getByText('Text of the spring article').waitFor();
     await page.goto(`${base}/admin/#/s/demo/pages/spring`);
-    await frame.getByText('Text of the spring page').waitFor();
+    await look.getByText('Text of the spring page').waitFor();
     for (const [at, text] of [['/blog/spring', 'Text of the spring page'], ['/blog/spring-draft', 'Text of the spring article']]) {
       const r = await apiCall('preview.render', { path: at });
       check(r.status === 200 && r.html.includes(text), `the preview of ${at} does not show "${text}"`);
@@ -1110,14 +1259,15 @@ try {
     desk.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
     await desk.addInitScript((k) => sessionStorage.setItem('kz.token', k), key);
     await desk.goto(`${base}/admin/#/s/demo`);
-    await desk.locator('.quick').getByRole('link', { name: 'Hours, phone, address' }).click();
+    await desk.locator('.ways').getByRole('link', { name: 'Hours & contact' }).click();
     const field = (name) => desk.getByLabel(name);
     /** Tab until the field has the focus; it must not lie under the header or the bar with the button. */
     const reach = async (what) => {
       for (let i = 0; !(await focused(what)); i++) { check(i < 60, 'the Tab key does not lead there'); await desk.keyboard.press('Tab'); }
       check(await what.evaluate((el) => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), 'the field with the focus is covered');
     };
-    await field('Monday: opens').focus();
+    await reach(desk.getByRole('button', { name: /^Sunday/ })); // on a phone a day opens when it is chosen
+    await desk.keyboard.press('Enter');
     await reach(field('Sunday: closes'));
     await desk.keyboard.type('5:00 P');
     await reach(field(/^Phone(?! as)/));
@@ -1130,7 +1280,7 @@ try {
     await desk.keyboard.press('Control+A');
     await desk.keyboard.type('+1 555 555 0199');
     await desk.keyboard.press('Enter');
-    await desk.getByText('Saved as a draft').waitFor();
+    await desk.getByText(/^Saved\. Visitors see it after/).waitFor();
     await desk.screenshot({ path: path.join(out, '32-business-saved-390.png') });
     await theirs.close();
     await apiCall('publish', { message: 'New hours on Sunday' });
@@ -1143,18 +1293,73 @@ try {
     check((await page.getByLabel('Sunday: closes').inputValue()) === '17:00', 'the screen shows other hours');
     await shot('33-business-1440');
   });
+  await inChromium('an undo in the panel changes the screen behind it, a second tap takes nothing else, and it can be put back', async () => {
+    const stored = async () => (await apiCall('site.get')).settings.announcement?.text ?? null;
+    await apiCall('site.update', { patch: { announcement: { text: 'Closed on Monday' } } });
+    await apiCall('pages.update', { id: 'visit', title: 'Come and see us' });
+    await page.reload();
+    const shown = async (text) => { for (let i = 0; i < 100; i++) { if ((await page.evaluate((x) => [...document.querySelectorAll('main input')].some((el) => el.value === x), 'Closed on Monday')) === text) return; await page.waitForTimeout(100); } throw new Error(`the screen behind ${text ? 'does not show' : 'still shows'} the line`); };
+    await shown(true);
+    await openPanel();
+    const row = panel.locator('.ch', { hasText: 'Line at the top' });
+    const other = panel.locator('.ch', { hasText: 'Come and see us' });
+    await row.getByRole('button', { name: /^Undo/ }).dblclick();
+    await row.getByRole('button', { name: /^Put it back/ }).waitFor();
+    await shown(false);
+    check((await stored()) === null, 'the line is still stored');
+    await other.getByRole('button', { name: /^Undo/ }).waitFor(); // the second tap did not take this one back
+    await shot('34-undone-1440');
+    await row.getByRole('button', { name: /^Put it back/ }).click();
+    await row.getByRole('button', { name: /^Undo/ }).waitFor();
+    await shown(true);
+    check((await stored()) === 'Closed on Monday', 'the line is not back');
+    await button('Close', panel).click();
+  });
+  await inChromium('"View site" opens the page that is open here, and the search finds a screen by the words of an owner', async () => {
+    const view = async () => new URL(await page.locator('.bar a.view').getAttribute('href')).pathname;
+    check((await view()) === '/', `on this screen it opens ${await view()}`);
+    await page.goto(`${base}/admin/#/s/demo/pages/visit`);
+    await page.locator('.bar a.view[href$="/visit"]').waitFor();
+    await page.keyboard.press('Control+K');
+    await page.getByPlaceholder(/^Search or do something/).fill('holiday');
+    await dialog.getByRole('option', { name: /^Close or change a day/ }).waitFor();
+    await shot('35-search-1440');
+    await page.keyboard.press('Enter');
+    await dialog.getByRole('heading', { name: 'Close or change a day' }).waitFor();
+    await shot('36-day-1440');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+  });
+  await inChromium('on a phone the menu is closed after Cancel in the question about unsaved text, and an address with a broken % keeps the menu', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/admin/#/s/demo/business`);
+    const phone = page.getByLabel(/^Phone(?! as)/);
+    const was = await phone.inputValue();
+    await phone.fill('+1 555 555 0111');
+    await page.getByRole('button', { name: 'More' }).click();
+    await shot('37-more-390');
+    await page.locator('dialog.sheet').getByRole('link', { name: 'People' }).click();
+    await button('Cancel', dialog).click();
+    await dialog.waitFor({ state: 'detached' });
+    check((await phone.inputValue()) === '+1 555 555 0111' && page.url().endsWith('/business'), 'the text or the address is not as it was');
+    await phone.fill(was);
+    await page.goto(`${base}/admin/#/s/demo/100%`);
+    await page.getByText('This page of the admin does not exist.').waitFor();
+    check(await page.getByRole('button', { name: 'More' }).isVisible(), 'the menu is gone');
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
   await step('when the key ends while somebody types, the text is still there after signing in again', async () => {
     const make = async () => apiCall('auth.tokens.create', { name: 'desk', scopes: ['content'], site: 'demo' });
     const [first, second] = [await make(), await make()];
     const theirs = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const desk = await theirs.newPage();
     await desk.goto(`${base}/admin/#/s/demo/business`);
-    const signIn = async (key) => { await desk.getByLabel('Access token').fill(key); await desk.keyboard.press('Enter'); };
+    const signIn = async (key) => { await desk.getByPlaceholder('kz_…').fill(key); await desk.keyboard.press('Enter'); };
     await signIn(first.token);
     const email = desk.getByLabel('Email', { exact: true });
     await email.fill('desk@example.com');
     await apiCall('auth.tokens.revoke', { id: first.id });
-    await desk.getByRole('button', { name: 'Save' }).click();
+    await desk.keyboard.press('Enter'); // saves; or the page has asked the server for something meanwhile, and the question stands there already
     const over = desk.locator('dialog.over');
     await over.getByText('what you typed is still here').waitFor();
     await desk.screenshot({ path: path.join(out, '34-sign-in-again-390.png') });
@@ -1165,9 +1370,65 @@ try {
     await over.waitFor({ state: 'detached' });
     check((await email.inputValue()) === 'desk@example.com', 'the text is gone');
     await desk.getByRole('button', { name: 'Save' }).click();
-    await desk.getByText('Saved as a draft').waitFor();
+    await desk.getByText(/^Saved\. Visitors see it after/).waitFor();
     await theirs.close();
     check((await apiCall('site.get')).settings.business.email === 'desk@example.com', 'the text was not saved');
+  });
+  // Last, because the steps before count on the only site there is.
+  await inChromium('somebody who may work on every website starts on that of the address, or chooses from the list, and gets on everywhere', async () => {
+    await apiCall('site.create', { slug: 'garden', name: 'Garden Club', domains: ['garden.localhost'] });
+    const { link } = await apiCall('people.invite', { name: 'Kim Every', email: 'kim@example.com', role: 'publish' });
+    const password = 'four green boats on land';
+    const open = async (address, size) => {
+      const p = await (await browser.newContext({ viewport: size })).newPage();
+      p.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(`every website, ${p.url()}: ${m.text()}`); });
+      await p.goto(address);
+      return p;
+    };
+    const kim = await open(`http://server.localhost:${port}/admin/${new URL(link).hash}`, { width: 1440, height: 900 });
+    await kim.getByLabel('New password').fill(password);
+    await kim.keyboard.press('Enter');
+    await kim.getByRole('heading', { name: 'Sites', level: 1 }).waitFor();
+    await kim.getByRole('link', { name: 'Garden Club' }).waitFor();
+    const rows = await kim.locator('main tbody tr').allInnerTexts();
+    check(['Demo Nails', 'Garden Club'].every((n) => rows.some((x) => x.includes(n))), `the list does not have both websites: ${rows.join(' | ')}`);
+    check(await kim.locator('main').getByRole('button').count() === 0, 'the list offers what only an admin may do');
+    await kim.screenshot({ path: path.join(out, '35-sites-every-1440.png') });
+    await kim.getByRole('link', { name: 'Demo Nails' }).click();
+    await kim.waitForURL(/#\/s\/demo$/);
+    const links = kim.locator('nav.m a');
+    await links.first().waitFor();
+    for (let i = 0, n = await links.count(); i < n; i++) {
+      await links.nth(i).click();
+      await kim.locator('main h1').first().waitFor();
+      await kim.waitForTimeout(300);
+      await kim.waitForFunction(() => !document.querySelector('main .loading'));
+      check(await kim.locator('main .note.bad, main [role="alert"]').count() === 0, `an error stands on ${kim.url()}`);
+    }
+    await kim.locator('.menu .switch').click();
+    await kim.locator('.menu .drop-menu').getByRole('link', { name: 'Garden Club' }).click();
+    await kim.waitForURL(/#\/s\/garden$/);
+    await kim.context().close();
+
+    const there = await open(`http://garden.localhost:${port}/admin/`, { width: 390, height: 844 });
+    await there.getByLabel('Email').fill('kim@example.com');
+    await there.getByLabel('Password', { exact: true }).fill(password);
+    await there.keyboard.press('Enter');
+    await there.waitForURL(/#\/s\/garden$/);
+    await there.getByText('A few steps, and visitors can come.').waitFor();
+    await there.screenshot({ path: path.join(out, '36-home-of-the-address-390.png') });
+    await there.context().close();
+
+    // Whoever has one website is there at every address, and reads nothing of the other.
+    const { token: own } = await apiCall('auth.tokens.create', { name: 'one', scopes: ['publish'], site: 'demo' });
+    const one = await open(`http://garden.localhost:${port}/admin/#/sites`, { width: 1440, height: 900 });
+    await one.getByRole('button', { name: 'Use a key' }).click();
+    await one.getByPlaceholder('kz_…').fill(own);
+    await one.keyboard.press('Enter');
+    await one.waitForURL(/#\/s\/demo$/);
+    await one.locator('.menu .switch', { hasText: 'Demo Nails' }).waitFor();
+    check(await one.locator('.menu button.switch').count() === 0 && !(await one.locator('body').innerText()).includes('Garden'), 'the other website shows');
+    await one.context().close();
   });
   // Expected noise: the unsafe-HTML step gets a 400 on purpose.
   const relevant = consoleErrors.filter((e) => !/favicon|status of 400/.test(e));

@@ -6,6 +6,7 @@ import { useSession } from '../lib/session';
 import { useI18n, useT } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Face } from '../ui/parts';
 
 type Role = Exclude<Scope, 'read'>;
 interface Person { id: string; name: string; email: string; role: Role; site: string | null; hasPassword: boolean; invitedUntil?: string; devices: number; lastSeenAt?: string }
@@ -35,17 +36,17 @@ export default function People({ site }: { site?: string }) {
       <PageHead title={t('nav.people')} sub={t('people.sub')} actions={add} />
       <Card pad={false}>
         {list.error ? <ErrorBox error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : list.data.people.length === 0 ? <Empty icon="people" title={t('people.empty')}>{t('people.emptyHint')}</Empty> : (
-          <div className="tbl-wrap">
+          <div className="tbl-w">
             <table className="tbl fold">
               <thead><tr><th>{t('people.person')}</th><th>{t('people.role')}</th><th>{t('people.site')}</th><th>{t('people.seen')}</th><th /></tr></thead>
               <tbody>
                 {list.data.people.map((p) => (
                   <tr key={p.id}>
-                    <td><b>{p.name}</b>{p.id === s.me.id && <> <Tag kind="info">{t('people.you')}</Tag></>}<div className="sub">{p.email}</div></td>
-                    <td><Tag kind={p.role === 'admin' ? 'warn' : 'mute'}>{t('role.' + p.role)}</Tag></td>
+                    <td><span className="row"><Face name={p.name} size={38} /><span className="grow"><b>{p.name}</b>{p.id === s.me.id && <> <Tag>{t('people.you')}</Tag></>}<span className="sub block wrap-any">{p.email}</span></span></span></td>
+                    <td><Tag kind={p.role === 'admin' ? 'info' : 'mute'}>{t('role.' + p.role)}</Tag></td>
                     <td>{nameOf(p.site)}</td>
                     <td className="sub">{state(p)}</td>
-                    <td className="num"><span className="row end-x"><Btn small icon="link" onClick={() => again(p)}>{t('people.linkAgain')}</Btn><Btn small onClick={() => setEditing(p)} aria-label={`${t('people.edit')}: ${p.name}`}>{t('people.edit')}</Btn></span></td>
+                    <td className="num"><span className="row end"><Btn small icon="link" onClick={() => again(p)}>{t('people.linkAgain')}</Btn><Btn small onClick={() => setEditing(p)} aria-label={t('common.editOf', { name: p.name })}>{t('people.edit')}</Btn></span></td>
                   </tr>
                 ))}
               </tbody>
@@ -71,9 +72,9 @@ function TheLink({ invite: { person, link, expiresAt, mail }, onClose }: { invit
   return (
     <Modal title={t('people.link', { name: person.name })} onClose={onClose} footer={<Btn kind="pri" onClick={onClose}>{t('common.done')}</Btn>}>
       <div className="stack">
-        {mail?.sent ? <p className="alert info"><Icon name="check" /><span>{t('people.mailSent', { email: mail.to })}</span></p>
-          : mail && <p className="alert warn"><Icon name="warn" /><span>{t(mail.why === 'failed' ? 'people.mailFailed' : 'people.mailOff')}{mail.error && <><br /><span className="mail-error">{mail.error}</span></>}</span></p>}
-        <div className="row"><code className="token grow">{link}</code><CopyBtn text={link} /></div>
+        {mail?.sent ? <p className="note info"><Icon name="check" /><span>{t('people.mailSent', { email: mail.to })}</span></p>
+          : mail && <p className="note warn"><Icon name="warn" /><span>{t(mail.why === 'failed' ? 'people.mailFailed' : 'people.mailOff')}{mail.error && <><br /><span className="wrap-any">{mail.error}</span></>}</span></p>}
+        <div className="row"><code className="grow">{link}</code><CopyBtn text={link} /></div>
         <p className="hint">{t('people.linkUntil', { date: fmt.date(expiresAt), name: person.name })}</p>
       </div>
     </Modal>
@@ -86,9 +87,9 @@ function Access({ role, site, sites, errs, set }: { role: Role; site: string; si
   const t = useT();
   return (
     <>
-      <fieldset className="scopes">
+      <fieldset>
         <legend className="lbl">{t('people.role')}</legend>
-        {ROLES.map((r) => <label key={r} className="radio"><input type="radio" name="role" checked={role === r} onChange={() => set({ role: r })} /><span><b>{t('role.' + r)}</b><span className="sub block">{t(`role.${r}.more`)}</span></span></label>)}
+        {ROLES.map((r) => <label key={r} className="choice"><input type="radio" name="role" checked={role === r} onChange={() => set({ role: r })} /><span><b>{t('role.' + r)}</b><span className="sub block">{t(`role.${r}.more`)}</span></span></label>)}
         {errs.role && <span className="err">{errs.role}</span>}
       </fieldset>
       <Field label={t('people.site')} error={errs.site}>
@@ -104,7 +105,7 @@ function Access({ role, site, sites, errs, set }: { role: Role; site: string; si
 function InvitePerson({ site, sites, onClose, onDone }: { site?: string; sites: SiteRow[]; onClose: () => void; onDone: (r: Invite) => void }) {
   const t = useT();
   const { errs, busy, create } = useCreate(['name', 'email', 'role', 'site']);
-  const { form: f, set, dirty } = useTyped({ name: '', email: '', role: 'publish' as Role, site: site ?? (sites.length === 1 ? sites[0]!.slug : ''), send: true });
+  const { form: f, set, dirty } = useTyped({ name: '', email: '', role: 'content' as Role, site: site ?? (sites.length === 1 ? sites[0]!.slug : ''), send: true });
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await create(() => api.call<Invite>('people.invite', { name: f.name.trim(), email: f.email.trim(), role: f.role, ...(f.site && f.role !== 'admin' ? { site: f.site } : {}), send: f.send }, site), '');

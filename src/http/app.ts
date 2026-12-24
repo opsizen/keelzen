@@ -10,10 +10,10 @@ import { KzError } from '../core/errors.js';
 import type { Actor, TicketUse } from '../core/instance.js';
 import { OLDEST_RELEASE } from '../core/db-schema.js';
 import { VERSION, type Platform } from '../core/platform.js';
-import { loadPublished, visitorDraft } from '../core/publish.js';
+import { PREVIEWS, loadPublished, previewData, type Preview } from '../core/publish.js';
 import { acceptLead, legacyWire } from '../core/leads.js';
 import { parseLeadBody } from '../core/lead-body.js';
-import { pageSent, WIRE } from '../core/forms.js';
+import { forVisitors, pageSent, visitorLocale, WIRE } from '../core/forms.js';
 import { isFontFile } from '../core/fonts.js';
 import { fileQuery, sniff, uploadLimits } from '../core/media.js';
 import { sendOriginal } from '../core/originals.js';
@@ -39,6 +39,7 @@ import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
 import { pageLocale, platformPage, unpublishedPage } from './platform-page.js';
 import { t } from '../i18n/access.js';
+import { textLocale } from '../i18n/index.js';
 import type { Site } from '../core/site.js';
 
 export interface AppOptions {
@@ -46,7 +47,7 @@ export interface AppOptions {
   clientIp?: (c: Context) => string | undefined;
 }
 
-/** Previews of the draft: like public pages, but with an origin of their own, away from the admin's; and a look at the draft is no visit, so no
+/** Previews: like public pages, but with an origin of their own, away from the admin's; and a look at the draft is no visit, so no
  * analytics. Safari does not take the server for 'self' on such a page, so the address that forms send to is named. */
 const previewCsp = (origin: string) => `${pageCsp()}; connect-src 'self' ${origin}/_kz/lead; frame-ancestors 'self'; ${PREVIEW_SANDBOX}`;
 const STRICT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -210,7 +211,8 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       const items = Object.values(e.fields ?? {});
       const list = items.length > 1 ? `<ul>${items.map((m) => `<li>${escHtml(m)}</li>`).join('')}</ul>` : '';
       const back = safeBack(body[WIRE.page]);
-      return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escHtml(e.message)}</title><body style="font:16px/1.6 system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem"><p>${escHtml(e.message)}</p>${list}<p><a href="${escAttr(back)}">←</a></p></body></html>`, status, { 'content-security-policy': STRICT_CSP });
+      const lang = forVisitors(e.code) ? textLocale(visitorLocale(legacyWire(body), site.settings())) : 'en';
+      return c.html(`<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escHtml(e.message)}</title><body style="font:16px/1.6 system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem"><p>${escHtml(e.message)}</p>${list}<p><a href="${escAttr(back)}">←</a></p></body></html>`, status, { 'content-security-policy': STRICT_CSP });
     }
   });
 
@@ -258,9 +260,9 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   // /_kz/preview and for /media, because the pictures of a draft are not public; the GET form redirects to the preview
   // without the token. Preview pages send no Referer and are noindex.
   const previewSlug = (c: Context, actor?: Actor) => c.req.header('x-keelzen-site') || c.req.query('site') || actor?.site || siteOf(c);
-  /** ?as=visitor: without the pages and entries that are drafts (visitorDraft). */
-  const asVisitor = (c: Context) => c.req.query('as') === 'visitor';
-  const previewUrl = (c: Context, slug: string, path: string) => `/_kz/preview${path.startsWith('/') && !path.startsWith('//') ? path : '/'}?site=${encodeURIComponent(slug)}${asVisitor(c) ? '&as=visitor' : ''}`;
+  /** ?as=visitor: without the pages and entries that are drafts; ?as=live: the published version (previewData). */
+  const previewAs = (c: Context): Preview => PREVIEWS.find((x) => x === c.req.query('as')) ?? 'draft';
+  const previewUrl = (c: Context, slug: string, path: string) => `/_kz/preview${path.startsWith('/') && !path.startsWith('//') ? path : '/'}?site=${encodeURIComponent(slug)}${previewAs(c) === 'draft' ? '' : `&as=${previewAs(c)}`}`;
   /** Check the token for the site and set the preview cookie; undefined when the token cannot preview it. */
   const openPreview = (c: Context, actor: Actor | undefined): string | undefined => {
     const slug = previewSlug(c, actor);
@@ -319,14 +321,15 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const slug = previewSlug(c, actor);
     if (!actor || !slug || (actor.site && actor.site !== slug)) return previewDenied(c);
     const site = platform.site(slug);
-    const draft = asVisitor(c) ? visitorDraft(site) : site.loadDraft();
-    const res = renderPath(draft, path, { origin: domainOrigin(slug, c, draft.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
-    if (res.type === 'redirect') return previewRedirect(c, previewUrl(c, slug, res.location), res.status);
     const headers = { 'content-security-policy': previewCsp(requestOrigin(c)), ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
+    const shown = previewData(site, previewAs(c));
+    if (!shown) return c.html(unpublishedPage(site.settings().defaultLocale), 503, headers);
+    const res = renderPath(shown, path, { origin: domainOrigin(slug, c, shown.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
+    if (res.type === 'redirect') return previewRedirect(c, previewUrl(c, slug, res.location), res.status);
     if (res.type === 'file') return c.body(res.body, res.status, { ...headers, 'content-type': res.contentType });
     // The tickets for its files and forms end with what opened this page: the token or the session.
     const ticket = (use: TicketUse) => platform.instance.previewTicket(actor.session ?? actor.id, slug, PREVIEW_TTL_MS, use)?.value;
-    return c.html(previewMedia(res.html, draft, { site: slug === siteOf(c) ? undefined : slug, ticket: ticket('files'), forms: ticket('forms') }), res.status, headers);
+    return c.html(previewMedia(res.html, shown, { site: slug === siteOf(c) ? undefined : slug, ticket: ticket('files'), forms: ticket('forms') }), res.status, headers);
   });
 
   // ---- admin UI (static build; hash routing, so only files and index.html are served) ----

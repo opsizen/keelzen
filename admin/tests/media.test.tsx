@@ -12,7 +12,7 @@ const file = (path: string, mime: string): MediaItem => ({ path, mime, size: 2_4
 const MEDIA = [file('hero.webm', 'video/webm'), file('hero.mp4', 'video/mp4'), file('hero.webp', 'image/webp'), file('menu.pdf', 'application/pdf')];
 
 function open(media = MEDIA) {
-  const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings: { name: 'Salon', locales: ['en'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call: async (): Promise<any> => ({ total: media.length, media }) };
+  const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings: { name: 'Salon', locales: ['en'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'en', setLocale: () => {}, call: async (): Promise<any> => ({ total: media.length, media }) };
   const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'salon' }, [{ name: 'media.upload', title: '', scope: 'content', write: true }], () => {});
   return render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Media /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>).container;
 }

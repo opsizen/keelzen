@@ -9,7 +9,7 @@ import type { SiteDb } from '../src/core/ports.js';
 import { sha256Hex } from '../src/core/sha256.js';
 import { stableJson } from '../src/core/util.js';
 import { exportSite } from '../src/export/static.js';
-import { hero, makeEnv, run, type Env } from './helpers.js';
+import { hero, makeEnv, run, UNDO_V9, type Env } from './helpers.js';
 
 let env: Env;
 afterEach(() => env?.close());
@@ -68,7 +68,7 @@ describe('a site that was never published', () => {
     await env.ok('site.create', { slug: 'demo', name: 'Rose Studio', locales: ['vi'], domains: ['demo.test'] });
     expect(await hidden('/', 'Trang web này chưa được xuất bản')).toContain('<html lang="vi">');
     env.platform.instance.removeDomain('demo', 'demo.test');
-    createSite(env.platform, 'test', { slug: 'second', name: 'Rose Studio', locales: ['fr'], domains: ['demo.test'] });
+    createSite(env.platform, 'test', { slug: 'second', name: 'Rose Studio', locales: ['pt-BR'], domains: ['demo.test'] });
     expect(await hidden('/')).toContain('<html lang="en">'); // no text in this language
   });
 
@@ -96,7 +96,7 @@ function likeBefore(db: SiteDb) {
     db.run('INSERT OR IGNORE INTO objects(hash, body) VALUES(?, ?)', sha256Hex(body), body);
     db.run('UPDATE snapshots SET manifest=? WHERE id=?', JSON.stringify({ ...keys, settings: sha256Hex(body) }), s.id);
   }
-  db.exec("UPDATE meta SET value='6' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
+  db.exec(UNDO_V9 + "UPDATE meta SET value='6' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
 }
 const upgrade = () => {
   likeBefore(site().db);
@@ -173,13 +173,13 @@ describe('an installation of the version before, after the upgrade', () => {
     env = await makeEnv({ site: false });
     createSite(env.platform, 'test', { slug: 'demo', name: 'Demo Salon', currency: 'EUR', domains: ['demo.test'] });
     await env.ok('publish');
-    site().db.exec("UPDATE meta SET value='6' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
+    site().db.exec(UNDO_V9 + "UPDATE meta SET value='6' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
     env.platform.close('demo');
     expect(await text('/')).toContain('"currenciesAccepted":"EUR"');
 
     await env.ok('site.update', { patch: { currency: 'USD' } });
     await env.ok('publish');
-    site().db.exec("UPDATE meta SET value='6' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
+    site().db.exec(UNDO_V9 + "UPDATE meta SET value='6' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
     env.platform.close('demo');
     expect(await text('/')).toContain('"currenciesAccepted":"USD"');
     expect((await env.ok('site.get')).settings.currency).toBe('USD');

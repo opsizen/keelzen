@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { startServer } from './node.js';
+import { reachedAt, startServer } from './node.js';
 import { DataDirError } from '../adapters/node/data-dir.js';
 import { createNodePlatform } from '../adapters/node/platform.js';
 import { execute, listCommands } from '../commands/index.js';
@@ -82,7 +82,7 @@ async function main(argv: string[]): Promise<number> {
       });
       console.log(JSON.stringify({ level: 'info', message: `Keelzen ${VERSION} listening`, port, data: dataDir() }));
       if (!platform.ports.images.canTransform) console.log(`Image sizes are off, because ${imagesMode() === 'none' ? 'KEELZEN_IMAGES is "none"' : 'the package sharp is not installed or does not run on this machine'}. Every picture is shown in the size it was uploaded in.`);
-      const base = `http://localhost:${port}`;
+      const base = reachedAt(v.host ?? env.HOST, port);
       console.log(platform.setupOpen
         ? `\nKeelzen is ready. Create your site here (the address holds the setup key, so keep it to yourself):\n  ${base}/_kz/setup?key=${encodeURIComponent(platform.opts.setupKey!)}\n`
         : `\nKeelzen runs on ${base}/ (admin: ${base}/admin/, MCP: ${base}/mcp)\n`);

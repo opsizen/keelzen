@@ -8,6 +8,7 @@ import { handle, resetCaches, LIMITS, type D1, type D1Stmt, type Env } from '../
 import { D1_SCHEMA, FORMS_GLOBAL, isoInZone, type FormsFile } from '../src/deploy/cloudflare/shared.js';
 import { CfConfigSchema, notifyFor, wranglerConfig, prerequisites } from '../src/deploy/cloudflare/config.js';
 import { MAX_BUNDLE_BYTES } from '../src/adapters/node/deploy-cloudflare.js';
+import { uiLocales } from '../src/i18n/index.js';
 import { pageCsp } from '../src/core/csp.js';
 import { exportSite } from '../src/export/static.js';
 import { makeEnv, type Env as TestEnv } from './helpers.js';
@@ -290,7 +291,7 @@ describe('keelzen deploy cloudflare (node)', () => {
     await t.ok('deploy.cloudflare.set', { email: { from: 'booking@demo.test', to: ['owner@example.net'] } });
     const r = await t.ok('deploy.cloudflare.publish', { dryRun: true, domains: ['demo.test'], outDir: out, skipWranglerCheck: true });
     expect(r).toMatchObject({ dryRun: true, worker: 'kz-demo', domains: ['demo.test'], origin: 'https://demo.test', recipients: ['owner@example.net'], unchanged: false });
-    expect(r.bundleBytes).toBeLessThan(40 * 1024);
+    expect(r.bundleBytes).toBeLessThan((25 + 12 * uiLocales().length) * 1024); // the code, and the texts of each language
     expect(r.bundleBytes).toBeLessThan(MAX_BUNDLE_BYTES);
     const jsonc = fs.readFileSync(path.join(out, 'wrangler.jsonc'), 'utf8');
     const cfg = JSON.parse(jsonc.replace(/^\/\/.*\n/, ''));
