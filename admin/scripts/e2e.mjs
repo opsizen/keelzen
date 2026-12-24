@@ -4,7 +4,8 @@
 // long article with the mouse, writes an article without HTML, undoes a change, rolls back and restores the draft, changes the opening
 // hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, signs in
 // as a person for every website at two addresses, and takes screenshots at 1440 and 390 px, of the tables also at the widths of a tablet (failed.png:
-// the moment when a step failed). It measures every screen at 1440, 1920 and 2560 px, and the names in the search in every language.
+// the moment when a step failed). It measures every screen at 1440, 1920 and 2560 px, and in every language the names in the search and, on a phone,
+// the screens that say what waits for a publish while much does.
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
 // npx playwright-core install webkit. Exits non-zero on the first failed step. E2E_SLOW=6 slows the browser six times (Chromium) and
@@ -1372,6 +1373,8 @@ try {
     const text = (name, label) => ({ name, label, type: 'text' });
     await apiCall('types.set', { id: 'extra', def: { name: 'Extras', fields: [{ name: 'photo', label: 'Photo', type: 'image' }, text('for', 'What it is for'), text('know', 'Good to know'), text('not', 'Not together with'), { name: 'price', label: 'Price', type: 'money' }] } });
     await apiCall('entries.create', { type: 'extra', title: 'Dip powder with long almond tips', status: 'published', fields: { price: 45 } });
+    const r = await fetch(base + '/_kz/lead', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ form: 'contact', name: 'Maximiliane Hohenstein', phone: '+15555550101', message: 'Are you open on Friday?' }) });
+    check((await r.json()).ok, 'the request was refused');
     await apiCall('people.invite', { name: 'Maximiliane Hohenstein', email: 'maximiliane.hohenstein@example.com', role: 'publish', send: false });
     for (const width of [768, 820, 900, 1024, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -1386,6 +1389,12 @@ try {
         check(!out.length && wide <= 0, `${screen} at ${width} px: ${out.join(', ')} outside of the card, the page ${wide} px too wide`);
         await shot(`38-${screen.replace('items/', '')}-${width}`);
       }
+      await page.goto(`${base}/admin/#/s/demo`);
+      const name = page.locator('.reqs b', { hasText: 'Maximiliane' }).first();
+      await name.waitFor();
+      const at = await name.evaluate((b) => [b.clientWidth, b.clientHeight]);
+      check(at[0] > 120 && at[1] < 60, `Home at ${width} px: a name under Requests has ${at.join(' x ')} px`);
+      await shot(`38-home-${width}`);
     }
   });
   await inChromium('every screen fills its width at 1440, 1920 and 2560 px, with nothing left empty at one side', async () => {
@@ -1476,6 +1485,45 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     check(!bad.length, bad.join('\n     '));
+  });
+  await inChromium('in every language Settings, Home and Hours & contact do not scroll sideways on a phone while many changes wait, and a heading has one sign for all of them', async () => {
+    const { settings: was } = await apiCall('site.get');
+    const cta = (label, href) => ({ cta: { label, href } }), bad = [];
+    // Everything that Settings has a sign for, and more: a site as after an afternoon of work.
+    await apiCall('site.update', { patch: { name: 'Demo Nails and Beauty', tagline: 'Nails since 1999', header: cta({ en: 'Book', vi: 'Đặt lịch' }, '/visit'), dock: { enabled: true, ...cta('Call us', 'tel:+15555550100') }, currency: 'EUR', pageTransitions: true, footer: { note: 'All ours' }, announcement: { text: 'We are closed on Thursday, December 24.', until: null } } });
+    await apiCall('site.update', { patch: { logo: { text: 'Demo' } } });
+    for (const id of fs.readdirSync(path.join(root, 'admin', 'src', 'i18n')).filter((f) => f.endsWith('.json')).map((f) => path.basename(f, '.json'))) {
+      await page.evaluate((x) => localStorage.setItem('kz.lang', x), id);
+      await page.reload();
+      for (const [screen, signs] of [['settings', '#set-buttons h2 .not-live'], ['settings', '#set-name h2 .not-live'], ['business', '.page-h .not-live'], ['', '.harbour-s .not-live']]) {
+        await page.goto(`${base}/admin/#/s/demo/${screen}`);
+        await page.locator(signs).first().waitFor();
+        const n = await page.locator(signs).count();
+        if (n !== 1) bad.push(`${id}: ${n} signs at ${signs}`);
+        for (const width of [390, 360]) {
+          await page.setViewportSize({ width, height: 844 });
+          const wide = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('main .box')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.id || el.className)]);
+          if (wide[0] > 0 || wide.length > 1) bad.push(`${id}: ${screen || 'home'} at ${width}: ${wide.join(', ')}`);
+          if (id === 'de' && !/name/.test(signs)) await page.screenshot({ path: path.join(out, `41-waits-${screen || 'home'}-${width}.png`) });
+        }
+      }
+    }
+    await page.evaluate(() => localStorage.setItem('kz.lang', 'en'));
+    await apiCall('site.update', { patch: Object.fromEntries(['name', 'tagline', 'header', 'dock', 'currency', 'pageTransitions', 'footer', 'announcement', 'logo'].map((k) => [k, was[k] === undefined ? null : ['header', 'dock', 'footer', 'logo'].includes(k) ? { cta: null, note: null, text: null, ...was[k] } : was[k]])) });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    check(!bad.length, bad.join('\n     '));
+  });
+  await inChromium('Requests and History opened in a narrow window open the first of the list beside it when the window gets wide', async () => {
+    for (const [screen, open] of [['leads', '.req h2'], ['history', '.hist-d h2']]) {
+      await page.setViewportSize({ width: 768, height: 900 });
+      await page.goto(`${base}/admin/#/s/demo/${screen}`);
+      await page.reload();
+      await page.locator('.inbox-r a').first().waitFor();
+      check(!(await page.locator(open).count()), `${screen}: something is open at 768 px`);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator(open).waitFor();
+    }
   });
   await inChromium('on a phone the menu is closed after Cancel in the question about unsaved text, and an address with a broken % keeps the menu', async () => {
     await page.setViewportSize({ width: 390, height: 844 });

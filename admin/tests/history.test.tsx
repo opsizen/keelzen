@@ -1,11 +1,11 @@
 // The history of the site: what each version brought, in words; going back to one; and taking one change back.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { placesOf, type Revision } from '../src/lib/log';
 import { atPatch, baseOf, piecesOf, stepsOf, timeline, type Version } from '../src/lib/versions';
 import History from '../src/screens/History';
 import type { ItemType } from '../src/screens/shared';
-import { press, stage } from './stage';
+import { batch, press, refuseStale, stage, widths } from './stage';
 
 afterEach(cleanup);
 
@@ -76,6 +76,16 @@ describe('the list of versions', () => {
     expect(gelRow.textContent).toMatch(/\$40.*\$45/);
     expect(screen.getAllByText('ChatGPT').length).toBeGreaterThan(0);
     expect(screen.queryByText('French')).toBe(null);
+  });
+  it('opens the first beside the list as soon as the window has room for both', async () => {
+    const width = widths(700);
+    onTestFinished(width.undo);
+    open();
+    await screen.findByText('Winter prices');
+    expect(screen.queryByRole('button', { name: /^Go back to this version/ })).toBe(null);
+    expect(screen.queryByRole('heading', { level: 2, name: 'Winter prices' })).toBe(null);
+    width.to(1000);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Winter prices' })).toBeTruthy();
   });
   it('without any it says so, and what stops a publish stands on top with its fix', async () => {
     let asked = 0;
@@ -183,6 +193,39 @@ describe('all changes', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
     await screen.findByText(/^Undone/);
     expect(sent('revisions.revert')).toEqual([{ id: 2, force: true, keepSections: true }]);
+  });
+  const KIM = { actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } } as const;
+  it('what somebody saved while the question stood there is not lost: it says who, and the question tells of it', async () => {
+    n = 0;
+    const section = (text: string) => ({ entity: 'section', entityId: 'offers-hero', after: `<h1>${text}</h1>` });
+    const revs = [rev({ entity: 'page', entityId: 'offers', change: 'create', step: 's', before: null, after: JSON.stringify({ id: 'offers', title: 'Offers', status: 'published', sections: ['offers-hero'] }) }), rev({ ...section('Hello'), change: 'create', step: 's', before: null })];
+    const { sent } = open({ route: 'history/changes', answers: {
+      'revisions.list': () => ({ revisions: [...revs].reverse(), next: null }), 'revisions.get': { undone: false, newer: [], sameCommand: [] },
+      batch: async (input: any) => { refuseStale(revs, input); return batch(async () => ({}), input); },
+    } });
+    await press('Undo: Offers');
+    const dialog = within((await screen.findByText('Undo: Offers')).closest('dialog')!);
+    await dialog.findByText('The page “Offers” goes away with its section.');
+    expect(dialog.queryByRole('alert')).toBe(null);
+    revs.push(rev({ ...section('Better'), before: '<h1>Hello</h1>', ...KIM }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Undo' }));
+    await screen.findByText('Kim changed or published this while you were looking, so it stays as it is. The list is up to date again.');
+    await dialog.findByText('Kim changed this once more after that. That change goes away too.');
+    await waitFor(() => expect((dialog.getByRole('button', { name: 'Undo anyway' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
+    await screen.findByText(/^Undone/);
+    expect(sent('batch').map((x) => [x.ifUnchanged, x.ops[0]])).toEqual([2, revs[2]!.id].map((revision) => [{ revision, records: ['section:offers-hero', 'page:offers'] }, { cmd: 'revisions.revert', input: { id: 1, force: true, keepSections: true, with: [2] } }]));
+  });
+  it('a part of the settings goes by the latest change too, not by the settings that were read with the site', async () => {
+    n = 0;
+    const name = (before: string, after: string, more = {}) => rev({ entity: 'settings', entityId: 'site', before: JSON.stringify({ name: before }), after: JSON.stringify({ name: after }), ...more });
+    const { sent } = open({ route: 'history/changes', settings: { name: 'New' }, answers: { 'revisions.list': { revisions: [name('Demo', 'New'), name('New', 'Newest', KIM)].reverse(), next: null }, 'revisions.get': { undone: false, newer: [], sameCommand: [] } } });
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Undo: / })).at(-1)!);
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('Somebody changed this again after that. That change goes away too.');
+    fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
+    await screen.findByText(/^Undone/);
+    expect(sent('batch')[0]).toMatchObject({ ifUnchanged: { revision: 2, records: ['settings:name'] }, ops: [{ cmd: 'site.update', input: { patch: { name: 'Demo' } } }, {}] });
   });
   it('is offered only for what the key may change', async () => {
     open({ route: 'history/changes', scopes: ['content'], answers: { 'revisions.list': { revisions: [rev({ entity: 'tokens', entityId: 'site', needs: 'design', before: '{"colors":{"ink":"#000000"}}', after: '{"colors":{"ink":"#111111"}}' }), rev({ before: gel(1), after: gel(2) })], next: null } } });

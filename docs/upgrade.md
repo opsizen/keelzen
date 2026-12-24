@@ -111,7 +111,9 @@ In between, a release before 1.0.4
 
 - shows the picture of your logo where a script of the site draws it;
 - shows phones the same picture as every other screen, and a part that moves within one step of a scene as it is at the end;
-- lists the item types by id. The order you gave them stays, also of a type that you save there.
+- lists the item types by id. The order you gave them stays, also of a type that you save there;
+- checks the menus of a language that is switched off too: a link there that leads nowhere stops the publish until you switch the language on and
+  repair the menu.
 
 A release before 1.0.3
 

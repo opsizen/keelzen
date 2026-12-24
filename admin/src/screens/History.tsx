@@ -13,7 +13,7 @@ import { directory, isProgram, sameWho, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
 import { Btn, Empty, ErrorBox, FieldGroup, Icon, Loading, Modal, PageHead, Tag, useAction, useLoad, useRemarks, useToast } from '../ui/kit';
-import { Drawing, Drop, Face, SitePicture, useSaid, useWho } from '../ui/parts';
+import { Drawing, Drop, Face, SitePicture, useBeside, useSaid, useWho } from '../ui/parts';
 import { Pieces, Story } from '../ui/Pieces';
 import { UndoDialog } from '../ui/UndoDialog';
 import { liveUrl } from '../shell/Shell';
@@ -149,7 +149,7 @@ function Versions({ all, h, asked, undo }: { all: All; h: Read; asked?: number; 
   const told = useTold();
   const [size, setSize] = useState(STEP);
   const { changes, live, openPanel } = useLive();
-  const [wide] = useState(() => window.innerWidth >= 1080);
+  const [box, beside] = useBeside();
   /** What a version changed against the one that visitors saw before it; undefined: not read that far yet, or not kept. */
   const piecesFor = useMemo(() => {
     const known = new Map<number, Piece[] | undefined>();
@@ -164,10 +164,10 @@ function Versions({ all, h, asked, undo }: { all: All; h: Read; asked?: number; 
   }, [all, h.complete, h.oldest, site.types]);
   const titleOf = (v: Version) => v.message || told(piecesFor(v))[0] || t('hist.noNote');
   const shown = all.versions.slice(0, Math.max(size, all.versions.findIndex((v) => v.id === asked) + 1));
-  const open = all.versions.find((v) => v.id === (asked ?? (wide ? all.versions[0]!.id : undefined)));
+  const open = all.versions.find((v) => v.id === (asked ?? (beside ? all.versions[0]!.id : undefined)));
   let day = '';
   return (
-    <div className={'with-side inbox' + (asked ? ' one' : '')}>
+    <div ref={box} className={'with-side inbox' + (asked ? ' one' : '')}>
       <div className="stack inbox-l">
         {changes.length > 0 && live && <button type="button" className="hist-w row" onClick={() => openPanel(true)}><Icon name="clock" size={20} /><span className="grow">{t('state.changes', { n: changes.length })}<small>{t('hist.look')}</small></span><Icon name="chev" size={17} /></button>}
         <ol className="inbox-r">{shown.map((v) => {

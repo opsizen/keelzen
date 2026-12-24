@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { KzError, type Result } from '../core/errors.js';
 import { hasScope, type Actor, type Scope } from '../core/instance.js';
 import type { Platform } from '../core/platform.js';
-import type { Pending } from '../core/publish.js';
+import { checkSeen, type Pending } from '../core/publish.js';
 import { newStep, type Site } from '../core/site.js';
 
 export interface Ctx {
@@ -165,10 +165,15 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
 
 define({
   name: 'batch', title: 'Run several commands in order', scope: 'read', write: true, openWorld: true,
-  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes.',
+  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes. ifUnchanged: what you go by when others edit too. No op runs (changed_since, with who and when in data) when one of records was saved after revision, the newest one that you have read (revisions.list), or when another version is live than live. Send it with whatever would replace the work of others, like revisions.revert with force.',
   input: o({
     ops: z.array(o({ cmd: z.string().min(1), input: z.unknown().optional() })).min(1).max(200),
     stopOnError: z.boolean().default(true),
+    ifUnchanged: o({
+      revision: z.number().int().min(0),
+      records: z.array(z.string().regex(/^[a-z]+:./s)).max(5000).describe('"<entity>:<entityId>" as in revisions.list, like "section:home-hero", or one of the settings, like "settings:business.hours"'),
+      live: z.number().int().positive().nullable().optional().describe('live of publish.pending'),
+    }).optional(),
   }),
   example: { ops: [{ cmd: 'site.get', input: {} }, { cmd: 'pages.list', input: {} }] },
   async run(ctx, input) {
@@ -177,6 +182,7 @@ define({
       if (child?.name === 'batch') throw new KzError('batch_nested', 'Batches cannot be nested.', 'Put all commands in one ops array.', 'ops');
       if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, ctx.actor.app || ctx.actor.session ? widerScope(ctx.actor, child.scope) : `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
     }
+    if (input.ifUnchanged) checkSeen(ctx.site, input.ifUnchanged);
     const results: ({ cmd: string } & Result)[] = [];
     const batch = { steps: [] };
     for (const op of input.ops) {

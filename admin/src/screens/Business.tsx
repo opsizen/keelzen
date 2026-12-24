@@ -18,6 +18,7 @@ import { Btn, Card, Field, Icon, PageHead, Refused, Saver, Tag, useLoad, useToas
 import { leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
 import { LivePage, usePageHtml } from '../ui/LivePage';
 import { Drop, Today } from '../ui/parts';
+import { Texts } from '../ui/Texts';
 import { Waiting } from '../ui/Waiting';
 import { same, today } from './shared';
 import { formatTime } from '../../../src/i18n';
@@ -264,22 +265,16 @@ function next(closes: string): Range {
 
 // ---- the line at the top ----
 function Line({ canEdit, f, set, err, tz, targets }: { canEdit: boolean; f: BusinessForm; set: (x: Partial<BusinessForm>) => void; err: Err; tz: string; targets: ReturnType<typeof useTargets> }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const fmt = useSiteFmt();
-  const site = useSite();
-  const locales = site.info!.settings.locales;
-  const many = locales.length > 1;
-  const written = Object.values(f.texts).find((x) => x.trim());
+  const { locales } = useSite().info!.settings;
+  const written = Object.values(f.texts).some((x) => x.trim());
   const ends = f.until && !isNaN(Date.parse(f.until)) ? fmt.date(f.until) : '';
   const over = !!ends && Date.parse(f.until) <= Date.now();
   return (
     <Card title={t('business.line')} actions={<><Waiting of={['settings:line']} />{canEdit && (written || f.href || f.until) && <Btn small kind="ghost" icon="x" onClick={() => set({ texts: Object.fromEntries(locales.map((l) => [l, ''])), href: '', until: '' })}>{t('business.lineOff')}</Btn>}</>}>
       <div className="stack">
-        {locales.map((l) => (
-          <Field key={l} label={many ? t('business.textIn', { locale: langName(l, lang) }) : t('business.text')} hint={!many ? t('business.textHint') : l === locales.at(-1) ? t('business.textHintMany') : undefined} error={l === locales[0] ? err('texts') : undefined}>
-            <input className="inp" lang={l} value={f.texts[l] ?? ''} placeholder={many ? written : undefined} onChange={(e) => set({ texts: { ...f.texts, [l]: e.target.value } })} />
-          </Field>
-        ))}
+        <Texts value={f.texts} hint={t(locales.length > 1 ? 'business.textHintMany' : 'business.textHint')} error={err('texts')} onChange={(texts) => set({ texts })} />
         <div className="grid g2">
           <Field label={t('business.lastDay')} error={err('until')} hint={!ends ? t('business.lastDayHint') : over ? <span className="warn-t">{t('business.ended', { when: ends })}</span> : t('business.ends', { when: ends })}>
             <DateInput value={f.until && lastDayOf(f.until, tz)} onChange={(e) => set({ until: e.target.value ? untilAfter(e.target.value, tz) : '' })} />
@@ -324,7 +319,7 @@ function OneDay({ days, time, tz, locales, old, onClose, onDone }: { days: DayHo
   const books = useLoad(() => site.call<{ forms: { kind: string }[] }>('forms.list').then((x) => x.forms.some((f) => f.kind === 'booking'), () => false), [site.slug]).data;
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState(false);
-  const end = last > day ? last : day;
+  const wrong = !!last && last < day, end = last > day ? last : day;
   useEffect(() => {
     let live = true;
     const key = `business.say.${closed ? 'closed' : 'hours'}${end > day ? 'Long' : ''}`;
@@ -335,15 +330,15 @@ function OneDay({ days, time, tz, locales, old, onClose, onDone }: { days: DayHo
   const pick = (at: 'opens' | 'closes') => <Field label={t('business.' + (at === 'opens' ? 'from' : 'to'))}><select className="inp" value={r[at]} onChange={(e) => { setTouched(true); setTyped({ ...r, [at]: e.target.value }); }}>{quarters(r[at]).map((x) => <option key={x} value={x}>{time(x)}</option>)}</select></Field>;
   const missing = locales.filter((l) => !texts[l]);
   return (
-    <FormModal dirty={touched} title={t('business.day')} onClose={onClose} footer={<Btn kind="pri" disabled={!day || missing.length === locales.length} onClick={() => onDone({ texts: Object.fromEntries(locales.map((l) => [l, texts[l] ?? ''])), href: '', until: untilAfter(end, tz) })}>{t('business.dayGo')}</Btn>}>
+    <FormModal dirty={touched} title={t('business.day')} onClose={onClose} footer={<Btn kind="pri" disabled={!day || wrong || missing.length === locales.length} onClick={() => onDone({ texts: Object.fromEntries(locales.map((l) => [l, texts[l] ?? ''])), href: '', until: untilAfter(end, tz) })}>{t('business.dayGo')}</Btn>}>
       <div className="picks" role="group" aria-label={t('business.firstDay')}>{[[now, 'business.today'], [add(1), 'business.tomorrow']].map(([d, k]) => <button key={d} type="button" className={day === d && !last ? 'on' : ''} aria-pressed={day === d && !last} onClick={() => { setDay(d!); setLast(''); }}>{t(k!)}</button>)}</div>
       <div className="grid g2">
         <Field label={t('business.firstDay')}><DateInput min={now} value={day} onChange={(e) => { setTouched(true); setDay(e.target.value); }} /></Field>
-        <Field label={t('business.untilDay')} hint={t('business.untilDayHint')}><DateInput min={day || now} value={last} onChange={(e) => { setTouched(true); setLast(e.target.value); }} /></Field>
+        <Field label={t('business.untilDay')} hint={t('business.untilDayHint')} error={wrong ? t('business.errLastDay') : undefined}><DateInput min={day || now} value={last} onChange={(e) => { setTouched(true); setLast(e.target.value); }} /></Field>
       </div>
       <div className="row"><div className="seg" role="group" aria-label={t('business.hours')}>{[true, false].map((x) => <button key={String(x)} type="button" className={closed === x ? 'on' : ''} aria-pressed={closed === x} onClick={() => { setTouched(true); setClosed(x); }}>{t(x ? 'business.day.closed' : 'business.other')}</button>)}</div></div>
       {!closed && <div className="grid g2">{pick('opens')}{pick('closes')}</div>}
-      <div className="stack say">{locales.filter((l) => texts[l]).map((l) => <p key={l} lang={l}>{texts[l]}</p>)}</div>
+      {!wrong && <div className="stack say">{locales.filter((l) => texts[l]).map((l) => <p key={l} lang={l}>{texts[l]}</p>)}</div>}
       {books && <p className="note"><Icon name="calendar" /><span>{t('business.dayBooks')}</span></p>}
       <p className="hint">{t('business.dayHint')}{missing.length > 0 && <> {t('business.dayMissing', { languages: missing.map((l) => langName(l, lang)) })}</>}{old && <> {t('business.dayOld', { text: old })}</>}</p>
     </FormModal>

@@ -101,22 +101,38 @@ describe('languages and region', () => {
 describe('the buttons', () => {
   const group = (name: string) => within(screen.getByRole('group', { name }));
   const cta = { label: { en: 'Contact', vi: 'Liên hệ' }, href: '/contact', icon: 'mail' };
-  it('the button at the top gets another text and link, only in the open language, and goes when it has no text', async () => {
-    const { saved, now, show } = open({ locales: ['en', 'vi'], header: { cta } }, { locale: 'vi' });
+  it('the button at the top has a text in each language, says what visitors read where one is empty, and goes when all are', async () => {
+    const { saved, now, show } = open({ locales: ['en', 'vi'], header: { cta: { ...cta, label: { ...cta.label, de: 'Kontakt' } } } }, { locale: 'vi' });
     expect(screen.queryByRole('group', { name: 'Bar at the bottom of phones' })).toBe(null);
-    const top = group('Button at the top');
-    write(top.getByRole('textbox'), 'Đặt lịch');
+    const top = group('Button at the top'), text = (l: string) => top.getByLabelText(`Text (${l})`) as HTMLInputElement;
+    expect([text('English').value, text('Vietnamese').value]).toEqual(['Contact', 'Liên hệ']);
+    write(text('Vietnamese'), ' ');
+    expect(text('Vietnamese').placeholder).toBe('Contact');
+    await save(1, saved);
+    expect(saved()[0].header).toEqual({ cta: { label: { en: 'Contact', vi: null }, href: '/contact' } });
+    write(text('English'), '');
+    expect(top.getByText('Empty: visitors read the text in another language. All empty: no button.')).toBeTruthy();
+    await save(2, saved);
+    expect(saved()[1].header).toEqual({ cta: null }); // also with a text in a language that the site does not show now
+    write(text('English'), 'Contact');
+    write(text('Vietnamese'), 'Đặt lịch');
     const link = top.getByRole('combobox');
     write(link, '/book');
     fireEvent.blur(link);
-    await save(1, saved);
-    expect(saved()[0].header).toEqual({ cta: { label: { en: 'Contact', vi: 'Đặt lịch' }, href: '/book' } });
+    await save(3, saved);
+    expect(saved()[2].header).toEqual({ cta: { label: { en: 'Contact', vi: 'Đặt lịch' }, href: '/book' } });
     now.settings.header = { cta: { label: 'Contact', href: '/contact' } };
     now.settings.locales = ['en'];
     show();
     write(group('Button at the top').getByRole('textbox'), '');
-    await save(2, saved);
-    expect(saved()[1].header).toEqual({ cta: null });
+    await save(4, saved);
+    expect(saved()[3].header).toEqual({ cta: null });
+  });
+  it('a heading has one sign, however many of its settings wait for a publish', async () => {
+    const was = { name: 'Demo' }, is = { name: 'Demo 2', logo: { src: '/media/a.svg' }, header: { cta }, dock: { enabled: true, cta } };
+    const revision = { id: 7, at: '2027-01-02T00:00:00Z', actor: 'Sam', entity: 'settings', entityId: 'site', change: 'update', needs: 'design', before: JSON.stringify(was), after: JSON.stringify(is) };
+    open(is, { answers: { 'publish.pending': { live: 1, added: [], changed: [{ kind: 'settings', id: 'site' }], removed: [], review: 'r' }, 'revisions.list': { revisions: [revision], next: null }, 'history.list': { snapshots: [{ id: 1, createdAt: '2027-01-01T00:00:00Z', actor: 'Sam', message: '', published: true }] } } });
+    for (const name of [/^Buttons/, /^Name and logo/]) await waitFor(() => expect(within(screen.getByRole('heading', { level: 2, name })).getAllByRole('button', { name: 'Change not live yet' })).toHaveLength(1));
   });
   it('a button without a link is not saved, and what was not touched is not sent', async () => {
     const { saved } = open({ dock: { enabled: true, cta } });

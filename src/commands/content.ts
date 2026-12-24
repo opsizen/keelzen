@@ -3,11 +3,11 @@
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
 import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Page, type Seo } from '../core/schema.js';
-import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, type Op } from '../core/html/ops.js';
+import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, sectionCopy, type Op } from '../core/html/ops.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
-import { addressFor, freeName, mergePatch, sectionCopy } from '../core/util.js';
+import { addressFor, freeName, mergePatch } from '../core/util.js';
 import { buildUrlTable, formerPath, inLoop, localePrefix, normPath, redirectStart, safePath, serverUse } from '../core/urls.js';
 import { EXAMPLES } from '../core/starter.js';
 
@@ -182,7 +182,7 @@ define({
       const html = ctx.site.section(sid);
       if (html === undefined) continue;
       const nid = freeName(sid, (x) => ctx.site.section(x) !== undefined, { suffix });
-      ctx.site.putSection(ctx.actor.name, nid, sectionCopy(html, sid, nid));
+      ctx.site.putSection(ctx.actor.name, nid, sectionCopy(html, nid));
       sections.push(nid);
     }
     let parent: string | undefined;

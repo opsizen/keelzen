@@ -1,5 +1,5 @@
 // Parts that show who and what: people and assistants, kinds of content, the picture of the site, old and new values, a panel at the side.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { DayCode, HoursSource } from '../../../src/core/hours';
 import { siteMedia } from '../../../src/core/media';
 import { previewUrl } from '../lib/api';
@@ -64,6 +64,27 @@ export function SitePicture({ path = '/', width = 1440, ratio, version = 0, as, 
       {scale > 0 && <iframe key={version} tabIndex={-1} title="" src={previewUrl(path, slug, as)} onLoad={onReady} sandbox="allow-scripts" loading="lazy" referrerPolicy="no-referrer" style={{ width, height: Math.ceil(width / ratio), transform: `scale(${scale})` }} />}
     </div>
   );
+}
+
+/** Whether the element with this ref is at least `min` px wide, also after somebody made the window wider or narrower. */
+export function useRoom(min: number) {
+  const [room, setRoom] = useState(() => window.innerWidth >= min + 328); // until it is measured: the menu and the edges beside it
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const fit = () => { if (el.clientWidth) setRoom(el.clientWidth >= min); };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [min]);
+  return [ref, room] as const;
+}
+/** For `.inbox`: whether the first of the list stands open beside it, from the moment there is room for both. Where that room goes, the style hides it, and what somebody typed there stays. */
+export function useBeside() {
+  const [ref, room] = useRoom(900);
+  const [beside, setBeside] = useState(room);
+  if (room && !beside) setBeside(true);
+  return [ref, beside] as const;
 }
 
 /** For a list with `SideLook` beside it: the thing under the pointer, and what its line needs for that. */
@@ -156,18 +177,19 @@ export function Drop({ label, className, children, align = 'end' }: { label: Rea
 }
 
 /** The two facts of `useToday`, the same on Home and on Hours & contact. */
-export function Today({ of: { hours, line } }: { of: NonNullable<ReturnType<typeof useToday>> }) {
+export function Today({ of: { hours, line, gone } }: { of: NonNullable<ReturnType<typeof useToday>> }) {
   const t = useT();
-  return <>{hours && <span className="row"><Icon name="clock" size={16} />{hours}</span>}{line && <span className="row"><Icon name="info" size={16} /><span>{t('home.line', { text: line })} <NotLive of="settings:line" /></span></span>}</>;
+  return <>{hours && <span className="row"><Icon name="clock" size={16} />{hours}</span>}{line && <span className="row"><Icon name="info" size={16} /><span>{t(gone ? 'home.lineGone' : 'home.line', { text: line })} <NotLive of="settings:line" /></span></span>}</>;
 }
 
-/** Beside something that visitors do not see yet: opens the panel of changes with it on top. `of`: the key of the change, like "entry:<id>". */
-export function NotLive({ of, className = '' }: { of: string; className?: string }) {
+/** Beside something that visitors do not see yet: opens the panel of changes with it on top. `of`: the key of the change, like "entry:<id>"; a heading over
+ *  several things gives the keys of all, and has one sign. */
+export function NotLive({ of, className = '' }: { of: string | string[]; className?: string }) {
   const t = useT();
   const live = useLiveMaybe();
-  const change = live?.changes.find((c) => isAbout(c, of));
+  const change = live?.changes.find((c) => [of].flat().some((x) => isAbout(c, x)));
   if (!live || !change) return null;
-  return <button type="button" className={`not-live ${className}`} onClick={() => live.openPanel(true, of)}>{t(change.act === 'added' ? 'state.notLive' : 'state.waits')}</button>;
+  return <button type="button" className={`not-live ${className}`} onClick={() => live.openPanel(true, change.key)}>{t(change.act === 'added' ? 'state.notLive' : 'state.waits')}</button>;
 }
 
 /** Line drawings for places where nothing is yet, in the manner of the ship's drawings of the brand. */

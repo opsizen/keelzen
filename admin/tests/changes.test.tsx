@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { api, ApiError } from '../src/lib/api';
 import { LiveProvider, useLive, useViewed } from '../src/lib/live';
 import { changesOf, madeBy, sayTold, stories, tell, type Revision } from '../src/lib/log';
-import { setGuard } from '../src/lib/router';
+import { replaceRoute, setGuard } from '../src/lib/router';
 import { directory } from '../src/lib/who';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
 import ArticleEditor from '../src/screens/ArticleEditor';
@@ -12,6 +12,7 @@ import type { Entry, ItemType } from '../src/screens/shared';
 import { ChangesPanel } from '../src/shell/Changes';
 import { StateControl } from '../src/shell/State';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { batch, refuseStale } from './stage';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -107,6 +108,7 @@ function open(ui: React.ReactNode, o: { me?: string; list?: any; revisions?: Rev
       case 'entries.get': return stored;
       case 'entries.update': stored = { ...stored!, ...input, updatedAt: 'v2' }; now.list = pending({ changed: [...now.list.changed, { kind: 'entry', id: input.id, title: stored!.title, type: 'article' }], review: '2-b' }); return stored;
       case 'publish': now.list = pending({ live: 2, review: '3-c' }); return { snapshot: 2 };
+      case 'batch': return batch(call, input);
       default: return { entries: [], pages: [], leads: [], total: 0 };
     }
   };
@@ -181,6 +183,95 @@ describe('the panel', () => {
     expect(sent('revisions.revert')).toEqual([{ id: revs[1]!.id, force: true, keepSections: true }]);
     await press('Put it back: Team');
     await waitFor(() => expect(sent('revisions.revert')[1]).toEqual({ id: revs[2]!.id, force: false, keepSections: true }));
+  });
+  const stale = (revs: Revision[]) => (name: string, input: any) => { if (name === 'batch') refuseStale(revs, input); };
+  it('takes nothing back that somebody else saved since the list was read: it says who, and the fresh list comes', async () => {
+    const dip = { ...gel, id: 'dip', title: 'Dip' }, kim = { actor: 'Kim', by: { id: 'per_kim', kind: 'person' as const, name: 'Kim' } };
+    const revs = [rev({ entityId: 'dip', before: entry('dip', 'Dip', 50), after: entry('dip', 'Dip', 55) }), rev({ before: entry('gel', 'Gel', 45), after: entry('gel', 'Gel', 48) })];
+    const { sent } = open(null, { list: pending({ changed: [gel, dip] }), revisions: revs, answer: stale(revs) });
+    await press('Publish');
+    await screen.findByRole('button', { name: 'Undo: Gel' });
+    revs.push(rev({ before: entry('gel', 'Gel', 48), after: entry('gel', 'Gel', 60), ...kim }));
+    await press('Undo all');
+    await screen.findByText('Kim changed or published this while you were looking, so it stays as it is. The list is up to date again.');
+    expect(sent('revisions.revert')).toEqual([]);
+    expect(sent('batch').at(-1).ifUnchanged).toEqual({ revision: revs[1]!.id, live: 1, records: ['entry:gel', 'entry:dip'] });
+    const line = (name: string) => screen.getByText(name).closest('li')!.textContent;
+    expect([line('Gel'), line('Dip')]).toEqual([expect.stringContaining('just saved$45$60'), expect.not.stringContaining('just saved')]);
+    // Now the person has seen it.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Undo: Gel' }) as HTMLButtonElement).disabled).toBe(false));
+    await press('Undo: Gel');
+    await waitFor(() => expect(sent('revisions.revert')).toEqual([{ id: revs[1]!.id, force: true, keepSections: true }]));
+  });
+  it('takes many back in several goes, and stops where somebody saved in between', async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `p${i}`), revs = ids.map((id) => rev({ entityId: id, at: '2027-01-02T00:00:00Z', before: entry(id, id, 1), after: entry(id, id, 2) })), refuse = stale(revs);
+    const { sent } = open(null, { list: pending({ changed: ids.map((id) => ({ ...gel, id, title: id })) }), revisions: revs, answer: (name, input) => {
+      const no = refuse(name, input);
+      // Each undo is a revision too, which the next go knows; after the first go somebody else saves the last record.
+      if (name === 'revisions.revert') { const r = revs.find((x) => x.id === input.id)!; revs.push(rev({ entityId: r.entityId, before: r.after, after: r.before })); return { revision: revs.at(-1)!.id }; }
+      if (name === 'revisions.list' && input.limit === 1 && sent('batch').length === 1) { const last = revs.at(-1)!; revs.push(rev({ entityId: 'p59', before: entry('p59', 'p59', 2), after: entry('p59', 'p59', 3), actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } })); return { revisions: [last] }; }
+      return no;
+    } });
+    await press('Publish');
+    await press('Undo all');
+    await screen.findByText(/^Kim changed or published this/);
+    expect(sent('batch').map((x) => [x.ops.length, x.ifUnchanged.records.length])).toEqual([[51, 60], [11, 10]]);
+    expect(sent('revisions.revert')).toHaveLength(50);
+  });
+  it('puts nothing back over what somebody else saved since, and takes a section along that came back with a page', async () => {
+    const page = JSON.stringify({ id: 'team', title: 'Team', status: 'published', sections: ['s'] }), of = { entity: 'page', entityId: 'team' };
+    const revs = [rev({ ...of, change: 'delete', before: page, after: null })], refuse = stale(revs);
+    const { sent } = open(null, { list: pending({ removed: [{ kind: 'page', id: 'team', title: 'Team' }] }), revisions: revs, answer: (name, input, now) => {
+      if (name !== 'revisions.revert') return refuse(name, input);
+      revs.push(rev({ entity: 'section', entityId: 's', change: 'create', after: '<p>Hi</p>' }), rev({ ...of, change: 'create', after: page }));
+      now.list = pending({ review: '2-b' });
+      return { revision: revs[2]!.id, along: [{ revision: revs[1]!.id, change: 'create' }, { revision: 999, change: 'update' }] };
+    } });
+    await press('Publish');
+    await press('Undo: Team');
+    const again = await screen.findByRole('button', { name: 'Put it back: Team' }) as HTMLButtonElement;
+    await waitFor(() => expect(again.disabled).toBe(false));
+    revs.push(rev({ entity: 'section', entityId: 's', before: '<p>Hi</p>', after: '<p>Hello</p>', actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }));
+    fireEvent.click(again);
+    await screen.findByText(/^Kim changed or published this/);
+    expect(sent('revisions.revert')).toHaveLength(1);
+    await waitFor(() => expect(again.disabled).toBe(false));
+    fireEvent.click(again);
+    await waitFor(() => expect(sent('revisions.revert')[1]).toEqual({ id: revs[2]!.id, with: [revs[1]!.id], force: false, keepSections: true }));
+  });
+  it('a part of the settings goes by its own values, and somebody who published meanwhile is named too', async () => {
+    const line = (text: string) => JSON.stringify({ name: 'Demo', announcement: { text } });
+    const { sent, now } = open(null, { me: 'per_dana', list: pending({ changed: [{ kind: 'settings', id: 'site' }] }), revisions: [rev({ entity: 'settings', entityId: 'site', before: line('A'), after: line('B') })], answer: (name, _input, x) => {
+      if (name === 'history.list' && x.list.live === 2) return { snapshots: [{ id: 2, createdAt: LIVE, actor: 'Dana', message: '', published: true }] };
+      if (name === 'batch') { x.list = pending({ live: 2, review: '2-b' }); throw new ApiError({ code: 'changed_since', message: 'no', data: { newer: [], live: 2 } }); }
+      return undefined;
+    } });
+    await press('Publish');
+    await press(/^Undo: /);
+    await screen.findByText(/^You changed or published this in another window/);
+    expect(sent('batch')[0]).toMatchObject({ ifUnchanged: { live: 1, records: ['settings:announcement.text'] }, ops: [{ cmd: 'site.update', input: { patch: { announcement: { text: 'A' } } } }, { cmd: 'revisions.list' }] });
+    expect(now.list.live).toBe(2);
+    expect((await panel()).getByRole('heading', { name: 'Everything is live' })).toBeTruthy();
+  });
+  it('asks before a list goes away on whose article somebody is writing', async () => {
+    const type = { kind: 'type', id: 'article', title: 'Article' }, made = rev({ entity: 'type', entityId: 'article', change: 'create', after: JSON.stringify(article) });
+    const { sent } = open(null, { scopes: ['admin'], list: pending({ added: [type], changed: [gel] }), revisions: [rev({ before: entry('gel', 'Gel', 45), after: entry('gel', 'Gel', 48) }), made] });
+    replaceRoute('#/s/demo/blog/new');
+    const done = setGuard(async () => true);
+    await press('Publish');
+    await press('Undo: Articles');
+    await screen.findByText('Leave without saving? Your changes will be lost.');
+    await press('Cancel');
+    expect(sent('batch')).toEqual([]);
+    // Another change leaves the text alone, and asks nothing.
+    await press('Undo: Gel');
+    await waitFor(() => expect(sent('batch')).toHaveLength(1));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Undo: Articles' }) as HTMLButtonElement).disabled).toBe(false));
+    await press('Undo: Articles');
+    await press('Leave');
+    await waitFor(() => expect(sent('revisions.revert').at(-1).id).toBe(made.id));
+    done();
+    replaceRoute('#/');
   });
   it('names a link of the settings that leads nowhere, with the way to it, and lets the publish go on', async () => {
     const dead = (where: string) => ({ code: 'broken_link', message: '', fix: '', where, data: { to: '/contact' } });

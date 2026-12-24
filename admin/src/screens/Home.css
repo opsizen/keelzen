@@ -20,7 +20,7 @@
 :is(.lately,.better) .rows{padding-bottom:12px}.lately .rows>li{align-items:flex-start}.who-l{gap:0 8px}.who-l b{color:var(--ink);font-size:15px}
 .steps-l{display:grid;gap:4px}.steps-l li{gap:12px;padding:7px 10px;border-radius:var(--r);color:var(--on-hull-2);font-size:13px}.steps-l b{font-size:14px}.steps-l .next{background:var(--hull-2);padding-block:12px}
 .step-n{width:22px;height:22px;border-radius:50%;border:1.5px solid}.done .step-n{background:var(--on-hull);color:var(--hull)}.next .step-n{border-color:var(--signal);background:var(--signal);box-shadow:inset 0 0 0 4px var(--hull-2)}
-@container deck (min-width:761px) and (max-width:900px){.home{grid-template:"site" "a" "b"/minmax(0,1fr)}}
+@container deck (max-width:900px){.home{grid-template:"site" "a" "b"/minmax(0,1fr)}}
 @media (max-width:760px){
   .home,.home:has(.home-a:empty){grid-template:none/minmax(0,1fr);gap:16px}.home>*{grid-area:auto!important}.home>.stack{display:contents}.lately{order:1}.better{order:2}
   .above{grid-template-columns:minmax(0,1fr);padding:24px 20px 0;gap:0}.harbour-t{padding-bottom:22px}.harbour-s{margin:10px 0 18px}.frames{padding-inline:4px}.frames-go,.reqs time{display:none}

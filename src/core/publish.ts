@@ -2,7 +2,8 @@
 // `objects` (sha256 of stable JSON), and a snapshot row holds the manifest key → hash. Rows stay small (Durable Object
 // SQLite caps a value at 2 MB) and unchanged records are shared between snapshots. Rollback repoints `meta.published`.
 import { sha256Hex } from './sha256.js';
-import { freeName, sectionCopy, stableJson } from './util.js';
+import { sectionCopy } from './html/ops.js';
+import { freeName, stableJson } from './util.js';
 import { lastRevision, REVISIONS } from './db-schema.js';
 import { fail } from './errors.js';
 import { hasScope, type Actor } from './instance.js';
@@ -11,7 +12,7 @@ import type { SiteFont } from './site-fonts.js';
 import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect } from './schema.js';
 import { newStep, type ComponentRec, type Site, type SiteData } from './site.js';
 import { refGroups } from './refs.js';
-import { different, settle, type Target } from './undo.js';
+import { changedSince, different, inData, inWords, settle, type Target } from './undo.js';
 import { autoRedirects, buildUrlTable, inLoop, routesOf, type Route } from './urls.js';
 import { normalizeFormDef } from './forms.js';
 import { readStored, storedComponent, storedEntry, storedForm, storedHtml, storedSettings, storedTokens } from './stored.js';
@@ -296,6 +297,16 @@ function refuse(now: Pending, saved: Set<string>): never {
   return fail('draft_changed', 'The draft or the live site changed after this review. Nothing was published.', 'Look at the fresh list in data (sinceReview marks what was saved meanwhile), show it to whoever decides, and send its review.', 'review', fresh);
 }
 
+/** What a caller goes by: the newest revision that it has read, the records that count for it (changedSince), and the version that was live then. */
+export interface Seen { revision: number; records: string[]; live?: number | null }
+/** Refuses when one of these records is no longer what the caller has seen, or another version is live. */
+export function checkSeen(site: Site, seen: Seen): void {
+  const newer = changedSince(site, seen.revision, seen.records), live = publishedId(site);
+  if (!newer.length && (seen.live === undefined || seen.live === live)) return;
+  fail('changed_since', `Nothing was done: ${newer.length ? `there is something newer than revision ${seen.revision}: ${inWords(newer)}` : `version ${live} is live now, not ${seen.live ?? 'none'}`}.`,
+    'Read what is there now (revisions.list, publish.pending), decide again, and send the newest revision of that answer.', 'ifUnchanged', { newer: inData(newer), live });
+}
+
 /** What has to hold for a publish. */
 export interface PublishGuard {
   /** The review of the list that somebody saw (checkReview). */
@@ -454,7 +465,7 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
       if (html === undefined || !d.sections.has(s) || d.sections.get(s) === html) continue;
       const copy = draftName(s, (x) => [now.sections, d.sections, copies].some((m) => m.has(x)));
       copyOf.set(s, copy);
-      copies.set(copy, sectionCopy(html, s, copy));
+      copies.set(copy, sectionCopy(html, copy));
     }
     const withCopies = <T extends Page | Entry>(x: T): T => ({ ...x, sections: x.sections.map((s) => copyOf.get(s) ?? s) });
 

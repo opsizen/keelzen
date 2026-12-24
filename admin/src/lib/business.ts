@@ -110,8 +110,8 @@ export function patchOf(form: BusinessForm, was: BusinessForm, st: SiteSettings)
   return { ...(Object.keys(business).length ? { business } : {}), ...(line === undefined ? {} : { announcement: line }) };
 }
 
-/** One text when all languages have the same, as long as none was stored by language: there may be one that the site does not show now. */
-function textOf(texts: Record<string, string>, was: Localized | undefined): unknown {
+/** What is stored of a text by language: one text when all languages have the same, as long as none was stored by language: there may be one that the site does not show now. */
+export function textOf(texts: Record<string, string>, was: Localized | undefined): unknown {
   const all = Object.values(texts);
   if (typeof was !== 'object' && all.every((x) => x === all[0])) return all[0];
   return Object.fromEntries(Object.entries(texts).map(([l, x]) => [l, x || null]));

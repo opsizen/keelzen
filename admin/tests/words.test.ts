@@ -52,6 +52,11 @@ describe('the words for a refusal', () => {
     expect(bad).toEqual([]);
   });
 
+  it('a list that Keelzen makes itself has the name that it has on the screen', () => {
+    const says = (code: string, name: string) => wordsFor(new ApiError({ code, message: '', data: { name } }), inLang('nb'));
+    for (const code of ['type_in_use', 'type_exists']) expect(['Article', 'Category', 'Author', 'Nyheter'].map((name) => /«(.+?)»/.exec(says(code, name)!)![1])).toEqual(['Artikler', 'Kategorier', 'Forfattere', 'Nyheter']);
+  });
+
   it('what the server said is kept for support where ours say less, and only there', () => {
     const e = new ApiError({ code: 'some_new_code', message: 'Call x.y {"id":1}.', fix: 'Then z.' });
     expect(told(e, en)).toBe(translate('en', 'refused.general'));

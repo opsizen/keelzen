@@ -56,6 +56,12 @@ export function assertSectionRoot(html: string, id: string): void {
   if (!root.sourceCodeLocation?.endTag) fail('invalid_section_root', `Section "${id}" is missing its closing </section>.`, 'Add </section> at the end.', 'html');
 }
 
+/** The HTML of a section for a copy of it with another id, however the old one is quoted. */
+export function sectionCopy(html: string, as: string): string {
+  const at = rootOf(parse(html)).sourceCodeLocation?.attrs?.['data-kz-section'];
+  return at ? `${html.slice(0, at.startOffset)}data-kz-section="${as}"${html.slice(at.endOffset)}` : html;
+}
+
 function elAt(root: Node, path: number[]): Node {
   let el = root;
   path.forEach((i, depth) => {

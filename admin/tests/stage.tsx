@@ -1,6 +1,9 @@
 // A site for the tests of one screen: it answers the commands with `answers`, remembers what was sent, and knows the state of the site like the shell.
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { vi } from 'vitest';
+import { ApiError, type OpResult } from '../src/lib/api';
 import { LiveProvider } from '../src/lib/live';
+import type { Revision } from '../src/lib/log';
 import { replaceRoute } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import type { ItemType } from '../src/screens/shared';
@@ -16,6 +19,18 @@ const NONE: Answers = {
 };
 const SCOPES: Record<string, string> = { 'pages.update': 'content', 'site.update': 'content', 'revisions.revert': 'content', batch: 'read', 'preview.render': 'read', 'redirects.set': 'design', 'redirects.delete': 'design', publish: 'publish', rollback: 'publish', 'history.restore': 'publish', 'auth.apps.revoke': 'read', 'auth.tokens.create': 'admin', 'auth.tokens.revoke': 'admin', 'auth.tokens.list': 'admin', 'site.domains.add': 'admin', 'site.domains.remove': 'admin', 'site.delete': 'admin' };
 
+/** The server's batch: the answers of its commands, each by `call`. */
+export async function batch(call: (name: string, input: any) => Promise<any>, { ops }: { ops: { cmd: string; input: any }[] }): Promise<{ results: OpResult[] }> {
+  const results: OpResult[] = [];
+  for (const { cmd, input } of ops) results.push(await call(cmd, input).then((data) => ({ cmd, ok: true as const, data }), (e: ApiError) => ({ cmd, ok: false as const, error: { code: e.code, message: e.message } })));
+  return { results };
+}
+/** The server refuses a batch that goes by a list older than the last change of one of its records. */
+export function refuseStale(revs: Revision[], { ifUnchanged: seen }: any): void {
+  const newer = revs.filter((r) => r.id > seen.revision && seen.records.includes(`${r.entity}:${r.entityId}`));
+  if (newer.length) throw new ApiError({ code: 'changed_since', message: 'no', data: { newer } });
+}
+
 /** An answer that is a function gets the input. An answer that a command changes: write to `answers`, which is this very object. */
 export function stage(ui: React.ReactNode, { settings = {}, domains = [], types = [], answers = {}, scopes = ['admin'], without = [], route = '', locale = 'en' }: Stage = {}) {
   const calls: [string, any][] = [];
@@ -24,6 +39,7 @@ export function stage(ui: React.ReactNode, { settings = {}, domains = [], types 
   const call = async (name: string, input: any = {}): Promise<any> => {
     calls.push([name, input]);
     if (name === 'site.get' && !all[name]) return { slug: 'demo', ...now };
+    if (name === 'batch' && !all[name]) return batch(call, input);
     const x = all[name];
     return structuredClone(typeof x === 'function' ? await x(input, now) : x ?? {});
   };
@@ -37,6 +53,14 @@ export function stage(ui: React.ReactNode, { settings = {}, domains = [], types 
   const view = render(tree());
   const show = () => act(() => view.rerender(tree()));
   return { now, show, answers: all, calls, sent: (name: string) => calls.filter(([x]) => x === name).map(([, input]) => input) };
+}
+/** The window and every element have this width until `to` gives another one: happy-dom lays nothing out. `undo` at the end. */
+export function widths(px: number) {
+  const seen = new Set<() => void>(), was = window.innerWidth;
+  window.innerWidth = px;
+  vi.stubGlobal('ResizeObserver', class { constructor(private fn: () => void) {} observe() { seen.add(this.fn); } disconnect() { seen.delete(this.fn); } });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => px });
+  return { to: (x: number) => act(() => { px = window.innerWidth = x; seen.forEach((fn) => fn()); }), undo: () => { window.innerWidth = was; vi.unstubAllGlobals(); delete (HTMLElement.prototype as any).clientWidth; } };
 }
 export const press = async (name: string | RegExp) => fireEvent.click((await screen.findAllByRole('button', { name })).at(-1)!);
 export const write = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });

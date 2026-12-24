@@ -1,6 +1,6 @@
 // A page: how it looks, and beside it what can be changed. A click on a section opens its texts, pictures and links; without one there is the
 // list of the sections, or the details of the page. What is typed in several sections and in the details is saved with one button.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../lib/api';
 import { saveOver, useSaveKey, useTyped, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
@@ -17,7 +17,7 @@ import { useI18n, useT } from '../i18n';
 import { Btn, Empty, ErrorBox, Icon, Loading, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { useTargets } from '../ui/LinkPick';
 import { MediaPicker } from '../ui/Pictures';
-import { Face, NotLive, useWho } from '../ui/parts';
+import { Face, NotLive, useRoom, useWho } from '../ui/parts';
 import { useUndoBar } from '../ui/UndoBar';
 import { PageDetails, pageForm, pagePatch, type PageFull } from './PageDetails';
 import { PageView } from './PageView';
@@ -48,21 +48,6 @@ function Open({ id, section }: { id: string; section?: string }) {
   return <Editor {...data.data} set={data.set} load={load} open={section} />;
 }
 
-/** Whether the screen has room for the page and the fields side by side. */
-function useRoom(): [React.RefObject<HTMLDivElement | null>, boolean] {
-  const ref = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState(() => window.innerWidth >= 1100);
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    const fit = () => { if (el.clientWidth) setRoom(el.clientWidth >= 860); };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, room];
-}
-
 type Loaded = { page: PageFull; sections: Sections };
 type Tab = 'look' | 'list' | 'details';
 
@@ -82,7 +67,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   const changes = useMemo(() => (live?.pending?.live ? live.changes : []), [live?.pending?.live, live?.changes]);
   const pages = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list'), [site.slug]).data?.pages;
   const targets = useTargets();
-  const [ref, room] = useRoom();
+  const [ref, room] = useRoom(860); // for the page and the fields side by side
   const [tab, setTab] = useState<Tab>('look');
   const [work, setWork] = useState<Record<string, Work>>({});
   const [errors, setErrors] = useState<Record<string, unknown>>({});

@@ -211,6 +211,66 @@ describe('revisions.revert', () => {
   });
 });
 
+describe('taking back from a list that is out of date (batch, ifUnchanged)', () => {
+  const dana = actor('Dana', ['publish']), bob = actor('Bob', ['publish']);
+  const text = (id: string, words: string) => `<section data-kz-section="${id}" class="kz-section"><h2>${words}</h2></section>`;
+  const newest = async () => (await env.ok('revisions.list', { limit: 1 })).revisions[0].id as number;
+  /** Takes the first change of each record since the publish back with force, as the panel of the admin does. */
+  const back = async (revision: number, records: string[], more = {}) => {
+    const ops = records.map((key) => { const [entity, id] = key.split(':') as [string, string]; return { cmd: 'revisions.revert', input: { id: firsts.get(`${entity}:${id}`), force: true, keepSections: true } }; });
+    return env.run('batch', { ifUnchanged: { revision, records, ...more }, ops }, dana);
+  };
+  const firsts = new Map<string, number>();
+  const start = async () => {
+    env = await makeEnv();
+    for (const id of ['a', 'b']) await env.ok('sections.create', { id, page: 'home', html: text(id, id) });
+    await env.ok('publish');
+    await env.ok('sections.update', { id: 'a', html: text('a', 'By Dana') }, dana);
+    firsts.set('section:a', await newest());
+    await env.ok('pages.update', { id: 'home', title: 'By Dana' }, dana);
+    firsts.set('page:home', await newest());
+  };
+
+  it.each([
+    ['a new text', 'section:a', 'sections.update', { id: 'a', html: text('a', 'By Bob') }],
+    ['another field', 'page:home', 'pages.update', { id: 'home', navTitle: 'By Bob' }],
+    ['a new order', 'page:home', 'pages.update', { id: 'home', sections: ['b', 'a', 'home-hero'] }],
+    ['a deleted section', 'page:home', 'sections.delete', { id: 'b' }],
+  ])('%s of somebody else stays, nothing is taken back, and the refusal says who it was', async (_, key, cmd, input) => {
+    await start();
+    const seen = await newest();
+    await env.ok(cmd, input, bob);
+    const state = () => [site().page('home'), site().section('a'), site().section('b')], was = state();
+    expect((await back(seen, ['section:a', 'page:home'])).error).toMatchObject({ code: 'changed_since', data: { newer: [{ actor: 'Bob', entity: key.split(':')[0] }], live: 1 } });
+    expect(state()).toEqual(was);
+    // Whoever has read it may take it back, and all of it goes.
+    expect((await back(await newest(), ['section:a', 'page:home'])).data.results.map((r: any) => r.ok)).toEqual([true, true]);
+    expect([site().page('home')!.title, site().page('home')!.navTitle, site().section('a')]).toEqual(['Demo Salon', undefined, text('a', 'a')]);
+  });
+
+  it('what somebody else did elsewhere, or took back again, is not in the way', async () => {
+    await start();
+    const seen = await newest();
+    await env.ok('sections.update', { id: 'b', html: text('b', 'By Bob') }, bob);
+    await env.ok('sections.update', { id: 'a', html: text('a', 'By Bob') }, bob);
+    await env.ok('undo', {}, bob);
+    expect((await back(seen, ['section:a'], { live: 1 })).ok).toBe(true);
+    expect([site().section('a'), site().section('b')]).toEqual([text('a', 'a'), text('b', 'By Bob')]);
+  });
+
+  it('a setting counts for itself; another live version stops all, and so does a record that cannot be', async () => {
+    await start();
+    const seen = await newest(), phone = (records: string[], more = {}) => env.run('batch', { ifUnchanged: { revision: seen, records, ...more }, ops: [{ cmd: 'site.update', input: { patch: { business: { phone: '+15555550100' } } } }] }, dana);
+    await env.ok('site.update', { patch: { business: { hours: [{ days: ['Mo'], opens: '09:00', closes: '17:00' }] } } }, bob);
+    expect((await phone(['settings:business.phone'])).ok).toBe(true);
+    expect((await phone(['settings:business.phone', 'settings:business.hours'])).error).toMatchObject({ code: 'changed_since', data: { newer: [{ actor: 'Bob' }, { actor: 'Dana' }] } });
+    expect((await phone(['settings:site'])).error.code).toBe('changed_since');
+    expect((await phone(['pages:home'])).error.code).toBe('invalid_input');
+    await env.ok('publish', {}, bob);
+    expect((await phone(['section:a'], { live: 1 })).error).toMatchObject({ code: 'changed_since', data: { newer: [], live: 2 } });
+  });
+});
+
 describe('a page and its sections go back together', () => {
   const page = () => site().page('team')?.sections;
   const waits = async () => { const { added, changed, removed } = await env.ok('publish.pending'); return [...added, ...changed, ...removed].map((x: any) => `${x.kind}:${x.id}`); };
@@ -328,6 +388,24 @@ describe('a page and its sections go back together', () => {
     expect((await env.run('revisions.revert', { id: order, keepSections: true })).error.code).toBe('changed_later');
     await env.ok('revisions.revert', { id: order, keepSections: true, force: true });
     expect(page()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a copy of a section has its new id however the attribute is quoted', async () => {
+    env = await makeEnv({ locales: ['en', 'vi'] });
+    await env.ok('pages.create', { id: 'team', slug: 'team', title: 'Team' });
+    const own = (root: string) => `<section class=kz-section ${root} title="data-kz-section">\n<h2>data-kz-section="b"</h2></section>`;
+    for (const root of ["data-kz-section='b'", 'data-kz-section=b', 'DATA-KZ-SECTION = "b"']) {
+      await env.ok('sections.create', { id: 'b', page: 'team', html: own(root) });
+      await env.ok('pages.translate', { id: 'team', locale: 'vi', newId: 'team-vi' });
+      expect(site().section('b-vi')).toBe(own('data-kz-section="b-vi"'));
+      await env.ok('pages.delete', { id: 'team-vi' });
+      await env.ok('pages.delete', { id: 'team' });
+      await env.ok('sections.create', { id: 'b', page: 'home', html: text('b', 'Prices') });
+      await env.ok('revisions.revert', { id: await last('page', 'team') });
+      expect([page(), site().section('b-2')]).toEqual([['b-2'], own('data-kz-section="b-2"')]);
+      expect((await env.ok('validate')).errors).toEqual([]);
+      for (const id of ['b', 'b-2']) await env.ok('sections.delete', { id });
+    }
   });
 
   it('undo: a new section goes away from the page too on which somebody else put it', async () => {
@@ -692,19 +770,21 @@ describe('history.restore', () => {
 });
 
 describe('the other ways to the same faults', () => {
-  it('undo does not switch off a language that somebody wrote a draft in', async () => {
+  it('undo and revert switch a language off and on like site.update does: a draft in it waits', async () => {
     env = await makeEnv();
-    const a = agent(env), b = agent(env);
+    const a = agent(env), b = agent(env), on = async () => (await env.ok('preview.render', { path: '/vi/gioi-thieu' })).status === 200;
     await a('site_update', { patch: { locales: ['en', 'vi'] } });
     await b('pages_create', { id: 'about-vi', slug: 'gioi-thieu', title: 'Giới thiệu', locale: 'vi', status: 'draft' });
-    expect((await a('undo')).error).toMatchObject({ code: 'locale_in_use', message: expect.stringContaining('"about-vi"') });
-    const [r] = await revisionsOf('settings');
-    expect((await env.run('revisions.revert', { id: r!.id })).error.code).toBe('locale_in_use');
-    expect(site().settings().locales).toEqual(['en', 'vi']);
-    expect((await env.ok('preview.render', { path: '/vi/gioi-thieu' })).status).toBe(200);
-    await b('pages_delete', { id: 'about-vi' });
+    // Off, on with undo, and off again by taking that back.
+    await a('site_update', { patch: { locales: ['en'] } });
+    const { undone } = (await a('undo')).data;
+    expect([site().settings().locales, await on()]).toEqual([['en', 'vi'], true]);
+    expect((await a('revisions_revert', { id: undone[0].records[0].revision })).ok).toBe(true);
+    expect([site().settings().locales, await on(), site().page('about-vi')!.title]).toEqual([['en'], false, 'Giới thiệu']);
+    // Nor is the draft in the way when the language that was new goes.
+    await a('site_update', { patch: { locales: ['en', 'vi'] } });
     expect((await a('undo')).ok).toBe(true);
-    expect(site().settings().locales).toEqual(['en']);
+    expect([site().settings().locales, (await env.ok('validate')).errors]).toEqual([['en'], []]);
   });
 
   it('undo does not take away a category that an article of somebody else uses', async () => {

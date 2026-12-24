@@ -7,7 +7,7 @@ import { go, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Btn, Empty, ErrorBox, Icon, Loading, PageHead, Support, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
-import { Drawing, Drop, Face } from '../ui/parts';
+import { Drawing, Drop, Face, useBeside } from '../ui/parts';
 import './Requests.css';
 
 const STATUSES = ['new', 'contacted', 'booked', 'done'] as const;
@@ -32,8 +32,8 @@ export default function Requests({ id }: { id?: string }) {
   const counts = useLoad(async () => Object.fromEntries(await Promise.all(['', ...STATUSES, 'spam'].map(async (x) => [x, (await read({ limit: 1, ...(x ? { status: x } : {}) })).total] as const))), [site.slug, q, newRequests]);
   const mail = useLoad(() => (s.can('notifications.get') ? site.call<{ unheard: unknown[] }>('notifications.get') : Promise.resolve(null)), [site.slug]);
   const shown = list.data?.leads ?? [];
-  const [wide] = useState(() => window.innerWidth >= 1080);
-  const open = id ?? (wide ? shown[0]?.id : undefined);
+  const [box, beside] = useBeside();
+  const open = id ?? (beside ? shown[0]?.id : undefined);
   /** False: the server refused it, and the list shows again what is stored. */
   const set = async (l: Lead, patch: Record<string, unknown>, text = ''): Promise<boolean> => {
     if (list.data) list.set({ ...list.data, leads: shown.map((x) => (x.id === l.id ? { ...x, ...patch } : x)) });
@@ -63,7 +63,7 @@ export default function Requests({ id }: { id?: string }) {
     );
   }
   return (
-    <div className={'with-side inbox' + (id ? ' one' : '')}>
+    <div ref={box} className={'with-side inbox' + (id ? ' one' : '')}>
       <div className="stack inbox-l">
         <PageHead title={t('nav.requests')} actions={s.can('leads.export') && <Btn small icon="down" onClick={save}>{t('req.export')}</Btn>} />
         {!!mail.data?.unheard.length && <p className="note warn"><Icon name="mail" /><span>{t('req.unheard')} {s.can('notifications.set') ? <a href={siteHref(site.slug, 'forms')}>{t('mail.setUp')}</a> : t('req.unheardAsk')}</span></p>}

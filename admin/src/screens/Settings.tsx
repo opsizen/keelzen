@@ -2,6 +2,7 @@
 // a merge patch on the draft). Only the addresses of the website and its deletion act at once, each with its own button.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasScope } from '../lib/api';
+import { textOf } from '../lib/business';
 import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
 import { useLiveMaybe } from '../lib/live';
 import { currencies, currencyNames, hostOf, isLanguage, languageNames, LANGUAGES, timeIn, timeZones } from '../lib/places';
@@ -16,6 +17,7 @@ import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors,
 import { NotLive } from '../ui/parts';
 import { goodHref, leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
+import { Texts } from '../ui/Texts';
 import { CloudflarePanel } from './CloudflarePanel';
 import { loc, same, type Localized } from './shared';
 import { t as siteText, textFor } from '../../../src/i18n';
@@ -25,9 +27,10 @@ import './Settings.css';
 const NOT_FOUND = [['title', 'not_found.title', 'settings.notFoundTitle'], ['text', 'not_found.body', 'settings.notFoundText'], ['button', 'not_found.back', 'settings.notFoundButton']] as const;
 const GROUPS = ['name', 'buttons', 'languages', 'footer', 'pages', 'address', 'cloudflare', 'delete'] as const;
 type Group = (typeof GROUPS)[number];
-/** The button of the header, or the one of the bar on phones. */
-interface Link { label: Localized; href: string }
-const linkOf = (x: unknown): Link => { const { label = '', href = '' } = (x as { cta?: Partial<Link> } | undefined)?.cta ?? {}; return { label, href }; };
+/** The button of the header, or the one of the bar on phones: its text in each language of the site, and where it leads. */
+interface Link { texts: Record<string, string>; href: string }
+const buttonOf = (x: unknown) => (x as { cta?: { label?: Localized; href?: string } } | undefined)?.cta;
+const linkOf = (x: unknown, locales: string[]): Link => { const cta = buttonOf(x); return { texts: Object.fromEntries(locales.map((l) => [l, textFor(cta?.label, l)])), href: cta?.href ?? '' }; };
 const FORM = 'settings';
 
 export default function Settings() {
@@ -51,7 +54,7 @@ export default function Settings() {
     locales: st.locales, defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '',
     note: (st.footer as { note?: Localized } | undefined)?.note ?? null, profiles: ((st.business as { sameAs?: string[] } | undefined)?.sameAs ?? []).join('\n'),
     notFound: { title, text, button }, pageTransitions: !!st.pageTransitions,
-    main: main ?? domains[0] ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header), bar: linkOf(st.dock),
+    main: main ?? domains[0] ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
   };
   const targets = useTargets();
   // On phones the bar has a button of its own, or that of the header.
@@ -72,12 +75,13 @@ export default function Settings() {
     const texts = Object.entries(f.notFound).map(([k, v]) => [k, written(v)] as const);
     return texts.some(([, v]) => v !== null) ? Object.fromEntries(texts) : null;
   };
-  /** The patch for a button that changed; without a text it goes, and a language without one shows that of another. */
-  const cta = (part: 'header' | 'dock', { label, href }: Link, was: Link) => {
-    if (same({ label, href }, was)) return {};
-    const text = written(label), to = cleanHref(href);
-    if (text !== null && !goodHref(to)) throw new Said(t(to ? 'business.errHref' : 'menus.errLink'), `${part}.cta`);
-    return { [part]: { cta: text === null ? null : { label: typeof text === 'string' ? text : Object.fromEntries(Object.entries(text).map(([l, x]) => [l, x.trim() || null])), href: to } } };
+  /** The patch for a button that changed; without a text in any language of the site it goes. */
+  const cta = (part: 'header' | 'dock', now: Link, was: Link) => {
+    if (same(now, was)) return {};
+    const texts = Object.fromEntries(Object.entries(now.texts).map(([l, x]) => [l, x.trim()])), href = cleanHref(now.href);
+    if (!Object.values(texts).some(Boolean)) return { [part]: { cta: null } };
+    if (!goodHref(href)) throw new Said(t(href ? 'business.errHref' : 'menus.errLink'), `${part}.cta`);
+    return { [part]: { cta: { label: textOf(texts, buttonOf(st[part])?.label), href } } };
   };
   const profiles = () => f.profiles.split('\n').map((x) => x.trim()).filter(Boolean).map((address) => {
     const to = cleanHref(address);
@@ -123,7 +127,7 @@ export default function Settings() {
         <div className="main-c">
           <form id={FORM} className="set-f" onSubmit={save} noValidate>
             <div className="stack">
-              <Part id="name" mark={<><NotLive of="settings:name" /><NotLive of="settings:logo" /></>}>
+              <Part id="name" mark={<NotLive of={['settings:name', 'settings:logo']} />}>
                 <fieldset disabled={!canEdit}>
                   <Field label={t('settings.name')} error={err('name')}><input className="inp" required maxLength={120} value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
                   <Field label={inHere(t('settings.tagline'))} hint={t('settings.taglineMore')} error={err('tagline')}><input className="inp" value={loc(f.tagline, site.locale)} onChange={(e) => set({ tagline: change(f.tagline, e.target.value) })} /></Field>
@@ -136,13 +140,13 @@ export default function Settings() {
                   </div>
                 </fieldset>
               </Part>
-              <Part id="buttons" mark={<><NotLive of="settings:button" /><NotLive of="settings:dock" /></>}>
+              <Part id="buttons" mark={<NotLive of={['settings:button', 'settings:dock']} />}>
                 <fieldset disabled={!canEdit}>
-                  {([['top', 'header.cta', 'area.button', 'settings.buttonHint'], ...(hasBar ? [['bar', 'dock.cta', 'area.dock', 'settings.barHint'] as const] : [])] as const).map(([k, field, name, hint]) => (
+                  {([['top', 'header.cta', 'area.button', many ? 'settings.buttonHintMany' : 'settings.buttonHint'], ...(hasBar ? [['bar', 'dock.cta', 'area.dock', many ? 'settings.barHintMany' : 'settings.barHint'] as const] : [])] as const).map(([k, field, name, hint]) => (
                     <FieldGroup key={k} label={t(name)} hint={leadsNowhere(f[k].href, targets) ? <span className="warn-t">{t('menus.lost')}</span> : t(hint)} error={err(field)}>
                       <div className="grid g2">
-                        <input className="inp" aria-label={inHere(t('business.text'))} placeholder={t('business.text')} value={loc(f[k].label, site.locale)} onChange={(e) => set({ [k]: { ...f[k], label: change(f[k].label, e.target.value) } })} />
-                        <LinkPick label={t('business.link')} value={f[k].href} targets={targets} disabled={!canEdit} invalid={!!err(field)} onChange={(href) => set({ [k]: { ...f[k], href } })} />
+                        <Texts value={f[k].texts} onChange={(texts) => set({ [k]: { ...f[k], texts } })} />
+                        <div className="field"><span className="lbl" aria-hidden="true">{t('business.link')}</span><LinkPick label={t('business.link')} value={f[k].href} targets={targets} disabled={!canEdit} invalid={!!err(field)} onChange={(href) => set({ [k]: { ...f[k], href } })} /></div>
                       </div>
                     </FieldGroup>
                   ))}

@@ -281,6 +281,22 @@ describe('the line at the top of every page', () => {
     expect(under()).toMatch(/^Open today until 11:59.PM$/);
   });
 
+  it('says at the field that the last day is before the first, and takes no such line', async () => {
+    open();
+    press('Close or change a day');
+    const last = (value: string) => fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/^Last day/), { target: { value } });
+    const use = () => (screen.getByRole('button', { name: 'Use this line' }) as HTMLButtonElement).disabled;
+    put(/^First day/, '2099-12-24');
+    last('2099-12-26');
+    await screen.findByText(/^We are closed from /);
+    expect(use()).toBe(false);
+    last('2099-12-23');
+    expect([within(screen.getByRole('dialog')).getByLabelText(/^Last day/).closest('.field')!.querySelector('.err')?.textContent, use(), screen.queryByText(/^We are closed /)]).toEqual(['This day is before the first day.', true, null]);
+    put(/^First day/, '2099-12-23');
+    await screen.findByText(/^We are closed on /);
+    expect(use()).toBe(false);
+  });
+
   it('says other hours of one day', async () => {
     open();
     press('Close or change a day');

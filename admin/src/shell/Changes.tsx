@@ -1,18 +1,20 @@
 // The panel of changes: what is not live yet, by the one who changed it, with old and new values; take one back, or publish exactly this list.
 // What was taken back stays in its place, so that nothing moves under the finger, and can be put back there. The screen behind reads it again.
-import { useMemo, useState } from 'react';
+// The list can be a minute old: when somebody saved the same thing since, nothing is taken back, and the fresh list comes with who that was.
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../lib/api';
 import { useSiteFmt } from '../lib/fmt';
-import { saves } from '../lib/details';
+import type { Rec } from '../lib/details';
 import { useLive } from '../lib/live';
 import { isAbout, stories, type Change } from '../lib/log';
 import { useSession, useSite } from '../lib/session';
-import { siteHref } from '../lib/router';
+import { hasUnsaved, parseHash, siteHref } from '../lib/router';
 import { useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
-import { Btn, ErrorBox, Icon, useAction, useToast } from '../ui/kit';
+import { Btn, ErrorBox, Icon, useConfirm, useToast } from '../ui/kit';
 import { Drawing, SidePanel, useSaid } from '../ui/parts';
 import { Pieces, rowKey, Story, useMayUndo } from '../ui/Pieces';
+import { stepBack, useTakeBack, type Step } from '../ui/useTakeBack';
 import { liveUrl } from './Shell';
 
 /** Until the screen behind has read everything again it is empty; its height stays meanwhile, so that it does not jump to its top. */
@@ -22,8 +24,6 @@ function holdPlace() {
   main.style.minHeight = `${main.offsetHeight}px`;
   setTimeout(() => { main.style.minHeight = ''; }, 3000);
 }
-/** The answer of revisions.revert: the revision that put the first record back, and those of the others that went with it. */
-interface Reverted { revision?: number; with?: { revision: number }[] }
 const byTime = (a: Change, b: Change) => (b.at ?? '').localeCompare(a.at ?? '');
 
 export function ChangesPanel({ onClose }: { onClose: () => void }) {
@@ -31,16 +31,19 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
-  const run = useAction();
   const toast = useToast();
+  const confirm = useConfirm();
   const said = useSaid();
   const may = useMayUndo();
   const live = useLive();
+  const takeBack = useTakeBack(() => { holdPlace(); return site.renew(); });
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  /** What the list was when a publish was refused because of it: what came since is marked. */
-  const [again, setAgain] = useState<Map<string, string | undefined>>();
+  /** What the list was when something was refused because of it: what came since is marked. */
+  const [was, setWas] = useState<Map<string, string | undefined>>();
+  /** A publish was refused because of it. */
+  const [again, setAgain] = useState(false);
   const [error, setError] = useState<unknown>();
   /** What was taken back here, with the revisions that did it; none for a part of the settings, which goes back by its values. */
   const [gone, setGone] = useState<{ change: Change; by: number[] }[]>([]);
@@ -56,42 +59,45 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   // What came back can have changes of its own that are not live: they stand beside the line that brings it back.
   const shown = [...changes, ...gone.map((x) => x.change).filter((c) => !changes.some((x) => x.key === c.key && (c.act !== 'removed' || x.act === 'removed')))].sort(byTime);
   const told = stories(first ? shown.sort((a, b) => Number(isAbout(b, first)) - Number(isAbout(a, first))) : shown);
+  const seen = () => new Map(changes.map((c) => [c.key, c.at]));
   const publish = async () => {
     if (!pending) return;
-    setBusy(true); setError(undefined); setAgain(undefined);
+    setBusy(true); setError(undefined); setAgain(false);
     try { await site.call('publish', { message: note ?? '', review: pending.review }); setDone(true); site.reload(); } catch (e) {
       // Somebody saved something after this list was made: nothing went live, and the fresh list comes.
-      if (e instanceof ApiError && e.code === 'draft_changed') setAgain(new Map(changes.map((c) => [c.key, c.at]))); else setError(e);
+      if (e instanceof ApiError && e.code === 'draft_changed') { setWas(seen()); setAgain(true); } else setError(e);
       void live.reload();
     } finally { setBusy(false); }
   };
-  /** Puts the records of these revisions back, all or none; a page leaves the sections alone that are changes of their own. */
-  const revert = ([id, ...more]: number[], force: boolean) => site.call<Reverted>('revisions.revert', { id, force, keepSections: true, ...(more.length ? { with: more } : {}) });
-  /** Takes one back and says which revisions did that; undefined: it was like that already. */
-  const back = async (c: Change): Promise<number[] | undefined> => {
-    if (c.patch) { await site.call(...saves(c.patch)); return []; }
-    const r = await revert(c.undo!, true);
-    return r.revision ? [r.revision, ...(r.with ?? []).map((x) => x.revision)] : undefined;
+  /** Whether the screen behind goes away with this, and what is typed there: its list is no more, or its language. `act`: what goes with it now. */
+  const closes = (c: Change, act: Change['act'], patch?: Rec) => {
+    if (patch?.locales) return !patch.locales.includes(site.locale);
+    const [, , screen, list] = parseHash(location.hash).parts;
+    const open = (site.types ?? []).filter((x) => (screen === 'items' ? x.id === list : screen === 'blog' && x.kind === 'article'));
+    return c.act === act && open.some((x) => isAbout(c, `type:${x.id}`));
   };
   // A second tap waits for the first: the list under the finger is read again before anything can be taken back.
-  const work = async (what: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    await run(what, '');
-    holdPlace();
-    await Promise.all([live.reload(), site.renew()]);
+  const work = async (closing: boolean, steps: Step[]) => {
+    if (busy || (closing && hasUnsaved() && !(await confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') })))) return;
+    setBusy(true); setWas(undefined); setAgain(false);
+    if ((await takeBack(steps, { revision: live.revisions[0]?.id ?? 0, live: pending?.live })) === 'late') setWas(seen());
     setBusy(false);
   };
   // One after the other, the newest first, so that nothing is taken away while another change still needs it.
-  const undo = (...list: Change[]) => work(async () => {
-    for (const c of list) if (may(c) && !goneOf(c)) { const by = await back(c); if (by) setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]); else toast(t('undo.already'), 'info'); }
-  });
-  const putBack = (c: Change) => work(async () => {
-    if (c.again) await site.call(...saves(c.again)); else await revert(goneOf(c)!.by, false);
-    setGone((x) => x.filter((y) => y.change.key !== c.key));
-  });
+  const undo = (...all: Change[]) => {
+    const list = all.filter((c) => may(c) && !goneOf(c));
+    return work(list.some((c) => closes(c, 'added', c.patch)), list.map((c) => stepBack(live.revisions, c.undo ?? [], c.patch, true, (r) => {
+      // What came back along with it, like a section that somebody else had deleted, goes with it again.
+      const by = c.patch ? [] : r.revision && [r.revision, ...[...(r.with ?? []), ...(r.along ?? []).filter((x) => x.change === 'create')].map((x) => x.revision)];
+      if (by) setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]); else toast(t('undo.already'), 'info');
+    })));
+  };
+  const putBack = (c: Change) => {
+    const { by } = goneOf(c)!;
+    return work(closes(c, 'removed', c.again), [stepBack(live.revisions, by, c.again, false, () => setGone((x) => x.filter((y) => y.change.key !== c.key)))]);
+  };
   const undone = (c: Change) => (goneOf(c) ? () => void putBack(c) : undefined);
-  const since = (c: Change) => !!again && (!again.has(c.key) || again.get(c.key) !== c.at);
+  const since = (c: Change) => !!was && (!was.has(c.key) || was.get(c.key) !== c.at);
   const url = liveUrl(site.info?.domains ?? [], live.viewed);
   if (done || (!n && live.live && !gone.length)) {
     return (

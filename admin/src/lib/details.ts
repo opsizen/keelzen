@@ -218,6 +218,8 @@ export function partsOf(was: Rec, is: Rec): Part[] {
     return [{ area, details: [...known, ...others], needs: area === 'mail' ? 'admin' : mine.every((p) => isContent(setting(p))) ? 'content' : 'design', patch: patchTo(was, mine), again: patchTo(is, mine) }];
   });
 }
+/** The settings that such a patch changes, as `ifUnchanged` of batch names them. */
+export const settingsIn = (patch: Rec): string[] => leaves(patch).map(([path]) => `settings:${path}`);
 /** The command that saves such a patch. */
 export function saves(patch: Rec): [command: string, input: Rec] {
   if ('css' in patch) return ['theme.setCss', { css: patch.css ?? '' }];

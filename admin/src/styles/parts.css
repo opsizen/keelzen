@@ -56,7 +56,7 @@ small,time,.sub,.hint,.look-h span{color:var(--muted);font-size:13px;font-weight
 
 /* a box holds one thing: head, and a body of its own, a table or rows */
 .box,.look{min-width:0;border:1px solid var(--line);border-radius:var(--r-l);background:var(--surface);box-shadow:var(--sh)}
-.box-h{gap:8px 12px;padding:18px 20px 10px}.box-h h2{flex:auto;display:flex;align-items:center;gap:10px}
+.box-h{gap:8px 12px;padding:18px 20px 10px}.box-h h2{flex:auto;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .box-b{padding:18px 20px 20px}.box-h+.box-b{padding-top:6px}
 .more{color:var(--ink-2);font-weight:550;font-size:13px;white-space:nowrap;text-decoration:underline var(--line-2);text-underline-offset:4px}.more:hover{color:var(--ink);text-decoration-color:currentColor}
 

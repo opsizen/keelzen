@@ -1,13 +1,15 @@
 // Home, and the requests of visitors.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../src/lib/api';
 import { LiveProvider, useLive } from '../src/lib/live';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import { Home } from '../src/screens/Home';
+import Business from '../src/screens/Business';
 import Forms from '../src/screens/Forms';
 import Requests from '../src/screens/Requests';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { widths } from './stage';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 const LIVE = '2027-01-01T00:00:00Z';
@@ -31,7 +33,7 @@ function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?
   };
   const settings = { name: 'Demo Studio', locales: ['en', 'es'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', ...o.settings };
   const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: ['demo.example'], published: 1 }, types: [], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'es', setLocale: () => {}, call: call as SiteState['call'] };
-  const names = ['publish.pending', 'history.list', 'leads.list', 'leads.update', 'leads.delete', 'pages.update', 'site.update', 'forms.update', 'publish', ...(o.mail ? ['notifications.get'] : [])].map((name) => ({ name, title: '', scope: name === 'publish' ? 'publish' as const : 'content' as const, write: true }));
+  const names = ['publish.pending', 'revisions.list', 'history.list', 'leads.list', 'leads.update', 'leads.delete', 'pages.update', 'site.update', 'forms.update', 'publish', ...(o.mail ? ['notifications.get'] : [])].map((name) => ({ name, title: '', scope: name === 'publish' ? 'publish' as const : 'content' as const, write: true }));
   const Panel = () => <i data-testid="panel">{JSON.stringify(useLive().panel)}</i>;
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: o.scopes ?? ['publish'], site: 'demo' }, names, () => {})}><SiteCtx.Provider value={site}><LiveProvider>{ui}<Panel /></LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return { sent: (name: string) => calls.filter(([x]) => x === name).map(([, input]) => input), now: () => leads };
@@ -101,6 +103,16 @@ describe('Home', () => {
     }
   });
 
+  it('says on both screens that visitors still read a line that was taken away or has ended, until the publish', async () => {
+    const line = { text: { en: 'We are closed today.', es: 'Hoy cerramos.' }, until: '2099-01-01T00:00:00Z' }, business = { hours: [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'], opens: '00:00', closes: '23:59' }] };
+    for (const [ui, now] of [[<Home />, {}], [<Business />, {}], [<Home />, { announcement: { ...line, until: '2020-01-01T00:00:00Z' } }]] as const) {
+      const revision = { id: 7, at: '2027-01-02T00:00:00Z', actor: 'Sam', entity: 'settings', entityId: 'site', change: 'update', needs: 'content', before: JSON.stringify({ business, announcement: line }), after: JSON.stringify({ business, ...now }) };
+      open(ui, { settings: { business, ...now }, pending: { live: 1, added: [], removed: [], changed: [{ kind: 'settings', id: 'site' }], review: 'r' }, answer: (name) => (name === 'revisions.list' ? { revisions: [revision] } : undefined) });
+      expect((await screen.findByText(/^Visitors still read this line until the next publish: “Hoy cerramos\.”/)).textContent).toContain('Change not live yet');
+      expect(screen.getAllByText(/^Open until 11:59.PM by your weekly hours$/).length).toBeGreaterThan(0);
+      cleanup();
+    }
+  });
   it('says how many lines there are besides those it shows', async () => {
     open(<Home />, { pending: { live: 1, added: [], removed: [], changed: ['tokens', 'page', 'menu', 'form', 'settings'].map((kind) => ({ kind, id: kind, title: kind === 'page' ? 'About' : undefined })), review: 'r' } });
     await screen.findByText('5 changes are not live yet');
@@ -126,6 +138,19 @@ describe('requests', () => {
     fireEvent.click(within(at).getByRole('button', { name: 'Booked' }));
     await waitFor(() => expect(sent('leads.update')).toEqual([{ id: 'a', status: 'booked' }]));
     expect(within(at).getByRole('button', { name: 'Booked' }).getAttribute('aria-pressed')).toBe('true');
+  });
+  it('opens the first beside the list as soon as the window has room for both, and keeps what somebody types there', async () => {
+    const width = widths(700);
+    onTestFinished(width.undo);
+    open(<Requests />, { leads: [lead('a', 'Priya Nair'), lead('b', 'Tom Becker')] });
+    await screen.findByText('Tom Becker');
+    expect(screen.queryByRole('article')).toBe(null);
+    width.to(1000);
+    const notes = () => within(screen.getByRole('article')).getByRole<HTMLTextAreaElement>('textbox');
+    await waitFor(() => notes());
+    fireEvent.change(notes(), { target: { value: 'Calls back' } });
+    width.to(700);
+    expect(notes().value).toBe('Calls back');
   });
   it('a change that the server refuses does not stay on the screen', async () => {
     open(<Requests id="a" />, { leads: [lead('a', 'Priya Nair')], answer: (name) => { if (name === 'leads.update') throw new ApiError({ code: 'network', message: 'Could not reach the server.' }); } });
