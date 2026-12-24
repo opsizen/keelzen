@@ -172,6 +172,7 @@ describe('the panel', () => {
     const revs = [rev({ ...of, before: page('Team'), after: page('Our team') }), rev({ ...of, change: 'delete', before: page('Our team'), after: null })], team = { kind: 'page', id: 'team', title: 'Team' };
     const { sent } = open(null, { list: pending({ removed: [team] }), revisions: revs, answer: (name, _input, now) => {
       if (name !== 'revisions.revert') return undefined;
+      if (revs.length > 2) return { reverted: null };
       revs.push(rev({ ...of, change: 'create', before: null, after: page('Our team') }));
       now.list = pending({ changed: [{ ...team, title: 'Our team' }], review: '2-b' });
       return { revision: revs[2]!.id };
@@ -183,6 +184,7 @@ describe('the panel', () => {
     expect(sent('revisions.revert')).toEqual([{ id: revs[1]!.id, force: true, keepSections: true }]);
     await press('Put it back: Team');
     await waitFor(() => expect(sent('revisions.revert')[1]).toEqual({ id: revs[2]!.id, force: false, keepSections: true }));
+    await screen.findByText('This is back already.');
   });
   const stale = (revs: Revision[]) => (name: string, input: any) => { if (name === 'batch') refuseStale(revs, input); };
   it('takes nothing back that somebody else saved since the list was read: it says who, and the fresh list comes', async () => {

@@ -16,6 +16,7 @@
 - You can ask for all sections with their titles in one go: `sections.list` says the first heading of each, or its first words.
 - You are asked before an **Undo** takes away something new that is used elsewhere by now, like a section that somebody put on another page, or a page that stands in a menu: the question names every place. With **Undo all** nothing goes before you answered.
 - You read of a section that stands on several pages the one where it was made, in the list before a publish and in **History**, and whoever puts it on another page has a line there.
+- You get back all that you took back: **Put it back** gives a section to every page that it stood on, whichever of the lines you put back first, and says so when there was nothing left to put back. Before, one of two pages could stay without it, without a word.
 - You are asked before an **Undo** takes a language away in which pages, articles or prices are written: the question names them.
 - You see in **History**, before an **Undo**, what stands there now, also when somebody else wrote it after the change that you take back.
 - With `undoes` in `ifUnchanged` a `batch` does nothing when something that goes away is used elsewhere by now, and `revisions.get` says where (`uses`) and how the record is now (`now`). It does nothing either when one of them cannot be taken back, and `patches` checks what `site.update` changes in the same way. A setting that does not exist is refused there, like an unknown kind of record.

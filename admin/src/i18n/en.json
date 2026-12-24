@@ -1365,6 +1365,7 @@
  "undo.one.goes": "“{name}” goes away.",
  "undo.one.was": "“{name}” will be as it was before this change.",
  "undo.already": "This was undone already.",
+ "undo.back": "This is back already.",
  "undo.newer.one": "{who} changed this once more after that. That change goes away too.",
  "undo.newer.other": "It was changed {n} more times after that, by {who}. Those changes go away too.",
  "undo.newer.you.one": "You changed this once more after that. That change goes away too.",

@@ -1360,6 +1360,7 @@
  "undo.one.goes": "“{name}” sẽ được bỏ đi.",
  "undo.one.was": "“{name}” sẽ trở lại như trước thay đổi này.",
  "undo.already": "Thay đổi này đã được hoàn tác rồi.",
+ "undo.back": "Phần này đã trở lại rồi.",
  "undo.newer.other": "Sau đó đã có thêm {n} thay đổi của {who}. Các thay đổi đó cũng sẽ mất.",
  "undo.newer.you.other": "Sau đó bạn đã sửa thêm {n} lần. Các thay đổi đó cũng sẽ mất.",
  "undo.newer.some.other": "Sau đó đã có thêm {n} thay đổi. Các thay đổi đó cũng sẽ mất.",

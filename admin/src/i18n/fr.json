@@ -1365,6 +1365,7 @@
  "undo.one.goes": "« {name} » disparaît.",
  "undo.one.was": "« {name} » redevient comme avant cette modification.",
  "undo.already": "Cette modification a déjà été annulée.",
+ "undo.back": "C’est déjà rétabli.",
  "undo.newer.one": "Une autre modification a été faite depuis par {who}. Elle disparaîtra aussi.",
  "undo.newer.other": "{n} autres modifications ont été faites depuis par {who}. Elles disparaîtront aussi.",
  "undo.newer.you.one": "Vous avez fait une autre modification depuis. Elle disparaîtra aussi.",

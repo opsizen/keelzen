@@ -1322,6 +1322,7 @@
  "undo.one.goes": "“{name}”将会移除。",
  "undo.one.was": "“{name}”将会恢复到这次更改之前的样子。",
  "undo.already": "这项更改已经撤销过了。",
+ "undo.back": "已经恢复了。",
  "undo.newer.other": "此后 {who} 又修改过 {n} 次，后来的更改也会一并撤销。",
  "undo.newer.you.other": "此后您又修改过 {n} 次，后来的更改也会一并撤销。",
  "undo.newer.some.other": "此后这里又修改过 {n} 次，后来的更改也会一并撤销。",

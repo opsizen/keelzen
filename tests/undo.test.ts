@@ -375,6 +375,15 @@ describe('something new that is used elsewhere by now', () => {
       expect((await uses([offer, put])).sort()).toEqual([...lost, 'page:prices section:Winter offer'].sort());
     });
 
+    it('raises no question about a page that whoever undoes it changed before, and that goes back from there on', async () => {
+      await open();
+      const offer = await section('prices');
+      await env.ok('pages.update', { id: other, title: 'New title' }, dana);
+      const title = last();
+      await list(other, dana);
+      expect([await uses([offer]), await uses([offer, title]), await uses([offer, title], bob)]).toEqual([lost, [], lost]);
+    });
+
     it('that somebody else put on a page first belongs to nobody', async () => {
       await open();
       const offer = await section();
@@ -580,6 +589,48 @@ describe('a page and its sections go back together', () => {
     expect((await env.run('revisions.revert', { id: order, keepSections: true })).error.code).toBe('changed_later');
     await env.ok('revisions.revert', { id: order, keepSections: true, force: true });
     expect(page()).toEqual(['a', 'b', 'c']);
+  });
+
+  // As the panel of changes does it: each line is taken back on its own, a page before the section, and each is put back on its own.
+  const undoLine = async (id: number) => {
+    const r = await env.ok('revisions.revert', { id, force: true, keepSections: true });
+    return [r, ...(r.with ?? []), ...(r.along ?? []).filter((x: any) => x.change === 'create')].map((x: any) => x.revision as number);
+  };
+  const putBack = ([id, ...more]: number[]) => env.run('revisions.revert', { id, with: more, keepSections: true });
+
+  it.each([['a page that was there', false], ['a new page', true]])('a new section on its page and on %s: both have it again, whichever line is put back first', async (_, isNew) => {
+    for (const pageFirst of [true, false]) {
+      await start();
+      await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') });
+      const id = isNew ? 'shop' : 'team', was = site().page('home')!.sections;
+      if (isNew) await env.ok('pages.create', { id, slug: id, title: 'Shop' });
+      await env.ok('pages.update', { id, sections: ['offer', ...site().page(id)!.sections] });
+      const on = site().page(id)!.sections, line = (isNew ? (await revisionsOf('page', id)).at(-1) : (await revisionsOf('page', id))[0])!.id;
+      const lines = [await undoLine(line), await undoLine(await last('section', 'offer'))];
+      expect([site().section('offer'), site().page('home')!.sections.includes('offer'), !!site().page(id)?.sections.includes('offer')]).toEqual([undefined, false, false]);
+      for (const by of pageFirst ? lines : lines.toReversed()) expect((await putBack(by)).data.reverted).toBe(by[0]);
+      expect([site().page('home')!.sections, site().page(id)!.sections, site().section('offer')]).toEqual([was, on, text('offer')]);
+      // Once more changes nothing, also when somebody took the section off again.
+      await env.ok('pages.update', { id: 'home', sections: was.filter((x) => x !== 'offer') });
+      expect((await putBack(lines[1]!)).data.reverted).toBeNull();
+      expect(site().page('home')!.sections).not.toContain('offer');
+      env.close();
+    }
+  });
+
+  it('a section that is put back on a page does not lose what somebody else did to the page meanwhile', async () => {
+    await start();
+    await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') });
+    await env.ok('pages.update', { id: 'team', sections: ['a', 'b', 'c', 'offer'] });
+    const lines = [await undoLine(await last('page', 'team')), await undoLine(await last('section', 'offer'))];
+    await env.ok('sections.create', { id: 'new', page: 'team', position: 0, html: text('new') });
+    await putBack(lines[1]!);
+    expect((await putBack(lines[0]!)).ok).toBe(true);
+    expect(page()).toEqual(['new', 'a', 'b', 'c', 'offer']);
+    // Without force it does not write over an order that somebody made since.
+    const again = await undoLine(await last('page', 'team'));
+    await env.ok('pages.update', { id: 'team', sections: ['c', 'b', 'a', 'new'] });
+    expect((await putBack(again)).error.code).toBe('changed_later');
   });
 
   it('a copy of a section has its new id however the attribute is quoted', async () => {

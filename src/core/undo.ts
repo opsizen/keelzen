@@ -245,13 +245,19 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Targe
     const now = read<Listing>(entity, x.id);
     if (now?.sections.some((id) => away.has(id))) put(entity, x.id, { ...now, sections: now.sections.filter((id) => !away.has(id)) });
   }
+  const takeItsPlace = (id: string, as: string, on: RevisionRow[]) => {
+    for (const r of on) {
+      const now = read<Listing>(r.entity, r.entity_id);
+      if (now && !now.sections.includes(as)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, id, as) });
+    }
+  };
   for (const t of targets) if (t.entity === 'section' && t.value !== undefined) {
     const gone = goneSince(site, t.id, rowOf(t)), as = names.get(t) ?? t.id;
-    if (gone && site.section(as) === undefined) for (const r of takenOff(site, gone)) {
-      const now = read<Listing>(r.entity, r.entity_id);
-      if (now && !now.sections.includes(as)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, t.id, as) });
-    }
+    if (gone && site.section(as) === undefined) takeItsPlace(t.id, as, takenOff(site, gone));
   }
+  // A section that is back already, because another page brought it, is still missing where it was taken off; not where somebody took it off again.
+  for (const gone of rows) if (gone.entity === 'section' && gone.after === null && !targets.some((t) => t.entity === 'section' && t.id === gone.entity_id) && site.section(gone.entity_id) === gone.before)
+    takeItsPlace(gone.entity_id, gone.entity_id, takenOff(site, gone).filter((r) => !putsOn(site, { entity: r.entity, id: r.entity_id }, gone.entity_id, gone).length));
   return different([...all.values()], (t) => KINDS[t.entity]!.get(site, t.id));
 }
 
@@ -259,20 +265,24 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Targe
 interface Taken { first: RevisionRow; last: RevisionRow; own?: (v: unknown) => unknown }
 /**
  * What taking revisions back asks of the draft, one target per record. `rows`: oldest first. `keep`: a page or an entry that is there keeps the
- * sections that were made and deleted since as they are, and the order of the others too when `rows` did not change it. Records that are back
- * already are left out.
+ * sections that were made and deleted since as they are, but for those that `rows` put there or took off, and the order of the others too when
+ * `rows` did not change it. Records that are back already are left out.
  */
 function targetsOf(site: Site, rows: RevisionRow[], force: boolean, keep = false): { targets: Target[]; records: Map<string, Taken> } {
   const records = new Map<string, Taken>();
   for (const r of rows) records.set(`${r.entity}:${r.entity_id}`, { first: records.get(`${r.entity}:${r.entity_id}`)?.first ?? r, last: r });
-  const read = (t: Target) => KINDS[t.entity]!.get(site, t.id);
+  const read = (t: Target) => KINDS[t.entity]!.get(site, t.id), steps = new Set(rows.map((r) => r.step));
   const targets = different([...records.values()].map((record) => {
     const { first, last } = record, target = { entity: first.entity, id: first.entity_id, value: decode(first.entity, first.before) };
     const now = read(target) as Listing | undefined, was = target.value as Listing | undefined;
     if (!keep || !listing(target.entity) || !now || !was) return target;
-    const since = (id: string) => !!site.db.get(`SELECT id FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND (before IS NULL OR after IS NULL) AND (id>? OR step=?) LIMIT 1`, id, first.id, first.step);
+    const after = decode(last.entity, last.after) as Listing | undefined;
+    const made = (id: string) => site.db.all<{ id: number; step: string | null }>(`SELECT id, step FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND (before IS NULL OR after IS NULL) AND (id>? OR step=?)`, id, first.id, first.step);
+    // A section that this change itself put on the page or took off, and that was there all the while, goes back with it, also when it was deleted and came back since.
+    const itsOwn = (id: string, all: ReturnType<typeof made>) => !!after && was.sections.includes(id) !== after.sections.includes(id) && all.every((x) => x.id > last.id && (!x.step || !steps.has(x.step)));
+    const since = (id: string) => { const all = made(id); return all.length > 0 && !itsOwn(id, all); };
     const old = (v: unknown) => ((v as Listing | undefined)?.sections ?? []).filter((id) => !since(id));
-    const moved = stableJson(old(was)) !== stableJson(old(decode(last.entity, last.after)));
+    const moved = stableJson(old(was)) !== stableJson(old(after));
     // What a later change must have left alone: the sections only when their order is taken back.
     record.own = (v) => v && { ...(v as Listing), sections: moved ? old(v) : [] };
     if (!moved && !force) return { ...target, value: { ...was, sections: now.sections } };
@@ -338,16 +348,18 @@ export function checkUndo(site: Site, by: Actor, ids: number[], patches: Record<
 }
 /**
  * What still uses something that goes away when `by` takes these revisions back and gives the settings these patches, and stays without it. Not the
- * page on which a section was made, nor one on which nobody but `by` put it, with one of these revisions.
+ * page on which a section was made, nor one on which nobody but `by` put it, when that goes back too.
  */
 export function usesLost(site: Site, by: Actor, ids: number[], patches: Record<string, unknown>[] = []): UsedBy[] {
   const rows = rowsOf(site, ids), targets = withSections(site, targetsOf(site, rows, true, true).targets, rows);
   if (!targets.length && !patches.length) return [];
   const was = site.loadDraft(), left = withTargets(was, targets), is = { ...left, settings: patches.reduce(patchedSettings, left.settings) };
+  /** Whether a page goes back to before one of these revisions: a change of it is taken back from its first revision on. */
+  const goes = (puts: RevisionRow[]) => puts.some((p) => rows.some((r) => r.entity === p.entity && r.entity_id === p.entity_id && r.id <= p.id));
   const known = (x: UsedBy) => {
     if (x.gone.entity !== 'section') return false;
     const { id } = x.gone, puts = putsOn(site, x, id), home = firstWith(site, id, listingIt(was, id));
-    return (!!home?.made && keyOf(home.on) === keyOf(x)) || (puts.some((r) => ids.includes(r.id)) && puts.every((r) => r.step_actor === by.id));
+    return (!!home?.made && keyOf(home.on) === keyOf(x)) || (goes(puts) && puts.every((r) => r.step_actor === by.id));
   };
   return leftWithout(was, is).filter((x) => !known(x)).map((x) => (x.gone.entity === 'section' ? { ...x, gone: { ...x.gone, title: titleIn(was.sections.get(x.gone.id)!) } } : x));
 }

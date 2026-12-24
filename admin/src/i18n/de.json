@@ -1365,6 +1365,7 @@
  "undo.one.goes": "„{name}“ verschwindet.",
  "undo.one.was": "„{name}“ ist danach wieder so wie vor dieser Änderung.",
  "undo.already": "Das ist schon rückgängig gemacht.",
+ "undo.back": "Das ist schon wieder da.",
  "undo.newer.one": "Danach hat {who} das noch einmal geändert. Auch diese Änderung geht verloren.",
  "undo.newer.other": "Danach wurde das noch {n} Mal von {who} geändert. Auch diese Änderungen gehen verloren.",
  "undo.newer.you.one": "Danach haben Sie das noch einmal geändert. Auch diese Änderung geht verloren.",

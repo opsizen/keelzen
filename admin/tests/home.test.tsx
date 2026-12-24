@@ -134,6 +134,8 @@ describe('Home', () => {
       ['1 picture has no descriptionPeople who cannot see a picture do not know what it shows.Fix', '#/s/demo/pages/team/sections/team-1'],
       ['about, section 2A link leads to /gone, but there is no page there. Choose another page for it. and 2 moreFix', '#/s/demo/pages/about/sections/about-1'],
     ]);
+    const button = { code: 'button_language', message: 'For agents.', fix: 'For agents.', where: 'settings.header.cta', data: { text: 'Đặt lịch' } };
+    expect((await lines(link('about'), icon, button))[0]![0]).toMatch(/Đặt lịch.* and 2 moreFix$/);
   });
   it('a new site shows its next step instead', async () => {
     open(<Home />, { published: false });

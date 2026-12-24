@@ -218,14 +218,15 @@ export function Lately() {
   );
 }
 
-/** Notes of the check: how many there are of a usual kind, in words that say what it is good for, and of the others the first one with its place. */
+/** Notes of the check: how many there are of a usual kind, in words that say what it is good for, and of the others the first one with its place:
+    a button that no visitor sees before anything else. */
 const KNOWN = ['share_image_missing', 'description_missing', 'img_no_alt', 'title_long'];
 export function Better() {
   const t = useT();
   const s = useSession();
   const site = useSite();
   const { warnings } = useLive();
-  const notes = useNotes(warnings), known = notes.filter((x) => KNOWN.includes(x.code)), rest = notes.filter((x) => !KNOWN.includes(x.code)), [first] = rest;
+  const notes = useNotes(warnings), known = notes.filter((x) => KNOWN.includes(x.code)), rest = notes.filter((x) => !KNOWN.includes(x.code)), first = rest.find((x) => x.code === 'button_language') ?? rest[0];
   if (!s.can('pages.update') || !notes.length) return null;
   const seo = siteHref(site.slug, 'seo'), more = spotsOf(rest) - 1;
   const line = (key: string, icon: string, title: string | undefined, text: ReactNode, to?: string) => <li key={key}><Tile kind={icon === 'image' ? 'media' : 'page'} icon={icon} size={34} /><div className="grow">{title && <b>{title}</b>}{text}</div>{to && <a className="btn sm" href={to}>{t('home.fix')}</a>}</li>;

@@ -95,7 +95,10 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   };
   const putBack = (c: Change) => {
     const { by } = goneOf(c)!;
-    return work(closes(c, 'removed', c.again), [stepBack(live.revisions, c, by, c.again, false, () => setGone((x) => x.filter((y) => y.change.key !== c.key)))]);
+    return work(closes(c, 'removed', c.again), [stepBack(live.revisions, c, by, c.again, false, (r) => {
+      setGone((x) => x.filter((y) => y.change.key !== c.key));
+      if (!c.again && !r.revision) toast(t('undo.back'), 'info');
+    })]);
   };
   const undone = (c: Change) => (goneOf(c) ? () => void putBack(c) : undefined);
   const since = (c: Change) => !!was && (!was.has(c.key) || was.get(c.key) !== c.at);

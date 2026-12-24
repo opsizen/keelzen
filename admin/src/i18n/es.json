@@ -1365,6 +1365,7 @@
  "undo.one.goes": "«{name}» desaparece.",
  "undo.one.was": "«{name}» queda como estaba antes de este cambio.",
  "undo.already": "Este cambio ya está deshecho.",
+ "undo.back": "Esto ya está de vuelta.",
  "undo.newer.one": "{who} volvió a cambiarlo después. Ese cambio también se deshará.",
  "undo.newer.other": "Después hubo {n} cambios más, hechos por {who}. También se desharán.",
  "undo.newer.you.one": "Volviste a cambiarlo después. Ese cambio también se deshará.",

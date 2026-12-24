@@ -1365,6 +1365,7 @@
  "undo.one.goes": "«{name}» forsvinner.",
  "undo.one.was": "«{name}» blir slik det var før denne endringen.",
  "undo.already": "Dette er allerede angret.",
+ "undo.back": "Dette er allerede tilbake.",
  "undo.newer.one": "{who} endret dette en gang til etterpå. Den endringen forsvinner også.",
  "undo.newer.other": "Dette ble endret {n} ganger til etterpå, av {who}. De endringene forsvinner også.",
  "undo.newer.you.one": "Du endret dette en gang til etterpå. Den endringen forsvinner også.",
