@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.5 — 2026-12-25
 
 - You see the whole page beside **Design**, **Menus**, **Hours & contact** and in the page editor, down to its foot, however long the page or the stylesheet of your website is. Before, the frame of a long page stayed white. When a page cannot be shown, the frame says so and has a button to try again.
 - You see the main address of your website everywhere, when it has several: at the top left, on **Home**, behind **View site**, in the picture of a search result, for connecting an assistant and in the list of websites. Before, an old address that only sends people on could stand there. `site.list` names it as `primaryDomain`.
