@@ -198,12 +198,33 @@ define({
   run: createEntry,
 });
 
+/** What of an entry can be changed beside its address and its status. */
+export const ENTRY_CHANGE = {
+  title: z.string().min(1).max(200).optional(), fields: z.record(z.string(), z.unknown()).optional(), sections: z.array(idStr).optional(),
+  seo: z.record(z.string(), z.unknown()).optional(), date: entryDate.nullable().optional(), order: z.number().int().optional(),
+};
+type EntryChange = z.infer<z.ZodObject<typeof ENTRY_CHANGE>> & Partial<Pick<Entry, 'slug' | 'status'>>;
+/** The entry with these changes, checked as when they are stored. Stores nothing. */
+export function changedEntry(ctx: RunCtx, e: Entry, input: EntryChange): Entry {
+  const next: Entry = {
+    ...e, fields: input.fields ? checkFields(ctx, mustType(ctx, e.type), e.locale, input.fields, e.fields) : e.fields,
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    ...(input.slug !== undefined ? { slug: input.slug } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.sections !== undefined ? { sections: input.sections } : {}),
+    ...(input.order !== undefined ? { order: input.order } : {}),
+    seo: input.seo ? checkSeo(SeoSchema.parse(mergePatch(e.seo, input.seo)), input.seo, 'seo') : e.seo,
+    updatedAt: ctx.site.iso(),
+  };
+  if (input.date === null) delete next.date; else if (input.date) next.date = input.date;
+  return next;
+}
+
 define({
   name: 'entries.update', title: 'Update an entry', scope: 'content', write: true, atomic: true,
   description: 'fields and seo merge (null deletes a field). Only the fields you send are checked: the value of a field that the type no longer has stays until you send it as null. date, slug and status stand next to title, not in fields. A slug that leads to an address in use is refused. ifUpdatedAt: the updatedAt of the version you read (entries.get); refused (entry_changed) when the entry was saved again since.',
   input: o({
-    id: idStr, title: z.string().min(1).max(200).optional(), slug: slugStr.optional(), status: statusEnum.optional(), fields: z.record(z.string(), z.unknown()).optional(),
-    sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), date: entryDate.nullable().optional(), order: z.number().int().optional(),
+    id: idStr, slug: slugStr.optional(), status: statusEnum.optional(), ...ENTRY_CHANGE,
     ifUpdatedAt: z.string().max(40).optional(),
   }),
   example: { id: 'service-brake-check', fields: { price: 48 } },
@@ -211,19 +232,7 @@ define({
     const e = ctx.site.entry(input.id);
     if (!e) fail('entry_not_found', `No entry "${input.id}".`, 'List entries with entries.list.', 'id');
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== e!.updatedAt) fail('entry_changed', `Entry "${input.id}" was saved again at ${e!.updatedAt}. Nothing was changed.`, 'Read it with entries.get, check what is new, and send the updatedAt of that version.', 'ifUpdatedAt');
-    const t = mustType(ctx, e!.type);
-    const fields = input.fields ? checkFields(ctx, t, e!.locale, input.fields, e!.fields) : e!.fields;
-    const next: Entry = {
-      ...e!, fields,
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.slug !== undefined ? { slug: input.slug } : {}),
-      ...(input.status !== undefined ? { status: input.status } : {}),
-      ...(input.sections !== undefined ? { sections: input.sections } : {}),
-      ...(input.order !== undefined ? { order: input.order } : {}),
-      seo: input.seo ? checkSeo(SeoSchema.parse(mergePatch(e!.seo, input.seo)), input.seo, 'seo') : e!.seo,
-      updatedAt: ctx.site.iso(),
-    };
-    if (input.date === null) delete next.date; else if (input.date) next.date = input.date;
+    const next = changedEntry(ctx, e!, input);
     ctx.site.putEntry(ctx.actor.name, next);
     return summary(ctx, next);
   },

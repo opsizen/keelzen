@@ -3,7 +3,7 @@
 // blog are there too.
 import { useEffect, useRef, useState } from 'react';
 import { articleForm, articleInput, mergeForm, sameForm, type ArticleForm } from '../lib/article';
-import { updateEntry, useSaveKey, useUnsaved } from '../lib/editing';
+import { updateEntry, useSaveKey, useSettled, useUnsaved } from '../lib/editing';
 import { langName, upper } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
 import { addressOfEntry, allEntries, slugOfNewEntry } from '../lib/records';
@@ -113,6 +113,9 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
     live.openPanel(true, `entry:${saved.id}`);
   });
   useSaveKey(() => { if (dirty) void save(); });
+  // The page keeps its address until the new one is saved.
+  const { slug: _slug, status: _status, ...typed } = look && entry ? articleInput(type, form, base) : {};
+  const shown = useSettled(JSON.stringify({ id: entry?.id, ...typed }));
 
   const label = (f: TypeField) => f.label + (f.required ? ' *' : '');
   const input = (f: TypeField) => <FieldInput key={f.name} field={f} label={f.label} big locale={locale} readOnly={!canSave} version={bodyKey} hint={f.name === 'summary' ? t('blog.summaryHint') : undefined}
@@ -133,6 +136,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
         {!dirty && entry && <NotLive of={`entry:${entry.id}`} className="no-phone" />}
         <span className="grow" />
         {entry?.path && <Btn icon="eye" className="no-phone" aria-pressed={look} onClick={() => setLook((x) => !x)}>{t('write.preview')}</Btn>}
+        {entry?.path && <span className="only-phone"><Btn icon={look ? 'edit' : 'eye'} aria-label={t(look ? 'common.edit' : 'write.preview')} title={t(look ? 'common.edit' : 'write.preview')} onClick={() => setLook((x) => !x)} /></span>}
         {canSave && <Btn kind={s.can('publish') ? undefined : 'pri'} busy={busy === 'save'} disabled={!dirty || !!busy} onClick={save}>{t('common.save')}</Btn>}
         {canSave && s.can('publish') && <Btn kind="live" busy={busy === 'publish'} disabled={!!busy} onClick={publish}>{t('write.publish')}</Btn>}
       </div>
@@ -145,7 +149,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
             {main.map(text)}
           </fieldset>
         </div>
-        {look && entry?.path && <div className="look write-p"><Preview site={site.slug} path={entry.path} version={version} /></div>}
+        {look && entry?.path && <div className="look write-p"><Preview site={site.slug} path={entry.path} version={version} typed={JSON.parse(shown) as Record<string, unknown>} /></div>}
         <div className="stack side-w">
           <section className="box">
             <fieldset disabled={!canSave}>

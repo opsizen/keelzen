@@ -1,7 +1,8 @@
-/* Writing: a head that stays, a sheet of paper, and at the side what belongs to the article. How it stands has a line of its own on a phone; without room beside the buttons elsewhere only its dot shows. */
+/* Writing: a head that stays, a sheet of paper, and at the side what belongs to the article. Where there is one column, the preview stands in place of the sheet. How it stands has a line of its own on a phone; without room beside the buttons elsewhere only its dot shows. */
 .write{grid-template-columns:minmax(0,1fr) 340px}
 @container deck (min-width:1440px){.write{grid-template-columns:minmax(0,1fr) 400px}.write:has(.write-p){grid-template-columns:minmax(0,1fr) minmax(0,.8fr) 360px}}
-@container deck (max-width:900px){.write{grid-template-columns:minmax(0,1fr)}}
+@container deck (max-width:900px){.write{grid-template-columns:minmax(0,1fr)}.write:has(.write-p)>:not(.write-p){display:none}}
+.write-p{position:sticky;top:140px;align-self:start}
 .write-h{position:sticky;top:64px;z-index:9;gap:12px;margin:-28px -32px 0;padding:12px 32px;background:var(--bg);border-bottom:1px solid var(--line)}
 .write-s.row{flex:0 1 auto;min-width:8px;height:20px;flex-wrap:wrap;overflow:hidden;color:var(--muted);line-height:20px;white-space:nowrap}.write-s i{flex:none;width:8px;height:8px;margin-block:6px;border-radius:50%;background:var(--ok)}.write-s.un i{background:var(--signal)}
 .write-b{padding:44px clamp(20px,6cqi,72px) 60px}.write-b>fieldset{max-width:720px;margin-inline:auto}

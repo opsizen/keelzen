@@ -6,10 +6,10 @@ import { siteFile } from './api';
 import type { Face } from './look';
 import type { TextGroup } from './sectionText';
 
-/** The HTML of a page of the draft, or as visitors get it with the next publish or have it now (`as`), however long it is. Whatever in the admin needs a page reads it here. undefined: the address leads to none. */
-export async function pageHtml(call: <T>(name: string, input: Record<string, unknown>) => Promise<T>, path: string, as?: 'visitor' | 'live'): Promise<string | undefined> {
+/** The HTML of a page of the draft, or as visitors get it with the next publish or have it now (`as`), however long it is. Whatever in the admin needs a page reads it here. `entry`: one of its entries with what is typed and not saved. undefined: the address leads to none. */
+export async function pageHtml(call: <T>(name: string, input: Record<string, unknown>) => Promise<T>, path: string, as?: 'visitor' | 'live', entry?: Record<string, unknown>): Promise<string | undefined> {
   for (let at = path, steps = 0; steps < 5; steps++) {
-    const r = await call<{ html?: string; location?: string }>('preview.render', { path: at, full: true, uncut: true, ...(as ? { as } : {}) });
+    const r = await call<{ html?: string; location?: string }>('preview.render', { path: at, full: true, uncut: true, ...(as ? { as } : {}), ...(entry ? { entry } : {}) });
     if (!r.location?.startsWith('/')) return r.html;
     at = r.location;
   }

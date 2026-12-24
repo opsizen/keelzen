@@ -1627,11 +1627,23 @@ try {
       await button('Discard').click();
       await button('Discard', dialog).click();
       await saved();
-      if (width < 700) continue; // on a phone an article has no preview beside it
       await page.goto(`${base}/admin/#/s/demo/blog/edit/${story}`);
-      await button('Preview').click();
-      await whole(`Article at ${width}`, page.frameLocator('.preview-box iframe'), { end: false });
-      await shot(`42-long-article-${width}`);
+      const words = page.locator('.write .ProseMirror'), typed = `Typed just now at ${width}`;
+      // Beside the sheet it follows what is typed; on a phone it stands in place of the sheet, and "Edit" leads back.
+      if (width > 700) await button('Preview').click();
+      await words.click();
+      await page.keyboard.type(` ${typed}. `);
+      if (width < 700) await button('Preview').click();
+      const t0 = Date.now(), slow = 3000 * Number(process.env.E2E_SLOW ?? 1);
+      await whole(`Article at ${width}`, page.frameLocator('.preview-box iframe'), { end: false, typed: new RegExp(typed) });
+      check(Date.now() - t0 < slow, `the article shows what is typed after ${Date.now() - t0} ms`);
+      check(await words.isVisible() === width > 700, 'the sheet and the preview are not where they belong');
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the article scrolls sideways at ${width}`);
+      await page.screenshot({ path: path.join(out, `42-long-article-${width}.png`) });
+      if (width < 700) await button('Edit').click();
+      check((await words.innerText()).includes(typed), 'what was typed is gone');
+      await button('Save', page.locator('.write-h')).click();
+      await page.locator('.write-s:not(.un)').waitFor();
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await apiCall('sections.delete', { id: long });

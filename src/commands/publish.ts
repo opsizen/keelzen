@@ -1,5 +1,6 @@
 // Validate, preview, publish, rollback, history. Drafts are the default; nothing goes live until publish.
 import { z } from 'zod';
+import { ENTRY_CHANGE, changedEntry } from './items.js';
 import { define, o, type RunCtx } from './registry.js';
 import { bodyOf, changeOf, decode, isUndone, laterThan, nowOf, revertRevisions, revision, sameStep, scopeFor, undo, usesLost, type Reverted, type RevisionRow } from '../core/undo.js';
 import { hasOriginal } from '../core/originals.js';
@@ -9,6 +10,7 @@ import { hasScope } from '../core/instance.js';
 import { scriptBytes, scriptHash, type SiteScript } from '../core/scripts.js';
 import { formRecipientRemarks, leadEmailRemarks, remarks } from '../core/form-data.js';
 import { PREVIEWS, checkReview, loadPublished, madeAt, pending, previewData, publish, publishedId, restoreDraft, rollback, snapshots } from '../core/publish.js';
+import { idStr } from '../core/schema.js';
 import { validate } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
 import { canonicalOrigin } from '../core/origin.js';
@@ -32,11 +34,17 @@ define({
   name: 'preview.render', title: 'Render a page of the draft or the live site', scope: 'read',
   description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; as:"visitor" (or asVisitor:true) leaves these out and shows what visitors get after a publish, and as:"live" shows the published version, to compare with (not_published before the first publish). Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
   input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), as: z.enum(PREVIEWS).optional().describe('Default: draft'), asVisitor: z.boolean().default(false).describe('The same as as:"visitor"'),
-    uncut: z.boolean().default(false).describe('For programs that show the page. Without it, HTML of more than 60,000 characters ends there with <!-- truncated -->') }),
+    uncut: z.boolean().default(false).describe('For programs that show the page. Without it, HTML of more than 60,000 characters ends there with <!-- truncated -->'),
+    entry: o({ id: idStr, ...ENTRY_CHANGE }).optional().describe('An entry with changes as for entries.update, to see its page before they are saved. Nothing is stored') }),
   example: { path: '/services' },
   run(ctx, input) {
     const shown = previewData(ctx.site, input.as ?? (input.asVisitor ? 'visitor' : 'draft'))
       ?? fail('not_published', 'This website is not published yet, so there is no live version to show.', 'Leave out as:"live" to see the draft. The first publish makes it live.', 'as');
+    if (input.entry) {
+      if (input.as === 'live') fail('invalid_input', 'The live site has no changes that are not saved.', 'Leave out as:"live", or entry.', 'entry');
+      const next = changedEntry(ctx, ctx.site.entry(input.entry.id) ?? fail('entry_not_found', `No entry "${input.entry.id}".`, 'List entries with entries.list.', 'entry.id'), input.entry);
+      shown.entries = shown.entries.map((e) => (e.id === next.id ? next : e));
+    }
     const res = renderPath(shown, input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
     if (res.type === 'redirect') return { status: res.status, location: res.location };
     if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };

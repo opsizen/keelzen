@@ -40,6 +40,26 @@ describe('publish, rollback, restore', () => {
     expect(await text(env, '/')).toContain('Second headline');
   });
 
+  it('preview.render shows an entry with what somebody types, in its page and in the lists, and stores none of it', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup');
+    const { id, path } = await env.ok('entries.create', { type: 'article', title: 'Autumn colors', status: 'draft', fields: { body: '<p>Saved words</p>', summary: 'Short' } });
+    const was = [await env.ok('entries.get', { id }), (await env.ok('revisions.list', { limit: 1 })).revisions[0].id];
+    const typed = { id, title: 'Winter colors', fields: { body: '<p>Typed just now</p>' }, seo: { title: 'Winter' }, date: '2027-01-02' };
+    const { html } = await env.ok('preview.render', { path, full: true, entry: typed });
+    expect([html.includes('Winter colors'), html.includes('Typed just now'), html.includes('<title>Winter</title>'), html.includes('Saved words')]).toEqual([true, true, true, false]);
+    expect((await env.ok('preview.render', { path: '/blog', entry: typed })).html).toContain('Winter colors');
+    expect((await env.ok('preview.render', { path })).html).toContain('Saved words');
+    expect([await env.ok('entries.get', { id }), (await env.ok('revisions.list', { limit: 1 })).revisions[0].id]).toEqual(was);
+    // It is checked as when it is saved, a draft stays one, and the live site shows nothing of it.
+    const refused = async (input: object) => { const r = await env!.run('preview.render', { path, ...input }); return r.ok ? r.data.status : r.error.code; };
+    expect(await refused({ entry: { id, fields: { body: '<script>x</script>' } } })).toBe('unsafe_html');
+    expect(await refused({ entry: { id: 'nobody' } })).toBe('entry_not_found');
+    expect(await refused({ entry: typed, as: 'visitor' })).toBe(404);
+    await env.ok('publish');
+    expect(await refused({ entry: typed, as: 'live' })).toBe('invalid_input');
+  });
+
   it('rollback repoints live without touching the draft; history.restore brings the draft back', async () => {
     env = await makeEnv();
     await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Version one') });

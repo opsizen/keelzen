@@ -469,6 +469,26 @@ describe('Publish on an article', () => {
     await press('Publish 2 changes');
     await waitFor(() => expect(sent('publish')).toEqual([{ message: '', review: '2-b' }]));
   });
+  it('the preview shows what is typed and not saved, and stays as it was while something is half done', async () => {
+    (window as any).happyDOM.settings.disableIframePageLoading = true;
+    vi.stubGlobal('ResizeObserver', class { observe() { /* no layout here */ } disconnect() { /* no layout here */ } });
+    const { sent } = open(<ArticleEditor id="a" />, { article: { ...draft, path: '/blog/a' }, answer: (name, input) => {
+      if (name !== 'preview.render') return undefined;
+      if (input.entry.title === 'Half') throw new ApiError({ code: 'field_invalid', message: 'no' });
+      return { html: `<html lang="en"><body>${input.entry.title ?? 'Winter colours'}</body></html>` };
+    } });
+    const field = await screen.findByLabelText('Title'), last = () => sent('preview.render').at(-1)?.entry;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Preview' })[0]!);
+    await waitFor(() => expect(last()).toEqual({ id: 'a' }));
+    fireEvent.change(field, { target: { value: 'Spring colours' } });
+    await waitFor(() => expect(last()).toEqual({ id: 'a', title: 'Spring colours' }));
+    fireEvent.change(field, { target: { value: 'Half' } });
+    await waitFor(() => expect(last()).toEqual({ id: 'a', title: 'Half' }));
+    expect([screen.queryByRole('alert'), sent('entries.update')]).toEqual([null, []]);
+    // As a visitor: the saved page with its scripts, and a word that it is the saved one.
+    await press('As a visitor');
+    await screen.findByText('Your changes show here after you save');
+  });
   it('opens nothing when somebody else changed the article and the person keeps theirs', async () => {
     const { sent } = open(<ArticleEditor id="a" />, { article: draft, answer: (name, input) => {
       if (name === 'entries.update' && input.ifUpdatedAt === 'v1') throw new ApiError({ code: 'entry_changed', message: 'no' });

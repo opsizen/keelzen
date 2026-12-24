@@ -3,6 +3,7 @@
 // window, so that a new colour, font, menu or line shows at once. No script runs in it: the frame has no allow-scripts, and the scripts are
 // taken out. Its styles are constructed stylesheets, which the content policy of the admin allows.
 import { useEffect, useRef, useState } from 'react';
+import { ApiError, isSignedOut } from '../lib/api';
 import { partsCss } from '../lib/chrome';
 import type { Face } from '../lib/look';
 import { Said } from '../lib/refused';
@@ -12,15 +13,26 @@ import { useT } from '../i18n';
 import { ErrorBox, Icon, useLoad } from './kit';
 import './LivePage.css';
 
-/** A page of the draft for a frame without scripts; `as`: what visitors get of it with the next publish, or what they have now. `version` reads it again. */
-export function useStillPage(path: string, version: number | string = 0, as?: 'visitor' | 'live') {
+/** A page of the draft for a frame without scripts; `as`: what visitors get of it with the next publish, or what they have now. `version` reads it again. `entry`: what is typed in one
+    of its entries and not saved, as for entries.update. */
+export function useStillPage(path: string, version: number | string = 0, as?: 'visitor' | 'live', entry?: Record<string, unknown>) {
   const t = useT();
   const { call, slug } = useSite();
+  const last = useRef<{ of: string; page: StillPage }>(undefined);
+  const of = `${slug} ${path}`;
   return useLoad(async () => {
-    const html = await pageHtml(call, path, as);
-    if (!html?.includes('<body')) throw new Said(t('view.failed')); // a frame without a page would be white and say nothing
-    return stillPage(html, slug);
-  }, [slug, path, version, as]);
+    try {
+      const html = await pageHtml(call, path, as, entry);
+      if (!html?.includes('<body')) throw new Said(t('view.failed')); // a frame without a page would be white and say nothing
+      const page = stillPage(html, slug);
+      last.current = { of, page };
+      return page;
+    } catch (e) {
+      // What somebody types can be half done, like an address without its end: until it is whole, the page stays as it was.
+      if (entry && last.current?.of === of && e instanceof ApiError && !isSignedOut(e)) return last.current.page;
+      throw e;
+    }
+  }, [slug, path, version, as, JSON.stringify(entry)]);
 }
 
 const EMPTY = '<!doctype html><html><head></head><body></body></html>';

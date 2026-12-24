@@ -157,3 +157,10 @@ export function useSaveKey(save: () => void) {
     return () => window.removeEventListener('keydown', on);
   }, []);
 }
+
+/** The value once nobody changed it for a moment: for what is read from the server while somebody types. */
+export function useSettled<T>(value: T, ms = 400): T {
+  const [settled, set] = useState(value);
+  useEffect(() => { const timer = setTimeout(() => set(value), ms); return () => clearTimeout(timer); }, [value, ms]);
+  return settled;
+}
