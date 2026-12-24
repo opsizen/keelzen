@@ -1153,6 +1153,8 @@ try {
   });
   await inChromium('on a phone no message lies over buttons or over the head of the panel, and a sign says when all is live', async () => {
     const free = async (...of) => {
+      // A message slides up from 24 pixels lower: what counts is where it comes to rest.
+      await page.evaluate(() => Promise.allSettled([...document.querySelectorAll('.toast,.saver,dialog')].flatMap((el) => el.getAnimations()).map((a) => a.finished)));
       const [said, ...others] = await Promise.all(['.toast', ...of].map((x) => page.locator(x).evaluateAll((l) => l.map((el) => el.getBoundingClientRect()).filter((r) => r.height).map((r) => [Math.round(r.top), Math.round(r.bottom)]))));
       for (const [top, bottom] of said) for (const [t, b] of others.flat()) check(bottom <= t || top >= b, `a message at ${top}-${bottom} lies over ${of} at ${t}-${b}`);
       return said.length;
