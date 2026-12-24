@@ -37,6 +37,30 @@ describe('the setup pages', () => {
     }
   });
 
+  it('speak the language of the browser, also when they refuse something', async () => {
+    const vi = { host: 'demo.test', 'accept-language': 'vi-VN,vi;q=0.9,en;q=0.5' };
+    const send = async (form: Record<string, string>) => (await env.app.request('https://demo.test/_kz/setup', { method: 'POST', headers: vi, body: new URLSearchParams(form) })).text();
+    const get = async (headers: Record<string, string>) => (await env.app.request('/_kz/setup?key=secret', { headers })).text();
+    expect(await get(vi)).toMatch(/<html lang="vi">[^]*Trước hết cần có mã cài đặt/);
+    env.platform.opts.setupKey = 'secret';
+    const page = await get(vi);
+    expect(page).toMatch(/<html lang="vi">[^]*Tên website<input name="name"[^]*Tạo website<\/button>/);
+    // Every text is there in Vietnamese: nothing is left of the English page but what is the same in both.
+    const texts = (html: string) => html.replace(/<style>[^]*?<\/style>/, '').split(/<[^>]*>/).map((x) => x.trim()).filter((x) => /[a-z]{3}/i.test(x));
+    const english = texts(await get({ host: 'demo.test', 'accept-language': 'fr' }));
+    expect(english).toContain('Create site');
+    expect(texts(page).filter((x) => english.includes(x))).toEqual(['Keelzen', 'Email']);
+
+    const me = { name: 'Demo', slug: 'demo', person: 'Ann', email: 'ann@example.com', password: 'seven grey lanterns drift' };
+    for (const [form, says] of [
+      [{ ...me, key: 'guess' }, 'Mã cài đặt không đúng.'], [me, 'Chưa có mã cài đặt.'], [{ ...me, key: 'secret', email: '' }, 'Hoặc để trống cả ba ô.'],
+      [{ ...me, key: 'secret', password: 'short' }, 'ít nhất 12 ký tự.'], [{ ...me, key: 'secret', password: 'password1234' }, 'Mật khẩu này dễ đoán'],
+      [{ ...me, key: 'secret', email: 'ann' }, 'Đây không phải địa chỉ email.'], [{ ...me, key: 'secret', slug: 'Không' }, 'Mã website không hợp lệ.'],
+      [{ ...me, key: 'secret', domain: 'not a domain' }, 'Đây không phải tên miền.'],
+    ] as const) expect(/role="alert">([^<]*)</.exec(await send(form))?.[1], says).toContain(says);
+    expect(await send({ ...me, key: 'secret' })).toMatch(/<html lang="vi">[^]*Website "Demo" đã sẵn sàng[^]*<strong>ann@example\.com<\/strong>/);
+  });
+
   it('after an error the form still holds what was typed, but no wrong key', async () => {
     env.platform.opts.setupKey = 'secret';
     const typed = { name: 'Ann & "Bob"', slug: 'ann-bob', domain: 'example.com' };

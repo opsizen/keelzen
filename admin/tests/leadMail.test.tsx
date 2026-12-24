@@ -9,7 +9,7 @@ import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 afterEach(cleanup);
 
 const OFF: Notifications = {
-  state: 'off', provider: 'none', from: null, to: [], fallback: 'salon@example.com', secretSet: false, recipients: [], deliveries: { sent: 0, pending: 0, failed: 0 },
+  state: 'off', provider: 'none', from: null, to: [], fallback: 'salon@example.com', businessEmail: 'salon@example.com', secretSet: false, recipients: [], deliveries: { sent: 0, pending: 0, failed: 0 },
   last: null, obstacle: null, unheard: [{ form: 'contact', why: 'off' }], cloudflare: { ready: true, todo: null },
 };
 const ON: Notifications = {
@@ -113,6 +113,59 @@ describe('email about new requests', () => {
     fireEvent.click(button('Save')!);
     await waitFor(() => expect(o.calls).toHaveLength(1));
     expect(o.calls[0]!.input).toEqual({ provider: 'resend', from: 'Salon <website@example.com>', to: ['front@example.com'] });
+  });
+
+  it('says nothing about who gets it when only something else changes, and asks when the business has another email by now', async () => {
+    const save = async (data: Partial<Notifications>, change: () => void, answer?: () => unknown) => {
+      cleanup();
+      const o = open({ ...ON, to: [], ...data }, { answer });
+      fireEvent.click(button('Change')!);
+      change();
+      fireEvent.click(button('Save')!);
+      await waitFor(() => expect(o.calls).toHaveLength(1));
+      const { provider, from, ...who } = o.calls[0]!.input;
+      expect(provider).toBe('cloudflare');
+      return { ...o, from, who };
+    };
+    const sender = () => write(field(/^Sender/), 'Salon <hello@example.com>');
+    const said = (text: RegExp) => expect(screen.getByRole('dialog').textContent).toMatch(text);
+    const box = () => field(/^Send the requests to new@example\.com/);
+    const moved = { fallback: 'owner@example.com', businessEmail: 'new@example.com' };
+
+    // Nothing moved: a list and the email of the business stay as they are.
+    expect(await save({ to: ['owner@example.com'] }, sender)).toMatchObject({ from: 'Salon <hello@example.com>', who: {} });
+    expect((await save({}, () => { sender(); said(/Empty: salon@example\.com, the email of the business/); expect(screen.queryByRole('checkbox')).toBeNull(); })).who).toEqual({});
+
+    // Another email by now: both are named, and only a tick moves the requests, to exactly the address that stands there.
+    const both = () => { sender(); said(/Empty: owner@example\.com\./); said(/The email of the business is new@example\.com now\. Until an admin allows it, the requests go on to owner@example\.com\./); expect(box().checked).toBe(false); };
+    expect((await save(moved, both)).who).toEqual({});
+    expect((await save(moved, () => { both(); fireEvent.click(box()); said(/Empty: new@example\.com, the email of the business/); })).who).toEqual({ to: null, businessEmail: 'new@example.com' });
+
+    // The list is taken out: the same question, and without a tick those who are named get it.
+    const clear = () => { expect(screen.queryByRole('checkbox')).toBeNull(); write(field(/^Who gets it/), ' '); };
+    expect((await save({ to: ['front@example.com'], ...moved }, () => { clear(); both(); })).who).toEqual({ to: ['owner@example.com'] });
+    expect((await save({ to: ['front@example.com'], ...moved }, () => { clear(); fireEvent.click(box()); })).who).toEqual({ to: null, businessEmail: 'new@example.com' });
+    expect((await save({ to: ['front@example.com'], fallback: 'owner@example.com', businessEmail: null }, () => { clear(); said(/Empty: owner@example\.com\./); expect(screen.queryByRole('checkbox')).toBeNull(); })).who).toEqual({ to: ['owner@example.com'] });
+    expect((await save({ to: ['front@example.com'], fallback: null, businessEmail: 'new@example.com' }, () => { clear(); said(/Empty: new@example\.com, the email of the business/); })).who).toEqual({ to: null, businessEmail: 'new@example.com' });
+
+    // The business had no email when mail was turned on: nobody gets the requests until an admin says so.
+    const nobody = { fallback: null, businessEmail: 'new@example.com' };
+    expect((await save(nobody, () => { said(/No admin has allowed it yet, so nobody gets the requests\./); sender(); })).who).toEqual({});
+    expect((await save(nobody, () => fireEvent.click(box()))).who).toEqual({ to: null, businessEmail: 'new@example.com' });
+
+    // It changed once more while the dialog was open: nothing is allowed any more, and the state is read again.
+    const o = await save(moved, () => fireEvent.click(box()), () => { throw new ApiError({ code: 'recipients_changed', message: 'The business email is "other@example.com" now.', field: 'businessEmail' }, 400); });
+    await waitFor(() => expect(o.reloads()).toBe(1));
+    expect(box().checked).toBe(false);
+  });
+
+  it('turning it on without an address allows exactly the email that the dialog names', async () => {
+    const o = open(OFF);
+    fireEvent.click(button('Set up email')!);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(button('Save')!);
+    await waitFor(() => expect(o.calls).toHaveLength(1));
+    expect(o.calls[0]!.input).toEqual({ provider: 'cloudflare', from: 'Salon <website@example.com>', to: null, businessEmail: 'salon@example.com' });
   });
 
   it('a Worker without the binding says what to do, and Cloudflare cannot be saved; a server elsewhere does not offer it', () => {

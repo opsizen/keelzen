@@ -24,6 +24,13 @@ export const run = (cmd: string, args: readonly string[], cwd: string, env = pro
   child.once('close', (status) => resolve({ status, ...r }));
 });
 
+/** How many ms it takes, the best of three: on a busy computer one time says nothing. */
+export async function quickest(work: () => unknown): Promise<number> {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) { const t = performance.now(); await work(); best = Math.min(best, performance.now() - t); }
+  return best;
+}
+
 export const ADMIN: Actor = { id: 'test', name: 'test', scopes: ['admin'], site: null, via: 'cli' };
 
 export interface Env {

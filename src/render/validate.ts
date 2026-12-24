@@ -10,16 +10,18 @@ import { KzError } from '../core/errors.js';
 import { tryDecode } from '../core/util.js';
 import { sampleTexts } from '../core/starter.js';
 import type { SiteData } from '../core/site.js';
+import { fontInfo } from '../core/fonts.js';
 import { buildUrlTable, hiddenRoutes, normPath, routesOf, separateFix, serverUse, type UrlTable } from '../core/urls.js';
 import { KZ_TAGS, textOf } from './expand.js';
 import { pagedRoute, renderRoute } from './page.js';
 import { shareProblem } from './share.js';
 import { iconMediaPath } from '../core/site-icon.js';
+import { wrongTimes } from '../core/hours.js';
 
 export interface Issue { code: string; message: string; fix: string; where: string }
 export interface ValidateReport { ok: boolean; errors: Issue[]; warnings: Issue[]; checked: { routes: number; sections: number } }
 
-const ERROR_WARNINGS = new Set(['section_missing', 'component_missing', 'form_missing', 'icon_unknown', 'type_unknown', 'image_missing', 'slot_unknown', 'field_unknown']);
+const ERROR_WARNINGS = new Set(['section_missing', 'component_missing', 'form_missing', 'icon_unknown', 'type_unknown', 'image_missing', 'video_missing', 'slot_unknown', 'field_unknown']);
 const FIX: Record<string, string> = {
   section_missing: 'Create the section (sections.create) or remove its id from the page (pages.update).',
   component_missing: 'Create the component (components.set) or remove the <kz-component> tag.',
@@ -27,6 +29,13 @@ const FIX: Record<string, string> = {
   icon_unknown: 'Pick a valid name with icons.list.',
   type_unknown: 'Create the item type (types.set) or fix the "of" attribute.',
   image_missing: 'Upload the file with media.upload or fix the src.',
+  video_missing: 'Upload an MP4 (H.264) or WebM file with media.upload or media.beginUpload, or fix the address.',
+  video_no_poster: 'Save the first picture of the video (ffmpeg -i in.mp4 -frames:v 1 poster.webp), upload it and add poster="/media/….webp".',
+  video_heavy: 'Make it shorter or smaller, like: ffmpeg -i in.mp4 -an -vf scale=1280:-2 -c:v libx264 -crf 28 -pix_fmt yuv420p -movflags +faststart out.mp4; or put it further down the page.',
+  video_no_name: 'Add title="…" or alt="…" to the <kz-video>.',
+  motion_unknown: 'Use one of the values in the message, or remove the attribute.',
+  motion_twice: 'Move one of the two attributes to an element around it or inside it.',
+  motion_pin: 'Write <div data-kz-pin><div class="…"> … </div></div>, with the steps as <li data-kz-step> in one list.',
   slot_unknown: 'Use a slot listed in the agent guide (site.guide).',
   field_unknown: 'Add the field to the item type (types.set) or fix the name.',
 };
@@ -43,6 +52,16 @@ function samplesIn(node: any, skip?: any, out = new Set<string>()): Set<string> 
   if (kids.some((k) => k.nodeName === '#text' && k.value.trim())) for (const x of sampleTexts(clean(textOf(node)))) out.add(x);
   if (node.tagName === 'img') for (const x of sampleTexts(clean(getAttr(node, 'alt') ?? ''))) out.add(x);
   for (const k of kids) if (k.tagName) samplesIn(k, skip, out);
+  return out;
+}
+
+/** Custom elements below a node; SVG has names with a hyphen of its own (font-face). */
+function elementsIn(node: any, out = new Set<string>()): Set<string> {
+  for (const el of (node?.content ?? node)?.childNodes ?? []) {
+    if (!el.tagName) continue;
+    if (el.tagName.includes('-') && !el.tagName.startsWith('kz-') && el.namespaceURI === 'http://www.w3.org/1999/xhtml') out.add(el.tagName);
+    elementsIn(el, out);
+  }
   return out;
 }
 
@@ -67,6 +86,13 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   const table = buildUrlTable(d);
   const s = d.settings;
   const classes = new Set([...knownClasses(), ...classesIn(s.css ?? '')]);
+  const defined = new Set([...d.scripts.values()].flatMap((x) => x.elements));
+  /** Custom elements that no script defines, once each at the narrowest place: section, component, else page. */
+  const undefinedAt = new Set<string>();
+  const checkElement = (name: string, where: string) => {
+    undefinedAt.add(name);
+    warnings.push({ code: 'element_undefined', message: `No script of the site defines <${name}>: browsers show only what is written between its tags.`, fix: 'Fix the name, remove the element, or have an admin add the script that defines it (scripts.set).', where });
+  };
 
   // Home pages and shared addresses.
   if (!table.route('/')) errors.push({ code: 'no_home', message: `No published home page for "${s.defaultLocale}".`, fix: 'Create a page with slug "" in the default locale (pages.create) and publish status.', where: 'pages' });
@@ -107,6 +133,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     }
     for (const pr of fragmentProblems(html)) errors.push({ ...pr, where });
     checkFragmentRefs(d, html, where, classes, errors, warnings);
+    for (const name of elementsIn(parse(html))) if (!defined.has(name)) checkElement(name, where);
     samples.set(id, samplesIn(parse(html)));
     for (const x of samples.get(id)!) warnings.push({ code: 'sample_text', message: `The section still has the sample text "${x}".`, fix: SAMPLE_FIX, where });
     void owner;
@@ -115,6 +142,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     const where = 'component:' + name;
     for (const pr of fragmentProblems(c.html)) errors.push({ ...pr, where });
     checkFragmentRefs(d, c.html, where, classes, errors, warnings);
+    for (const name of elementsIn(parse(c.html))) if (!defined.has(name)) checkElement(name, where);
   }
 
   // Menus.
@@ -158,6 +186,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
       }
     };
     visit(doc, false);
+    for (const name of elementsIn(bodyEl)) if (!defined.has(name) && !undefinedAt.has(name)) checkElement(name, where);
     if (n > 1) continue; // heading, title and description are those of page 1
     if (h1 !== 1) warnings.push({ code: 'h1_count', message: `Page has ${h1} <h1> elements.`, fix: 'Use exactly one <h1> per page (the hero heading).', where });
     const title = /<title>([^<]*)<\/title>/.exec(res.html)?.[1] ?? '';
@@ -175,9 +204,14 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     for (const x of new Set([...samplesIn(mainEl), ...sampleTexts(title), ...sampleTexts(description)])) if (!known.has(x)) warnings.push({ code: 'sample_text', message: `The page still has the sample text "${x}" in its title, description, a component or an entry.`, fix: 'Write the real text of the business (seo.set, pages.update, entries.update, components.set).', where });
   }
 
+  for (const role of ['heading', 'body', 'accent'] as const) {
+    const id = d.tokens.fonts[role]?.family;
+    if (id && !fontInfo(id) && !d.fonts.has(id)) warnings.push({ code: 'font_missing', message: `The font "${id}" (fonts.${role}) is not there: the text shows in a font of the visitor's device.`, fix: 'Choose one from fonts.list with tokens.update, or add its files with fonts.upload.', where: 'tokens' });
+  }
   for (const c of checkContrast(d.tokens)) warnings.push({ code: 'low_contrast', message: `Contrast ${c.pair} is ${c.ratio}:1 (needs ${c.min}:1).`, fix: c.fix, where: 'tokens' });
   for (const r of d.redirects) if (r.to.startsWith('/') && !linkResolves(d, table, r.to)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from });
 
+  for (const { time, field } of wrongTimes(s.business)) warnings.push({ code: 'invalid_hours', message: `The opening hours have the time "${time}", which no clock shows.`, fix: 'Send the right hours with site.update {"patch":{"business":{"hours":[…]}}}: times from "00:00" to "24:00".', where: `settings.${field}` });
   checkShareImage(d, s.seo.image, 'settings.seo.image', 'site.update {"patch":{"seo":{"image":"/media/<path>"}}}', warnings);
   const icon = iconMediaPath(d);
   if (!icon) warnings.push({ code: 'icon_not_set', message: 'The site has no icon: browsers request /favicon.ico and get a 404.', fix: 'Upload a square PNG (512×512) or SVG with media.upload, then site.update {"patch":{"icon":"/media/<path>"}}.', where: 'settings.icon' });

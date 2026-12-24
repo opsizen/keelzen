@@ -18,8 +18,19 @@ export function normPath(p: string): string {
   return s || '/';
 }
 
+const climbs = (p: string) => p.split('/').some((seg) => seg === '.' || seg === '..');
 /** A path is safe to route and to export as a file. */
-export const safePath = (p: string) => /^\/[\p{L}\p{N}._~\-/]*$/u.test(p) && !p.split('/').some((seg) => seg === '.' || seg === '..');
+export const safePath = (p: string) => /^\/[\p{L}\p{N}._~\-/]*$/u.test(p) && !climbs(p);
+
+/** A path as a request has it (http/app.ts), so "/old%20price.html" and "/old price.html" are the same. */
+function readablePath(p: string): string {
+  const s = normPath(p);
+  try { return decodeURI(s); } catch { return s; }
+}
+/** An address of a former website can also have a space and what else stands in file names, like "/menu (1).pdf". */
+export const formerPath = (p: string) => /^\/[\p{L}\p{N}._~\-/ !$&'()+,;=@]*$/u.test(readablePath(p)) && !climbs(readablePath(p));
+/** How the start of a redirect is stored: with "%20" for a space, which would end the address in the file _redirects of a static export. */
+export const redirectStart = (p: string) => readablePath(p).replace(/ /g, '%20');
 
 export function entryPath(t: ItemType, e: Pick<Entry, 'slug' | 'id' | 'locale'>, def: string): string | undefined {
   if (!t.url) return undefined;
@@ -86,7 +97,7 @@ export class UrlTable {
   redirectOf(path: string): Redirect | undefined {
     const p = normPath(path);
     if (this.byPath.has(p)) return undefined;
-    return this.redirects.get(p);
+    return this.redirects.get(readablePath(p));
   }
   routes(): Route[] {
     return [...this.byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -214,7 +225,7 @@ export function buildUrlTable(data: SiteData, opts: { drafts?: boolean } = {}): 
       if (any && !table.feeds.has(path)) table.feeds.set(path, { type, locale, path, ...(page ? { page } : {}) });
     }
   }
-  for (const r of data.redirects) table.redirects.set(normPath(r.from), r);
+  for (const r of data.redirects) table.redirects.set(readablePath(r.from), r);
   return table;
 }
 

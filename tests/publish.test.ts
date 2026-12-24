@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createNodePlatform } from '../src/adapters/node/platform.js';
 import type { Site } from '../src/core/site.js';
+import { exportSite } from '../src/export/static.js';
 import { normPath, safePath } from '../src/core/urls.js';
 import { makeEnv, hero, run, type Env } from './helpers.js';
 
@@ -351,6 +352,37 @@ describe('redirects', () => {
     expect(t.status).toBe(301);
     expect(t.headers.get('location')).toBe('/about');
     expect((await env.get('/nope')).status).toBe(404);
+  });
+
+  it('the address of a former website can have a space, typed or encoded: one redirect, also in the static export', async () => {
+    env = await makeEnv();
+    const list = async () => (await env!.ok('redirects.list')).redirects.map((r: any) => [r.from, r.to]);
+    const at = async (path: string) => { const r = await env!.get(path); return [r.status, r.headers.get('location')]; };
+    for (const [from, stored] of [['/old price.html', '/old%20price.html'], ['/files/Gi%C3%A1%20list.pdf', '/files/Giá%20list.pdf'], ['/media/menu (1).pdf', '/media/menu%20(1).pdf'], ["/Tom & Kim's, 50+.html ", "/Tom%20&%20Kim's,%2050+.html"]])
+      expect((await env.ok('redirects.set', { from, to: '/' })).from, from).toBe(stored);
+    // The other way to write it is the same one.
+    await env.ok('redirects.set', { from: '/old%20price.html', to: '/#prices' });
+    expect((await list()).filter(([from]: string[]) => from!.startsWith('/old'))).toEqual([['/old%20price.html', '/#prices']]);
+    for (const [from, code] of [['/100%.html', 'bad_path'], ['/a%2Fb', 'bad_path'], ['/a%20/%2E%2E/b', 'bad_path'], ['/a\nb', 'bad_path'], ['/a*', 'bad_path'], ['/a:b', 'bad_path'], ['/%61dmin/old page', 'address_reserved']])
+      expect((await env.run('redirects.set', { from, to: '/' })).error?.code, from).toBe(code);
+    expect((await env.run('redirects.set', { from: '/a b', to: '/a%20b' })).error.code).toBe('redirect_loop');
+
+    // A link of the site to such an address is no broken one.
+    await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Hi', '<a href="/old%20price.html">Prices</a>') });
+    await env.ok('publish', {});
+    for (const path of ['/old%20price.html', '/old%20price.html/', '/old%20price.html?x=1']) expect(await at(path), path).toEqual([301, '/#prices']);
+    expect(await at('/files/Gi%C3%A1%20list.pdf')).toEqual([301, '/']);
+    for (const path of ['/media/menu%20(1).pdf', '/media/menu%20%281%29.pdf', "/Tom%20&%20Kim's,%2050+.html"]) expect(await at(path), path).toEqual([301, '/']);
+    for (const path of ['/old', '/old%2520price.html', '/old+price.html']) expect((await at(path))[0], path).toBe(404);
+    let lines: string[] = [];
+    await exportSite(env.platform, 'demo', async (p, body) => { if (p === '_redirects') lines = String(body).trim().split('\n'); }, { origin: 'https://demo.test' });
+    expect(lines).toHaveLength(4);
+    for (const line of lines) expect(line.split(' '), line).toHaveLength(3);
+
+    expect((await env.ok('redirects.delete', { from: '/old price.html' })).deleted).toBe('/old%20price.html');
+    expect(await list()).toHaveLength(3);
+    await env.ok('undo');
+    expect(await list()).toHaveLength(4);
   });
 });
 

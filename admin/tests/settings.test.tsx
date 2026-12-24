@@ -126,3 +126,19 @@ describe('the texts of the 404 page', () => {
     expect(saved[0].notFound).toEqual({ title: { en: 'Gone', vi: 'Lost?' }, text: null, button: { vi: 'Trang đầu' } });
   });
 });
+
+describe('the fade between pages', () => {
+  const box = () => screen.getByRole('checkbox', { name: 'Fade from one page to the next' }) as HTMLInputElement;
+  it('is off, can be switched on, and off again', async () => {
+    const saved = open({});
+    expect(box().checked).toBe(false);
+    fireEvent.click(box());
+    save();
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].pageTransitions).toBe(true);
+    fireEvent.click(box());
+    save();
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1].pageTransitions).toBe(null);
+  });
+});

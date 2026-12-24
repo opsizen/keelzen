@@ -119,6 +119,9 @@ describe('cloudflare worker', () => {
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe('/booking#kz-sent-booking');
     expect(w.rows()).toHaveLength(1);
+    // A line break in the page would add a line to the email, and is no part of an address.
+    const broken = await handle(post('_form=booking&name=Jane&email=jane%40example.com&_kz_page=%2Fbooking%0APage%3A%20x'), w.env, w.ctx, { now: () => NOW });
+    expect([broken.status, broken.headers.get('location')]).toEqual([303, '/bookingPage: x#kz-sent-booking']);
   });
 
   it('honeypot: pretends success and stores nothing', async () => {

@@ -1,4 +1,4 @@
-// Media: grid, drag & drop upload (lib/upload.ts), alt text, delete.
+// Media: grid, drag & drop upload (lib/upload.ts), alt text, delete. Videos show their first picture, and play in the dialog.
 import { useRef, useState } from 'react';
 import { cleanName, MAX_MEDIA_BYTES, uploadFile } from '../lib/upload';
 import { useTyped } from '../lib/editing';
@@ -8,6 +8,7 @@ import { useT } from '../i18n';
 import { FormModal } from '../ui/FormModal';
 import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { draftSrc, type MediaItem } from './shared';
+import { isVideo } from '../../../src/core/video';
 
 export default function Media() {
   const t = useT();
@@ -46,7 +47,7 @@ export default function Media() {
     <>
       <PageHead title={t('nav.media')} sub={list.data ? t('media.count', { n: list.data.total }) : undefined}
         actions={canUpload && <><Btn kind="pri" icon="upload" busy={uploading > 0} onClick={() => input.current?.click()}>{t('media.upload')}</Btn>
-          <input ref={input} type="file" multiple hidden accept="image/*,application/pdf" onChange={(e) => { if (e.target.files?.length) void upload(e.target.files); e.target.value = ''; }} /></>} />
+          <input ref={input} type="file" multiple hidden accept="image/*,video/mp4,video/webm,application/pdf" onChange={(e) => { if (e.target.files?.length) void upload(e.target.files); e.target.value = ''; }} /></>} />
       {canUpload && (
         <div className={'drop' + (drag ? ' on' : '')} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
           onDrop={(e) => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) void upload(e.dataTransfer.files); }}
@@ -64,7 +65,9 @@ export default function Media() {
             {shown.map((m) => (
               <li key={m.path}>
                 <button type="button" className="media-card" onClick={() => setEdit(m)} aria-label={m.path}>
-                  {m.mime.startsWith('image/') ? <img src={draftSrc(m, site.slug)} alt={m.alt ?? ''} loading="lazy" decoding="async" /> : <span className="file"><Icon name="page" size={28} />{m.mime.split('/')[1]}</span>}
+                  {m.mime.startsWith('image/') ? <img src={draftSrc(m, site.slug)} alt={m.alt ?? ''} loading="lazy" decoding="async" />
+                    : isVideo(m.mime) ? <span className="film"><video src={draftSrc(m, site.slug) + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" /><Icon name="play" size={22} /></span>
+                      : <span className="file"><Icon name="page" size={28} />{m.mime.split('/')[1]}</span>}
                   <span className="cap"><b className="ellipsis">{m.path}</b><small>{m.width ? `${m.width}×${m.height} · ` : ''}{fmt.bytes(m.size)}</small>{!m.alt && m.mime.startsWith('image/') && <small className="warn-t">⚠ {t('media.noAlt')}</small>}</span>
                 </button>
               </li>
@@ -72,12 +75,24 @@ export default function Media() {
           </ul>
         </>
       )}
-      {edit && <EditMedia item={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); list.reload(); }} onDelete={s.can('media.delete') ? () => del(edit) : undefined} />}
+      {edit && <EditMedia item={edit} all={list.data?.media ?? []} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); list.reload(); }} onDelete={s.can('media.delete') ? () => del(edit) : undefined} />}
     </>
   );
 }
 
-function EditMedia({ item, onClose, onSaved, onDelete }: { item: MediaItem; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
+/**
+ * The tag for a video, with the files of the same name beside it: hero.webm goes with hero.mp4, and with the picture hero.webp as poster.
+ * A picture that is missing stays in the tag, because a video needs one.
+ */
+export function videoTag(item: MediaItem, all: MediaItem[], alt: string): string {
+  const stem = (path: string) => path.replace(/\.\w+$/, '');
+  const beside = [item, ...all.filter((m) => m.path !== item.path && stem(m.path) === stem(item.path))];
+  const src = (fits: (mime: string) => boolean) => beside.find((m) => fits(m.mime))?.src;
+  const files = { webm: src((x) => x === 'video/webm'), mp4: src((x) => x === 'video/mp4'), poster: src((x) => x.startsWith('image/')) ?? '/media/….webp' };
+  return `<kz-video ${Object.entries(files).filter(([, v]) => v).map(([k, v]) => `${k}="${v}"`).join(' ')} alt="${alt}"></kz-video>`;
+}
+
+function EditMedia({ item, all, onClose, onSaved, onDelete }: { item: MediaItem; all: MediaItem[]; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
   const t = useT();
   const s = useSession();
   const site = useSite();
@@ -89,12 +104,13 @@ function EditMedia({ item, onClose, onSaved, onDelete }: { item: MediaItem; onCl
   const others = (settings?.locales ?? []).filter((l) => l !== def);
   const { form: { alt, alts }, set, dirty } = useTyped({ alt: item.alt ?? '', alts: Object.fromEntries(others.map((l) => [l, item.alts?.[l] ?? ''])) });
   const save = () => site.call('media.update', others.length ? { path: item.path, alt: { [def]: alt, ...Object.fromEntries(others.map((l) => [l, alts[l] ?? ''])) } } : { path: item.path, alt });
-  const snippet = `<img src="${item.src}" alt="${alt.replace(/"/g, '&quot;')}">`;
+  const altAttr = alt.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const snippet = isVideo(item.mime) ? videoTag(item, all, altAttr) : `<img src="${item.src}" alt="${altAttr}">`;
   return (
     <FormModal wide dirty={dirty} title={item.path} onClose={onClose} start={onDelete && <Btn kind="bad" icon="trash" onClick={onDelete}>{t('common.delete')}</Btn>}
       footer={s.can('media.update') && <Btn kind="pri" onClick={async () => { if (await run(save)) onSaved(); }}>{t('common.save')}</Btn>}>
       <div className="media-edit">
-        {item.mime.startsWith('image/') ? <img src={draftSrc(item, site.slug)} alt={alt} /> : <Icon name="page" size={48} />}
+        {item.mime.startsWith('image/') ? <img src={draftSrc(item, site.slug)} alt={alt} /> : isVideo(item.mime) ? <video src={draftSrc(item, site.slug)} controls playsInline preload="metadata" aria-label={item.path} /> : <Icon name="page" size={48} />}
         <div className="form">
           <Field label={others.length ? `${t('media.alt')} · ${def.toUpperCase()}` : t('media.alt')} hint={t('media.altHint')}><textarea className="inp" rows={3} maxLength={300} value={alt} onChange={(e) => set({ alt: e.target.value })} readOnly={!s.can('media.update')} /></Field>
           {others.map((l) => (

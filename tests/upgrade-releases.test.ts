@@ -9,7 +9,7 @@ import { OLDEST_RELEASE, migrate, oldestRelease } from '../src/core/db-schema.js
 import { VERSION } from '../src/core/platform.js';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { freePort } from './helpers.js';
-import { book, NEW, page, type On } from './new-data.js';
+import { book, knows, NEW, OWNER, page, type On } from './new-data.js';
 import { commands, fill, release, releases, root, state, visit } from './releases.js';
 import { script, setUp, SETUP_KEY, simDir } from './workers-sim.js';
 
@@ -48,6 +48,14 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   expect({ ...again, leads: 0 }).toEqual({ ...back, leads: 0 });
 }
 
+const lastRevision = async (on: On) => (await on.cmd('revisions.list', { limit: 1 })).revisions[0].id as number;
+/** The admin key takes back every change after that revision. */
+async function undoTo(on: On, revision: number): Promise<void> {
+  const { revisions } = await on.cmd('revisions.list', { limit: 200 });
+  const steps = new Set(revisions.filter((r: any) => r.id > revision && r.actor === 'admin').map((r: any) => r.step)).size;
+  expect((await on.cmd('undo', { steps })).undone).toHaveLength(steps);
+}
+
 /** Every record and every list can be read, and every page answers. */
 async function allOf(on: On): Promise<void> {
   const { commands: list } = await (await fetch(`${on.url}/api/commands`, { headers: { authorization: `Bearer ${on.token}` } })).json() as { commands: { name: string; write: boolean; input: { required?: string[] } }[] };
@@ -63,17 +71,21 @@ async function allOf(on: On): Promise<void> {
   await page(on, '/nothing', 404);
 }
 
-/** The way of a site that uses all that is new: made and filled by the version of today, run by the older release, and back again. */
-async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string>, workers: boolean) {
+/** The way of a site that uses all that is new: made and filled by the version of today, run by the older release `tag`, and back again. */
+async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string>, workers: boolean, tag: string) {
   const at = async (which: 'old' | 'new', o: { token: string; kept: On['kept'] }): Promise<On> => { const url = await run(which); return { ...o, url, cmd: commands(url, o.token), workers }; };
   const first = await run('new');
-  const o = { token: await setUp(first), kept: {} };
+  const o = { token: await setUp(first, 'demo', OWNER), kept: {} };
   // Nobody published it yet: the older release says that too.
   expect((await fetch((await at('old', o)).url)).status).toBe(503);
   let on = await at('new', o);
   const { reader } = await fill(on.url, on.token);
   const things = NEW.filter((x) => x.only?.(on) ?? true);
-  for (const x of things) await x.make(on);
+  let last = 0; // the revision before the things of the newest release
+  for (const x of things) {
+    if (!last && x.since === things.at(-1)!.since) last = await lastRevision(on);
+    await x.make(on);
+  }
   const live = (await on.cmd('publish', { message: 'All that is new' })).snapshot;
   await book(on, 'Ann New');
   const read = async () => Object.fromEntries(await Promise.all(things.map(async (x) => [x.what, await x.read(on)])));
@@ -88,12 +100,12 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
   expect(await seen()).toEqual(was);
   await book(on, 'Bo Old');
   await visit(on.url, 'Cy Old');
-  for (const x of things) await x.older?.(on);
+  for (const x of things) if (knows(tag, x)) expect(await x.read(on), x.what).toEqual(before[x.what]); else await x.older?.(on);
   await on.cmd('pages.update', { id: was.pages.find((p: any) => p.path === '/contact')!.id, title: 'Write to us' });
   await on.cmd('site.update', { patch: { tagline: 'By the older release' } });
   await on.cmd('publish', { message: 'By the older release' });
   await allOf(on);
-  await on.cmd('undo');
+  await undoTo(on, last);
   await on.cmd('history.restore', { snapshot: live });
   await on.cmd('publish', { message: 'Back to all that is new' });
   await allOf(on);
@@ -143,7 +155,7 @@ const RUN = {
 
 describe.each(tags)('data of %s', (tag) => {
   it.each(['Workers', 'Node'] as const)('goes up and back on %s', async (where) => thereAndBack(await RUN[where](tag)));
-  it.each(['Workers', 'Node'] as const)('and back with all that is new today, on %s', async (where) => newDataThereAndBack(await RUN[where](tag), where === 'Workers'));
+  it.each(['Workers', 'Node'] as const)('and back with all that is new today, on %s', async (where) => newDataThereAndBack(await RUN[where](tag), where === 'Workers', tag));
 });
 
 describe('the steps of the database', () => {

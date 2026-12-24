@@ -10,6 +10,8 @@ import { isRaster, isShareable, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWi
 import { currencyOf, type Entry, type ItemType, type MediaItem } from '../core/schema.js';
 import { weekHours } from '../core/hours.js';
 import { formHtml } from './form.js';
+import { carryMotion } from './motion.js';
+import { videoHtml, type VideoRecord } from './video.js';
 import type { SiteData } from '../core/site.js';
 import { pagedPath, type Route, type UrlTable } from '../core/urls.js';
 import { dateValue, entryDay } from '../core/dates.js';
@@ -29,6 +31,10 @@ export interface RenderCtx {
   canTransform: boolean;
   crumbs: Crumb[];
   imgSeen: number;
+  /** Set while rendering: the first section of the page is done, so what follows is not in the first view. */
+  below?: boolean;
+  /** Set while rendering: the players with a title, for the structured data. */
+  videos?: VideoRecord[];
   /** Set while rendering: the tag that is being expanded and those around it, from the inside out, also across components and cards. */
   around?: Tag[];
   /** Set while rendering: the first picture that is big enough to be the share picture (share.ts). */
@@ -170,8 +176,8 @@ export function hoursHtml(ctx: RenderCtx): string {
   const rows = weekHours(b).filter((d) => d.state !== 'unknown');
   if (!rows.length) return '';
   return `<table class="kz-hours"><tbody>${rows.map((d) => {
-    const val = d.state === 'open' ? d.ranges.map((r) => `${formatTime(r.opens, L)} – ${formatTime(r.closes, L)}`).join(', ') : t(L, 'closed');
-    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${escHtml(val)}</td></tr>`;
+    const val = d.state === 'open' ? d.ranges.map((r) => `${formatTime(r.opens, L)} – ${formatTime(r.closes, L)}`) : [t(L, 'closed')];
+    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${val.map(escHtml).join(', <wbr>')}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 
@@ -485,7 +491,7 @@ function slotHtml(ctx: RenderCtx, el: Node, depth: number): string {
   }
 }
 
-export const KZ_TAGS = new Set(['kz-icon', 'kz-component', 'kz-slot', 'kz-field', 'kz-form', 'kz-money', 'kz-link', 'kz-tabs']);
+export const KZ_TAGS = new Set(['kz-icon', 'kz-component', 'kz-slot', 'kz-field', 'kz-form', 'kz-money', 'kz-link', 'kz-tabs', 'kz-video']);
 
 /**
  * <kz-tabs label="Price menu" all="All"> with child elements carrying data-tab="Label" (and optional id) → tabs that work
@@ -655,10 +661,10 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
           const v = Number(getAttr(el, 'value'));
           return Number.isFinite(v) ? escHtml(formatMoney(v, currencyOf(ctx.data.settings), ctx.locale)) : '';
         } });
-      } else if (tag === 'img') {
+      } else if (tag === 'img' || tag === 'kz-video') {
         const bindEntry = ctx.cardEntry ?? ctx.entry;
         const attrs = (bindEntry && boundAttrs(ctx, el, bindEntry)) || el.attrs;
-        tasks.push({ ...whole, make: () => imgHtml(ctx, attrs) });
+        tasks.push({ ...whole, make: () => (tag === 'img' ? imgHtml : videoHtml)(ctx, attrs) });
       } else {
         const bindEntry = ctx.cardEntry ?? ctx.entry;
         const attrsHtml = (list: { name: string; value: string }[]) => list.map((a) => ` ${a.name}="${escAttr(a.value)}"`).join('');
@@ -695,7 +701,7 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
   let pos = 0;
   for (const tk of tasks.sort((a, b) => a.start - b.start)) {
     if (tk.el) ctx.around = [...tagsFrom(tk.el), ...outer];
-    parts.push(html.slice(pos, tk.start), tk.make());
+    parts.push(html.slice(pos, tk.start), tk.el ? carryMotion(tk.el, tk.make()) : tk.make());
     pos = tk.end;
   }
   ctx.around = outer;

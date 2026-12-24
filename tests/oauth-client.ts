@@ -39,13 +39,13 @@ export function formOf(html: string): { action: string; token: string; choices: 
 export type Send = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: URLSearchParams | string }) => Promise<Response>;
 
 /** Opens the approval page and sends its form. `send` must not follow redirects. */
-export async function approve(send: Send, url: string, o: { key: string; scope?: string; decision?: 'allow' | 'cancel' }): Promise<Response> {
+export async function approve(send: Send, url: string, o: { key?: string; email?: string; password?: string; scope?: string; decision?: 'allow' | 'cancel' }): Promise<Response> {
   const page = await send(url);
   const html = await page.text();
   expect(page.status, html).toBe(200);
   const form = formOf(html);
   const cookie = page.headers.get('set-cookie')!.split(';')[0]!;
-  const body = new URLSearchParams({ form: form.token, scope: o.scope ?? form.checked!, key: o.key, decision: o.decision ?? 'allow' });
+  const body = new URLSearchParams({ form: form.token, scope: o.scope ?? form.checked!, key: o.key ?? '', ...(o.email ? { email: o.email, password: o.password! } : {}), decision: o.decision ?? 'allow' });
   return send(new URL(form.action, url).href, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString() });
 }
 

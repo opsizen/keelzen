@@ -33,14 +33,14 @@ describe('one database for instance and site', () => {
     expect(inst.verify(token)?.name).toBe('admin');
     expect(db.all<{ command: string }>('SELECT command FROM journal').map((r) => r.command)).toEqual(['site.command']);
     expect(db.all<{ command: string }>('SELECT command FROM inst_journal').map((r) => r.command)).toEqual(['instance.command']);
-    expect([db.get('SELECT value FROM meta WHERE key=?', 'schema_steps'), db.get('SELECT value FROM inst_meta WHERE key=?', 'schema_steps')]).toMatchObject([{ value: String(SITE_SCHEMA_VERSION) }, { value: '2' }]);
+    expect([db.get('SELECT value FROM meta WHERE key=?', 'schema_steps'), db.get('SELECT value FROM inst_meta WHERE key=?', 'schema_steps')]).toMatchObject([{ value: String(SITE_SCHEMA_VERSION) }, { value: '4' }]);
     db.close();
   });
 
   it('the names on Node have no prefix', () => {
     const db = new NodeSqlite(':memory:');
     new Instance(db);
-    expect(tables(db)).toEqual(['domains', 'journal', 'meta', 'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens', 'rate_limits', 'sites', 'tokens']);
+    expect(tables(db)).toEqual(['domains', 'journal', 'meta', 'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens', 'people', 'rate_limits', 'sessions', 'sites', 'tokens']);
     db.close();
   });
 });

@@ -3,6 +3,7 @@
 import type { ImageFormat, ImageInfo } from './ports.js';
 import type { MediaItem } from './schema.js';
 import { tryDecode } from './util.js';
+import { isVideo, probeVideo, sniffVideo, VIDEO_TYPES } from './video.js';
 
 const MB = 1024 * 1024;
 export const MAX_MEDIA_BYTES = 15 * MB;
@@ -47,9 +48,12 @@ export function mediaCss(d: MediaView, css: string): string {
  * A /media/… address that names its site. The host picks the library of an address, so a view on the host of another site (a
  * shared admin and its previews) has to say it; the server then asks for the preview access of that site. Other addresses stay.
  */
-export function siteMedia(src: string, site: string): string {
-  const m = /^(\/media\/[^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(src);
-  return m ? `${m[1]}?${m[2] ? m[2] + '&' : ''}site=${encodeURIComponent(site)}${m[3] ?? ''}` : src;
+export const siteMedia = (src: string, site: string): string => fileQuery(src, { site });
+/** Adds to the query of an address of a file of the site: a picture (/media/…), a script or a font (/_kz/site/…). Other addresses stay. */
+export function fileQuery(src: string, add: { site?: string; ticket?: string }): string {
+  const m = /^(\/(?:media|_kz\/site)\/[^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(src);
+  const more = Object.entries(add).flatMap(([k, v]) => (v ? [`${k}=${encodeURIComponent(v)}`] : []));
+  return m && more.length ? `${m[1]}?${[...(m[2] ? [m[2]] : []), ...more].join('&')}${m[3] ?? ''}` : src;
 }
 export const variantKey = (slug: string, sha: string, width: number, fmt: string) => `sites/${slug}/variants/${sha.slice(0, 16)}/${width}.${fmt}`;
 /** Public URL of a variant: /media/_v/<sha16>/<width>.<fmt> */
@@ -59,7 +63,7 @@ export const variantUrl = (sha: string, width: number, fmt: string) => `/media/_
 export const validMediaPath = (p: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}(\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}){0,4}$/.test(p) && !p.split('/').some((s) => s === '..' || s === '.') && !p.startsWith('_v/');
 
 export const MIME: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', pdf: 'application/pdf', ico: 'image/x-icon',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', pdf: 'application/pdf', ico: 'image/x-icon', ...VIDEO_TYPES,
 };
 export const extOf = (p: string) => (p.split('.').pop() ?? '').toLowerCase();
 
@@ -71,6 +75,8 @@ export function sniff(b: Uint8Array): string | undefined {
   if (s(0, 4) === 'GIF8') return 'image/gif';
   if (s(0, 4) === 'RIFF' && s(8, 4) === 'WEBP') return 'image/webp';
   if (s(4, 4) === 'ftyp' && /avi[fs]/.test(s(8, 4))) return 'image/avif';
+  const video = sniffVideo(b);
+  if (video) return video;
   if (s(0, 5) === '%PDF-') return 'application/pdf';
   if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) return 'image/x-icon';
   const head = new TextDecoder().decode(b.subarray(0, 1024)).trimStart().toLowerCase();
@@ -78,11 +84,13 @@ export function sniff(b: Uint8Array): string | undefined {
   return undefined;
 }
 
-/** Width/height from headers of PNG, GIF, JPEG, WebP and SVG (fallback when the Images port cannot probe). */
+/** Width/height from headers of PNG, GIF, JPEG, WebP, SVG, MP4 and WebM (fallback when the Images port cannot probe). */
 export function probeHeader(b: Uint8Array): ImageInfo | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const type = sniff(b);
   try {
+    const film = type && isVideo(type) ? probeVideo(b, type) : null;
+    if (film) return { ...film, format: type!.slice('video/'.length) };
     if (type === 'image/png') return { width: dv.getUint32(16), height: dv.getUint32(20), format: 'png' };
     if (type === 'image/gif') return { width: dv.getUint16(6, true), height: dv.getUint16(8, true), format: 'gif' };
     if (type === 'image/webp') {

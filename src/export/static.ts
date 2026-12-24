@@ -1,6 +1,6 @@
 // Static export of the PUBLISHED snapshot: HTML per route and per further page of its lists, feeds, 404, sitemap/robots/llms.txt, _redirects and _headers
 // (Cloudflare / Netlify format), platform JS, _kz/forms.json (form definitions for a Worker that accepts submissions),
-// fonts, media originals and image variants. Deterministic: same snapshot →
+// fonts, scripts and fonts of the site, media originals and image variants. Deterministic: same snapshot →
 // same bytes (render clock = snapshot time, sorted output), but for the recipients in forms.json, which are those of now.
 // Portable: writes through a callback.
 import type { Platform } from '../core/platform.js';
@@ -9,6 +9,8 @@ import { pageCsp, type Analytics } from '../core/csp.js';
 import { fail } from '../core/errors.js';
 import { loadPublished } from '../core/publish.js';
 import { fontPlan } from '../core/fonts.js';
+import { SITE_FILES, scriptUrl } from '../core/scripts.js';
+import { faceUrl, fontKey } from '../core/site-fonts.js';
 import { isRaster, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import { ensureVariant } from '../core/variants.js';
 import { readOriginal } from '../core/originals.js';
@@ -95,6 +97,8 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
     '  Cache-Control: public, max-age=31536000, immutable',
     '/_kz/js/*',
     '  Cache-Control: public, max-age=31536000, immutable',
+    `${SITE_FILES}*`,
+    '  Cache-Control: public, max-age=31536000, immutable',
     '/media/*',
     '  Cache-Control: public, max-age=86400, stale-while-revalidate=604800',
     '/media/_v/*',
@@ -105,6 +109,13 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
   for (const f of fontPlan(d.tokens).files) {
     const body = await platform.ports.assets.font(f);
     if (body) files.set(`_kz/fonts/${f}`, body);
+  }
+  for (const [id, s] of d.scripts) files.set(scriptUrl(id, s).slice(1), s.code);
+  for (const id of new Set([d.tokens.fonts.heading, d.tokens.fonts.body, d.tokens.fonts.accent].flatMap((f) => (f ? [f.family] : [])))) {
+    for (const face of d.fonts.get(id)?.faces ?? []) {
+      const obj = await platform.ports.blob.get(fontKey(slug, face.sha));
+      if (obj) files.set(faceUrl(id, face).slice(1), obj.body);
+    }
   }
   for (const m of [...d.media.values()].sort((a, b) => (a.path < b.path ? -1 : 1))) {
     const obj = await readOriginal(platform, slug, m);

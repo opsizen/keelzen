@@ -1,26 +1,31 @@
 // HTTP surface (Hono, web-standard Request/Response — runs on Node and Workers):
 //   public pages by Host · /media · /sitemap.xml · /robots.txt · /llms.txt · /_kz/* platform assets, leads, preview, agent guide
-//   /api/cmd/<command> · /api/commands · /mcp (bearer tokens, or apps that signed in: oauth.ts) · /admin (built admin UI) · first-run setup.
+//   /api/cmd/<command> · /api/commands (bearer tokens, or people signed in to the admin: people.ts) · /mcp (bearer tokens, or apps that
+//   signed in: oauth.ts) · /admin (built admin UI) · first-run setup.
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { describe, execute, listCommands, type Ctx } from '../commands/index.js';
 import { pageCsp } from '../core/csp.js';
 import { KzError } from '../core/errors.js';
-import type { Actor } from '../core/instance.js';
+import type { Actor, TicketUse } from '../core/instance.js';
 import { OLDEST_RELEASE } from '../core/db-schema.js';
 import { VERSION, type Platform } from '../core/platform.js';
 import { loadPublished, visitorDraft } from '../core/publish.js';
 import { acceptLead, legacyWire } from '../core/leads.js';
 import { parseLeadBody } from '../core/lead-body.js';
-import { WIRE } from '../core/forms.js';
+import { pageSent, WIRE } from '../core/forms.js';
 import { isFontFile } from '../core/fonts.js';
-import { siteMedia, sniff, uploadLimits } from '../core/media.js';
+import { fileQuery, sniff, uploadLimits } from '../core/media.js';
 import { sendOriginal } from '../core/originals.js';
 import { ensureVariant } from '../core/variants.js';
+import { rangeOf } from './range.js';
+import { hashPassword, passwordProblem } from '../core/password.js';
 import { sha256Hex } from '../core/sha256.js';
 import { escAttr, escHtml, htmlPattern, tryDecode } from '../core/util.js';
 import { handleMcp, inputJsonSchema } from '../mcp/server.js';
-import { mountOAuth } from './oauth.js';
+import { mountOAuth, type Helpers } from './oauth.js';
+import { mountPeople, passwordError } from './people.js';
+import { PREVIEW_SANDBOX, mountSiteFiles } from './site-files.js';
 import { TOPICS, skillMd, topicMd } from '../mcp/skill.js';
 import { EXAMPLES } from '../core/starter.js';
 import { renderPath, urlTableOf } from '../render/page.js';
@@ -32,7 +37,8 @@ import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-i
 import type { MediaItem } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
-import { platformPage, unpublishedPage } from './platform-page.js';
+import { pageLocale, platformPage, unpublishedPage } from './platform-page.js';
+import { t } from '../i18n/access.js';
 import type { Site } from '../core/site.js';
 
 export interface AppOptions {
@@ -40,11 +46,12 @@ export interface AppOptions {
   clientIp?: (c: Context) => string | undefined;
 }
 
-/** Previews of the draft: like public pages, but a look at the draft is no visit, so no analytics. */
-const PREVIEW_CSP = `${pageCsp()}; frame-ancestors 'self'`;
+/** Previews of the draft: like public pages, but with an origin of their own, away from the admin's; and a look at the draft is no visit, so no
+ * analytics. Safari does not take the server for 'self' on such a page, so the address that forms send to is named. */
+const previewCsp = (origin: string) => `${pageCsp()}; connect-src 'self' ${origin}/_kz/lead; frame-ancestors 'self'; ${PREVIEW_SANDBOX}`;
 const STRICT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 /** Admin UI: own scripts and styles only (constructed stylesheets are allowed by CSP), API on the same origin, preview frames. */
-const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const ADMIN_TYPES: Record<string, string> = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', html: 'text/html; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', json: 'application/json', txt: 'text/plain; charset=utf-8', webmanifest: 'application/manifest+json' };
 const SECURITY_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' };
 
@@ -118,10 +125,16 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   /** Canonical origin: settings.primaryDomain, else the first mapped domain, else the request origin. */
   const domainOrigin = (slug: string, c: Context, settings?: SiteData['settings']) => canonicalOrigin(platform, slug, settings) ?? requestOrigin(c);
 
+  const helpers: Helpers = { siteOf, ip, origin: requestOrigin, readBody: readLimited };
+  // Keelzen has no service worker. One of a site that covers /admin could read every page of it, so none can be installed.
+  app.use(async (c, next) => (c.req.header('service-worker') === undefined ? next() : c.text('No service worker here.', 404, { 'cache-control': 'no-store' })));
+  const people = mountPeople(app, platform, helpers);
+
+  /** The token of a request; for /api and previews, without one, the person who is signed in to the admin. Never for /mcp: a cookie is no way in there. */
   function authenticate(c: Context, via: Actor['via'], allowQuery = false): Actor | undefined {
     const h = c.req.header('authorization') ?? '';
     const token = /^Bearer\s+(\S+)$/i.exec(h)?.[1] ?? (allowQuery ? new URL(c.req.url).searchParams.get('token') ?? undefined : undefined);
-    if (!token) return undefined;
+    if (!token) return via === 'http' && !h ? people.actorOf(c) : undefined;
     const rec = platform.instance.verify(token);
     return rec ? { id: rec.id, name: rec.name, scopes: rec.scopes, site: rec.site, via } : undefined;
   }
@@ -130,11 +143,12 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     return { platform, actor, siteSlug: hdr || actor.site || siteOf(c), origin: requestOrigin(c) };
   }
 
-  // Which version runs helps an attacker too, so only who has a key is told. `oldest`: the release up to which an upgrade can be taken back.
+  // Which version runs helps an attacker too, so only who has a key is told. `oldest`: the release up to which an upgrade can be taken back;
+  // `adminToken`: whether an admin can still get in there, where nobody signs in with email and password.
   app.get('/healthz', (c) => c.json({ ok: true }));
   app.get('/_kz/health', (c) => {
     if (!authenticate(c, 'http')) return jsonError(c, 401, 'unauthorized', 'Missing or invalid bearer token.', 'Send "Authorization: Bearer <token>".');
-    return c.json({ ok: true, version: VERSION, database: { oldest: OLDEST_RELEASE } }, 200, { 'cache-control': 'no-store' });
+    return c.json({ ok: true, version: VERSION, database: { oldest: OLDEST_RELEASE }, adminToken: platform.instance.hasAdminToken() }, 200, { 'cache-control': 'no-store' });
   });
 
   // ---- platform assets ----
@@ -164,7 +178,14 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
 
   // ---- leads ----
   app.post('/_kz/lead', async (c) => {
-    const slug = siteOf(c);
+    // A form that somebody tries in a preview: that page has an origin of its own (PREVIEW_SANDBOX).
+    if (c.req.header('origin') === 'null') c.header('access-control-allow-origin', '*');
+    // Its address has a ticket, and the site when the host is that of another one (previewMedia). For everybody else there are only the forms
+    // of the live site.
+    const own = siteOf(c), named = c.req.query('site') ?? own, ticket = c.req.query('ticket');
+    const preview = !!ticket && !!named && platform.instance.hasSite(named) && !!platform.instance.verifyPreviewTicket(ticket, named, 'forms');
+    if (!preview && named !== own) return jsonError(c, 400, 'lead_unknown_form', 'This form is not available.', 'Open the preview again.');
+    const slug = named;
     const wantsJson = (c.req.header('accept') ?? '').includes('application/json');
     if (!slug) return jsonError(c, 404, 'site_not_found', 'No site serves this host.', 'Map the domain with site.domains.add.');
     let body: Record<string, unknown> = {};
@@ -176,9 +197,9 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       return c.json({ ok: false, error: err.toJSON() }, err.code === 'too_large' ? 413 : 400);
     }
     const site = platform.site(slug);
-    const safeBack = (p: unknown) => (typeof p === 'string' && p.startsWith('/') && !p.startsWith('//') && !p.includes('\\') ? p.split('#')[0]!.split('?')[0]! : '/');
+    const safeBack = (p: unknown) => (pageSent(p) ?? '/').split('#')[0]!.split('?')[0]!;
     try {
-      const r = acceptLead(platform, site, body, { ip: ip(c) });
+      const r = acceptLead(platform, site, body, { ip: ip(c), preview });
       if (wantsJson) return c.json({ ok: true, id: r.id });
       // The fragment reveals the success text with CSS :target, so the cached page works (static exports too).
       return c.redirect(`${safeBack(r.page)}#kz-sent-${encodeURIComponent(r.form)}`, 303);
@@ -193,7 +214,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     }
   });
 
-  const oauth = mountOAuth(app, platform, { siteOf, ip, origin: requestOrigin, readBody: readLimited });
+  const oauth = mountOAuth(app, platform, helpers, people);
 
   // ---- API + MCP ----
   app.get('/api/commands', (c) => {
@@ -244,21 +265,31 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   const openPreview = (c: Context, actor: Actor | undefined): string | undefined => {
     const slug = previewSlug(c, actor);
     if (!actor || !slug || (actor.site && actor.site !== slug) || !platform.instance.hasSite(slug)) return undefined;
-    const ticket = platform.instance.previewTicket(actor.id, slug, PREVIEW_TTL_MS);
+    const ticket = platform.instance.previewTicket(actor.session ?? actor.id, slug, PREVIEW_TTL_MS);
     if (!ticket) return undefined;
     for (const path of ['/_kz/preview', '/media']) setCookie(c, previewCookie(slug), ticket.value, { path, httpOnly: true, sameSite: 'Lax', secure: requestOrigin(c).startsWith('https:'), maxAge: PREVIEW_TTL_MS / 1000 });
     return slug;
   };
-  /** Who asks for something of the draft: the bearer token, else the ticket in the preview cookie of the site. */
-  const previewer = (c: Context, slug: string | undefined): Actor | undefined => {
+  /**
+   * Whether the preview cookie may answer. A script of the site runs on the public pages, and the browser adds the cookie to its requests, so
+   * the cookie opens a page or a file to look at and answers no fetch. With an Authorization header only that key counts: a script can make one up.
+   */
+  const cookieOpens = (c: Context, what: 'page' | 'file') => c.req.header('authorization') === undefined
+    && (what === 'page' ? (c.req.header('sec-fetch-mode') ?? 'navigate') === 'navigate' : c.req.header('sec-fetch-dest') !== 'empty');
+  /** Who asks for something of the draft: the bearer token or the session with its key, else the ticket in the preview cookie of the site, when it is genuine. */
+  const previewer = (c: Context, slug: string | undefined, what: 'page' | 'file'): Actor | undefined => {
     const actor = authenticate(c, 'http');
-    if (actor || !slug) return actor;
+    if (actor || !slug || !cookieOpens(c, what)) return actor;
     const ticket = getCookie(c, previewCookie(slug));
     const rec = ticket ? platform.instance.verifyPreviewTicket(ticket, slug) : undefined;
-    return rec ? { id: rec.id, name: rec.name, scopes: rec.scopes, site: rec.site, via: 'http' } : undefined;
+    const holder = ticket?.split('.')[0];
+    return rec ? { id: rec.id, name: rec.name, scopes: rec.scopes, site: rec.site, via: 'http', ...(holder !== rec.id ? { session: holder } : {}) } : undefined;
   };
+  /** Files of the draft also open with the ticket that a preview page writes into their addresses. */
   const seesDraft = (c: Context, slug: string): boolean => {
-    const actor = previewer(c, slug);
+    const ticket = c.req.query('ticket');
+    if (ticket) return !!platform.instance.verifyPreviewTicket(ticket, slug, 'files');
+    const actor = previewer(c, slug, 'file');
     return !!actor && (!actor.site || actor.site === slug);
   };
   const previewRedirect = (c: Context, location: string, status = 303) => {
@@ -284,24 +315,29 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       if (!slug) return previewDenied(c);
       return previewRedirect(c, previewUrl(c, slug, path));
     }
-    const actor = previewer(c, previewSlug(c));
+    const actor = previewer(c, previewSlug(c), 'page');
     const slug = previewSlug(c, actor);
     if (!actor || !slug || (actor.site && actor.site !== slug)) return previewDenied(c);
     const site = platform.site(slug);
     const draft = asVisitor(c) ? visitorDraft(site) : site.loadDraft();
     const res = renderPath(draft, path, { origin: domainOrigin(slug, c, draft.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
     if (res.type === 'redirect') return previewRedirect(c, previewUrl(c, slug, res.location), res.status);
-    const headers = { 'content-security-policy': PREVIEW_CSP, ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
+    const headers = { 'content-security-policy': previewCsp(requestOrigin(c)), ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
     if (res.type === 'file') return c.body(res.body, res.status, { ...headers, 'content-type': res.contentType });
-    return c.html(slug === siteOf(c) ? res.html : previewMedia(res.html, draft, slug), res.status, headers);
+    // The tickets for its files and forms end with what opened this page: the token or the session.
+    const ticket = (use: TicketUse) => platform.instance.previewTicket(actor.session ?? actor.id, slug, PREVIEW_TTL_MS, use)?.value;
+    return c.html(previewMedia(res.html, draft, { site: slug === siteOf(c) ? undefined : slug, ticket: ticket('files'), forms: ticket('forms') }), res.status, headers);
   });
 
   // ---- admin UI (static build; hash routing, so only files and index.html are served) ----
   const adminPlaceholder = (c: Context) => c.html(platformPage('Keelzen admin', `<h1>Keelzen admin</h1><p>The admin UI is not built on this server (run <code>npm run build:admin</code>). Sites are built and run by AI agents through MCP: read <a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a>.</p>`), 200, { 'content-security-policy': STRICT_CSP, 'x-robots-tag': 'noindex' });
+  // Cross-Origin-Opener-Policy: a page of the site that opens the admin in a new window gets no hold of that window.
   const adminIndex = async (c: Context) => {
     const body = await platform.ports.assets.admin?.('index.html');
     if (!body) return adminPlaceholder(c);
-    return c.body(body as unknown as ArrayBuffer, 200, { 'content-type': ADMIN_TYPES.html!, 'cache-control': 'no-cache', 'content-security-policy': ADMIN_CSP, 'x-robots-tag': 'noindex', ...SECURITY_HEADERS });
+    const { html, signedIn } = people.adminPage(c, new TextDecoder().decode(body));
+    // The page of somebody who is signed in holds the key of their session: no cache may keep it, and no window that opened it may look in.
+    return c.html(html, 200, { 'cache-control': signedIn ? 'no-store' : 'no-cache', 'content-security-policy': ADMIN_CSP, 'cross-origin-opener-policy': 'same-origin', 'x-robots-tag': 'noindex', ...SECURITY_HEADERS });
   };
   app.get('/admin', (c) => c.redirect('/admin/', 301));
   app.get('/admin/', adminIndex);
@@ -319,30 +355,52 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   // ---- first-run setup ----
   const setupHeaders = { 'content-security-policy': STRICT_CSP, 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' };
   const oneSite = platform.ports.registry.maxSites === 1;
-  /** Without a key a stranger could take the installation, so nobody can set it up then. */
-  const setupRefused = () => (platform.opts.setupKey ? undefined : platform.opts.setupRefused ?? 'This server has no setup key. Start it again: it then prints the address of this page with the key in it.');
+  /** Without a key a stranger could take the installation, so nobody can set it up then. How to get one on this runtime, with its commands, is in English. */
+  const setupRefused = (L: string) => (platform.opts.setupKey ? undefined : platform.opts.setupRefused ? setupRefusedPage('en', platform.opts.setupRefused) : setupRefusedPage(L, t(L, 'setup.no_key')));
   // ?key= fills in the setup key, so the address printed at start is all a newcomer needs.
   app.get('/_kz/setup', (c) => {
     if (!platform.setupOpen) return c.redirect('/', 302);
-    const refused = setupRefused();
-    if (refused) return c.html(setupRefusedPage(refused), 403, setupHeaders);
-    return c.html(setupPage({ oneSite, typed: { key: c.req.query('key') } }), 200, setupHeaders);
+    const L = pageLocale(c);
+    const refused = setupRefused(L);
+    if (refused) return c.html(refused, 403, setupHeaders);
+    return c.html(setupPage(L, { oneSite, typed: { key: c.req.query('key') } }), 200, setupHeaders);
   });
   app.post('/_kz/setup', async (c) => {
     if (!platform.setupOpen) return jsonError(c, 409, 'setup_done', 'This instance is already set up.', 'Use an admin token with site.create.');
-    const refused = setupRefused();
-    if (refused) return c.html(setupRefusedPage(refused), 403, setupHeaders);
+    const L = pageLocale(c);
+    const refused = setupRefused(L);
+    if (refused) return c.html(refused, 403, setupHeaders);
     const form = Object.fromEntries(new URLSearchParams(await readLimited(c.req.raw, 8192)));
-    if (form.key !== platform.opts.setupKey) return c.html(setupPage({ oneSite, typed: { ...form, key: undefined }, error: form.key ? 'The setup key is wrong.' : 'The setup key is missing.' }), 403, setupHeaders);
+    if (form.key !== platform.opts.setupKey) return c.html(setupPage(L, { oneSite, typed: { ...form, key: undefined }, error: t(L, form.key ? 'setup.err.key_wrong' : 'setup.err.key_missing') }), 403, setupHeaders);
     const name = (form.name ?? '').trim().slice(0, 120);
     const slug = (form.slug ?? '').trim().toLowerCase();
     try {
-      const site = createSite(platform, 'setup', { slug, name, domains: form.domain ? [form.domain] : [] });
+      const me = { name: (form.person ?? '').trim(), email: (form.email ?? '').trim(), password: form.password ?? '' };
+      const wanted = !!(me.name || me.email || me.password);
+      let password: string | undefined;
+      if (wanted) {
+        if (!me.name || !me.email || !me.password) throw new KzError('incomplete', 'Name, email and password belong together.', 'Fill in all three, or none.');
+        if (!people.isSafe(c)) throw new KzError('https_needed', 'Passwords are only sent over https.', 'Open this page with https://.');
+        const problem = passwordProblem(me.password, [me.name, me.email, name, slug, form.domain]);
+        if (problem) throw passwordError(problem);
+        password = await hashPassword(me.password);
+        if (!platform.setupOpen) return jsonError(c, 409, 'setup_done', 'This instance is already set up.', 'Use an admin token with site.create.');
+      }
+      // The person first: a wrong email must not leave a site behind that closes this page.
+      const person = password ? platform.people.add({ ...me, role: 'admin', site: null, password }) : undefined;
+      let site: Site;
+      try {
+        site = createSite(platform, 'setup', { slug, name, domains: form.domain ? [form.domain] : [] });
+      } catch (e) {
+        if (person) platform.people.forget(person.id);
+        throw e;
+      }
       const { token } = platform.instance.createToken('admin', ['admin'], null);
       platform.instance.journal('setup', 'http', 'setup', JSON.stringify({ slug, name }), true);
-      return c.html(setupDone(requestOrigin(c), site, token), 200, { 'content-security-policy': STRICT_CSP, 'cache-control': 'no-store' });
+      if (person) people.start(c, person, false);
+      return c.html(setupDone(L, requestOrigin(c), site, token, person?.email), 200, { 'content-security-policy': STRICT_CSP, 'cache-control': 'no-store' });
     } catch (e) {
-      if (e instanceof KzError) return c.html(setupPage({ oneSite, typed: form, error: `${e.message} ${e.fix}` }), 400, setupHeaders);
+      if (e instanceof KzError) return c.html(setupPage(L, { oneSite, typed: form, error: setupError(L, e) }), 400, setupHeaders);
       throw e;
     }
   });
@@ -361,6 +419,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (!named || named === own) return own ? { slug: own, guest: false } : undefined;
     return platform.instance.hasSite(named) && seesDraft(c, named) ? { slug: named, guest: true } : undefined;
   };
+  mountSiteFiles(app, platform, { from: mediaSite, seesDraft, headers: SECURITY_HEADERS, immutable: IMMUTABLE });
   // An address without a file can be that of an old one, with a redirect: files go first, like pages do. The answer is kept by no cache
   // either (noMedia). Not for ?site=: the target is an address of the site of the host.
   app.get('/media/*', async (c, next) => {
@@ -386,7 +445,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (!item || !(item.width && (w === item.width || (w < item.width && [480, 800, 1200, 1600, 2000].includes(w))))) return noMedia(c);
     const body = await ensureVariant(platform, slug, item, w, m[2] as 'avif' | 'webp');
     const original = `/media/${item.path}?v=${sha}`;
-    if (!body) return c.redirect(guest ? siteMedia(original, slug) : original, 302);
+    if (!body) return c.redirect(fileQuery(original, { site: guest ? slug : undefined, ticket: c.req.query('ticket') }), 302);
     // Cloudflare Images answers with WebP or JPEG when a picture is too big for AVIF: name what the bytes are.
     return c.body(body as unknown as ArrayBuffer, 200, { 'content-type': sniff(body) ?? `image/${m[2]}`, 'cache-control': live && !guest ? IMMUTABLE : 'no-store', ...SECURITY_HEADERS });
   });
@@ -407,12 +466,21 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (!item) return noMedia(c);
     const etag = `"${item.sha.slice(0, 20)}"`;
     if (c.req.header('if-none-match') === etag) return c.body(null, 304);
-    const obj = await sendOriginal(platform, slug, item);
-    if (!obj) return c.notFound();
     const cache = guest || !named(live) ? 'no-store' : live!.replaced && !v ? MEDIA_REVALIDATE : MEDIA_CACHE;
     const headers: Record<string, string> = { 'content-type': item.mime, 'cache-control': cache, etag, ...SECURITY_HEADERS };
-    if (item.mime === 'image/svg+xml') headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
-    return c.body(obj.body as unknown as ArrayBuffer, 200, headers);
+    // An SVG is compressed on its way, so its parts would be those of another file; it is small anyway.
+    const svg = item.mime === 'image/svg+xml';
+    if (svg) headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    else headers['accept-ranges'] = 'bytes';
+    // If-Range: parts of a file that was replaced since are of no use, so the whole new one is sent.
+    const asked = !svg && c.req.method === 'GET' && (c.req.header('if-range') ?? etag) === etag ? c.req.header('range') : undefined;
+    const range = rangeOf(asked, item.size);
+    if (range === 'none') return c.body(null, 416, { 'content-range': `bytes */${item.size}`, 'accept-ranges': 'bytes', 'cache-control': 'no-store', ...SECURITY_HEADERS });
+    const obj = await sendOriginal(platform, slug, item, range);
+    if (!obj) return c.notFound();
+    if (range) headers['content-range'] = `bytes ${range.start}-${range.end}/${item.size}`;
+    if (!svg) headers['content-length'] = String(range ? range.end + 1 - range.start : obj.size);
+    return c.body(obj.body as unknown as ArrayBuffer, range ? 206 : 200, headers);
   });
 
   // ---- machine files + public pages ----
@@ -463,7 +531,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     // The page names its origin (canonical link, og:url, JSON-LD), and without a domain that is what the client sent as Host.
     const origin = domainOrigin(slug, c, live.settings);
     // The footer names the current year.
-    const key = `${slug}:${live.snapshotId}:${platform.now().getUTCFullYear()}:${origin}:${c.req.path}`;
+    const key = `${slug}:${live.snapshotId}:${live.scriptsFrom ?? ''}:${platform.now().getUTCFullYear()}:${origin}:${c.req.path}`;
     const cached = sent ? undefined : platform.pageCache.get(key);
     let out = cached;
     if (!out) {
@@ -492,27 +560,43 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   return app;
 }
 
-function setupRefusedPage(why: string): string {
-  return platformPage('Set up Keelzen', `<h1>A setup key is needed first</h1><p>${escHtml(why)}</p>`);
+/** What a refusal says on the setup page: the words for it there, else those of the server. */
+function setupError(L: string, e: KzError): string {
+  const key = `setup.err.${e.code}`, words = t(L, key);
+  return words === key ? `${e.message} ${e.fix}` : words;
+}
+
+function setupRefusedPage(L: string, why: string): string {
+  return platformPage(t(L, 'setup.title'), `<h1>${escHtml(t(L, 'setup.no_key.title'))}</h1><p>${escHtml(why)}</p>`, L);
 }
 
 /** `typed`: what the fields hold, so that an error does not cost what was written. */
-function setupPage({ oneSite, typed, error }: { oneSite: boolean; typed: Partial<Record<'name' | 'slug' | 'domain' | 'key', string>>; error?: string }): string {
+function setupPage(L: string, { oneSite, typed, error }: { oneSite: boolean; typed: Partial<Record<'name' | 'slug' | 'domain' | 'person' | 'email' | 'key', string>>; error?: string }): string {
   const value = (field: keyof typeof typed) => (typed[field] ? ` value="${escAttr(typed[field])}"` : '');
-  return platformPage('Set up Keelzen', `<h1>Set up Keelzen</h1><p>${oneSite ? 'Create your site and an admin token. You can add domains later through MCP.' : 'Create your first site and an admin token. You can add more sites and domains later through MCP.'}</p>${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}
+  const say = (key: string) => escHtml(t(L, key));
+  return platformPage(t(L, 'setup.title'), `<h1>${say('setup.title')}</h1><p>${say(oneSite ? 'setup.one_site' : 'setup.first_site')}</p>${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}
 <form method="post" action="/_kz/setup">
-<label>Site name<input name="name" required maxlength="120" placeholder="${EXAMPLES.bakery.name}"${value('name')}></label>
-<label>Site id <small>(lowercase letters, digits, hyphens)</small><input name="slug" required pattern="${htmlPattern('[A-Za-z0-9][A-Za-z0-9-]{0,47}')}" placeholder="${EXAMPLES.bakery.slug}"${value('slug')}></label>
-<label>Domain <small>(optional, e.g. example.com)</small><input name="domain" placeholder="example.com"${value('domain')}></label>
-<label>Setup key <small>(in the address the server printed at start, or the KEELZEN_SETUP_KEY you set)</small><input name="key" type="password" required${value('key')}></label>
-<button type="submit">Create site</button></form>`);
+<label>${say('setup.name')}<input name="name" required maxlength="120" placeholder="${EXAMPLES.bakery.name}"${value('name')}></label>
+<label>${say('setup.slug')} <small>${say('setup.slug_hint')}</small><input name="slug" required pattern="${htmlPattern('[A-Za-z0-9][A-Za-z0-9-]{0,47}')}" placeholder="${EXAMPLES.bakery.slug}"${value('slug')}></label>
+<label>${say('setup.domain')} <small>${say('setup.domain_hint')}</small><input name="domain" placeholder="example.com"${value('domain')}></label>
+<fieldset><legend>${say('setup.sign_in')}</legend>
+<p><small>${say('setup.sign_in_hint')}</small></p>
+<label>${say('setup.person')}<input name="person" maxlength="80" autocomplete="name"${value('person')}></label>
+<label>${say('connect.email')}<input name="email" type="email" maxlength="254" autocomplete="username"${value('email')}></label>
+<label>${say('connect.password')} <small>${say('setup.password_hint')}</small><input name="password" type="password" minlength="12" autocomplete="new-password"></label></fieldset>
+<label>${say('setup.key')} <small>${say('setup.key_hint')}</small><input name="key" type="password" required${value('key')}></label>
+<button type="submit">${say('setup.create')}</button></form>`, L);
 }
 
-function setupDone(origin: string, site: Site, token: string): string {
-  return platformPage('Keelzen is ready', `<h1>Site "${escHtml(site.settings().name)}" is ready</h1>
-<p><strong>Admin token (shown once — store it now):</strong></p><pre>${escHtml(token)}</pre>
-<p><strong>MCP address for AI agents:</strong></p><pre>${escHtml(origin)}/mcp</pre>
-<p>Agents send the token as the header <code>Authorization: Bearer &lt;token&gt;</code>. For Claude Code:</p><pre>claude mcp add --transport http ${escAttr(site.slug)} ${escHtml(origin)}/mcp --header "Authorization: Bearer ${escHtml(token)}"</pre>
-<p>Then ask it to read <a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a> and build the site.</p>
-<p><strong>Admin:</strong> <a href="/admin/">${escHtml(origin)}/admin/</a> (sign in with the token)<br><strong>Your site:</strong> <a href="/">${escHtml(origin)}/</a> (visitors see it from the first publish on)</p>`);
+function setupDone(L: string, origin: string, site: Site, token: string, email?: string): string {
+  /** `parts`: HTML for the placeholders of the text. */
+  const say = (key: string, parts: Record<string, string> = {}) => escHtml(t(L, key)).replace(/\{(\w+)\}/g, (m, k: string) => parts[k] ?? m);
+  return platformPage(t(L, 'setup.done'), `<h1>${say('setup.done.site', { site: escHtml(site.settings().name) })}</h1>
+${email ? `<p>${say('setup.done.signed_in', { email: `<strong>${escHtml(email)}</strong>` })} <a href="/admin/">${say('setup.done.open')}</a></p>
+<p>${say('setup.done.agents')}</p>
+` : ''}<p><strong>${say('setup.done.token')}</strong></p><pre>${escHtml(token)}</pre>
+<p><strong>${say('setup.done.mcp')}</strong></p><pre>${escHtml(origin)}/mcp</pre>
+<p>${say('setup.done.header', { header: '<code>Authorization: Bearer &lt;token&gt;</code>' })}</p><pre>claude mcp add --transport http ${escAttr(site.slug)} ${escHtml(origin)}/mcp --header "Authorization: Bearer ${escHtml(token)}"</pre>
+<p>${say('setup.done.ask', { guide: '<a href="/_kz/agent/SKILL.md">/_kz/agent/SKILL.md</a>' })}</p>
+<p><strong>${say('setup.done.admin')}</strong> <a href="/admin/">${escHtml(origin)}/admin/</a> ${say(email ? 'setup.done.with_password' : 'setup.done.with_token')}<br><strong>${say('setup.done.your_site')}</strong> <a href="/">${escHtml(origin)}/</a> ${say('setup.done.unpublished')}</p>`, L);
 }

@@ -88,7 +88,7 @@ function CreatePage({ onClose, onDone }: { onClose: () => void; onDone: (id: str
     <FormModal dirty={dirty} title={t('pages.new')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form="create-page" busy={busy} disabled={!f.title}>{t('common.create')}</Btn>}>
       <form id="create-page" className="form" onSubmit={submit}>
         <Field label={t('pages.title')} error={errs.title}><input className="inp" required autoFocus value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label={t('pages.slug')} hint={t('pages.slugHint')} error={errs.slug}><input className="inp mono" value={f.slug} placeholder={slug} onChange={(e) => set({ slug: e.target.value })} /></Field>
+        <Field label={t('pages.slug')} hint={t('pages.slugNewHint')} error={errs.slug}><input className="inp mono" value={f.slug} placeholder={slug} onChange={(e) => set({ slug: e.target.value })} /></Field>
         <div className="grid g2">
           <Field label={t('common.language')} error={errs.locale}>
             <select className="inp" value={f.locale} onChange={(e) => set({ locale: e.target.value })}>{site.info!.settings.locales.map((l) => <option key={l}>{l}</option>)}</select>

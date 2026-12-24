@@ -1,7 +1,10 @@
 // Loads every command module so the registry is complete. Import this once from entry points.
 import './registry.js';
 import './site.js';
+import './people.js';
 import './design.js';
+import './fonts.js';
+import './scripts.js';
 import './content.js';
 import './leads.js';
 import './items.js';

@@ -6,6 +6,8 @@ import { fontPlan } from '../core/fonts.js';
 import { openRows } from '../core/hours.js';
 import { mediaCss, mediaSrc } from '../core/media.js';
 import { iconLinks } from '../core/site-icon.js';
+import { scriptsFor, scriptUrl } from '../core/scripts.js';
+import { firstFiles } from '../core/site-fonts.js';
 import { tokensCss } from '../core/tokens.js';
 import { pick, t, textFor } from '../i18n/index.js';
 import { currencyOf, type Entry, type Page } from '../core/schema.js';
@@ -16,6 +18,9 @@ import { announcementHtml, dockHtml, footerHtml, headerHtml } from './chrome.js'
 import { addressLine, breadcrumbHtml, expandHtml, type Crumb, type RenderCtx, type Warning } from './expand.js';
 import { sharePicture, shareTags, type SharePicture } from './share.js';
 import { SITE_JS_PATH } from './assets.js';
+import { motionHtml } from './motion.js';
+import { videoLd } from './video.js';
+import { motionCss } from '../core/motion.js';
 
 export interface RenderOpts {
   /** Absolute origin for canonical URLs and JSON-LD ("https://example.com"). */
@@ -40,8 +45,8 @@ const cssCache = new WeakMap<SiteData, { head: string; own: string; preload: str
 function siteHeadCss(d: SiteData): { head: string; own: string; preload: string[] } {
   let c = cssCache.get(d);
   if (!c) {
-    const fp = fontPlan(d.tokens);
-    c = { head: tokensCss(d.tokens) + fp.css, own: d.settings.css ? '\n' + mediaCss(d, d.settings.css) : '', preload: fp.preload };
+    const fp = fontPlan(d.tokens, d.fonts);
+    c = { head: tokensCss(d.tokens, d.fonts) + fp.css, own: d.settings.css ? '\n' + mediaCss(d, d.settings.css) : '', preload: fp.preload };
     cssCache.set(d, c);
   }
   return c;
@@ -51,7 +56,13 @@ function siteHeadCss(d: SiteData): { head: string; own: string; preload: string[
 export function siteCss(d: SiteData, pageHtml?: string): { css: string; preload: string[] } {
   const h = siteHeadCss(d);
   const base = pageHtml === undefined ? baseCss() : baseCssFor(classesInHtml(pageHtml));
-  return { css: h.head + base + h.own, preload: h.preload };
+  return { css: h.head + base + motionCss(pageHtml, !!d.settings.pageTransitions) + h.own, preload: h.preload };
+}
+
+/** What is written in the first view of a page, about: the start of its text, and its first heading. */
+function firstView(body: string): { heading: string; text: string } {
+  const plain = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  return { heading: plain(/<h1[\s>][\s\S]*?<\/h1>|<h2[\s>][\s\S]*?<\/h2>/.exec(body)?.[0] ?? ''), text: plain(body.slice(0, 40_000)).slice(0, 1000) };
 }
 
 const tableCache = new WeakMap<SiteData, { live: UrlTable; drafts: UrlTable }>();
@@ -139,6 +150,7 @@ function sectionsHtml(ctx: RenderCtx, ids: string[]): string {
       continue;
     }
     parts.push(expandHtml(src, ctx));
+    ctx.below = true;
   }
   return parts.join('\n');
 }
@@ -148,6 +160,7 @@ function entryMain(ctx: RenderCtx, e: Entry): string {
   const tpl = tdef?.template ? ctx.data.components.get(tdef.template) : undefined;
   if (tdef?.template && !tpl) ctx.warnings.push({ code: 'component_missing', message: `No component "${tdef.template}" (template of ${e.type})` });
   const head = tpl ? expandHtml(tpl.html, ctx) : `<section class="kz-section tight"><div class="kz-container kz-stack">${breadcrumbHtml(ctx)}<h1>${escHtml(e.title)}</h1></div></section>`;
+  ctx.below = true;
   return head + sectionsHtml(ctx, e.sections);
 }
 
@@ -160,7 +173,7 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
     `<a class="kz-skip" href="#main">${escHtml(t(L, 'skip_to_content'))}</a>`,
     announcementHtml(ctx),
     headerHtml(ctx),
-    `<main id="main">${o.main}</main>`,
+    `<main id="main">${motionHtml(ctx, o.main)}</main>`,
     footerHtml(ctx),
     dock,
   ].filter(Boolean).join('\n');
@@ -186,10 +199,11 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
     ...shareTags(o.picture),
     `<meta name="theme-color" content="${escAttr(d.tokens.colors.surface)}">`,
     ...iconLinks(d),
-    ...css.preload.map((f) => `<link rel="preload" href="/_kz/fonts/${f}" as="font" type="font/woff2" crossorigin>`),
+    ...[...css.preload.map((f) => `/_kz/fonts/${f}`), ...(d.fonts.size ? firstFiles(d.tokens, d.fonts, firstView(body)) : [])].map((href) => `<link rel="preload" href="${href}" as="font" type="font/woff2" crossorigin>`),
     `<style>${cssForStyleTag(css.css)}</style>`,
     ...o.jsonld.map(ld),
     `<script src="${SITE_JS_PATH}" defer></script>`,
+    ...scriptsFor(d, body).map(([id, s]) => `<script src="${scriptUrl(id, s)}" defer></script>`),
   ].filter(Boolean);
   return `<!doctype html>\n<html lang="${escAttr(L)}">\n<head>\n${head.join('\n')}\n</head>\n<body${dock ? ' class="has-dock"' : ''}>\n${body}\n</body>\n</html>\n`;
 }
@@ -253,6 +267,7 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
   if (isHome) jsonld.push({ '@context': 'https://schema.org', '@type': 'WebSite', name: s.name, url: opts.origin + route.path, inLanguage: route.locale });
   if (ctx.crumbs.length >= 2) jsonld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: ctx.crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: opts.origin + c.path })) });
   if (ctx.faqs.length) jsonld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: ctx.faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
+  for (const v of ctx.videos ?? []) jsonld.push(videoLd(v, opts.origin));
   if (article) {
     // Search engines read an SVG too, so an article keeps its own cover here.
     const image = absUrl(opts.origin, mediaSrc(d, seo.image ?? article.parts.cover ?? '')) ?? picture?.url;

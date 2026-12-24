@@ -6,7 +6,7 @@ import '../src/commands/index.js';
 import { createSite } from '../src/commands/site.js';
 import { Instance, type Actor } from '../src/core/instance.js';
 import { MAX_CLIENTS } from '../src/core/oauth.js';
-import { ClientDocuments, isDocumentUrl, readClient, sameRedirect, validRedirect } from '../src/core/oauth-clients.js';
+import { ClientDocuments, isDocumentUrl, isLoopback, readClient, sameRedirect, validRedirect } from '../src/core/oauth-clients.js';
 import type { SafeFetchOptions } from '../src/core/ports.js';
 import { startServer } from '../src/entry/node.js';
 import { OAUTH_LIMITS } from '../src/http/oauth.js';
@@ -198,9 +198,20 @@ describe('who may ask', () => {
     expect(r.body).toMatchObject({ client_name: 'Example Assistant', redirect_uris: [CALLBACK], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] });
     expect(r.body).not.toHaveProperty('client_secret');
     expect((await browser(env)(ask(pkce().challenge, { client_id: r.body.client_id }))).status).toBe(200);
-    for (const redirect_uris of [undefined, [], [CALLBACK, 'http://app.example.com/cb'], ['javascript:alert(1)'], 'https://app.example.com/cb']) expect((await register(env, { ...REGISTRATION, redirect_uris })).body.error, String(redirect_uris)).toBe('invalid_redirect_uri');
+    for (const redirect_uris of [undefined, [], [CALLBACK, 'http://app.example.com/cb'], ['javascript:alert(1)'], ['cursor://app/callback'], 'https://app.example.com/cb']) expect((await register(env, { ...REGISTRATION, redirect_uris })).body.error, String(redirect_uris)).toBe('invalid_redirect_uri');
     expect((await register(env, { ...REGISTRATION, grant_types: ['implicit'] })).body.error).toBe('invalid_client_metadata');
     expect((await register(env, [])).body.error).toBe('invalid_client_metadata');
+  });
+
+  it('takes the return addresses that docs/assistants.md names, and no other kind', () => {
+    const text = fs.readFileSync('docs/assistants.md', 'utf8').split('\n\n').find((p) => p.includes('OAuth and take the answer'))!.replace(/\s+/g, ' ');
+    const named = [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+    const hosts = named.filter((x) => isLoopback(x));
+    expect([named.includes('https://'), named.includes('http://'), hosts]).toEqual([true, true, ['localhost', '127.0.0.1', '[::1]']]);
+    for (const uri of ['https://app.example.com/cb', ...hosts.map((h) => `http://${h}:4000/cb`)]) expect(validRedirect(uri), uri).toBe(true);
+    const own = named.find((x) => x.endsWith('…'))!.replace('…', 'app/callback');
+    expect([own, validRedirect(own)]).toEqual(['cursor://app/callback', false]);
+    expect(text).toContain('takes a token in the header');
   });
 
   it('limits registrations by address and in total, and removes the ones that were never used', async () => {
@@ -585,9 +596,11 @@ describe('connected apps', () => {
     env = await makeEnv();
     const key = env.token(['publish']);
     const { db } = env.platform.instance;
-    db.exec("DROP TABLE oauth_clients; DROP TABLE oauth_codes; DROP TABLE oauth_grants; DROP TABLE oauth_tokens; DROP TABLE rate_limits; UPDATE meta SET value='1' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
+    const steps = () => db.get<{ value: string }>("SELECT value FROM meta WHERE key='schema_steps'")!.value;
+    const now = steps();
+    db.exec("DROP TABLE oauth_clients; DROP TABLE oauth_codes; DROP TABLE oauth_grants; DROP TABLE oauth_tokens; DROP TABLE rate_limits; DROP TABLE people; DROP TABLE sessions; UPDATE meta SET value='1' WHERE key='schema_version'; DELETE FROM meta WHERE key='schema_steps'");
     const upgraded = new Instance(db);
-    expect(db.get<{ value: string }>("SELECT value FROM meta WHERE key='schema_steps'")!.value).toBe('2');
+    expect(steps()).toBe(now);
     expect(upgraded.verify(key)).toMatchObject({ name: 'agent', scopes: ['publish'], site: 'demo' });
     expect((await mcp(env, key)).status).toBe(200);
     serveDocument(env);
@@ -602,7 +615,7 @@ describe('what an assistant reads about the tools', () => {
     // A new tool must be put in its list here by hand. Reads:
     expect(names((a) => a.readOnlyHint)).toEqual([
       'auth_apps_list', 'auth_tokens_list', 'auth_whoami', 'classes_list', 'components_get', 'components_list', 'deploy_cloudflare_get', 'deploy_cloudflare_preflight', 'entries_get', 'entries_list', 'fonts_list', 'forms_get', 'forms_list', 'history_list', 'icons_list', 'journal_list',
-      'leads_export', 'leads_get', 'leads_list', 'media_list', 'menus_list', 'notifications_get', 'pages_get', 'pages_list', 'preview_render', 'publish_pending', 'redirects_list', 'revisions_get', 'revisions_list', 'sections_get',
+      'leads_export', 'leads_get', 'leads_list', 'media_list', 'menus_list', 'notifications_get', 'pages_get', 'pages_list', 'people_list', 'preview_render', 'publish_pending', 'redirects_list', 'revisions_get', 'revisions_list', 'scripts_get', 'scripts_list', 'sections_get',
       'sections_list', 'site_get', 'site_guide', 'site_list', 'theme_getCss', 'tokens_get', 'tokens_presets', 'types_list', 'validate',
     ]);
     // Writes that only add:
@@ -613,7 +626,7 @@ describe('what an assistant reads about the tools', () => {
     const rest = names((a) => a.destructiveHint);
     for (const n of ['batch', 'sections_update', 'sections_patch', 'pages_update', 'site_update', 'theme_setCss', 'media_upload', 'leads_update', 'leads_delete', 'publish', 'rollback', 'undo', 'auth_tokens_revoke', 'auth_apps_revoke', 'redirects_delete', 'notifications_test']) expect(rest).toContain(n);
     expect(names((a) => a.readOnlyHint && a.destructiveHint)).toEqual([]);
-    expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'publish', 'rollback']);
+    expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'fonts_upload', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'people_invite', 'publish', 'rollback']);
   });
 
   it('gets instructions that are complete within 512 characters', () => {

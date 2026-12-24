@@ -16,14 +16,19 @@ it may publish or only prepare changes for you.
 
 - **Your site on a public https address**, like `https://example.com`, on the usual port. ChatGPT and Claude open it from their own
   servers, so an address like `http://localhost:8080` does not work for them.
-- **An access token of the site**, which starts with `kz_`. It is the one you sign in to the admin with. Somebody else can get their own:
-  **Agents & tokens** → **New token**, with the scope `publish` and **Only for site …** ticked.
+- **What you sign in to the admin with**: your email and password, or an access token of the site, which starts with `kz_`. An admin gives
+  somebody else an access of their own on the screen [**People**](people.md).
 - **A plan of the assistant that allows it.** In the words of the vendors, whose pages have the current state:
 
 | | Plan | Source |
 |---|---|---|
 | ChatGPT | "Custom MCP server connections and full MCP support are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web." | [OpenAI Help Center](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) |
 | Claude | "Custom connectors using remote MCP are available on Claude, Cowork, and Claude Desktop for users on Free, Pro, Max, Ultra, Team, and Enterprise plans. Free users are limited to one custom connector." | [Claude Help Center](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) |
+
+As of December 2026, a free ChatGPT account cannot add your website: [OpenAI's page](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-connectors) names
+Business and Enterprise/Edu only, in the browser, and [its guide](https://developers.openai.com/api/docs/guides/custom-mcp-server) offers OAuth or no authentication, no key. A free Claude account
+can add one connector; besides OAuth, [Claude's page](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors) describes a key that is sent as
+`Authorization: Bearer <key>`. That way with a key is what the page says; we have not tried it ourselves yet.
 
 The address you give the assistant is that of your site with `/mcp` at the end: `https://example.com/mcp`. The admin shows it, ready to
 copy, under **Agents & tokens** in the tabs **ChatGPT** and **Claude**. If your visitors see a [static copy](deploy-cloudflare.md), take the
@@ -61,8 +66,9 @@ Anthropic's own steps are in
 [Get started with custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 Claude Code signs in the same way: `claude mcp add --transport http my-site https://example.com/mcp`, then `/mcp` in Claude Code.
-Other apps work too when they support MCP with OAuth. An app that does not takes a token in the header, as the
-[README](../README.md#connect-an-agent) shows.
+Other apps work too when they support MCP with OAuth and take the answer at an address that starts with `https://`, or with `http://` on your
+own computer (`localhost`, `127.0.0.1` or `[::1]`). An app that takes it at an address of its own kind, like `cursor://…`, cannot sign in this
+way. That app, and one without OAuth, takes a token in the header, as the [README](../README.md#connect-an-agent) shows.
 
 ## The page that asks you
 
@@ -79,8 +85,8 @@ Choose what the app may do:
 In both cases it can also read, mark and delete the messages that visitors sent you, at once and without a publish. It can never change
 your domains, the access tokens or who gets those messages.
 
-Then enter your access token and select **Allow**. The app does not get your token but an access of its own, which works only for this
-website and this address, and can do no more than your token can.
+Then enter your email and password, or your access token, and select **Allow**. The app gets neither but an access of its own, which works only
+for this website and this address, and can never do more than you may.
 
 ## What to try first
 
@@ -93,10 +99,11 @@ Then open the **Publish** screen of the admin: it lists every change, each with 
 ## End the access
 
 In the admin under **Agents & tokens** → **Connected apps**, each app stands with what it may do and when it was used last. **End access**
-stops it at once. The journal on the same screen shows what it did, as *ChatGPT (name of your token)*.
+stops it at once. The journal on the same screen shows what it did, as *ChatGPT (your name)*, or with the name of the token.
 
 The access also ends
 
+- when you choose a new password, or an admin removes you or signs you out everywhere,
 - when you revoke the token that the app was connected with,
 - when the app was not used for 90 days,
 - when somebody uses an old key of the app again, a sign that it was copied. The journal says so, and you connect the app again.

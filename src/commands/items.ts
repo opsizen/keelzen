@@ -1,6 +1,7 @@
 // Custom item types (services, team members, gallery items…) and their entries, per locale with linked translations.
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
+import { checkSeo } from './content.js';
 import { ItemTypeSchema, SeoSchema, idStr, localeStr, slugStr, type Entry, type ItemType } from '../core/schema.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
@@ -19,7 +20,7 @@ const AT_CREATE = ['type', 'locale', 'translationOf'];
 
 function mustType(ctx: RunCtx, id: string): ItemType {
   const t = ctx.site.types().get(id);
-  if (!t) fail('type_not_found', `No item type "${id}".`, 'Create it with types.set, or list types with types.list.', 'type');
+  if (!t) fail('type_not_found', `No item type "${id}".`, 'Create it with types.set (blog.setup makes the types of a blog), or list types with types.list.', 'type');
   return t!;
 }
 
@@ -175,7 +176,7 @@ export function createEntry(ctx: RunCtx, input: z.infer<typeof createInput>) {
   }
   for (const x of input.sections) if (ctx.site.section(x) === undefined) fail('section_not_found', `No section "${x}".`, 'Create it with sections.create.', 'sections');
   const date = input.date ?? (t.kind === 'article' ? today(ctx.platform.now(), s.timezone) : undefined);
-  const e: Entry = { id, type: input.type, locale: L, slug, title: input.title, group, status: input.status, fields: checkFields(ctx, t, L, input.fields), sections: input.sections, seo: input.seo, ...(date ? { date } : {}), order: input.order, updatedAt: ctx.site.iso() };
+  const e: Entry = { id, type: input.type, locale: L, slug, title: input.title, group, status: input.status, fields: checkFields(ctx, t, L, input.fields), sections: input.sections, seo: checkSeo(input.seo, input.seo, 'seo'), ...(date ? { date } : {}), order: input.order, updatedAt: ctx.site.iso() };
   ctx.site.putEntry(ctx.actor.name, e);
   return { ...summary(ctx, e), ...(slug !== base ? { slugAdjusted: { asked: base, used: slug } } : {}) };
 }
@@ -210,7 +211,7 @@ define({
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.sections !== undefined ? { sections: input.sections } : {}),
       ...(input.order !== undefined ? { order: input.order } : {}),
-      seo: input.seo ? SeoSchema.parse(mergePatch(e!.seo, input.seo)) : e!.seo,
+      seo: input.seo ? checkSeo(SeoSchema.parse(mergePatch(e!.seo, input.seo)), input.seo, 'seo') : e!.seo,
       updatedAt: ctx.site.iso(),
     };
     if (input.date === null) delete next.date; else if (input.date) next.date = input.date;

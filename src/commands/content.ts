@@ -2,13 +2,13 @@
 // Forms, leads and notifications live in leads.ts.
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
-import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Page } from '../core/schema.js';
+import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Page, type Seo } from '../core/schema.js';
 import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, type Op } from '../core/html/ops.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
 import { freeName, mergePatch, slugify } from '../core/util.js';
-import { buildUrlTable, inLoop, normPath, safePath, serverUse } from '../core/urls.js';
+import { buildUrlTable, formerPath, inLoop, redirectStart, safePath, serverUse } from '../core/urls.js';
 import { EXAMPLES } from '../core/starter.js';
 
 const statusEnum = z.enum(['draft', 'published']);
@@ -35,6 +35,14 @@ function checkParent(ctx: RunCtx, id: string, parent: string): void {
   mustPage(ctx, parent);
   const parents = new Map(ctx.site.pages().map((p) => [p.id, p.parent])).set(id, parent);
   if (inLoop(id, (x) => parents.get(x))) fail('invalid_parent', `Page "${parent}" is below page "${id}", so it cannot be its parent.`, `Pick another parent, or move "${parent}" first.`, 'parent');
+}
+
+/** What the schema of `seo` lets through and no page can use. Only what is `sent` is checked; `at`: the input that holds it. */
+export function checkSeo(seo: Seo, sent: object, at: 'seo' | 'patch'): Seo {
+  if ('schema' in sent) for (const b of seo.schema ?? []) if (typeof b['@type'] !== 'string') fail('invalid_schema', 'Every schema block needs "@type".', 'Add "@type", e.g. "Service" or "Offer".', `${at}.schema`);
+  if ('image' in sent && seo.image && !/^(\/media\/|https:\/\/)/.test(seo.image)) fail('invalid_image', 'seo.image must be /media/… or an https URL.', 'Upload with media.upload and use its path.', `${at}.image`);
+  if ('canonical' in sent && seo.canonical && !/^(\/(?!\/)|https?:\/\/)/.test(seo.canonical)) fail('invalid_link', 'seo.canonical must be a path of the site or a web address.', 'Send a path like /services, or an address that starts with https://.', `${at}.canonical`);
+  return seo;
 }
 
 const draftPath = (ctx: RunCtx, kind: 'page' | 'entry', id: string) => buildUrlTable(ctx.site.loadDraft(), { drafts: true }).pathOf(kind, id);
@@ -97,7 +105,7 @@ define({
     if (input.parent) checkParent(ctx, id, input.parent);
     const group = input.translationOf ? mustPage(ctx, input.translationOf).group : id;
     for (const s of input.sections) if (ctx.site.section(s) === undefined) fail('section_not_found', `No section "${s}".`, 'Create sections first (sections.create) or leave sections empty.', 'sections');
-    const page: Page = { id, locale: L, slug: input.slug, title: input.title, ...(input.parent ? { parent: input.parent } : {}), group, status: input.status, sections: input.sections, seo: input.seo, ...(input.navTitle ? { navTitle: input.navTitle } : {}), order: input.order, updatedAt: ctx.site.iso() };
+    const page: Page = { id, locale: L, slug: input.slug, title: input.title, ...(input.parent ? { parent: input.parent } : {}), group, status: input.status, sections: input.sections, seo: checkSeo(input.seo, input.seo, 'seo'), ...(input.navTitle ? { navTitle: input.navTitle } : {}), order: input.order, updatedAt: ctx.site.iso() };
     ctx.site.putPage(ctx.actor.name, page);
     const path = draftPath(ctx, 'page', id);
     if (path && !safePath(path)) fail('bad_path', `Path ${path} is not allowed.`, 'Use simple slugs.', 'slug');
@@ -126,7 +134,7 @@ define({
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.sections !== undefined ? { sections: input.sections } : {}),
       ...(input.order !== undefined ? { order: input.order } : {}),
-      seo: input.seo ? SeoSchema.parse(mergePatch(p.seo, input.seo)) : p.seo,
+      seo: input.seo ? checkSeo(SeoSchema.parse(mergePatch(p.seo, input.seo)), input.seo, 'seo') : p.seo,
       updatedAt: ctx.site.iso(),
     };
     if (input.parent === null) delete next.parent; else if (input.parent) next.parent = input.parent;
@@ -323,15 +331,15 @@ define({
 
 define({
   name: 'redirects.set', title: 'Add or change a redirect', scope: 'content', write: true,
-  description: 'For an address of a former website. from: a site path, also that of an old file (/media/prices.pdf; read when no file is there), but not one of the server (/admin, /api … : address_reserved). to: a site path or an https URL.',
+  description: 'For an address of a former website. from: a site path, typed or percent-encoded (a space is kept as %20), also that of an old file (/media/prices.pdf; read when no file is there), but not one of the server (/admin, /api … : address_reserved). to: a site path or an https URL.',
   input: o({ from: z.string().startsWith('/').max(500), to: safeHref, code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308)]).default(301) }),
   example: { from: '/old-prices', to: '/prices', code: 301 },
   run(ctx, input) {
-    const from = normPath(input.from);
-    if (!safePath(from)) fail('bad_path', `"${input.from}" is not a valid path.`, 'Use a plain site path like /old-page.', 'from');
+    const from = redirectStart(input.from.trim());
+    if (!formerPath(from)) fail('bad_path', `"${input.from}" is not a valid path.`, 'Use the path of the old address, like /old-page or /old price.html.', 'from');
     // Files go first (http/app.ts), so below /media/ only an address without one is redirected.
     if (serverUse(from) && !from.startsWith('/media/')) fail('address_reserved', `A redirect cannot start at ${from}: ${serverUse(from)}.`, 'Leave this redirect out.', 'from');
-    if (input.to.startsWith('/') && normPath(input.to) === from) fail('redirect_loop', 'A redirect cannot point to itself.', 'Pick another target.', 'to');
+    if (input.to.startsWith('/') && redirectStart(input.to) === from) fail('redirect_loop', 'A redirect cannot point to itself.', 'Pick another target.', 'to');
     ctx.site.putRedirect(ctx.actor.name, { from, to: input.to, code: input.code, auto: false });
     return { from, to: input.to, code: input.code };
   },
@@ -341,8 +349,9 @@ define({
   name: 'redirects.delete', title: 'Delete a redirect', scope: 'content', write: true,
   input: o({ from: z.string().startsWith('/') }),
   run(ctx, input) {
-    ctx.site.deleteRedirect(ctx.actor.name, normPath(input.from));
-    return { deleted: normPath(input.from) };
+    const from = redirectStart(input.from.trim());
+    ctx.site.deleteRedirect(ctx.actor.name, from);
+    return { deleted: from };
   },
 });
 
@@ -354,21 +363,16 @@ define({
   example: { page: 'services', patch: { title: `Check-ups, fillings and crowns | ${EXAMPLES.dental.name}`, description: 'Dental care for adults and children: check-ups, cleanings, fillings and crowns.' } },
   run(ctx, input) {
     if (!!input.page === !!input.entry) fail('invalid_input', 'Send exactly one of page or entry.', 'Example: {"page":"home","patch":{"description":"…"}}.');
-    const check = (seo: z.infer<typeof SeoSchema>) => {
-      for (const b of seo.schema ?? []) if (typeof b['@type'] !== 'string') fail('invalid_schema', 'Every schema block needs "@type".', 'Add "@type", e.g. "Service" or "Offer".', 'patch.schema');
-      if (seo.image && !/^(\/media\/|https:\/\/)/.test(seo.image)) fail('invalid_image', 'seo.image must be /media/… or an https URL.', 'Upload with media.upload and use its path.', 'patch.image');
-      if (input.patch.canonical && !/^(\/(?!\/)|https?:\/\/)/.test(seo.canonical ?? '')) fail('invalid_link', 'seo.canonical must be a path of the site or a web address.', 'Send a path like /services, or an address that starts with https://.', 'patch.canonical');
-      return seo;
-    };
+    const patched = (seo: Seo) => checkSeo(SeoSchema.parse(mergePatch(seo, input.patch)), input.patch, 'patch');
     if (input.page) {
       const p = mustPage(ctx, input.page);
-      const seo = check(SeoSchema.parse(mergePatch(p.seo, input.patch)));
+      const seo = patched(p.seo);
       ctx.site.putPage(ctx.actor.name, { ...p, seo, updatedAt: ctx.site.iso() });
       return { page: p.id, seo };
     }
     const e = ctx.site.entry(input.entry!);
     if (!e) fail('entry_not_found', `No entry "${input.entry}".`, 'List entries with entries.list.', 'entry');
-    const seo = check(SeoSchema.parse(mergePatch(e!.seo, input.patch)));
+    const seo = patched(e!.seo);
     ctx.site.putEntry(ctx.actor.name, { ...e!, seo, updatedAt: ctx.site.iso() });
     return { entry: e!.id, seo };
   },

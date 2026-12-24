@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../src/App';
-import { tokenStore } from '../src/lib/api';
+import { forgetMe, tokenStore } from '../src/lib/api';
 import { replaceRoute } from '../src/lib/router';
 import { ConfirmProvider, useConfirm } from '../src/ui/kit';
 
@@ -13,19 +13,27 @@ const COMMANDS = ['pages.list', 'pages.get', 'pages.update', 'pages.create', 'se
 // Its frame would ask a real server.
 vi.mock('../src/ui/Preview', () => ({ Preview: () => null }));
 
-/** A server with these keys: each opens every site (null) or one. */
+/** A server with these keys: each opens every site (null) or one. Ann signs in with a password, for the site `ann.site`. */
 function serve(keys: Record<string, string | null>) {
   const saved: unknown[] = [];
+  const ann = { site: 'demo', signedOut: 0 };
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
-    const key = /^Bearer (.+)/.exec((init.headers as Record<string, string>).authorization ?? '')?.[1] ?? '';
+    const headers = init.headers as Record<string, string>;
+    const key = /^Bearer (.+)/.exec(headers.authorization ?? '')?.[1] ?? headers['x-keelzen-session'] ?? '';
     const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (path === '/api/session' && init.method === 'POST') {
+      if (JSON.parse(String(init.body)).password !== 'three odd words') return answer(401, { ok: false, error: { code: 'sign_in_failed', message: 'No.' } });
+      keys['page-key'] = ann.site;
+      return answer(200, { ok: true, data: { key: 'page-key' } });
+    }
+    if (path === '/api/session') { ann.signedOut++; delete keys['page-key']; return answer(200, { ok: true, data: {} }); }
     if (!(key in keys)) return answer(401, { ok: false, error: { code: 'unauthorized', message: 'Missing or invalid bearer token.' } });
     const name = path.replace('/api/cmd/', '');
     if (name === 'pages.update') saved.push(JSON.parse(String(init.body)));
     const data: Record<string, unknown> = { 'auth.whoami': { id: key, name: key, scopes: ['admin'], site: keys[key] }, '/api/commands': { commands: COMMANDS }, 'site.get': SITE, 'types.list': { types: [] }, 'pages.list': { pages: [PAGE] }, 'pages.get': PAGE, 'pages.update': PAGE };
     return answer(200, { ok: true, data: data[name] ?? {} });
   });
-  return { saved, keys };
+  return { saved, keys, ann };
 }
 const open = (hash: string) => { replaceRoute(hash); tokenStore.set('old', false); render(<App />); };
 const title = () => screen.findByLabelText<HTMLInputElement>('Title');
@@ -37,7 +45,7 @@ const signIn = async (key: string) => {
   fireEvent.click(within(over()!).getByRole('button', { name: 'Sign in' }));
 };
 
-afterEach(() => { cleanup(); replaceRoute('#/'); tokenStore.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); replaceRoute('#/'); forgetMe(); vi.unstubAllGlobals(); });
 
 describe('the key runs out', () => {
   it('unsaved text is still there after signing in again, and can be saved', async () => {
@@ -70,6 +78,43 @@ describe('the key runs out', () => {
     await within(over()!).findByText(/for the site “rose”/);
     expect((await title()).value).toBe('Mine');
     expect(location.hash).toBe('#/s/demo/pages/about');
+  });
+
+  it('with email and password it goes on too, only on the same site', async () => {
+    const { keys, saved, ann } = serve({ old: null });
+    open('#/s/demo/pages/about');
+    fireEvent.change(await title(), { target: { value: 'About our shop' } });
+    delete keys.old;
+    ann.site = 'rose';
+    await save();
+    await waitFor(() => expect(over()?.querySelector('input')).toBeTruthy());
+    const its = () => within(over()!);
+    fireEvent.click(its().getByRole('button', { name: /password/ }));
+    const enter = (password: string) => {
+      fireEvent.change(its().getByLabelText('Email'), { target: { value: 'ann@example.com' } });
+      fireEvent.change(over()!.querySelector('input[name=password]')!, { target: { value: password } });
+      fireEvent.click(its().getByRole('button', { name: 'Sign in' }));
+    };
+    enter('wrong');
+    await its().findByText('Email or password is wrong.');
+    enter('three odd words');
+    await its().findByText(/for the site “rose”/);
+    expect(ann.signedOut).toBe(1);
+    ann.site = 'demo';
+    enter('three odd words');
+    await waitFor(() => expect(over()).toBe(null));
+    expect((await title()).value).toBe('About our shop');
+    await save();
+    await waitFor(() => expect(saved).toHaveLength(1));
+
+    // The session ends as well: this time the password is asked for first.
+    fireEvent.change(await title(), { target: { value: 'Again' } });
+    delete keys['page-key'];
+    await save();
+    await waitFor(() => expect(over()?.querySelector('input[type=email]')).toBeTruthy());
+    enter('three odd words');
+    await waitFor(() => expect(over()).toBe(null));
+    expect((await title()).value).toBe('Again');
   });
 
   it('leaving asks before the text is lost, and shows the sign-in page alone', async () => {

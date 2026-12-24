@@ -11,6 +11,8 @@ it('shows the draft first, and what visitors get while "As a visitor" is on', as
   vi.stubGlobal('ResizeObserver', class { observe() { /* no layout here */ } disconnect() { /* no layout here */ } });
   render(<Preview site="demo" path="/prices" version={3} />);
   const frame = () => document.querySelector('iframe')!;
+  // Scripts of the site run in it, away from the access key in this window: never allow-same-origin.
+  expect(frame().getAttribute('sandbox')).toBe('allow-scripts');
   const shown = () => [frame().getAttribute('src'), screen.getByRole('link', { name: 'Open the preview in a new tab' }).getAttribute('href')];
   const plain = '/_kz/preview/prices?site=demo&v=3', visitor = '/_kz/preview/prices?site=demo&as=visitor&v=3';
   await waitFor(() => expect(shown()).toEqual([plain, plain]));

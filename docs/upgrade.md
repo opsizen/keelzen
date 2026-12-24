@@ -17,7 +17,7 @@ variable `KEELZEN_TOKEN`, not in the command, which the terminal remembers.
 
 ```sh
 git fetch --tags
-git checkout v1.0.2
+git checkout v1.0.3
 npm ci
 export KEELZEN_TOKEN=kz_...          # PowerShell: $env:KEELZEN_TOKEN = "kz_..."
 npm run deploy:workers -- --name my-site --upgrade
@@ -58,13 +58,30 @@ back, start the older version on the same data.
 
 ## What an older release does with new things
 
-It goes on with everything it knows, and what only the newer version can do is there again after the next upgrade. In between:
+It goes on with everything it knows: every page answers, and you can edit and publish. What only the newer version can do stays stored and is
+there again after the next upgrade. Only an app that tried to work in the meantime may ask you to connect it once more.
 
-- it sends no email through Cloudflare, which 1.0.2 brought: requests are stored and listed in the admin;
-- a booking form that follows your opening hours takes bookings in the hours that you had when you went back, and keeps those as its own when
+**Before you go back to a release before 1.0.3, make a key with the right admin** under **Agents & tokens** and keep it: those releases know only
+keys, so nobody signs in with email and password there. `--rollback` refuses as long as there is no such key. Passwords and the devices where
+people are signed in work again after the upgrade.
+
+In between, a release before 1.0.3
+
+- shows a video only as what is written between its tags, and pages without entrances, scenes and fading;
+- shows texts in Inter, Lora or Great Vibes, whichever is nearest, in place of a font of your own. When you choose another font there, that one stays;
+- runs no script of your site: `<my-logo>` shows what is written between its tags. Whatever is published or rolled back there, the scripts of the
+  live site stay what they were, and visitors get them again after the upgrade;
+- does not list what you changed in fonts and scripts, so **Undo** passes over it;
+- answers 404 at an old address with a space that you redirected;
+- refuses the apps that somebody connected with email and password.
+
+A release before 1.0.2
+
+- sends no email through Cloudflare, which 1.0.2 brought: requests are stored and listed in the admin;
+- takes the bookings of a form that follows your opening hours in the hours that you had when you went back, and keeps those as its own when
   you save the form there;
-- apps that you connected are refused, and work again after the upgrade;
-- the page "Page not found" has the standard text, and a redirect of a file under `/media/` answers 404.
+- refuses every app that you connected;
+- has the standard text on the page "Page not found", and answers 404 where a file under `/media/` is redirected.
 
 ## The database
 
@@ -74,5 +91,5 @@ warns before it starts, and `--rollback` refuses with the reason. Then only a ba
 
 ## Which version runs
 
-`GET /_kz/health` with `Authorization: Bearer <key>` answers `{"ok":true,"version":"1.0.2","database":{"oldest":"1.0.0"}}`, where `oldest` is the release up to which
-the way back is open. MCP tells the version when an agent connects. Strangers are not told: `/healthz` only says that the server is up.
+`GET /_kz/health` with `Authorization: Bearer <key>` answers `{"ok":true,"version":"1.0.3","database":{"oldest":"1.0.0"},"adminToken":true}`, where `oldest` is the release up to which
+the way back is open, and `adminToken` says whether there is a key with the right **admin**. MCP tells the version when an agent connects. Strangers are not told: `/healthz` only says that the server is up.

@@ -202,7 +202,7 @@ export class Notifier {
       if (row.notify_next_at) record({ notify_error: row.notify_error }, false);
       return 'off';
     }
-    const def = liveForm(site, row.form_id) ?? ({ id: row.form_id, fields: [] } as FormDef);
+    const def = liveForm(site, row.form_id, { draft: true }) ?? ({ id: row.form_id, fields: [] } as FormDef);
     const to = recipientsFor(def, site);
     const result = (error?: { message: string; fix?: string }) => this.remember(this.platform.site(slug), 'lead', to, error);
     const refuse = (message: string): DeliveryResult => {

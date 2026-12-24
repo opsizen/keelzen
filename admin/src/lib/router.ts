@@ -1,6 +1,8 @@
 // Hash router: #/sites, #/s/<site>/<screen>/<arg>/<arg2>?q=… — the server only serves index.html and hashed assets.
 // Any other hash, like the #main of a link inside the page, is no screen and leaves the open one as it is.
 // A screen with unsaved text sets a guard; the address then changes only after the person agreed to leave.
+// Each step in the history of the tab carries its number, so a new step, which has none yet, can be told from Back and Forward, and the way
+// back to the open screen leaves no second copy of it behind.
 import { useEffect, useState } from 'react';
 
 export interface Route { parts: string[]; query: URLSearchParams }
@@ -22,6 +24,11 @@ type Guard = () => Promise<boolean>;
 let guards: Guard[] = [];
 let asking = false;
 let shown = location.hash;
+const numberOf = (): number | undefined => (history.state as { step?: number } | null)?.step;
+/** The number of the screen that is shown. */
+let step = numberOf() ?? 0;
+const number = (n: number, to?: string) => { step = n; history.replaceState({ step }, '', to); };
+number(step);
 const listeners = new Set<() => void>();
 const show = (hash: string) => { shown = hash; for (const f of listeners) f(); };
 
@@ -50,9 +57,18 @@ export async function mayLeave(): Promise<boolean> {
 window.addEventListener('hashchange', () => {
   const to = location.hash;
   if (to === shown) return;
-  if (isScreen(to) && !guards.length) return show(to);
-  history.replaceState(null, '', shown || location.pathname);
-  if (isScreen(to)) void mayLeave().then((ok) => { if (ok) go(to); });
+  // Under another address the number of the shown screen counts as none: going 0 steps would load the page anew, and the text would be gone.
+  const had = numberOf() === step ? undefined : numberOf();
+  if (isScreen(to) && !guards.length) {
+    number(had ?? step + 1);
+    // Another screen starts at its top. Back and Forward go to where the browser remembers it.
+    if (had === undefined && to.split('?')[0] !== shown.split('?')[0]) window.scrollTo({ top: 0, behavior: 'instant' });
+    return show(to);
+  }
+  const away = (had ?? step + 1) - step;
+  const back = new Promise<void>((done) => { window.addEventListener('hashchange', () => done(), { once: true }); });
+  history.go(-away);
+  if (isScreen(to)) void Promise.all([mayLeave(), back]).then(([ok]) => { if (ok) { if (had === undefined) go(to); else history.go(away); } });
 });
 
 /** Open another screen after the work of this one is stored: there is nothing left to ask. */
@@ -63,7 +79,7 @@ export function goSaved(to: string) {
 
 /** Change the address without a step in the history and without asking: the same work under its new address. */
 export function replaceRoute(to: string) {
-  history.replaceState(null, '', to);
+  number(step, to);
   show(to);
 }
 

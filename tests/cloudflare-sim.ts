@@ -26,7 +26,7 @@ export async function cloudflareSim(dir: string) {
     const v = live(w);
     const has = (type: string) => v.bindings.some((b) => b.type === type);
     w.mf = new Miniflare(convertV4MiniflareOptions({
-      name: w.name, cf: false, port: Number(new URL(w.url).port), host: '127.0.0.1', compatibilityDate: '2026-06-01', resourcePersistencePath: path.join(dir, w.name, 'data'),
+      name: w.name, cf: false, port: Number(new URL(w.url).port), host: '127.0.0.1', compatibilityDate: '2026-06-01', compatibilityFlags: ['nodejs_compat'], resourcePersistencePath: path.join(dir, w.name, 'data'),
       modules: [{ type: 'ESModule', path: 'worker.js', contents: v.code }],
       bindings: { ...Object.fromEntries(v.bindings.filter((b) => ['plain_text', 'secret_text'].includes(b.type)).map((b) => [b.name, b.text])) },
       ...(has('images') ? { images: { binding: 'IMAGES' } } : {}),

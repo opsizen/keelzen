@@ -21,9 +21,14 @@ const RANK: Record<Scope, number> = { read: 0, content: 1, design: 2, publish: 3
 /** Scopes are a ladder: holding a scope grants every narrower one. */
 export const hasScope = (have: Scope[], need: Scope) => have.some((s) => RANK[s] >= RANK[need]);
 
+/** What a preview ticket opens. */
+export type TicketUse = 'preview' | 'files' | 'forms';
 export interface TokenRec { id: string; name: string; scopes: Scope[]; site: string | null; createdAt: string; lastUsedAt?: string }
-/** `app`: the name of an app that somebody connected by signing in (oauth.ts); undefined for an access token. */
-export interface Actor { id: string; name: string; scopes: Scope[]; site: string | null; via: 'http' | 'mcp' | 'cli'; app?: string }
+/**
+ * `app`: the name of an app that somebody connected by signing in (oauth.ts); `session`: where a person is signed in with a password
+ * (people.ts), `id` is then that of the person. An access token has neither.
+ */
+export interface Actor { id: string; name: string; scopes: Scope[]; site: string | null; via: 'http' | 'mcp' | 'cli'; app?: string; session?: string }
 
 export const normHost = (h: string) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').replace(/\.$/, '');
 export const validHost = (h: string) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(h);
@@ -66,6 +71,7 @@ export class Instance {
       this.db.run(`DELETE FROM ${this.p}domains WHERE site=?`, slug);
       this.db.run(`UPDATE ${this.p}tokens SET revoked_at=? WHERE site=? AND revoked_at IS NULL`, this.iso(), slug);
       this.endApps('site', slug);
+      // Its people and their sessions go with it, by a trigger of the database (db-schema.ts).
       this.db.run(`DELETE FROM ${this.p}sites WHERE slug=?`, slug);
     });
   }
@@ -109,8 +115,8 @@ export class Instance {
       return this.db.run(`UPDATE ${this.p}tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, this.iso(), id).changes > 0;
     });
   }
-  /** Remove what the apps of a site, or of an access token, have: codes that wait, access and refresh tokens. */
-  private endApps(by: 'site' | 'key_id', value: string): void {
+  /** Remove what the apps of a site, or of an access token or person (`key_id`), have: codes that wait, access and refresh tokens. */
+  endApps(by: 'site' | 'key_id', value: string): void {
     this.db.run(`DELETE FROM ${this.p}oauth_codes WHERE ${by}=?`, value);
     this.db.run(`DELETE FROM ${this.p}oauth_tokens WHERE grant_id IN (SELECT id FROM ${this.p}oauth_grants WHERE ${by}=?)`, value);
     this.db.run(`DELETE FROM ${this.p}oauth_grants WHERE ${by}=?`, value);
@@ -125,26 +131,40 @@ export class Instance {
     if (!r.last_used_at || Date.parse(now) - Date.parse(r.last_used_at) > 60_000) this.db.run(`UPDATE ${this.p}tokens SET last_used_at=? WHERE id=?`, now, r.id);
     return { id: r.id, name: r.name, scopes: JSON.parse(r.scopes), site: r.site, createdAt: r.created_at };
   }
+  /** The access token (tok_) or the session of a person (ses_) with this id, as long as it is good, and its stored hash. */
+  private holder(id: string): { hash: string; rec: TokenRec } | undefined {
+    const r = id.startsWith('ses_')
+      ? this.db.get<{ hash: string; id: string; name: string; scopes: string; site: string | null; created_at: string }>(
+        `SELECT s.hash, p.id, p.name, json_array(p.role) AS scopes, p.site, p.created_at FROM ${this.p}sessions s JOIN ${this.p}people p ON p.id = s.person_id WHERE s.id=? AND s.expires_at > ?`, id, this.iso())
+      : this.db.get<{ hash: string; id: string; name: string; scopes: string; site: string | null; created_at: string }>(
+        `SELECT hash, id, name, scopes, site, created_at FROM ${this.p}tokens WHERE id=? AND revoked_at IS NULL`, id);
+    return r && { hash: r.hash, rec: { id: r.id, name: r.name, scopes: JSON.parse(r.scopes), site: r.site, createdAt: r.created_at } };
+  }
   /**
-   * Signed preview ticket for one site: "<token id>.<expiry ms>.<hmac>". The HMAC key is the token's stored hash, so the
-   * plain token never sits in a cookie, any server process can check the ticket, and revoking the token ends it.
+   * Signed preview ticket for one site: "<id of the token or session>.<expiry ms>.<hmac>". The HMAC key is the stored hash of the token or
+   * session, so neither sits in a cookie that other pages get, any server process can check the ticket, and it ends with the token or session.
+   * `use`: a ticket for the files of a draft (http/site-files.ts) or for trying its forms (POST /_kz/lead) stands in preview pages, where a
+   * script of the site can read it, so it opens no preview.
    */
-  previewTicket(tokenId: string, site: string, ttlMs: number): { value: string; expiresAt: number } | undefined {
-    const r = this.db.get<{ hash: string }>(`SELECT hash FROM ${this.p}tokens WHERE id=? AND revoked_at IS NULL`, tokenId);
-    if (!r) return undefined;
+  previewTicket(holder: string, site: string, ttlMs: number, use: TicketUse = 'preview'): { value: string; expiresAt: number } | undefined {
+    const h = this.holder(holder);
+    if (!h) return undefined;
     const exp = this.now().getTime() + ttlMs;
-    return { value: `${tokenId}.${exp}.${hmacSha256Hex(r.hash, `preview|${tokenId}|${site}|${exp}`)}`, expiresAt: exp };
+    return { value: `${holder}.${exp}.${hmacSha256Hex(h.hash, `${use}|${holder}|${site}|${exp}`)}`, expiresAt: exp };
   }
-  /** The token behind a preview ticket for `site`, when the ticket is genuine, unexpired and the token not revoked. */
-  verifyPreviewTicket(value: string, site: string): TokenRec | undefined {
-    const m = /^(tok_[a-f0-9]{1,64})\.(\d{1,16})\.([a-f0-9]{64})$/.exec(value);
+  /** Whose preview ticket for `site` this is, when it is genuine and unexpired and its token or session still good. */
+  verifyPreviewTicket(value: string, site: string, use: TicketUse = 'preview'): TokenRec | undefined {
+    const m = /^((?:tok|ses)_[a-f0-9]{1,64})\.(\d{1,16})\.([a-f0-9]{64})$/.exec(value);
     if (!m || Number(m[2]) <= this.now().getTime()) return undefined;
-    const r = this.db.get<{ id: string; name: string; hash: string; scopes: string; site: string | null; created_at: string }>(
-      `SELECT id, name, hash, scopes, site, created_at FROM ${this.p}tokens WHERE id=? AND revoked_at IS NULL`, m[1]!);
-    if (!r || !safeEqual(hmacSha256Hex(r.hash, `preview|${m[1]}|${site}|${m[2]}`), m[3]!)) return undefined;
-    return { id: r.id, name: r.name, scopes: JSON.parse(r.scopes), site: r.site, createdAt: r.created_at };
+    const h = this.holder(m[1]!);
+    return h && safeEqual(hmacSha256Hex(h.hash, `${use}|${m[1]}|${site}|${m[2]}`), m[3]!) ? h.rec : undefined;
   }
-  hasAdmin(): boolean {
+  /** Whether a token with the admin scope, or a person with that role and a password, can still get in. `but`: leave this person out. */
+  hasAdmin(but = ''): boolean {
+    return !!this.db.get(`SELECT id FROM ${this.p}people WHERE role='admin' AND password IS NOT NULL AND id<>? LIMIT 1`, but)
+      || this.hasAdminToken();
+  }
+  hasAdminToken(): boolean {
     return this.db.all<{ scopes: string }>(`SELECT scopes FROM ${this.p}tokens WHERE revoked_at IS NULL`).some((r) => (JSON.parse(r.scopes) as Scope[]).includes('admin'));
   }
 

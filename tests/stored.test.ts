@@ -1,5 +1,8 @@
 // What the database holds where an older release would not know the value (src/core/stored.ts), and that nobody but the database sees it.
 import { afterEach, describe, expect, it } from 'vitest';
+import { parse } from '../src/core/html/ops.js';
+import { readStored, storedHtml } from '../src/core/stored.js';
+import { fontFile } from './font-file.js';
 import { makeEnv, type Env } from './helpers.js';
 
 let env: Env;
@@ -120,5 +123,117 @@ describe('settings that an older release does not know', () => {
     expect((await env.ok('site.get')).settings.currency).toBe('EUR');
     await env.ok('site.update', { patch: { currency: 'USD' } });
     expect([settings().currency, settings().noCurrency]).toEqual(['USD', undefined]);
+  });
+});
+
+describe('a design that an older release does not know', () => {
+  const tokens = () => row("SELECT value AS v FROM meta WHERE key='tokens'");
+  const write = (change: (t: any) => void) => { const t = tokens(); change(t); db().run("UPDATE meta SET value=? WHERE key='tokens'", JSON.stringify(t)); };
+  const heading = async () => (await env.ok('tokens.get')).tokens.fonts.heading;
+
+  it('has a built-in font of the same kind in place of one of the site, and motion within the layout', async () => {
+    env = await makeEnv();
+    for (const [family, category] of [['brand-serif', 'serif'], ['brand-sans', 'sans-serif']]) await env.ok('fonts.upload', { family, category, data: fontFile({ weight: 700 }).toString('base64'), license: 'Own' });
+    await env.ok('tokens.update', { patch: { motion: { duration: 400 }, fonts: { heading: { family: 'brand-serif', weight: 700 }, body: { family: 'brand-sans' }, accent: { family: 'great-vibes' } } } });
+    const { snapshot } = await env.ok('publish');
+    expect(snapshot).toBe(1);
+    for (const t of [tokens(), live('tokens'), row("SELECT after AS v FROM revisions WHERE entity='tokens' ORDER BY id DESC LIMIT 1")]) {
+      expect(t.fonts).toMatchObject({ heading: { family: 'lora', weight: 700, laterFamily: { id: 'brand-serif', shownAs: 'lora' } }, body: { family: 'inter', laterFamily: { id: 'brand-sans', shownAs: 'inter' } } });
+      expect([t.layout.motion.duration, 'motion' in t, t.fonts.accent]).toEqual([400, false, { family: 'great-vibes' }]);
+    }
+    expect((await env.ok('tokens.get')).tokens).toMatchObject({ motion: { duration: 400 }, fonts: { heading: { family: 'brand-serif' }, body: { family: 'brand-sans' } } });
+    expect(JSON.stringify(await env.ok('tokens.get')) + (await env.ok('revisions.list', { entity: 'tokens', withBodies: true })).revisions[0].after).not.toContain('laterFamily');
+    expect(await pending()).toEqual([]);
+  });
+
+  it('comes back with the font of the site, unless the older release chose another one', async () => {
+    env = await makeEnv();
+    await env.ok('fonts.upload', { family: 'brand-sans', data: fontFile({ weight: 700 }).toString('base64'), license: 'Own' });
+    await env.ok('tokens.update', { patch: { fonts: { heading: { family: 'brand-sans', weight: 700 } } } });
+    await env.ok('publish');
+    write((t) => { t.fonts.heading.weight = 600; });
+    expect(await heading()).toEqual({ family: 'brand-sans', weight: 600 });
+    write((t) => { t.fonts.heading.family = 'playfair-display'; });
+    expect(await heading()).toEqual({ family: 'playfair-display', weight: 600 });
+
+    // An older release published: its snapshot names no fonts of the site.
+    const site = env.platform.site('demo');
+    const { id, manifest } = db().get<{ id: number; manifest: string }>('SELECT id, manifest FROM snapshots')!;
+    const { 'font:brand-sans': font, ...rest } = JSON.parse(manifest);
+    expect(font).toBeDefined();
+    db().run('INSERT INTO snapshots(created_at, actor, message, manifest) VALUES(?,?,?,?)', site.iso(), 'x', 'By an older release', JSON.stringify(rest));
+    site.setMeta('published', String(id + 1));
+    expect(await (await env.get('/')).text()).toContain('/_kz/site/brand-sans.');
+  });
+});
+
+describe('a video', () => {
+  const VIDEO = '<kz-video mp4="/media/a.mp4" poster="/media/a.jpg" alt="A &amp; B"><p>In words</p></kz-video>';
+  const STORED = '<span data-kz-tag="kz-video" mp4="/media/a.mp4" poster="/media/a.jpg" alt="A &amp; B"><p>In words</p></span>';
+
+  it('is an element for an older release that it takes, wherever HTML is stored', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup');
+    const html = `<section data-kz-section="film" class="kz-section"><h2>Film</h2>${VIDEO}</section>`;
+    await env.ok('sections.create', { id: 'film', page: 'home', html });
+    await env.ok('components.set', { name: 'film', html: `<div>${VIDEO}</div>` });
+    await env.ok('entries.create', { id: 'film', type: 'article', title: 'Film', fields: { body: `<p>Look:</p>${VIDEO}` } });
+    const text = (sql: string) => db().get<{ v: string }>(sql)!.v;
+    expect(text("SELECT html AS v FROM sections WHERE id='film'")).toBe(html.replace(VIDEO, STORED));
+    expect(text("SELECT html AS v FROM components WHERE name='film'")).toBe(`<div>${STORED}</div>`);
+    expect(JSON.parse(text("SELECT fields AS v FROM entries WHERE id='film'")).body).toBe(`<p>Look:</p>${STORED}`);
+    expect(db().all("SELECT id FROM revisions WHERE after LIKE '%<kz-video%'")).toEqual([]);
+
+    expect((await env.ok('sections.get', { id: 'film' })).html).toBe(html);
+    expect((await env.ok('components.get', { name: 'film' })).html).toBe(`<div>${VIDEO}</div>`);
+    expect((await env.ok('entries.get', { id: 'film' })).fields.body).toBe(`<p>Look:</p>${VIDEO}`);
+    for (const r of (await env.ok('revisions.list', { withBodies: true })).revisions) expect(r.after ?? '').not.toContain('data-kz-tag');
+    await env.ok('sections.update', { id: 'film', html: '<section class="kz-section"><p>No film</p></section>' });
+    await env.ok('undo');
+    expect((await env.ok('sections.get', { id: 'film' })).html).toBe(html);
+  });
+
+  it('keeps the rest of the text as it was written', () => {
+    for (const html of [
+      VIDEO, `<p>One ${VIDEO} two ${VIDEO}</p>`, '<kz-video\n  mp4="/media/a.mp4"></kz-video>', '<kz-video mp4="/media/a.mp4">never closed', `<template>${VIDEO}</template>`,
+      '<!-- <kz-video></kz-video> --><p title="<kz-video>">Text</p>', '<span data-kz-tag="other">x</span>', `<table><tr><td>${VIDEO}</td></tr></table>`, `<kz-tabs><div data-tab="1">${VIDEO}</div></kz-tabs>`,
+    ]) {
+      const kept = storedHtml(html);
+      expect(readStored('section', kept)).toBe(html);
+      expect(parse(kept).childNodes.length).toBe(parse(html).childNodes.length);
+      expect(/<kz-video/.test(kept.replace(/<!--.*?-->|title="[^"]*"/gs, ''))).toBe(false);
+    }
+  });
+});
+
+describe('changes of fonts and scripts', () => {
+  it('stand apart from those that an older release can take back, with numbers in one row', async () => {
+    env = await makeEnv();
+    await env.ok('sections.create', { id: 'a', page: 'home', html: '<section class="kz-section"><p>A</p></section>' });
+    await env.ok('scripts.set', { id: 'my-logo', code: 'document.title = 1' });
+    await env.ok('fonts.upload', { family: 'brand-sans', data: fontFile().toString('base64'), license: 'Own' });
+    await env.ok('scripts.set', { id: 'my-logo', code: 'document.title = 2' });
+    await env.ok('sections.update', { id: 'a', html: '<section class="kz-section"><p>B</p></section>' });
+    expect(db().all("SELECT id FROM revisions WHERE entity IN ('font', 'script')")).toEqual([]);
+    const { revisions } = await env.ok('revisions.list');
+    const ids = revisions.map((r: any) => r.id);
+    expect(revisions.slice(0, 4).map((r: any) => r.entity)).toEqual(['section', 'script', 'font', 'script']);
+    expect(ids).toEqual([...new Set(ids)].sort((x: any, y: any) => y - x));
+    db().run('DROP TABLE later_revisions'); // a database of a trial build
+    env.platform.closeAll();
+    expect(new Set((await env.ok('revisions.list')).revisions.map((r: any) => r.entity))).toEqual(new Set(['section', 'page']));
+  });
+
+  it('are taken back like all others', async () => {
+    env = await makeEnv();
+    await env.ok('scripts.set', { id: 'my-logo', code: 'document.title = 1' });
+    await env.ok('fonts.upload', { family: 'brand-sans', data: fontFile().toString('base64'), license: 'Own' });
+    await env.ok('scripts.set', { id: 'my-logo', code: 'document.title = 2' });
+    await env.ok('sections.update', { id: 'home-hero', html: '<section class="kz-section"><h1>B</h1></section>' });
+    const { revisions } = await env.ok('revisions.list');
+    await env.ok('undo', { steps: 2 });
+    expect((await env.ok('scripts.get', { id: 'my-logo' })).code).toBe('document.title = 1');
+    await env.ok('revisions.revert', { id: revisions[2].id });
+    expect((await env.ok('fonts.list')).fonts.some((f: any) => f.id === 'brand-sans')).toBe(false);
   });
 });

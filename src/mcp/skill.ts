@@ -32,9 +32,9 @@ const BUILD = {
   aboutPage: call('pages_create', { slug: 'about', title: 'About us', seo: { description: `Who works at ${SHOP}, and how a repair goes from the first look to the bill.` } }),
   about: call('sections_create', { id: 'about-story', page: 'about', html: `<section class='kz-section'><div class='kz-container narrow kz-stack'><h1>Two mechanics who show you the worn part</h1><p class='kz-lead'>${SHOP} is a workshop with two lifts. The person who answers the phone also works on your car.</p><h2>How we work</h2><ul class='kz-list-check'><li>We look first and call you with a price</li><li>Nothing is replaced without your yes</li><li>You get the old parts back if you want them</li></ul></div></section>` }),
   type: call('types_set', { id: 'service', def: { name: 'Service', fields: [{ name: 'note', label: 'Note', type: 'text' }, { name: 'price', label: 'Price', type: 'money' }] } }),
-  entry: call('entries_create', { type: 'service', title: 'Brake check', fields: { note: 'Both axles, with a written report', price: 45 } }),
+  entry: call('entries_create', { type: 'service', title: 'Brake check', fields: { note: 'Both axles, with a written report', price: 45 }, order: 1 }),
   servicesPage: call('pages_create', { slug: 'services', title: 'Services', seo: { description: `What ${SHOP} does and what it costs: brakes, tires, oil and inspections.` } }),
-  services: call('sections_create', { id: 'services-list', page: 'services', html: `<section class='kz-section'><div class='kz-container narrow kz-stack'><h1>Services and prices</h1><p class='kz-lead'>Parts are extra, and we name their price before we order them.</p><kz-slot name='list' of='service' desc='note'></kz-slot><a class='kz-btn primary' href='/contact'>Ask for a price</a></div></section>` }),
+  services: call('sections_create', { id: 'services-list', page: 'services', html: `<section class='kz-section'><div class='kz-container narrow kz-stack'><h1>Services and prices</h1><p class='kz-lead'>Parts are extra, and we name their price before we order them.</p><kz-slot name='list' of='service' sort='order' desc='note'></kz-slot><a class='kz-btn primary' href='/contact'>Ask for a price</a></div></section>` }),
   form: call('forms_create', { preset: 'contact', notify: { to: ['owner@example.com'], replyToField: 'email' } }),
   contactPage: call('pages_create', { slug: 'contact', title: 'Contact', seo: { description: `Call or write to ${SHOP}: address, opening hours and a form.` } }),
   contact: call('sections_create', { id: 'contact-main', page: 'contact', html: `<section class='kz-section'><div class='kz-container kz-split top'><div class='kz-stack'><h1>Tell us what the car does</h1><p>We answer on the same working day.</p><kz-slot name='contact'></kz-slot><kz-slot name='hours'></kz-slot><kz-slot name='map' mode='link'></kz-slot></div><kz-form name='contact' title='Write to us'></kz-form></div></section>` }),
@@ -92,7 +92,7 @@ Cursor (\`.cursor/mcp.json\`): \`{"mcpServers":{"${slug}":{"url":"${origin}/mcp"
 ChatGPT, Claude and other apps that sign in need only the address \`${origin}/mcp\`. Such an app may have no right to publish: the owner
 then publishes the draft in the admin.
 
-Never print or store the token in site content.
+Never print or store the token in site content. The owner needs none: people sign in to the admin with email and password (topic \`people\`).
 
 ## 2. Rules
 
@@ -104,6 +104,7 @@ Never print or store the token in site content.
    means that starter text, a name from this guide or an empty page is still on the site: always fix it.
 3. **Never invent facts** (prices, reviews, awards, hours, people). Leave out what you do not know and tell the owner what is missing.
 4. **Style with tokens and classes.** No \`style=\`, no \`<style>\`/\`<script>\`, no on* handlers in sections — they are rejected.
+   What only a program can do, like a moving logo or a calculator: topic \`fonts-scripts\`.
    Anything the classes cannot do: add a small class to the site stylesheet (\`theme_setCss\`, use \`var(--kz-*)\`), then use the class.
    Give it a name of its own, like \`.price-ring\`. A rule on a name of §6 alone, like \`.top{…}\`, also changes every \`kz-split top\`;
    \`theme_setCss\` warns: write \`.kz-split.top\` or take another name.
@@ -144,7 +145,8 @@ ${BUILD.home}
 ${BUILD.aboutPage}
 ${BUILD.about}
 \`\`\`
-6. **Services.** Keep services as entries: the price is then right everywhere it is shown. Many prices: topic \`price-list\`.
+6. **Services.** Keep services as entries: the price is then right everywhere it is shown. A list follows the \`order\` of its entries, 0 first,
+   and equal ones by title; \`sort='title'\`, \`'price'\` or \`'-price'\` (highest first) sort it otherwise. Many prices: topic \`price-list\`.
 \`\`\`
 ${BUILD.type}
 ${BUILD.entry}
@@ -223,6 +225,7 @@ Publish afterwards. For anything else (an older change, a live site that must be
   or with your \`Authorization\` header (on the address of another site of this server, add \`?site=<site>\`). Bigger files, or a client that cannot send big requests: \`media_uploadChunk\` (parts of ≤ 4 MB: index 0 → returns \`upload\`;
   next parts with \`upload\`; last part \`done:true\` + \`path\`). Max 15 MB per file. \`"overwrite":true\` replaces a file; the old one stays for \`undo\` and \`rollback\`. Alt text per locale:
   \`media_update\` with \`alt\` \`{"en":"…","vi":"…"}\` for each \`<img>\` without its own.
+- **Video** (\`<kz-video>\`) and **motion** while people scroll (\`data-kz-in="up"\`): read topic \`motion\`.
 - **Publish** stores an immutable snapshot. Changed paths get automatic 301 redirects; for addresses of a former website, also
   of files (\`/media/old.pdf\`): \`redirects_set {"from":"/prices.html","to":"/services"}\`.
 
@@ -256,7 +259,8 @@ Digits: prices, stats and hours use lining digits; \`tokens_update {"patch":{"fo
 Utilities: \`c-<role>\`, \`bg-surface|surface-alt|surface-dark|primary\`, \`fs-xs…4xl\`, \`fw-400…800\`, \`ff-heading|body|accent\`,
 \`p-|px-|py-|mt-|mb-|gap-<3xs…3xl>\`, \`r-none|s|m|l|pill\`, \`sh-s|m|l\`, \`text-center\`, \`hide-m\` (hide on phones), \`only-m\`, \`hide-t\`.
 
-Color presets: ${PRESETS.map((p) => `\`${p.id}\``).join(', ')}. Fonts: ${fontCatalog().map((f) => `\`${f.id}\``).join(', ')}.
+Color presets: ${PRESETS.map((p) => `\`${p.id}\``).join(', ')}. Fonts: ${fontCatalog().map((f) => `\`${f.id}\``).join(', ')}; the brand's own
+typeface, or letters these do not have: topic \`fonts-scripts\`.
 
 ## 7. Forms and leads
 

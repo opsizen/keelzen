@@ -292,6 +292,12 @@ export function resolveFormDef(def: FormDef, ctx: EntryCtx, warnings?: string[])
 const first = (v: unknown): string => (Array.isArray(v) ? str(v[0]) : str(v));
 const many = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : v === undefined || v === null ? [] : [str(v)]);
 
+/** The path of the site that a form was sent from; null when it is none. Line breaks go first, as in a browser: the page stands on one line of the email. */
+export function pageSent(v: unknown): string | null {
+  const p = first(v).replace(/[\p{Cc}\u2028\u2029]+/gu, '').trim().slice(0, 500);
+  return p.startsWith('/') && !p.startsWith('//') && !p.includes('\\') ? p : null;
+}
+
 /**
  * Validate a submission against a (resolved) form definition. Returns cleaned field values (multi checkbox → string[]).
  * Throws KzError('spam') when the honeypot is filled, KzError('lead_invalid') with `fields` = { name: message } (messages
@@ -301,8 +307,7 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
   const reqLocale = first(body[WIRE.locale]).trim();
   const locale = opts.locales.includes(reqLocale) ? reqLocale : opts.defaultLocale;
   if (first(body[WIRE.honeypot]).trim()) throw new KzError('spam', t(locale, 'lead.spam'), 'Leave the hidden field empty.');
-  const rawPage = first(body[WIRE.page]).trim().slice(0, 500);
-  const page = rawPage.startsWith('/') && !rawPage.startsWith('//') && !rawPage.includes('\\') ? rawPage : null;
+  const page = pageSent(body[WIRE.page]);
   const source: Record<string, string> = {};
   for (const [k, v] of Object.entries(body)) if (SOURCE_KEY.test(k) && first(v).trim()) source[k] = first(v).trim().slice(0, 300);
 

@@ -61,7 +61,7 @@ describe('a key with the scope "content"', () => {
   it('is refused every other setting, over HTTP and MCP, and nothing of the patch is stored', async () => {
     const other: Record<string, unknown> = {
       name: 'Other', tagline: 'Other', description: 'Other', locales: ['en', 'vi'], defaultLocale: 'vi', currency: 'EUR', timezone: 'Asia/Tokyo', home: 'other', primaryDomain: 'example.com', redirectToPrimary: true,
-      icon: '/media/icon.png', logo: { text: 'Other' }, header: { sticky: false }, footer: { note: '' }, notFound: { title: 'Gone' }, dock: { enabled: true }, seo: { noindex: true }, css: 'a{color:red}', notifications: { provider: 'log' }, somethingNew: 1,
+      icon: '/media/icon.png', logo: { text: 'Other' }, header: { sticky: false }, footer: { note: '' }, notFound: { title: 'Gone' }, dock: { enabled: true }, seo: { noindex: true }, css: 'a{color:red}', notifications: { provider: 'log' }, pageTransitions: true, somethingNew: 1,
     };
     const facts: Record<string, unknown> = { legalName: 'Other Ltd', priceRange: '$', sameAs: ['https://example.com'], somethingNew: 1 };
     // A setting that comes later has to be decided on here.
@@ -100,6 +100,43 @@ describe('a key with the scope "content"', () => {
     const { warnings } = await env.ok('site.update', { patch: { business: { email: 'other@example.com' } } }, as('content'));
     expect(warnings.join()).toContain('leads still go to "owner@example.com"');
     expect((await env.ok('site.update', { patch: { business: { hours: HOURS.slice(1) } } }, as('content'))).warnings).toBeUndefined();
+  });
+});
+
+describe('opening hours that no clock shows', () => {
+  const row = (opens: string, closes: string, days = ['Mo']) => ({ days, opens, closes });
+  const set = (...hours: object[]) => env.run('site.update', { patch: { business: { hours } } }, as('content'));
+
+  it('are refused with the field named; midnight can be 00:00 and 24:00', async () => {
+    const before = (await settings()).business.hours;
+    for (const [hours, field, time] of [
+      [[row('99:99', '25:00')], '0.opens', '99:99'], [[row('09:00', '24:01')], '0.closes', '24:01'], [[HOURS[0]!, row('09:60', '10:00')], '1.opens', '09:60'],
+    ] as const) {
+      const { error } = await set(...hours);
+      expect(error).toMatchObject({ code: 'invalid_hours', field: `patch.business.hours.${field}`, message: expect.stringContaining(time), fix: expect.stringContaining('24:00') });
+    }
+    expect((await settings()).business.hours).toEqual(before);
+    expect((await set(row('00:00', '24:00'), row('22:00', '02:00', ['Fr']))).ok).toBe(true);
+  });
+
+  it('that were stored before still open, publish and let the rest be edited, and validate names them', async () => {
+    const site = env.platform.site('demo');
+    await env.ok('forms.create', { preset: 'booking' });
+    await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Hi', '<kz-form name="booking"></kz-form><kz-slot name="hours"></kz-slot>') });
+    const old = [row('99:99', '25:00'), HOURS[1]!];
+    site.setSettings('test', SettingsSchema.parse({ ...site.settings(), business: { ...site.settings().business, hours: old } }), { stored: true });
+    expect((await settings()).business.hours).toEqual(old);
+    await env.ok('site.update', { patch: { business: { phone: '+15555550199' } } }, as('content'));
+    // The admin sends all hours of the week again: the old row may stay beside a new one, a new wrong time may not come in.
+    expect((await set(...old, row('10:00', '11:00', ['Su']))).ok).toBe(true);
+    expect((await set(...old, row('10:00', '30:00', ['Su']))).error).toMatchObject({ code: 'invalid_hours', field: 'patch.business.hours.2.closes' });
+    expect((await env.ok('validate')).warnings.filter((w: any) => w.code === 'invalid_hours')).toMatchObject([{ where: 'settings.business.hours.0.opens' }, { where: 'settings.business.hours.0.closes' }]);
+    await env.ok('publish');
+    expect((await env.get('/')).status).toBe(200);
+    // Undo brings settings back as they were.
+    await set(HOURS[1]!);
+    await env.ok('undo', {}, as('content'));
+    expect((await settings()).business.hours[0]).toEqual(old[0]);
   });
 });
 

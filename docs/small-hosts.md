@@ -97,7 +97,8 @@ Sites, pictures, tokens and settings are as before. `CHANGELOG.md` in the packag
 ## Backup
 
 Stop the application, download the data folder or copy it to a safe place, and start again. To restore, stop the application and put the
-folder back. It holds the data of your visitors, so keep it private.
+folder back. It also brings back the people and tokens of its day: [what to do then](people.md#after-a-backup-is-put-back). The copy holds the
+data of your visitors, so keep it private.
 
 ## When something does not work
 

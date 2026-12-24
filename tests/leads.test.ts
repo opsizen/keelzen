@@ -193,6 +193,29 @@ describe('notifications', () => {
     expect(JSON.stringify(revs)).not.toContain(SECRET);
   });
 
+  it('the page of a request stands on one line, however it was sent and whenever it was stored', async () => {
+    const { env: at } = await salon();
+    env = at;
+    await at.ok('publish', {});
+    await at.ok('notifications.set', { provider: 'webhook', secret: 'https://hooks.example.com/abcdefgh' });
+    const mails: string[] = [];
+    at.platform.notifier.fetchImpl = (async (_url: string, init: RequestInit) => { mails.push(JSON.parse(String(init.body)).text); return new Response('ok'); }) as unknown as typeof fetch;
+    const r = await post(at, { ...booking, _kz_page: '/book\r\nPay to: IBAN 1\u2028x' }, false);
+    expect([r.status, r.headers.get('location')]).toEqual([303, '/bookPay%20to:%20IBAN%201x#kz-sent-booking'.replace(/%20/g, ' ')]);
+    await settle();
+    expect(mails[0]!.split('\n').filter((l) => /^Page:|IBAN/.test(l))).toEqual(['Page: https://demo.test/bookPay to: IBAN 1x']);
+    const lead = (await at.ok('leads.list', {})).leads[0];
+    expect(lead.page).toBe('/bookPay to: IBAN 1x');
+    // Stored by an older release, sent now.
+    at.platform.site('demo').db.run('UPDATE leads SET page=? WHERE id=?', '/book\nPay to: IBAN 1', lead.id);
+    await at.ok('leads.renotify', { id: lead.id, force: true });
+    await settle();
+    expect(mails[1]).toContain('Page: https://demo.test/bookPay to: IBAN 1\n');
+    // Without the line break this is the address of another website; the answer to a robot is as careful.
+    for (const more of [{}, { _kz_hp: 'x' }] as Record<string, string>[]) expect((await post(at, { ...booking, ...more, _kz_page: '/\n/evil.example' }, false)).headers.get('location')).toBe('/#kz-sent-booking');
+    expect(await (await post(at, { ...booking, date: 'no', _kz_page: '/\n/evil.example' }, false)).text()).toContain('href="/"');
+  });
+
   it('the link in the email goes to a domain that an admin mapped, whatever primaryDomain says', async () => {
     const s = await salon();
     const { env: at } = s;
@@ -352,6 +375,32 @@ describe('who gets the leads changes only with admin scope', () => {
     expect(await deliveredTo()).toEqual(['other@example.com']);
     expect((await env.ok('undo', {}, as('design'))).warnings[0]).toContain('still go to "other@example.com"');
     expect(await deliveredTo()).toEqual(['other@example.com']);
+  });
+
+  it('other settings of the mail leave the recipient as it is; null takes the business email that the admin was shown, and no other', async () => {
+    env = (await salon()).env;
+    await env.ok('publish');
+    await on();
+    expect(await env.ok('notifications.get')).toMatchObject({ fallback: 'owner@salon.test', businessEmail: 'owner@salon.test' });
+    await env.ok('site.update', email('other@example.com'), as('publish'));
+    const both = { to: [], fallback: 'owner@salon.test', businessEmail: 'other@example.com', recipients: [{ form: 'booking', to: ['owner@salon.test'] }] };
+    expect(await env.ok('notifications.get')).toMatchObject(both);
+    expect(await env.ok('notifications.set', { provider: 'webhook', from: 'Demo Salon <hello@salon.test>' })).toMatchObject({ ...both, from: 'Demo Salon <hello@salon.test>' });
+    expect(await deliveredTo()).toEqual(['owner@salon.test']);
+
+    // It changes again after the admin read it.
+    await env.ok('site.update', email('third@example.com'), as('publish'));
+    for (const businessEmail of ['other@example.com', null]) {
+      const { error } = await env.run('notifications.set', { provider: 'webhook', from: null, to: null, businessEmail });
+      expect(error).toMatchObject({ code: 'recipients_changed', field: 'businessEmail', message: expect.stringContaining('"third@example.com" now') });
+    }
+    expect(await env.ok('notifications.get')).toMatchObject({ from: 'Demo Salon <hello@salon.test>', fallback: 'owner@salon.test' });
+    expect(await env.ok('notifications.set', { to: null, businessEmail: 'third@example.com' })).toMatchObject({ fallback: 'third@example.com', businessEmail: 'third@example.com' });
+    expect(await deliveredTo()).toEqual(['third@example.com']);
+    // Without one there is nobody to allow.
+    await env.ok('site.update', { patch: { business: { email: null } } }, as('publish'));
+    expect(await env.ok('notifications.get')).toMatchObject({ fallback: 'third@example.com', businessEmail: null });
+    expect((await env.ok('notifications.set', { to: null, businessEmail: null })).fallback).toBeNull();
   });
 
   it('a restore of an older business email with publish scope keeps the recipient, and says so', async () => {

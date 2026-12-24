@@ -13,7 +13,9 @@ import { ensureVariant } from '../core/variants.js';
 import { dropUnneededOriginals, keepReplaced } from '../core/originals.js';
 import type { Site } from '../core/site.js';
 
-const EXT_FOR: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'application/pdf': 'pdf', 'image/x-icon': 'ico' };
+const EXT_FOR: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'application/pdf': 'pdf', 'image/x-icon': 'ico', 'video/mp4': 'mp4', 'video/webm': 'webm' };
+/** How a film from a phone or a camera becomes one that every browser plays. */
+const MAKE_MP4 = 'ffmpeg -i in.mov -an -vf scale=1280:-2 -c:v libx264 -crf 26 -pix_fmt yuv420p -movflags +faststart out.mp4';
 
 function nameFrom(url: string | undefined, mime: string): string {
   const base = url ? decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '') : '';
@@ -46,9 +48,9 @@ export function withAlt(item: MediaItem, alt: AltInput, s: Settings, locale?: st
 /** Store bytes as a media item after type sniffing, SVG safety check and dimension probing. A file they replace is kept by its hash. */
 export async function storeMedia(platform: Platform, site: Site, body: Uint8Array, o2: { path: string; overwrite?: boolean; existing?: MediaItem; createdAt: string }): Promise<MediaItem> {
   if (body.length === 0) fail('empty_file', 'The file is empty.', 'Send a non-empty file.', 'data');
-  if (body.length > MAX_MEDIA_BYTES) fail('too_large', `The file is ${body.length} bytes; the limit is ${MAX_MEDIA_BYTES} bytes (15 MB).`, 'Resize or compress it first.', 'data');
+  if (body.length > MAX_MEDIA_BYTES) fail('too_large', `The file is ${body.length} bytes; the limit is ${MAX_MEDIA_BYTES} bytes (15 MB).`, sniff(body)?.startsWith('video/') ? `Make it shorter or smaller: ${MAKE_MP4}` : 'Resize or compress it first.', 'data');
   const mime = sniff(body);
-  if (!mime) fail('unsupported_type', 'Only PNG, JPEG, GIF, WebP, AVIF, SVG, ICO and PDF files are accepted.', 'Convert the file to one of those types.', 'data');
+  if (!mime) fail('unsupported_type', 'Only PNG, JPEG, GIF, WebP, AVIF, SVG, ICO, PDF, MP4 and WebM files are accepted.', `Convert the file to one of those types. A film (.mov, .mkv, .avi): ${MAKE_MP4} (leave out -an to keep the sound).`, 'data');
   if (MIME[extOf(o2.path)] !== mime && !(mime === 'image/jpeg' && /^jpe?g$/.test(extOf(o2.path)))) fail('extension_mismatch', `The file is ${mime} but the path ends in .${extOf(o2.path)}.`, `Use the .${EXT_FOR[mime!]} extension.`, 'path');
   if (mime === 'image/svg+xml') {
     const v = vectorsInDocument(new TextDecoder().decode(body));
@@ -67,7 +69,7 @@ define({
   name: 'media.upload', title: 'Upload a media file', scope: 'content', write: true, openWorld: true,
   description: (platform) => {
     const { bodyMB, fileMB } = uploadLimits(platform.maxApiBody);
-    return `From a public https URL (internal addresses are blocked) or base64 data (one request carries up to ${bodyMB} MB of JSON, so base64 works for files up to ${fileMB} MB). Files from your own machine that are bigger, or when your client limits request size: media.uploadChunk. Then use <img src="/media/<path>" alt="…">: the platform adds width/height and AVIF/WebP srcset. Visitors get the file after the next publish; until then its address answers 404 except in the draft preview or with your Authorization header. Max 15 MB per file (PNG, JPEG, GIF, WebP, AVIF, SVG, ICO, PDF). overwrite:true replaces a file (needs publish scope); the live site keeps the old picture until publish, and undo or rollback bring it back.`;
+    return `From a public https URL (internal addresses are blocked) or base64 data (one request carries up to ${bodyMB} MB of JSON, so base64 works for files up to ${fileMB} MB). Files from your own machine that are bigger, or when your client limits request size: media.uploadChunk. Then use <img src="/media/<path>" alt="…">: the platform adds width/height and AVIF/WebP srcset. A video: <kz-video webm mp4 poster> (site.guide). Visitors get the file after the next publish; until then its address answers 404 except in the draft preview or with your Authorization header. Max 15 MB per file (PNG, JPEG, GIF, WebP, AVIF, SVG, ICO, PDF, MP4, WebM). overwrite:true replaces a file (needs publish scope); the live site keeps the old picture until publish, and undo or rollback bring it back.`;
   },
   input: o({ url: z.string().url().optional(), data: z.string().optional(), path: z.string().max(300).optional(), alt: altInput.optional().describe('Alt text: a string (default locale) or {"en":"…","vi":"…"}.'), overwrite: z.boolean().default(false) }),
   example: { url: 'https://images.example.com/counter.jpg', path: 'shop/counter.jpg', alt: 'Counter with fresh bread' },

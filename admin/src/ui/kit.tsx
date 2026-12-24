@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ApiError, errText, isSignedOut } from '../lib/api';
 import { focused, inPlace } from '../lib/focus';
+import { formOf, told, wordsFor } from '../lib/refused';
 import { useT } from '../i18n';
 
 const P: Record<string, string> = {
@@ -29,6 +30,7 @@ const P: Record<string, string> = {
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   copy: 'M9 9h11v11H9zM5 15V4h11',
   upload: 'M12 16V4M6 10l6-6 6 6M4 20h16',
+  play: 'M8 5l11 7-11 7z',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6',
   code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14',
   key: 'M14 10a4 4 0 11-8 0 4 4 0 018 0zM13 12l8 8M17 16l-2 2',
@@ -48,6 +50,7 @@ const P: Record<string, string> = {
   phone: 'M7 3h10v18H7zM11 18h2',
   store: 'M5 11v9h14v-9M3 9l2-5h14l2 5a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-6 0M10 20v-5h4v5',
   monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+  people: 'M9 11a4 4 0 100-8 4 4 0 000 8M2 21v-1a6 6 0 016-6h2a6 6 0 016 6v1M16 3.500a4 4 0 010 7M22 21v-1a6 6 0 00-4-5.600',
 };
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
@@ -115,15 +118,17 @@ export function Loading() {
   return <div className="loading" role="status" aria-live="polite"><span className="spin" />{t('common.loading')}</div>;
 }
 
-export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/** `labels`: what the screen calls the fields that the server names. */
+export function ErrorBox({ error, onRetry, labels }: { error: unknown; onRetry?: () => void; labels?: Record<string, string> }) {
   const t = useT();
+  const words = error instanceof ApiError && wordsFor(error, t) ? told(error, t, labels) : undefined;
   const issues = error instanceof ApiError ? error.issues : [];
   return (
     <div className="alert bad" role="alert">
       <Icon name="warn" />
       <div className="grow">
-        <b>{error instanceof ApiError ? error.message : errText(error)}</b>
-        {error instanceof ApiError && error.fix && <p className="fix">{t('common.fix')}: {error.fix}</p>}
+        <b>{words ?? (error instanceof ApiError ? error.message : errText(error))}</b>
+        {!words && error instanceof ApiError && error.fix && <p className="fix">{t('common.fix')}: {error.fix}</p>}
         {issues.length > 0 && (
           <ul className="issues">
             {issues.slice(0, 12).map((x, i) => <li key={i}>{x.field || x.where ? <code>{x.field || x.where}</code> : null} {x.message}{x.fix ? <span className="fix"> — {x.fix}</span> : null}</li>)}
@@ -193,7 +198,7 @@ export function useAction() {
       if (okText !== '') toast(okText ?? t('common.saved'), 'ok');
       return r;
     } catch (e) {
-      toast(errText(e), 'bad');
+      toast(told(e, t), 'bad');
       return undefined;
     }
   }, [toast, t]);
@@ -311,6 +316,23 @@ export function Field({ label, hint, error, children, wide }: { label: ReactNode
   );
 }
 
+/** A password, with a button that shows it: no second field where the same must be typed again. */
+export function PasswordField({ label, hint, error, value, onChange, autoFocus, autoComplete, invalid = !!error }: { label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void; autoFocus?: boolean; autoComplete: 'current-password' | 'new-password'; invalid?: boolean }) {
+  const t = useT();
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return (
+    <div className={'field' + (error ? ' has-err' : '')}>
+      <label className="lbl" htmlFor={id}>{label}</label>
+      <span className="secret">
+        <input id={id} className="inp" type={shown ? 'text' : 'password'} name="password" autoComplete={autoComplete} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={200} required autoFocus={autoFocus} aria-invalid={invalid || undefined} aria-describedby={error || hint ? id + 'h' : undefined} value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" aria-pressed={shown} aria-controls={id} onClick={() => setShown((x) => !x)}>{t(shown ? 'auth.hide' : 'auth.show')}</button>
+      </span>
+      {error ? <span id={id + 'h'} className="err" role="alert">{error}</span> : hint ? <span id={id + 'h'} className="hint">{hint}</span> : null}
+    </div>
+  );
+}
+
 /** Like Field, for content that is more than one control: a <label> would press the first button in it. */
 export function FieldGroup({ label, hint, error, children }: { label: string; hint?: ReactNode; error?: string; children: ReactNode }) {
   return (
@@ -328,11 +350,12 @@ export function CopyBtn({ text, label }: { text: string; label?: string }) {
   return <Btn small icon="copy" onClick={() => navigator.clipboard?.writeText(text).then(() => toast(t('common.copied')), () => toast(t('common.copyFailed'), 'bad'))}>{label ?? t('common.copy')}</Btn>;
 }
 
-/** Field-level errors from an ApiError (field → message + fix). */
-export function fieldErrors(e: unknown): Record<string, string> {
+/** Field-level errors from an ApiError, by the name that the server gives the field: words for a person, else its message and fix. */
+export function fieldErrors(e: unknown, t: ReturnType<typeof useT>): Record<string, string> {
   const out: Record<string, string> = {};
   if (!(e instanceof ApiError)) return out;
-  for (const x of e.issues) if (x.field && !out[x.field]) out[x.field] = x.message;
-  if (e.field) out[e.field] = e.message + (e.fix ? ' ' + e.fix : '');
+  for (const x of e.issues) if (x.field && !out[x.field]) out[x.field] = formOf(x.field, t) ?? x.message;
+  const words = wordsFor(e, t);
+  if (e.field && (words || !out[e.field])) out[e.field] = words ?? errText(e);
   return out;
 }

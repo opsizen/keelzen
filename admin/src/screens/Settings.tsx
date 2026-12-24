@@ -1,5 +1,5 @@
 // Settings: site name, tagline, logo, icon, locales, default locale, time zone, currency, closing line and profile links of the footer,
-// texts of the 404 page (site.update merge patch).
+// texts of the 404 page, fade between pages (site.update merge patch).
 import { useState } from 'react';
 import { ApiError, hasScope } from '../lib/api';
 import { useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
@@ -27,7 +27,7 @@ export default function Settings() {
   const sameAs = (st.business as { sameAs?: string[] } | undefined)?.sameAs ?? [];
   const canEdit = hasScope(s.me.scopes, 'design');
   // The tagline holds every language, so that choosing another one keeps what was typed.
-  const { form: f, set, dirty, clash, saved } = useTyped({ logo: logo.src ?? '', logoAlt: logo.alt ?? '', icon: String(st.icon ?? ''), name: st.name, tagline: (st.tagline ?? '') as Localized, locales: st.locales.join(', '), defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '', note, notFound: { title, text, button }, profiles: sameAs.join('\n') });
+  const { form: f, set, dirty, clash, saved } = useTyped({ logo: logo.src ?? '', logoAlt: logo.alt ?? '', icon: String(st.icon ?? ''), name: st.name, tagline: (st.tagline ?? '') as Localized, locales: st.locales.join(', '), defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '', note, notFound: { title, text, button }, pageTransitions: !!st.pageTransitions, profiles: sameAs.join('\n') });
   useUnsaved(dirty);
   const update = useSaveSettings(clash);
   const [errs, setErrs] = useState<Record<string, string>>({});
@@ -51,8 +51,8 @@ export default function Settings() {
     const r = await run(async () => {
       try {
         const links = profileLinks();
-        return await update({ name: f.name, tagline: f.tagline || null, logo: { src: f.logo || null, alt: f.logoAlt.trim() || null }, icon: f.icon || null, locales, defaultLocale: f.defaultLocale, timezone: f.timezone, currency: f.currency.trim().toUpperCase() || null, footer: { note: f.note }, notFound: notFound(), business: { sameAs: links.length ? links : null } });
-      } catch (x) { setErrs(fieldErrors(x)); throw x; }
+        return await update({ name: f.name, tagline: f.tagline || null, logo: { src: f.logo || null, alt: f.logoAlt.trim() || null }, icon: f.icon || null, locales, defaultLocale: f.defaultLocale, timezone: f.timezone, currency: f.currency.trim().toUpperCase() || null, footer: { note: f.note }, notFound: notFound(), pageTransitions: f.pageTransitions || null, business: { sameAs: links.length ? links : null } });
+      } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
     }, '');
     setBusy(false);
     if (r) { setErrs({}); saved(f); toast(t('common.saved')); site.reload(); }
@@ -96,6 +96,10 @@ export default function Settings() {
               {NOT_FOUND.map(([key, standard, label]) => <input key={key} className="inp" aria-label={t(label)} placeholder={`${t(label)}: ${siteText(site.locale, standard)}`} value={textFor(f.notFound[key], site.locale)} onChange={(e) => set({ notFound: { ...f.notFound, [key]: change(f.notFound[key], e.target.value) } })} />)}
             </FieldGroup>
             <Field label={t('settings.profiles')} hint={t('settings.profilesHint')} error={Object.entries(errs).find(([k]) => k.startsWith('business.sameAs'))?.[1]}><textarea className="inp" rows={3} value={f.profiles} onChange={(e) => set({ profiles: e.target.value })} /></Field>
+            <FieldGroup label={t('settings.pages')}>
+              <label className="check"><input type="checkbox" checked={f.pageTransitions} onChange={(e) => set({ pageTransitions: e.target.checked })} />{t('settings.pageTransitions')}</label>
+              <span className="hint">{t('settings.pageTransitionsHint')}</span>
+            </FieldGroup>
             <div className="row"><Btn kind="pri" type="submit" busy={busy}>{t('common.save')}</Btn></div>
             <p className="hint">{t('settings.draftNote')}</p>
           </fieldset>

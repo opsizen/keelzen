@@ -14,6 +14,7 @@ import { loadImages } from './images.js';
 import { NodeRunner } from './runner.js';
 import { NodeFetcher, type Resolved } from './fetch.js';
 import { DiskAssets } from './assets.js';
+import { unpackBrotli } from './brotli.js';
 import { quietSqliteWarning } from './quiet.js';
 
 /** Package root (works from src/ under tsx and from dist/ after build). */
@@ -41,6 +42,7 @@ export async function createNodePlatform(o: NodePlatformOptions): Promise<{ plat
     runner,
     fetcher: new NodeFetcher({ allowPrivate: o.allowPrivateFetch, resolve: o.resolve }),
     assets: new DiskAssets(path.join(appRoot, 'assets', 'fonts'), path.join(appRoot, 'admin', 'dist')),
+    brotli: unpackBrotli,
     now: o.now,
     log,
   };

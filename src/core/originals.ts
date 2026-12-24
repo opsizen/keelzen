@@ -1,6 +1,6 @@
 // Media originals. The newest file of a path is at mediaKey(path). A file that gets replaced moves to a key made from its
 // hash first, so a snapshot or a revision that names this hash still finds its bytes.
-import type { BlobObject } from './ports.js';
+import type { BlobObject, ByteRange } from './ports.js';
 import type { Platform } from './platform.js';
 import type { MediaItem } from './schema.js';
 import type { Site } from './site.js';
@@ -8,16 +8,16 @@ import { mediaKey, originalKey, originalsPrefix } from './media.js';
 import { sha256HexNative } from './sha256.js';
 
 /** The bytes of a media record. The copy goes first: while a file is being replaced, the path already has the new one. */
-export async function readOriginal(platform: Platform, slug: string, item: MediaItem): Promise<BlobObject | null> {
+export async function readOriginal(platform: Platform, slug: string, item: MediaItem, range?: ByteRange): Promise<BlobObject | null> {
   const { blob } = platform.ports;
-  return (await blob.get(originalKey(slug, item.sha))) ?? blob.get(mediaKey(slug, item.path));
+  return (await blob.get(originalKey(slug, item.sha), range)) ?? blob.get(mediaKey(slug, item.path), range);
 }
 
 /** Like readOriginal, as a stream where the store has one. */
-export async function sendOriginal(platform: Platform, slug: string, item: MediaItem): Promise<{ body: Uint8Array | ReadableStream<Uint8Array> } | null> {
+export async function sendOriginal(platform: Platform, slug: string, item: MediaItem, range?: ByteRange): Promise<{ body: Uint8Array | ReadableStream<Uint8Array>; size: number } | null> {
   const { blob } = platform.ports;
-  if (!blob.stream) return readOriginal(platform, slug, item);
-  return (await blob.stream(originalKey(slug, item.sha))) ?? blob.stream(mediaKey(slug, item.path));
+  if (!blob.stream) return readOriginal(platform, slug, item, range);
+  return (await blob.stream(originalKey(slug, item.sha), range)) ?? blob.stream(mediaKey(slug, item.path), range);
 }
 
 /** False when the file of a record is gone: it was replaced by a Keelzen that did not keep replaced files. */

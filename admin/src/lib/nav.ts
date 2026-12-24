@@ -16,9 +16,10 @@ const NAV: NavItem[] = [
   { id: 'items', icon: 'box', cmd: 'types.list' },
   { id: 'leads', icon: 'inbox', cmd: 'forms.list' },
   { id: 'publish', icon: 'rocket', cmd: 'history.list' },
+  { id: 'people', icon: 'people', cmd: 'people.list' },
   { id: 'agents', icon: 'bot', cmd: 'journal.list' },
   { id: 'settings', icon: 'gear', cmd: 'site.get' },
 ];
 
-/** Screens for a token on a site; the blog is one only when the site has an item type for articles. */
+/** Screens for a person or token on a site; the blog is one only when the site has an item type for articles. */
 export const navItems = (can: (cmd: string) => boolean, types: ItemType[] | undefined) => NAV.filter((n) => can(n.cmd) && (n.id !== 'blog' || articleTypes(types).length > 0));

@@ -22,7 +22,8 @@ export function initialLang(): string {
     const saved = localStorage.getItem(LANG_KEY);
     if (saved && LANGS.some((l) => l.id === saved)) return saved;
   } catch { /* storage disabled */ }
-  return 'en';
+  // The first time: the first language of the browser that the admin speaks.
+  return navigator.languages.map((l) => l.slice(0, 2).toLowerCase()).find((l) => LANGS.some((x) => x.id === l)) ?? 'en';
 }
 export function saveLang(id: string) {
   try { localStorage.setItem(LANG_KEY, id); } catch { /* storage disabled */ }

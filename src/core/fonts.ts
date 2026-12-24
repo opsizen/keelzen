@@ -2,12 +2,20 @@
 // so fallback faces can be size-adjusted and text does not shift when web fonts arrive (CLS ≈ 0).
 import { FONTS, type FontMeta } from '../generated/fonts.js';
 import type { Tokens } from './schema.js';
+import { facesCss, siteFamily, siteWeight, type SiteFonts } from './site-fonts.js';
 
 export const fontInfo = (id: string): FontMeta | undefined => FONTS.find((f) => f.id === id);
 export const fontCatalog = () => FONTS.map((f) => ({ id: f.id, family: f.family, category: f.category, weights: f.weights }));
 export const nearestWeight = (avail: number[], w: number) => avail.reduce((b, x) => (Math.abs(x - w) < Math.abs(b - w) ? x : b), avail[0] ?? 400);
 
-const fallbackName = (f: FontMeta) => `${f.family} Fallback`;
+type Family = Pick<FontMeta, 'family' | 'category' | 'metrics'>;
+/** A built-in family, or a font of the site. */
+const familyOf = (id: string, own?: SiteFonts): Family | undefined => {
+  const site = own?.get(id);
+  return fontInfo(id) ?? (site && siteFamily(site));
+};
+
+const fallbackName = (f: Family) => `${f.family} Fallback`;
 const SERIF = new Set(['serif', 'display']);
 const pct = (n: number) => `${Math.round(n * 10000) / 100}%`;
 
@@ -31,7 +39,7 @@ const FALLBACKS = {
  * width matches (size-adjust) and line metrics divided by that scale, so line breaks, chip widths and heights do not move
  * when the web font swaps in.
  */
-function fallbackFace(f: FontMeta, weight: number): string {
+function fallbackFace(f: Family, weight: number): string {
   const m = f.metrics;
   if (!m || f.category === 'handwriting') return '';
   const local = (SERIF.has(f.category) ? FALLBACKS.serif : FALLBACKS.sans)[weight >= 600 ? 'bold' : 'regular'];
@@ -41,8 +49,8 @@ function fallbackFace(f: FontMeta, weight: number): string {
   return `@font-face{font-family:"${fallbackName(f)}";font-style:normal;font-weight:${weight};src:${local.src}${size};ascent-override:${pct(m.ascent / m.unitsPerEm / scale)};descent-override:${pct(m.descent / m.unitsPerEm / scale)};line-gap-override:${pct(m.lineGap / m.unitsPerEm / scale)}}`;
 }
 
-export function fontStack(id: string): string {
-  const f = fontInfo(id);
+export function fontStack(id: string, own?: SiteFonts): string {
+  const f = familyOf(id, own);
   const generic = !f ? 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif'
     : f.category === 'handwriting' ? 'cursive'
       : SERIF.has(f.category) ? 'Georgia,"Times New Roman",serif' : 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
@@ -53,15 +61,16 @@ export interface FontPlan { css: string; files: string[]; preload: string[] }
 
 /**
  * @font-face rules for the families and weights a site uses. Body: its weight + 700; heading: its weight; accent: its weight.
- * Preloads only the body file (the bulk of the text).
+ * Preloads only the body file (the bulk of the text). `own`: the fonts of the site; `files` and `preload` are about the built-in ones,
+ * site-fonts.ts has the files of the others.
  */
-export function fontPlan(t: Tokens, urlBase = '/_kz/fonts/'): FontPlan {
+export function fontPlan(t: Tokens, own?: SiteFonts, urlBase = '/_kz/fonts/'): FontPlan {
   const want = new Map<string, Set<number>>();
   const add = (id: string, ws: number[]) => {
-    const f = fontInfo(id);
-    if (!f) return;
+    const f = fontInfo(id), site = own?.get(id);
+    if (!f && !site) return;
     const s = want.get(id) ?? new Set<number>();
-    for (const w of ws) s.add(nearestWeight(f.weights, w));
+    for (const w of ws) s.add(f ? nearestWeight(f.weights, w) : siteWeight(site!, w));
     want.set(id, s);
   };
   const extra = (r: { weights?: number[] }) => r.weights ?? [];
@@ -72,7 +81,12 @@ export function fontPlan(t: Tokens, urlBase = '/_kz/fonts/'): FontPlan {
   const css: string[] = [];
   const files: string[] = [];
   for (const [id, ws] of want) {
-    const f = fontInfo(id)!;
+    const f = fontInfo(id);
+    if (!f) {
+      const site = own!.get(id)!;
+      css.push(facesCss(id, site), ...[...ws].sort((a, b) => a - b).map((w) => fallbackFace(siteFamily(site), w)));
+      continue;
+    }
     for (const w of [...ws].sort((a, b) => a - b)) {
       const name = `${id}-latin-${w}-normal.woff2`;
       files.push(name);

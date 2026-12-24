@@ -89,8 +89,9 @@ export function summarize(v: unknown, depth = 0): unknown {
   return v;
 }
 
-/** How a caller without the scope `need` gets on. An app that somebody connected has no token to exchange. */
+/** How a caller without the scope `need` gets on. A person and an app that somebody connected have no token to exchange. */
 export function widerScope(actor: Actor, need: Scope): string {
+  if (actor.session) return `Ask an admin for the role "${need}", on the screen People.`;
   if (!actor.app) return `Ask an admin for a token with scope "${need}" (auth.tokens.create).`;
   if (need === 'admin') return 'Connected apps never get this. The owner does it in the admin.';
   return need === 'publish' ? 'Ask the owner to do it in the admin (publish there), or to connect the app again and choose "Change and publish".' : 'Ask the owner to do it in the admin, or to connect the app again and allow more.';
@@ -110,7 +111,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
   if (!cmd.instance) {
     const slug = ctx.siteSlug ?? ctx.actor.site ?? undefined;
     if (!slug) return failed(new KzError('site_required', `${cmd.name} needs a target site.`, 'Call it on the site host, send header "X-Keelzen-Site: <slug>", or pass --site <slug> on the CLI.'));
-    if (ctx.actor.site && ctx.actor.site !== slug) return failed(new KzError('forbidden', `This token belongs to site "${ctx.actor.site}", not "${slug}".`, 'Use a token issued for this site.'));
+    if (ctx.actor.site && ctx.actor.site !== slug) return failed(new KzError('forbidden', `${ctx.actor.session ? 'You have access' : 'This token belongs'} to site "${ctx.actor.site}", not "${slug}".`, ctx.actor.session ? 'Ask an admin, who can change that on the screen People.' : 'Use a token issued for this site.'));
     try {
       site = ctx.platform.site(slug);
     } catch (e) {
@@ -165,7 +166,7 @@ define({
     for (const op of input.ops) {
       const child = getCommand(op.cmd);
       if (child?.name === 'batch') throw new KzError('batch_nested', 'Batches cannot be nested.', 'Put all commands in one ops array.', 'ops');
-      if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, ctx.actor.app ? widerScope(ctx.actor, child.scope) : `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
+      if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, ctx.actor.app || ctx.actor.session ? widerScope(ctx.actor, child.scope) : `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
     }
     const results: ({ cmd: string } & Result)[] = [];
     const batch = { steps: [] };

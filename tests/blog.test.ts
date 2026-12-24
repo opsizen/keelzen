@@ -604,7 +604,7 @@ describe('pictures of a draft', () => {
     const urls = pictures(await page.text());
     expect(urls.length).toBeGreaterThan(2);
     for (const u of [...urls, '/media/blog/cover.png']) {
-      const visitor = await env.get(u);
+      const visitor = await env.get(u.replace(/[?&]ticket=[\w.-]+/, ''));
       expect([u, visitor.status, visitor.headers.get('cache-control')]).toEqual([u, 404, 'no-store']);
       const r = await owner(u);
       expect([u, r.status, r.headers.get('cache-control')]).toEqual([u, 200, 'no-store']);

@@ -12,13 +12,15 @@ import { isDocumentUrl, isLoopback, sameRedirect, validRedirect, type OAuthClien
 import type { Platform } from '../core/platform.js';
 import { hmacSha256Hex, safeEqual, sha256Hex } from '../core/sha256.js';
 import { escAttr, escHtml, randomHex } from '../core/util.js';
-import { t, uiLocales } from '../i18n/index.js';
-import { platformPage } from './platform-page.js';
+import { t } from '../i18n/access.js';
+import { uiLocales } from '../i18n/index.js';
+import type { PeopleRoutes } from './people.js';
+import { pageLocale, platformPage } from './platform-page.js';
 
 const PATHS = { authorize: '/_kz/oauth/authorize', token: '/_kz/oauth/token', register: '/_kz/oauth/register', revoke: '/_kz/oauth/revoke' };
 const RESOURCE_METADATA = '/.well-known/oauth-protected-resource';
 
-/** Per visitor address (hashed). `tries`: access keys on the approval page; `reads`: descriptions of apps fetched for somebody. */
+/** Per visitor address (hashed). `tries`: access keys on the approval page (passwords have limits of their own: people.ts); `reads`: descriptions of apps fetched for somebody. */
 export const OAUTH_LIMITS = {
   tries: { max: 10, windowMs: 10 * 60_000 },
   reads: { max: 30, windowMs: 10 * 60_000 },
@@ -29,7 +31,7 @@ const NO_STORE = { 'cache-control': 'no-store', pragma: 'no-cache' };
 /** The smaller one of what an app asks for and what changes nothing for visitors. */
 const SAFE: AppScope = 'design';
 
-interface Helpers {
+export interface Helpers {
   /** The site that serves the host of a request. */
   siteOf: (c: Context) => string | undefined;
   /** Origin of a request as the client sees it. */
@@ -65,17 +67,7 @@ function single(q: URLSearchParams): Map<string, string> | undefined {
 const sameAddress = (a: string, b: string) => { try { return new URL(a).href === b; } catch { return false; } };
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The language of the page: the one that the link asks for, else the first of the browser's that Keelzen speaks. */
-function pageLocale(c: Context, wish: string | undefined): string {
-  const accepted = (c.req.header('accept-language') ?? '').split(',').map((x) => { const [tag, q] = x.trim().split(/\s*;\s*q=/); return { tag: tag!, q: q === undefined ? 1 : Number(q) || 0 }; }).sort((a, b) => b.q - a.q).map((x) => x.tag);
-  for (const tag of [...(wish ?? '').split(' '), ...accepted]) {
-    const lang = tag.toLowerCase().split('-')[0]!;
-    if (uiLocales().includes(lang)) return lang;
-  }
-  return 'en';
-}
-
-export function mountOAuth(app: Hono, platform: Platform, h: Helpers): OAuthRoutes {
+export function mountOAuth(app: Hono, platform: Platform, h: Helpers, people: Pick<PeopleRoutes, 'check'>): OAuthRoutes {
   const { oauth, instance } = platform;
 
   /** Only a loopback host, for trying on one's own computer, keeps plain http: apps ask for https, and not every proxy says that it took it. */
@@ -149,7 +141,11 @@ export function mountOAuth(app: Hono, platform: Platform, h: Helpers): OAuthRout
   const answer = (at: Here, redirectUri: string, state: string | undefined, values: Record<string, string>) =>
     `${redirectUri}${redirectUri.includes('?') ? '&' : '?'}${new URLSearchParams({ ...values, ...(state ? { state } : {}), iss: at.issuer })}`;
 
-  /** `answersTo`: where the form or link of the page may lead. A browser checks form-action for the redirect after a form too, and an app may go on from its address to another one of its own. */
+  /**
+   * `answersTo`: where the form or link of the page may lead. A browser checks form-action for the redirect after a form too, and an app may go on
+   * from its address to another one of its own. No Cross-Origin-Opener-Policy: apps open this page in a small window and wait there for the
+   * answer, and with that header the browser cuts the window off from them for good.
+   */
   const page = (c: Context, title: string, body: string, status = 200, answersTo?: string) => c.html(platformPage(title, `${body}${languageLink(c)}`, localeOf(c)), status as 200, {
     ...NO_STORE,
     'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'${answersTo ? ` https:${answersTo.startsWith('http:') ? ' http:' : ''}` : ''}; base-uri 'none'; frame-ancestors 'none'`,
@@ -216,7 +212,7 @@ export function mountOAuth(app: Hono, platform: Platform, h: Helpers): OAuthRout
   const nonceCookie = (at: Here) => (at.issuer.startsWith('https:') ? '__Host-kz_oauth' : 'kz_oauth');
   const formToken = (nonce: string, c: Context) => hmacSha256Hex(nonce, new URL(c.req.url).search);
 
-  const approvalPage = (c: Context, at: Here, ask: Ask, o: { error?: string; status?: number; scope?: AppScope; key?: AppScope } = {}) => {
+  const approvalPage = (c: Context, at: Here, ask: Ask, o: { error?: string; status?: number; scope?: AppScope; key?: AppScope; email?: string; byKey?: boolean } = {}) => {
     const L = localeOf(c);
     const w = (key: string, vars: Record<string, string> = {}) => escHtml(t(L, `connect.${key}`, vars));
     let nonce = getCookie(c, nonceCookie(at));
@@ -242,10 +238,22 @@ ${o.error ? `<p class="err" role="alert">${escHtml(o.error)}</p>\n` : ''}<form m
 <fieldset><legend>${w('what', { app })}</legend>
 ${choices.map(choice).join('\n')}
 <p><small>${w('never')}</small></p></fieldset>
-<input class="vh" name="username" value="${escAttr(new URL(at.issuer).host)}" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
-<label>${w('key')} <small>${w('key_hint')}</small><input name="key" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required></label>
+${signInFields(at, w, o)}
 <div class="buttons"><button type="submit" name="decision" value="allow">${w('allow')}</button><button type="submit" name="decision" value="cancel" class="quiet" formnovalidate>${w('cancel')}</button></div></form>
 <p><small>${w('end')}</small></p>`, o.status ?? 200, ask.redirectUri);
+  };
+
+  /**
+   * Who allows it signs in here, also when they are signed in to the admin: a script on a page of this website could else press the button
+   * for them. Until somebody has a password there is only the access token.
+   */
+  const signInFields = (at: Here, w: (key: string) => string, o: { email?: string; byKey?: boolean }) => {
+    const key = (autocomplete: string, more = '') => `<label>${w('key')} <small>${w('key_hint')}</small><input name="key" type="password" autocomplete="${autocomplete}" autocapitalize="off" spellcheck="false"${more}></label>`;
+    if (!platform.people.anyPassword) return `<input class="vh" name="username" value="${escAttr(new URL(at.issuer).host)}" autocomplete="username" readonly tabindex="-1" aria-hidden="true">\n${key('current-password', ' required')}`;
+    return `<fieldset><legend>${w('sign_in')}</legend>
+<label>${w('email')}<input name="email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254"${o.email ? ` value="${escAttr(o.email)}"` : ''}></label>
+<label>${w('password')}<input name="password" type="password" autocomplete="current-password"></label></fieldset>
+<details${o.byKey ? ' open' : ''}><summary>${w('use_key')}</summary>${key('off')}</details>`;
   };
 
   app.get(PATHS.authorize, async (c) => {
@@ -271,12 +279,26 @@ ${choices.map(choice).join('\n')}
     if (form.get('decision') !== 'allow') return send({ error: 'access_denied', error_description: 'The person did not allow it.' });
 
     const scope = APP_SCOPES.find((s) => s === form.get('scope') && hasScope([ask.max], s));
-    if (!within(c, 'tries')) return approvalPage(c, at, ask, { error: t(L, 'connect.err.too_many'), status: 429, scope });
-    const key: TokenRec | undefined = instance.verify((form.get('key') ?? '').trim());
-    if (!key || (key.site && key.site !== at.site)) return approvalPage(c, at, ask, { error: t(L, 'connect.err.key'), status: 403, scope });
-    if (!scope) return approvalPage(c, at, ask, { error: t(L, 'connect.err.choose'), status: 400 });
+    const typedKey = (form.get('key') ?? '').trim(), email = (form.get('email') ?? '').trim().slice(0, 254);
+    const byKey = !!typedKey || !platform.people.anyPassword;
+    const again = (why: string, status: number, vars: Record<string, string | number> = {}) => approvalPage(c, at, ask, { error: t(L, `connect.err.${why}`, vars), status, scope, email, byKey });
+    /** Who allows it: the person, or the access token as before. */
+    let key: Pick<TokenRec, 'id' | 'name' | 'scopes' | 'site'> | undefined;
+    if (byKey) {
+      if (!within(c, 'tries')) return again('too_many', 429);
+      key = instance.verify(typedKey);
+      if (!key || (key.site && key.site !== at.site)) return again('key', 403);
+    } else {
+      const r = await people.check(c, email, form.get('password') ?? '');
+      if (r === 'wrong') return again('sign_in', 403);
+      if (r === 'https_needed') return again('https', 400);
+      if ('wait' in r) return again('wait', 429, { minutes: Math.ceil(r.wait / 60_000) });
+      if (r.person.site && r.person.site !== at.site) return again('other_site', 403);
+      key = { ...r.person, scopes: [r.person.role] };
+    }
+    if (!scope) return again('choose', 400);
     const most = appScopeOf(key.scopes);
-    if (!hasScope([most], scope)) return approvalPage(c, at, ask, { error: t(L, 'connect.err.small_key', { most: t(L, `connect.may.${most}`) }), status: 403, scope: most, key: most });
+    if (!hasScope([most], scope)) return approvalPage(c, at, ask, { error: t(L, byKey ? 'connect.err.small_key' : 'connect.err.small_role', { most: t(L, `connect.may.${most}`) }), status: 403, scope: most, key: most, email, byKey });
     const code = oauth.createCode({ client: ask.client, redirectUri: ask.redirectUri, challenge: ask.challenge, resource: at.resource, site: at.site, scope, key });
     platform.site(at.site).journal(`${key.name} (${key.id})`, 'http', 'auth.apps.connect', JSON.stringify({ app: ask.client.name, host: new URL(ask.redirectUri).host, scope }), true);
     return send({ code });

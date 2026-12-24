@@ -10,6 +10,8 @@
   "no_bundle": true,
   "find_additional_modules": false,
   "compatibility_date": "2026-06-01",
+  // Only for reading font files that a site uploads: they are packed with Brotli (src/adapters/workers/brotli.ts).
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
   "send_metrics": false,

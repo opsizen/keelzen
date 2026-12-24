@@ -29,6 +29,8 @@ const signIn = async (token: string, site: string, host: string) => {
 };
 /** Every /media/ address that the page loads or links. */
 const addresses = (html: string) => [...new Set([...html.matchAll(/(?<=["'(\s])\/media\/[^\s"'()]+/g)].map((m) => m[0].replace(/&amp;/g, '&')))];
+/** The address without the ticket that opens a file of the draft, as somebody would type it who knows the path alone. */
+const plain = (url: string) => url.replace(/[?&]ticket=[\w.-]+/, '');
 
 /** "demo" is live with a cover of its own; "second" has another cover under the same path, in an article that is a draft. */
 async function twoSites(images: 'sharp' | 'none') {
@@ -54,11 +56,12 @@ describe('the draft of a site on the host of another one', () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     const urls = addresses(html);
-    expect(urls).toEqual(expect.arrayContaining([
+    for (const u of urls) expect(u).toMatch(/[?&]ticket=tok_/);
+    expect(urls.map(plain)).toEqual(expect.arrayContaining([
       `/media/blog/cover.png?v=${v}&site=second`, `/media/_v/${v}/480.avif?site=second`, `/media/_v/${v}/480.webp?site=second`, '/media/blog/cover.png?site=second',
     ]));
-    expect(html).toContain(`url(/media/blog/cover.png?v=${v}&site=second)`);
-    expect(html).toMatch(/<link rel="icon" href="\/media\/icon\.png\?v=[0-9a-f]{16}&amp;site=second"/);
+    expect(html).toContain(`url(/media/blog/cover.png?v=${v}&site=second&ticket=`);
+    expect(html).toMatch(/<link rel="icon" href="\/media\/icon\.png\?v=[0-9a-f]{16}&amp;site=second&amp;ticket=/);
     expect(html).not.toContain('/_kz/icon-192.png');
 
     const strangers: [string, (p: string) => Promise<Response>][] = [
@@ -73,11 +76,16 @@ describe('the draft of a site on the host of another one', () => {
       const got = await bytes(r);
       if (u.startsWith('/media/_v/')) expect((await sharp(got).stats()).dominant.g, u).toBeGreaterThan(150);
       else expect(got.equals(own), u).toBe(true);
+      // A page with an origin of its own sends no cookies: the ticket in the address is what opens the file.
+      expect([u, (await env!.get(u, host)).status]).toEqual([u, 200]);
       for (const [who, get] of strangers) {
-        const no = await get(u);
+        const no = await get(plain(u));
         expect([who, u, no.status, cacheOf(no)]).toEqual([who, u, 404, 'no-store']);
       }
     }
+    // The ticket is for the draft of its site only.
+    const icon = urls.find((u) => u.startsWith('/media/icon.png'))!.replace('site=second&', '');
+    expect((await env!.get(icon, 'demo.test')).status).toBe(404);
     const bearer = await env!.get(`/media/blog/cover.png?v=${v}&site=second`, host, { authorization: `Bearer ${env!.token(['read'], 'second')}` });
     expect((await bytes(bearer)).equals(own)).toBe(true);
   });
@@ -112,7 +120,7 @@ describe('the draft of a site on the host of another one', () => {
     }
   });
 
-  it('on its own host the preview keeps the plain addresses', async () => {
+  it('on its own host the addresses name no site', async () => {
     await twoSites('sharp');
     const editor = await signIn(env!.token(['read'], null), 'second', 'second.test');
     const urls = addresses(await (await editor('/_kz/preview/blog/fresh?site=second')).text());
@@ -130,6 +138,6 @@ describe('previewMedia', () => {
 <picture><source srcset="/media/a.png${site && '?' + site} 1x, /media/b.png${site && '?' + site} 2x"></picture>
 <video poster="/media/a.png${site && '?' + site}"></video><svg><image xlink:href="/media/a.svg${site && '?' + site}#x"/></svg>
 <a href="/media-kit">Kit</a> <a href='https://example.com/media/a.png'>Other</a> /media/a.png &copy; </body></html>`;
-    expect(previewMedia(page('', ''), none, 'second')).toBe(page('site=second', '&amp;site=second'));
+    expect(previewMedia(page('', ''), none, { site: 'second' })).toBe(page('site=second', '&amp;site=second'));
   });
 });

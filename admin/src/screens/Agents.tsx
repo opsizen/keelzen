@@ -11,7 +11,7 @@ import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, Modal, PageH
 import { actorName, mcpConfigs, type JournalEntry } from './shared';
 
 interface TokenRec { id: string; name: string; scopes: Scope[]; site: string | null; createdAt: string; lastUsedAt?: string }
-interface AppRec { id: string; name: string; scope: Scope; key: string; createdAt: string; lastUsedAt?: string }
+interface AppRec { id: string; name: string; scope: Scope; key: string; keyId: string; createdAt: string; lastUsedAt?: string }
 
 /** Assistants that connect by signing in on the site: they need only its address. */
 const SIGN_IN = { chatgpt: 'https://chatgpt.com/plugins', claude: 'https://claude.ai/customize/connectors' };
@@ -60,7 +60,7 @@ export default function Agents() {
                 <tbody>
                   {apps.data.apps.map((x) => (
                     <tr key={x.id}>
-                      <td><b>{x.name}</b><div className="sub">{t('agents.appKey', { name: x.key })}</div></td>
+                      <td><b>{x.name}</b><div className="sub">{t(x.keyId.startsWith('per_') ? 'agents.appPerson' : 'agents.appKey', { name: x.key })}</div></td>
                       <td>{t('agents.may.' + x.scope)}</td>
                       <td className="sub">{x.lastUsedAt ? fmt.relative(x.lastUsedAt) : '—'}</td>
                       <td className="num"><Btn small kind="bad" onClick={() => endApp(x)}>{t('agents.endApp')}</Btn></td>
@@ -150,7 +150,9 @@ function Connect({ token }: { token?: string }) {
   const origins = signIn && known.length > 1 && !isPublic(here) ? known.slice(1) : known;
   const [picked, setOrigin] = useState('');
   const origin = origins.includes(picked) ? picked : (signIn && origins.find((o) => domains.includes(new URL(o).hostname))) || here;
-  const tok = token ?? (reveal ? api.token() ?? '' : '<YOUR_TOKEN>');
+  // Whoever signed in with a password has no token to fill in, and makes one for the agent.
+  const mine = api.token();
+  const tok = token ?? (reveal && mine ? mine : '<YOUR_TOKEN>');
   // An address that is no domain of this site does not tell the server which site is meant.
   const named = domains.includes(new URL(origin).hostname) ? undefined : site.slug;
   const cfg = mcpConfigs(origin, tok, site.slug.replace(/[^a-z0-9-]/g, '') || 'keelzen', named);
@@ -184,7 +186,7 @@ function Connect({ token }: { token?: string }) {
           <pre className="code">{cfg[tab]}</pre>
           <div className="row wrap">
             <CopyBtn text={cfg[tab]} />
-            {!token && <Btn small onClick={() => setReveal((x) => !x)}>{reveal ? t('agents.hideToken') : t('agents.useMyToken')}</Btn>}
+            {!token && mine && <Btn small onClick={() => setReveal((x) => !x)}>{reveal ? t('agents.hideToken') : t('agents.useMyToken')}</Btn>}
             <a className="btn sm" href={`${origin}/_kz/agent/SKILL.md`} target="_blank" rel="noopener">{t('agents.skill')}</a>
             <span className="sub">MCP: <code>{origin}/mcp</code></span>
           </div>

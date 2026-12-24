@@ -1,6 +1,7 @@
 // Cloudflare Workers entry: the Worker only forwards requests to the one Durable Object that runs the whole platform, and
-// keeps pictures in the Cache API so that not every view of one reaches the object.
+// keeps pictures and videos in the Cache API so that not every view of one reaches the object.
 import type { ExecutionContext, WorkerEnv } from '../adapters/workers/types.js';
+import { isWhole } from '../http/range.js';
 
 export { KeelzenObject } from '../adapters/workers/object.js';
 
@@ -8,7 +9,8 @@ export default {
   async fetch(req: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const object = env.KEELZEN.get(env.KEELZEN.idFromName('keelzen'));
     const url = new URL(req.url);
-    if (req.method !== 'GET' || !url.pathname.startsWith('/media/')) return object.fetch(req);
+    if (req.method !== 'GET' || !url.pathname.startsWith('/media/') || url.searchParams.has('ticket')) return object.fetch(req);
+    // (?ticket=: a file for a preview page, which is in no cache.)
     // The Cache API works on own domains only; on *.workers.dev nothing is kept and every request goes on to the object.
     const cache = (caches as unknown as { default: Cache }).default;
     // Only ?v= (the hash of a replaced picture) picks another file; no other query may make an entry of its own, also not ?site=,
@@ -20,7 +22,14 @@ export default {
     const res = await object.fetch(req);
     // no-store: a picture of the draft is only for who asked, and the next one may be a visitor. no-cache: a replaced picture
     // under its plain address, which a rollback gives back to the old one.
-    if (res.status === 200 && !/no-store|no-cache/.test(res.headers.get('cache-control') ?? '')) ctx.waitUntil(cache.put(key, res.clone()).catch(() => undefined));
+    const keep = !/no-store|no-cache/.test(res.headers.get('cache-control') ?? '');
+    if (keep && res.status === 200) ctx.waitUntil(cache.put(key, res.clone()).catch(() => undefined));
+    // A browser asks for a video with "bytes=0-" and gets the whole file as a part; match() makes parts only of a 200.
+    if (keep && res.status === 206 && isWhole(res.headers.get('content-range'))) {
+      const headers = new Headers(res.headers);
+      headers.delete('content-range');
+      ctx.waitUntil(cache.put(new Request(key.url), new Response(res.clone().body, { headers })).catch(() => undefined));
+    }
     return res;
   },
 };

@@ -145,7 +145,7 @@ try {
     const dlg = page.locator('dialog[open]');
     await dlg.waitFor();
     await page.keyboard.type('Services'); // the title has the focus
-    check((await dlg.getByLabel('Title').inputValue()) === 'Services', 'the typed title is not in its field');
+    check((await dlg.getByLabel(/^Title/).inputValue()) === 'Services', 'the typed title is not in its field');
     await dlg.getByLabel('Status').selectOption('published');
     await dlg.getByLabel('Meta description').fill('Manicures, pedicures and nail art in a bright, relaxing salon. Book online in a minute.');
     await dlg.getByRole('button', { name: 'Create' }).click();
@@ -199,9 +199,39 @@ try {
     await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
     await button('Cancel', dialog).click();
     check((await field.inputValue()) === 'Half a thought', 'the text is gone');
+    // Back asks at once, however often somebody stayed; staying leaves the address and the way back as they were.
+    const at = page.url();
+    for (let i = 0; i < 2; i++) {
+      await page.goBack();
+      await button('Cancel', dialog).click();
+      await dialog.waitFor({ state: 'detached' });
+      check(page.url() === at && (await field.inputValue()) === 'Half a thought', `after Back and Cancel the address is ${page.url()}`);
+    }
+    // And then Back with Leave opens the screen from before, and Forward this one again.
+    const number = () => page.evaluate(() => history.state.step);
+    const n = await number();
+    await page.goBack();
+    await button('Leave', dialog).click();
+    await field.waitFor({ state: 'detached' });
+    check(page.url().endsWith('#/s/demo/pages/services') && (await number()) === n - 1, `Back and Leave opened ${page.url()} (step ${await number()} after ${n}), not the page`);
+    await page.goForward();
+    await page.getByRole('tab', { name: 'Text' }).click();
+    await field.fill('Half a thought');
+    // Back after Leave, before the next screen has loaded: the text is still there, so it is asked about again.
+    let load;
+    const held = new Promise((r) => { load = r; });
+    await page.route('**/assets/Media-*.js', async (r) => { await held; await r.continue(); });
     await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
     await button('Leave', dialog).click();
+    await field.waitFor({ state: 'hidden' });
+    await page.goBack();
+    await field.waitFor();
+    check((await field.inputValue()) === 'Half a thought', 'the text went before the next screen came');
+    await page.locator('nav.side').getByRole('link', { name: 'Media' }).click();
+    await button('Leave', dialog).click();
+    load();
     await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
+    await page.unroute('**/assets/Media-*.js');
   });
   const leave = page.getByText('Leave without saving? Your changes will be lost.');
   const focused = (control) => control.evaluate((x) => x === document.activeElement);
@@ -237,6 +267,22 @@ try {
     await toMenu('Media')();
     await page.getByRole('heading', { name: 'Media', exact: true }).waitFor();
     check((await apiCall('site.get')).settings.tagline === 'Nails and more', 'the tagline was not saved');
+  });
+  await inChromium('a screen from the side menu starts at its top, and Back leads to the screen before', async () => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await toMenu('Design')();
+    await page.getByText('Fonts of this site').waitFor();
+    await page.evaluate(() => scrollTo(0, 1e6));
+    check((await page.evaluate(() => scrollY)) > 300, 'the page is too short for this step');
+    await toMenu('Settings')(); // it was open before, so it stands there at once, as long as it is
+    await page.getByLabel('Tagline').waitFor();
+    const y = await page.evaluate(() => scrollY);
+    check(y === 0, `the screen starts at ${y} px`);
+    await page.goBack();
+    await page.getByText('Fonts of this site').waitFor();
+    await page.goForward();
+    await page.getByLabel('Tagline').waitFor();
+    await page.setViewportSize({ width: 1440, height: 900 });
   });
   await inChromium('moving a section keeps the typed title and SEO text of the page', async () => {
     const { id } = await apiCall('sections.create', { page: 'services', html: '<section><h2>Second</h2></section>' });
@@ -735,9 +781,13 @@ try {
   });
   const picture = (name) => ({ name, mimeType: 'image/png', buffer: testPng(640, 400) });
   /** Waits until a picture is there, with the width when it is given. */
+  // The browser draws nothing in a preview that is out of sight, because it has an origin of its own: the frame comes into view first, then the
+  // picture, because some load lazily. Not scrollIntoViewIfNeeded: that waits for two frames, and WebKit hardly draws such a preview.
   const loaded = async (img, width) => {
-    // Some load lazily. Not scrollIntoViewIfNeeded: that waits for two frames, and WebKit hardly draws a preview that is out of sight.
-    await img.evaluate((x) => x.scrollIntoView({ block: 'center' }));
+    const show = (x) => x.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const preview = page.locator('.preview iframe');
+    if (await preview.count()) await show(preview);
+    await show(img);
     for (let i = 0, w; !(w = await img.evaluate((x) => (x.complete ? x.naturalWidth : 0))) || (width && w !== width); i++) {
       check(i < 50, `${await img.getAttribute('src')} is not shown (width ${w})`);
       await page.waitForTimeout(100);
@@ -1099,8 +1149,8 @@ try {
     await theirs.close();
     check((await apiCall('site.get')).settings.business.email === 'desk@example.com', 'the text was not saved');
   });
-  // Expected noise: the sandboxed preview frame may not run scripts; the unsafe-HTML step gets a 400 on purpose.
-  const relevant = consoleErrors.filter((e) => !/favicon|frame is sandboxed|status of 400/.test(e));
+  // Expected noise: the unsafe-HTML step gets a 400 on purpose.
+  const relevant = consoleErrors.filter((e) => !/favicon|status of 400/.test(e));
   await step('no console errors or CSP violations', async () => {
     if (relevant.length) throw new Error(relevant.slice(0, 5).join(' | '));
   });

@@ -89,7 +89,9 @@ export function findVectors(root: Node, opts: VectorOpts = {}): Vector[] {
         else if (name === 'style' && !opts.platform) out.push({ code: 'inline_style', tag, attr: name, value: a.value.slice(0, 80), ...at });
         else if (tag === 'iframe' && name === 'srcdoc') out.push({ code: 'iframe_srcdoc', tag, attr: name, ...at });
         else if (tag === 'meta' && name === 'http-equiv' && /^(refresh|set-cookie|content-security-policy)$/i.test(a.value.trim())) out.push({ code: 'meta_refresh', tag, attr: name, value: a.value, ...whole });
-        else if (URL_ATTRS.has(name) && name !== 'content' && dangerousUrl(a.value, { allowDataImage: (tag === 'img' || tag === 'source') && name === 'src' })) out.push({ code: 'unsafe_url', tag, attr: name, value: a.value.slice(0, 80), ...at });
+        // A script of the site reads what is written on its own elements (<my-logo link="…">): no attribute of those holds code either.
+        else if (tag.includes('-') && !tag.startsWith('kz-') && dangerousUrl(a.value, { allowDataImage: true })) out.push({ code: 'unsafe_url', tag, attr: name, value: a.value.slice(0, 80), ...at });
+        else if (URL_ATTRS.has(name) && name !== 'content' && dangerousUrl(a.value, { allowDataImage: ((tag === 'img' || tag === 'source') && name === 'src') || (tag === 'video' && name === 'poster') })) out.push({ code: 'unsafe_url', tag, attr: name, value: a.value.slice(0, 80), ...at });
       }
       walk(el, head);
     }

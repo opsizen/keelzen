@@ -59,6 +59,30 @@ describe('sanitizer: script vectors', () => {
     for (const good of ['/services', 'https://example.com/roses', null]) expect((await set(good)).ok, String(good)).toBe(true);
   });
 
+  it('pages and entries refuse the same in seo as seo.set, and check only what is sent', async () => {
+    env = await makeEnv();
+    await env.ok('types.set', { id: 'service', def: { name: 'Service', fields: [], url: '/services/{slug}' } });
+    await env.ok('entries.create', { type: 'service', title: 'Brakes' });
+    const calls: [string, object][] = [['pages.create', { slug: 'about', title: 'About' }], ['pages.update', { id: 'home' }], ['entries.create', { type: 'service', title: 'Tires' }], ['entries.update', { id: 'service-brakes' }]];
+    const bad: [object, string, string][] = [
+      [{ image: 'ftp://example.com/x.png' }, 'invalid_image', 'seo.image'], [{ image: 'home/x.png' }, 'invalid_image', 'seo.image'],
+      [{ canonical: 'javascript:alert(1)' }, 'invalid_link', 'seo.canonical'], [{ schema: [{ name: 'x' }] }, 'invalid_schema', 'seo.schema'],
+    ];
+    for (const [cmd, input] of calls) for (const [seo, code, field] of bad) expect((await env.run(cmd, { ...input, seo })).error, `${cmd} ${JSON.stringify(seo)}`).toMatchObject({ code, field });
+    expect([(await env.ok('pages.list')).pages.length, (await env.ok('entries.list', { type: 'service' })).entries.length]).toEqual([1, 1]);
+    const good = { image: 'https://example.com/x.png', canonical: '/services', schema: [{ '@type': 'Service', name: 'x' }] };
+    for (const [cmd, input] of calls) await env.ok(cmd, { ...input, seo: good });
+
+    // What is stored from before does not stand in the way of another change, and can be taken out.
+    const site = env.platform.site('demo');
+    site.putPage('test', { ...site.page('home')!, seo: { image: 'ftp://example.com/old.png' } });
+    await env.ok('pages.update', { id: 'home', seo: { description: 'New.' } });
+    await env.ok('seo.set', { page: 'home', patch: { title: 'New' } });
+    expect((await env.ok('pages.get', { id: 'home' })).seo).toMatchObject({ image: 'ftp://example.com/old.png', description: 'New.', title: 'New' });
+    await env.ok('pages.update', { id: 'home', seo: { image: null } });
+    expect((await env.ok('pages.get', { id: 'home' })).seo).not.toHaveProperty('image');
+  });
+
   it('links in the settings refuse javascript: and other schemes at save time; those from before stay, and an undo brings them back', async () => {
     env = await makeEnv();
     const bad: [string, (href: string) => unknown, string[]][] = [
@@ -98,6 +122,16 @@ describe('sanitizer: script vectors', () => {
     await env.ok('publish', {});
     const html = await (await env.get('/')).text();
     expect(html).not.toMatch(/<\/style><script>alert/);
+  });
+
+  it('theme CSS takes scroll-behavior and its like, and not the old property that ran a script', async () => {
+    env = await makeEnv();
+    for (const css of ['html{scroll-behavior:smooth}', '.x{overscroll-behavior : contain;overscroll-behavior-x:none}', '.x{transition-behavior:allow-discrete}', ':root{--my-behavior:1}']) {
+      expect(await env.run('theme.setCss', { css }), css).toMatchObject({ ok: true });
+    }
+    for (const css of ['.x{behavior:url(/media/a.htc)}', '.x{color:red;BEHAVIOR : url(#default#time2)}', '.x{/**/behavior:url(#x)}', '.x{*behavior:url(#x)}']) {
+      expect((await env.run('theme.setCss', { css })).error, css).toMatchObject({ code: 'unsafe_css', message: 'The stylesheet contains script-like values.' });
+    }
   });
 
   it('theme CSS loads pictures of the site, with or without quotes, and nothing from elsewhere', async () => {

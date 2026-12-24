@@ -2,13 +2,17 @@
 // revision (before/after) for each draft write. Rendering never reads draft tables directly: it reads a SiteData view
 // (loadDraft here, or a published snapshot in publish.ts).
 import type { SiteDb } from './ports.js';
-import { migrateSite } from './db-schema.js';
+import { addRevision, migrateSite } from './db-schema.js';
 import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
 import { defaultTokens } from './tokens.js';
 import { fail } from './errors.js';
 import { normalizeFormDef } from './forms.js';
-import { readStored, storedForm, storedSettings } from './stored.js';
+import type { Actor } from './instance.js';
+import { readStored, storedComponent, storedEntry, storedForm, storedHtml, storedSettings, storedTokens } from './stored.js';
 import { checkRefTypes } from './refs.js';
+import { requireAdmin, type SiteScript } from './scripts.js';
+import type { SiteFont } from './site-fonts.js';
+import { checkHours } from './hours.js';
 import { checkSettingsLinks } from './links.js';
 import { checkAddresses, type Addressed, type AddressHolder } from './urls.js';
 import { randomHex } from './util.js';
@@ -43,6 +47,11 @@ export interface SiteData {
   entries: Entry[];
   redirects: Redirect[];
   media: Map<string, MediaItem>;
+  /** Fonts of the site beside the built-in ones, by id. */
+  fonts: Map<string, SiteFont>;
+  scripts: Map<string, SiteScript>;
+  /** Snapshot that the scripts of a live view are from, when that is another one than the content (publish.ts, rollback). */
+  scriptsFrom?: number;
 }
 
 const j = <T>(s: string | null | undefined, d: T): T => {
@@ -61,7 +70,7 @@ export const pageFromRow = (r: PageRow): Page => ({
 });
 export const entryFromRow = (r: EntryRow): Entry => ({
   id: r.id, type: r.type, locale: r.locale, slug: r.slug, title: r.title, group: r.grp, status: r.status === 'draft' ? 'draft' : 'published',
-  fields: j(r.fields, {}), sections: j(r.sections, []), seo: j(r.seo, {}), ...(r.date ? { date: r.date } : {}), order: r.ord, updatedAt: r.updated_at,
+  fields: readStored('entry', { fields: j(r.fields, {}) }).fields, sections: j(r.sections, []), seo: j(r.seo, {}), ...(r.date ? { date: r.date } : {}), order: r.ord, updatedAt: r.updated_at,
 });
 const mediaFromRow = (r: MediaRow): MediaItem => ({
   path: r.path, mime: r.mime, size: r.size, ...(r.width ? { width: r.width } : {}), ...(r.height ? { height: r.height } : {}),
@@ -115,7 +124,7 @@ export class Site {
     if (!s.locales.includes(s.defaultLocale)) s.locales.unshift(s.defaultLocale);
     this.db.transaction(() => {
       this.setMeta('settings', JSON.stringify(storedSettings(s)));
-      this.setMeta('tokens', JSON.stringify(defaultTokens(preset)));
+      this.setMeta('tokens', JSON.stringify(storedTokens(defaultTokens(preset), new Map())));
       this.setMeta('created_at', this.iso());
     });
   }
@@ -131,8 +140,7 @@ export class Site {
     const b = before === undefined ? null : typeof before === 'string' ? before : JSON.stringify(before);
     const a = after === undefined ? null : typeof after === 'string' ? after : JSON.stringify(after);
     if (a === b) return;
-    this.db.run('INSERT INTO revisions(at, actor, entity, entity_id, before, after, step, step_actor, undoes) VALUES(?,?,?,?,?,?,?,?,?)',
-      this.iso(), by, entity, id, b, a, this.step?.id ?? null, this.step?.actor ?? null, this.step?.undoes ?? null);
+    addRevision(this.db, { at: this.iso(), actor: by, entity, entityId: id, before: b, after: a, step: this.step?.id, stepActor: this.step?.actor, undoes: this.step?.undoes });
   }
 
   // ---- rules between records ----
@@ -169,11 +177,15 @@ export class Site {
     if (raw === undefined) fail('not_a_site', `Site "${this.slug}" is not set up yet.`, 'Create it with site.create (or `keelzen init`).');
     return SettingsSchema.parse(readStored('settings', JSON.parse(raw!)));
   }
-  /** `stored`: settings that were saved before and come back. Their links are taken as they are. */
+  /** `stored`: settings that were saved before and come back. Their links and hours are taken as they are. */
   setSettings(by: string, next: Settings, { stored = false }: { stored?: boolean } = {}): void {
     const before = this.meta('settings');
     const s = SettingsSchema.parse(next);
-    if (!stored) checkSettingsLinks(before === undefined ? undefined : this.settings(), s);
+    if (!stored) {
+      const was = before === undefined ? undefined : this.settings();
+      checkSettingsLinks(was, s);
+      checkHours(was?.business, s.business);
+    }
     const text = JSON.stringify(storedSettings(s));
     const write = () => this.db.transaction(() => {
       this.setMeta('settings', text);
@@ -185,13 +197,14 @@ export class Site {
     if (before !== undefined && languages(this.settings()) !== languages(s)) this.asOne(write); else write();
   }
   tokens(): Tokens {
-    return TokensSchema.parse(JSON.parse(this.meta('tokens') ?? JSON.stringify(defaultTokens())));
+    const raw = this.meta('tokens');
+    return raw === undefined ? defaultTokens() : TokensSchema.parse(readStored('tokens', JSON.parse(raw)));
   }
   setTokens(by: string, next: Tokens): void {
     const before = this.meta('tokens');
-    const t = TokensSchema.parse(next);
-    this.setMeta('tokens', JSON.stringify(t));
-    this.revise(by, 'tokens', 'site', before, JSON.stringify(t));
+    const t = JSON.stringify(storedTokens(TokensSchema.parse(next), this.fonts()));
+    this.setMeta('tokens', t);
+    this.revise(by, 'tokens', 'site', before, t);
   }
 
   // ---- pages ----
@@ -248,21 +261,22 @@ export class Site {
 
   // ---- sections ----
   section(id: string): string | undefined {
-    return this.db.get<{ html: string }>('SELECT html FROM sections WHERE id=?', id)?.html;
+    const row = this.db.get<{ html: string }>('SELECT html FROM sections WHERE id=?', id);
+    return row && readStored('section', row.html);
   }
   sectionIds(): string[] {
     return this.db.all<{ id: string }>('SELECT id FROM sections ORDER BY id').map((r) => r.id);
   }
   putSection(by: string, id: string, html: string): void {
-    const before = this.section(id);
-    this.db.run('INSERT INTO sections(id, html, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET html=excluded.html, updated_at=excluded.updated_at', id, html, this.iso());
-    this.revise(by, 'section', id, before, html);
+    const before = this.section(id), next = storedHtml(html);
+    this.db.run('INSERT INTO sections(id, html, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET html=excluded.html, updated_at=excluded.updated_at', id, next, this.iso());
+    this.revise(by, 'section', id, before && storedHtml(before), next);
   }
   deleteSection(by: string, id: string): void {
     const before = this.section(id);
     if (before === undefined) return;
     this.db.run('DELETE FROM sections WHERE id=?', id);
-    this.revise(by, 'section', id, before, undefined);
+    this.revise(by, 'section', id, storedHtml(before), undefined);
   }
   /** Pages and entries whose section list contains `id`. */
   sectionUsers(id: string): string[] {
@@ -275,19 +289,19 @@ export class Site {
   // ---- components ----
   components(): Map<string, ComponentRec> {
     return new Map(this.db.all<{ name: string; html: string; description: string | null }>('SELECT name, html, description FROM components ORDER BY name')
-      .map((r) => [r.name, { html: r.html, ...(r.description ? { description: r.description } : {}) }]));
+      .map((r) => [r.name, readStored('component', { html: r.html, ...(r.description ? { description: r.description } : {}) })]));
   }
   putComponent(by: string, name: string, rec: ComponentRec): void {
-    const before = this.components().get(name);
+    const before = this.components().get(name), next = storedComponent(rec);
     this.db.run('INSERT INTO components(name, html, description, updated_at) VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET html=excluded.html, description=excluded.description, updated_at=excluded.updated_at',
-      name, rec.html, rec.description ?? null, this.iso());
-    this.revise(by, 'component', name, before, rec);
+      name, next.html, rec.description ?? null, this.iso());
+    this.revise(by, 'component', name, before && storedComponent(before), next);
   }
   deleteComponent(by: string, name: string): void {
     const before = this.components().get(name);
     if (!before) return;
     this.db.run('DELETE FROM components WHERE name=?', name);
-    this.revise(by, 'component', name, before, undefined);
+    this.revise(by, 'component', name, storedComponent(before), undefined);
   }
 
   // ---- menus ----
@@ -381,17 +395,16 @@ export class Site {
       `INSERT INTO entries(id, type, locale, slug, title, grp, status, fields, sections, seo, date, ord, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET type=excluded.type, locale=excluded.locale, slug=excluded.slug, title=excluded.title, grp=excluded.grp, status=excluded.status,
        fields=excluded.fields, sections=excluded.sections, seo=excluded.seo, date=excluded.date, ord=excluded.ord, updated_at=excluded.updated_at`,
-      e.id, e.type, e.locale, e.slug, e.title, e.group, e.status, JSON.stringify(e.fields), JSON.stringify(e.sections), JSON.stringify(e.seo), e.date ?? null, e.order, e.updatedAt,
+      e.id, e.type, e.locale, e.slug, e.title, e.group, e.status, JSON.stringify(storedEntry(e).fields), JSON.stringify(e.sections), JSON.stringify(e.seo), e.date ?? null, e.order, e.updatedAt,
     );
-    const { updatedAt: _a, ...b } = before ?? ({} as Entry);
-    const { updatedAt: _b, ...a } = e;
-    this.revise(by, 'entry', e.id, before ? b : undefined, a);
+    const text = ({ updatedAt: _, ...x }: Entry) => storedEntry(x);
+    this.revise(by, 'entry', e.id, before && text(before), text(e));
   }
   deleteEntry(by: string, id: string): void {
     const before = this.entry(id);
     if (!before) return;
     this.db.run('DELETE FROM entries WHERE id=?', id);
-    this.revise(by, 'entry', id, before, undefined);
+    this.revise(by, 'entry', id, storedEntry(before), undefined);
   }
 
   // ---- media ----
@@ -415,6 +428,46 @@ export class Site {
     if (!before) return;
     this.db.run('DELETE FROM media WHERE path=?', path);
     this.revise(by, 'media', path, before, undefined);
+  }
+
+  // ---- fonts ----
+  private defs<T>(table: 'fonts' | 'scripts'): Map<string, T> {
+    return new Map(this.db.all<{ id: string; def: string }>(`SELECT id, def FROM ${table} ORDER BY id`).map((r) => [r.id, JSON.parse(r.def) as T]));
+  }
+  private putDef(table: 'fonts' | 'scripts', id: string, def: unknown): void {
+    this.db.run(`INSERT INTO ${table}(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at`, id, JSON.stringify(def), this.iso());
+  }
+  fonts(): Map<string, SiteFont> {
+    return this.defs('fonts');
+  }
+  putFont(by: string, id: string, def: SiteFont): void {
+    const before = this.fonts().get(id);
+    this.putDef('fonts', id, def);
+    this.revise(by, 'font', id, before, def);
+  }
+  deleteFont(by: string, id: string): void {
+    const before = this.fonts().get(id);
+    if (!before) return;
+    this.db.run('DELETE FROM fonts WHERE id=?', id);
+    this.revise(by, 'font', id, before, undefined);
+  }
+
+  // ---- scripts: the only two ways to write one, both for an admin alone ----
+  scripts(): Map<string, SiteScript> {
+    return this.defs('scripts');
+  }
+  putScript(actor: Actor, id: string, def: SiteScript): void {
+    requireAdmin(actor, id);
+    const before = this.scripts().get(id);
+    this.putDef('scripts', id, def);
+    this.revise(actor.name, 'script', id, before, def);
+  }
+  deleteScript(actor: Actor, id: string): void {
+    requireAdmin(actor, id);
+    const before = this.scripts().get(id);
+    if (!before) return;
+    this.db.run('DELETE FROM scripts WHERE id=?', id);
+    this.revise(actor.name, 'script', id, before, undefined);
   }
 
   // ---- redirects ----
@@ -448,7 +501,7 @@ export class Site {
       settings: this.settings(),
       tokens: this.tokens(),
       pages: this.pages(),
-      sections: new Map(this.db.all<{ id: string; html: string }>('SELECT id, html FROM sections').map((r) => [r.id, r.html])),
+      sections: new Map(this.db.all<{ id: string; html: string }>('SELECT id, html FROM sections').map((r) => [r.id, readStored('section', r.html)])),
       components: this.components(),
       menus: this.menus(),
       forms: this.forms(),
@@ -456,6 +509,8 @@ export class Site {
       entries: this.entries(),
       redirects: this.redirects(),
       media: new Map(this.mediaList().map((m) => [m.path, m])),
+      fonts: this.fonts(),
+      scripts: this.scripts(),
     };
   }
 }

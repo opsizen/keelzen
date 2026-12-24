@@ -20,7 +20,7 @@ export default function Redirects() {
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await run(async () => {
-      try { return await site.call('redirects.set', { from: f.from.trim(), to: f.to.trim(), code: Number(f.code) }); } catch (x) { setErrs(fieldErrors(x)); throw x; }
+      try { return await site.call('redirects.set', { from: f.from.trim(), to: f.to.trim(), code: Number(f.code) }); } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
     });
     if (r) { setF({ from: '', to: '', code: '301' }); setErrs({}); list.reload(); }
   };

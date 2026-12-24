@@ -1,18 +1,21 @@
 // UI strings of public pages (form labels, errors, 404, chrome) by key. English is the source language; add a locale by
-// adding locales/<tag>.json with the same keys. Missing keys fall back to English, then to the key itself.
+// adding locales/<tag>.json and access/<tag>.json (access.ts) with the same keys. Missing keys fall back to English, then to the key itself.
 import en from './locales/en.json' with { type: 'json' };
 import vi from './locales/vi.json' with { type: 'json' };
 import type { Localized } from '../core/schema.js';
 
 export type MessageKey = keyof typeof en;
-const DICTS: Record<string, Record<string, string>> = { en, vi };
+type Dicts = Record<string, Record<string, string>>;
+export const MESSAGES = { en, vi };
 
-export const uiLocales = () => Object.keys(DICTS);
+export const uiLocales = () => Object.keys(MESSAGES);
 
 /** Translate `key` for `locale` ("es-MX" falls back to "es", then English). `{name}` placeholders are replaced from `vars`. */
-export function t(locale: string, key: MessageKey | string, vars: Record<string, string | number> = {}): string {
+export const t = (locale: string, key: MessageKey | string, vars?: Record<string, string | number>): string => translate(MESSAGES, locale, key, vars);
+
+export function translate(dicts: Dicts, locale: string, key: string, vars: Record<string, string | number> = {}): string {
   const lang = locale.split('-')[0]!;
-  const raw = DICTS[locale]?.[key] ?? DICTS[lang]?.[key] ?? (en as Record<string, string>)[key] ?? key;
+  const raw = dicts[locale]?.[key] ?? dicts[lang]?.[key] ?? dicts.en?.[key] ?? key;
   return raw.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
 }
 

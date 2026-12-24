@@ -6,7 +6,7 @@
 //   anything else    handed back to the assets binding, which answers with 404.html (not_found_handling: 404-page)
 // Bundled by esbuild into one ES module. Keep it light: the free plan allows 10 ms CPU per request.
 import { KzError } from '../../core/errors.js';
-import { validateSubmission, type ResolvedForm } from '../../core/forms.js';
+import { pageSent, validateSubmission, type ResolvedForm } from '../../core/forms.js';
 import { parseLeadBody } from '../../core/lead-body.js';
 import { leadEmail, resendMailer, webhookMailer, type MailMessage, type Mailer } from '../../core/notify.js';
 import { FORMS_GLOBAL, isoInZone, type FormsFile, type NotifyVar } from './shared.js';
@@ -75,7 +75,6 @@ function notifyVar(env: Env): NotifyVar {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const safePath = (p: unknown) => (typeof p === 'string' && p.startsWith('/') && !p.startsWith('//') && !p.includes('\\') ? p.slice(0, 500) : '/');
 
 async function hashHex(s: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
@@ -174,7 +173,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
     const forms = loadForms(deps);
     const { file } = forms;
     const formId = typeof body._form === 'string' ? body._form : '';
-    const page = safePath(body._kz_page);
+    const page = pageSent(body._kz_page) ?? '/';
     const backTo = (id: string | null) => {
       if (wantsJson) return json({ ok: true, id });
       // Static pages carry the success text hidden; the fragment shows it through CSS :target (no JS needed).
@@ -211,7 +210,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
     if (!(e instanceof KzError)) console.error('lead failed', String((e as Error)?.stack ?? e));
     const status = err.code === 'rate_limited' ? 429 : err.code === 'too_large' ? 413 : err.code === 'internal' || err.code === 'forms_missing' ? 500 : 400;
     if (wantsJson) return json({ ok: false, error: err.toJSON() }, status);
-    const back = escHtml(safePath(body._kz_page));
+    const back = escHtml(pageSent(body._kz_page) ?? '/');
     return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(err.message)}</title><body style="font:16px/1.6 system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem"><p>${escHtml(err.message)}</p><p><a href="${back}">←</a></p></body></html>`,
       { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': STRICT_CSP, 'cache-control': 'no-store' } });
   }

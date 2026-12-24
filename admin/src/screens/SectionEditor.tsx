@@ -1,8 +1,8 @@
 // Section editor: the texts, links and pictures of the section as plain fields, or its HTML; live draft preview, inline errors with
 // their fix, and the validation issues that point at this section. Save with Ctrl+S.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { errText } from '../lib/api';
 import { saveOver, useSaveKey, useUnsaved } from '../lib/editing';
+import { told } from '../lib/refused';
 import { siteHref } from '../lib/router';
 import { editsFit, sectionTexts, textPatch, type TextField, type TextGroup } from '../lib/sectionText';
 import { useSession, useSite } from '../lib/session';
@@ -91,7 +91,7 @@ export default function SectionEditor({ pageId, sectionId }: { pageId: string; s
       void checkIssues();
     } catch (e) {
       setError(e);
-      toast(errText(e), 'bad');
+      toast(told(e, t), 'bad');
     } finally { setBusy(false); }
   };
   useSaveKey(() => void save());

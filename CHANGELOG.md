@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.0.3 — 2026-12-24
+
+- You can show a video on a page: `<kz-video webm="…" mp4="…" poster="…">` is a silent loop that starts after the page has loaded, rests off the screen and has a button to stop it; with `controls` it is a player that loads nothing before somebody presses play. With reduced motion, Save-Data or no JavaScript people see the poster. The **Media** screen takes MP4 and WebM files up to 15 MB, plays them and has the finished tag to copy. See `docs/motion.md`.
+- You can let a page move while people scroll, without a script: `data-kz-in="up"` for a part that comes in, `data-kz-in-children` for a group one after the other, `data-kz-scroll` for what follows the scroll, and `data-kz-pin` for a scene that stays while its steps take turns. The movement is short and calm, one setting on the **Design** screen changes it for the whole site, and with reduced motion, without JavaScript and on paper everything is there at once.
+- You can let one page fade into the next: **Settings**, or `site.update {"patch":{"pageTransitions":true}}`. It is off until you choose it.
+- You get videos and big files faster when only a part of them is asked for: files under `/media/` answer range requests (206), which Safari needs to play a video at all.
+- You can give a site its own typeface: add its WOFF2 files under **Fonts of this site** on the **Design** screen or with `fonts.upload`, and choose it like a built-in one. Weights, letters and sizes are read from the file, variable fonts included; a page loads only the files its text needs, from your own domain, and the text does not jump when they arrive. The licence is kept with the font.
+- You can give a site a script of its own, for example for a logo that moves: `scripts.set` stores one file that defines custom elements, and everybody who edits pages can use `<my-logo></my-logo>` in a section. It is part of the draft, of every version and of the static export. Only the scope `admin` can set, read, delete or bring back a script; connected apps never can. After a rollback or a restore with another key the scripts stay as they are, and the answer names those that differ. `docs/fonts-and-scripts.md` has the details.
+- You can open a preview without trusting what runs in it: the page has an origin of its own, so nothing on it can reach the key or the window of the admin. The addresses of its draft pictures carry a ticket that is valid for two hours.
+- You are told about a custom element in a section or component that no script of the site defines (`element_undefined` of `validate`).
+- You sign in to the admin with email and password: an admin invites each person on the new screen **People** or with `people.invite`, with a role and for one site or all, and passes on a link that works once, for 7 days. When the site sends email through Cloudflare or Resend, the link goes out by itself. The person chooses a password, and the journal names them from then on. A new link is the way to a new password. [docs/people.md](docs/people.md) has the steps and what keeps others out.
+- You start with your own access: the setup page takes your name, email and password and signs you in. The admin token it shows stays for agents. Tokens and connected apps from before go on working, and a token still opens the admin with **Use an access token**.
+- You see where you are signed in, with your name at the top of the admin, and sign out there on any device. An admin signs somebody out everywhere, changes the role or removes them, and it counts with the next click, also for the apps they connected. After a backup was put back, `people.signOut {"everybody":true}` ends the sessions and links it brought back.
+- You connect ChatGPT or Claude with your email and password too. The app acts for you: it never may more than you may, also when your role becomes smaller later.
+- You get the admin in the language of your browser at the first visit, when it is one the admin speaks.
+- You can go back from this version as well, to every release since 1.0.0, and go on publishing there: videos show the words between their tags, your own typeface a built-in one of its kind, and all of it is there again after the next upgrade. Signing in with email and password needs this version, so `--upgrade` and `--rollback` tell you to keep a token with the scope `admin`. `docs/upgrade.md` has the details.
+- You can write `scroll-behavior`, `overscroll-behavior` and `transition-behavior` in the site's stylesheet. `theme.setCss` refused them as script-like, because it took them for the old property `behavior`.
+- You start at the top when you open another screen of the admin from the side menu, also when the one before was scrolled down.
+- You are asked about unsaved text by the first press on Back, also after you chose **Cancel** once. Before, that press did nothing you could see.
+- You read in the messages of the admin what a person can do: a required field has the name it has on the screen, and an address in use names the page that has it, without the calls that are meant for agents. The dialog for a new page says that an empty slug is made from the title.
+- You can type right after you added an item or a sub-item on the **Menus** screen: the cursor is in its label. Before, it stayed on the button, and a space added one more empty row.
+- You get the setup page in the language of your browser, English or Vietnamese.
+- You can close an open sub-menu of the header with Escape, and a screen reader says whether it is open.
+- You get a footer in even rows: with four columns or more the last one no longer stands alone in a second row, and each day of the opening hours stays on one line.
+- You are told at once when `pages.create`, `pages.update`, `entries.create` or `entries.update` gets a share image, a `canonical` or a `schema` that no page can use, as `seo.set` did already.
+- You decide who gets the emails about new requests: saving other settings of the mail leaves that as it is, and when the business has another email by now, the dialog names both and asks. Before, a save with an empty **Who gets it** moved the requests to the new address without a word. Agents send the address you agreed to as `businessEmail` with `notifications.set`.
+- You can redirect an old address with a space, typed or as `%20`: `/old price.html`, `/files/menu%20(1).pdf`. `redirects.set` refused it.
+- You are told at once when opening hours have a time that no clock shows, like `99:99`. Hours that were stored before stay, and `validate` names them.
+- You read the page that a request came from on one line of the email, also when somebody sends the form with a line break in it.
+- You get requests only through forms that you published. Before, a form that was only in the draft told strangers its fields and took their messages, also before the first publish. In the preview you try it as before.
+
 ## 1.0.2 — 2026-12-24
 
 - You can build a new website without anybody seeing its starter page: until the first publish visitors get a plain page that says "This website is not published yet", which search engines do not keep, and there is no sitemap. The preview shows the draft as before. The setup page, `site.create` and `keelzen init` no longer publish. A site that was published stays public after the upgrade.

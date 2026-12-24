@@ -86,7 +86,8 @@ export function useUnsaved(dirty: boolean): () => Promise<boolean> {
   const t = useT();
   const confirm = useConfirm();
   const ask = useCallback(() => confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') }), [confirm, t]);
-  // In the same step as the screen: once it says that everything is saved, nothing asks any more, also on a slow computer.
+  // In the same step as the screen: once it says that everything is saved, nothing asks any more, also on a slow computer. And React runs it
+  // again for somebody who agreed to leave and goes back before the next screen has loaded: the hidden form comes back with its text.
   useLayoutEffect(() => {
     if (!dirty) return;
     const off = setGuard(() => ask()); // a function of its own for each form

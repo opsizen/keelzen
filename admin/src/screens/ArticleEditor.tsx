@@ -1,9 +1,10 @@
 // Article editor: every field of an article on its own page, draft preview, Save draft and Publish. The form follows the fields of
 // the item type, so fields that somebody added to the blog are there too.
 import { lazy, Suspense, useRef, useState } from 'react';
-import { ApiError, errText, type OpResult } from '../lib/api';
+import { ApiError, type OpResult } from '../lib/api';
 import { articleFiles, articleForm, articleInput, mergeForm, sameForm, type ArticleForm } from '../lib/article';
 import { updateEntry, useSaveKey, useUnsaved } from '../lib/editing';
+import { told } from '../lib/refused';
 import { replaceRoute, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
@@ -64,6 +65,8 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   const set = (patch: Partial<ArticleForm>) => setForm((f) => ({ ...f, ...patch }));
   const setField = (name: string, v: unknown) => setForm((f) => ({ ...f, fields: { ...f.fields, [name]: v } }));
 
+  const nameOf = (f: TypeField) => (FIELD_WORDS[f.name] === f.label ? t('blog.field.' + f.name) : f.label);
+  const names = Object.fromEntries(type.fields.map((f) => [`fields.${f.name}`, nameOf(f)]));
   const mayOverwrite = (now: Entry) => confirm(t('blog.confirmOverwrite', { when: fmt.date(now.updatedAt) }), { danger: true, ok: t('common.overwrite') });
   /** The editor goes on with what the server has now; `next` is the form that was sent. */
   const adopt = (r: Entry, next: ArticleForm) => {
@@ -90,9 +93,9 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
     setErrs({});
     setError(undefined);
     try { await fn(); } catch (e) {
-      setErrs(fieldErrors(e));
+      setErrs(fieldErrors(e, t));
       setError(e);
-      toast(errText(e), 'bad');
+      toast(told(e, t, names), 'bad');
     } finally { setBusy(null); }
   };
   const save = () => work('save', async () => { if (await store()) toast(t('common.saved')); });
@@ -145,7 +148,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   const answer = (yes: boolean) => { ask?.answer(yes); setAsk(undefined); };
   useSaveKey(() => { if (dirty) void save(); });
 
-  const label = (f: TypeField) => (FIELD_WORDS[f.name] === f.label ? t('blog.field.' + f.name) : f.label) + (f.required ? ' *' : '');
+  const label = (f: TypeField) => nameOf(f) + (f.required ? ' *' : '');
   const input = (f: TypeField) => {
     const v = form.fields[f.name];
     const text = String(v ?? '');
@@ -174,7 +177,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
           <Btn icon="check" busy={busy === 'save'} disabled={!dirty || !!busy} onClick={save}>{t('blog.saveDraft')}</Btn>
           {s.can('publish') && <Btn kind="pri" icon="rocket" busy={busy === 'publish'} disabled={!!busy} onClick={publish}>{t('publish.publish')}</Btn>}
         </>} />
-      {error ? <ErrorBox error={error} /> : null}
+      {error ? <ErrorBox error={error} labels={names} /> : null}
       <div className="split">
         <div className="stack">
           <Card>

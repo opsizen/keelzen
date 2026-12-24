@@ -31,7 +31,7 @@ kbd{font:600 11px/1 var(--f);border:1px solid var(--line-2);border-bottom-width:
 .skip{position:absolute;left:-999px;top:8px;background:var(--surface);padding:8px 12px;z-index:100}.skip:focus{left:8px}
 .ic{flex:none}
 .grow{flex:1 1 auto;min-width:0}
-.row{display:flex;align-items:center;gap:8px}.row.wrap{flex-wrap:wrap}.row.end{align-items:flex-end}.row.between{justify-content:space-between}
+.row{display:flex;align-items:center;gap:8px}.row.wrap{flex-wrap:wrap}.row.end{align-items:flex-end}.row.between{justify-content:space-between}.row.end-x{justify-content:flex-end}
 .stack{display:flex;flex-direction:column;gap:16px;min-width:0}
 .sub{color:var(--muted);font-size:12.5px}.block{display:block}.nowrap{white-space:nowrap}
 .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -54,6 +54,7 @@ kbd{font:600 11px/1 var(--f);border:1px solid var(--line-2);border-bottom-width:
 .search-btn:hover{border-color:var(--muted)}
 .who{display:flex;align-items:center;gap:8px;padding-left:10px;border-left:1px solid var(--line)}
 .who b{display:block;font-size:13px;line-height:1.2}.who small{display:block;color:var(--muted);font-size:11.5px;line-height:1.2}
+button.me{display:flex;align-items:center;gap:8px;border:0;border-radius:var(--r-sm);background:none;padding:3px 6px;margin:0 -2px;font:inherit;color:inherit;text-align:left;cursor:pointer}button.me:hover{background:var(--surface-2)}
 .avatar{width:30px;height:30px;border-radius:50%;background:var(--brand-soft);color:var(--ink);display:grid;place-items:center;font-weight:700}
 .icon-btn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:var(--r-sm);border:0;background:transparent;color:var(--muted);cursor:pointer;flex:none}
 .icon-btn:hover:not(:disabled){background:var(--surface-2);color:var(--ink)}.icon-btn:disabled{opacity:.35;cursor:default}
@@ -179,7 +180,8 @@ code.token{padding:8px;font-size:13px;word-break:break-all}
 .media-card:hover{border-color:var(--muted)}
 .media-card img,.media-card .file{width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--surface-2);display:grid;place-items:center;color:var(--muted)}
 .cap{display:flex;flex-direction:column;padding:8px 10px;gap:1px;min-width:0}.cap b{font-size:12.5px;font-weight:600}.cap small{color:var(--muted);font-size:11.5px}
-.media-edit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.media-edit img{width:100%;border-radius:var(--r-sm);background:var(--surface-2)}
+.media-card .film{position:relative;display:grid;place-items:center;aspect-ratio:4/3;background:var(--surface-2)}.media-card .film video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.media-card .film svg{position:relative;padding:6px;box-sizing:content-box;border-radius:50%;background:rgb(0 0 0/.6);color:#fff}
+.media-edit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.media-edit img,.media-edit video{width:100%;border-radius:var(--r-sm);background:var(--surface-2)}
 
 /* menus */
 .menu-edit{display:flex;flex-direction:column;gap:6px;margin:10px 0}
@@ -256,7 +258,14 @@ dialog.palette{width:min(640px,calc(100vw - 24px));margin-top:12vh}
 .pal-list li{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--r-sm);cursor:pointer}.pal-list li.on{background:var(--brand-soft)}
 .pal-list li .sub{max-width:45%}.pad{padding:12px}
 
+.devices li{padding:10px 0}
+
 /* login */
+.secret{position:relative;display:block}.secret .inp{padding-right:76px}
+.secret button{position:absolute;right:3px;top:3px;height:calc(100% - 6px);min-width:64px;padding:0 10px;border:0;border-radius:5px;background:var(--surface);color:var(--info);font:600 12.5px var(--f);cursor:pointer}
+.login-card .inp{height:44px;font-size:16px}.login-card .inp.sm{height:32px;font-size:13px}.login-card>.btn{height:44px;font-size:15px}
+.login-card p{margin:0}.login-card .inp[readonly]{background:var(--surface-2);color:var(--ink-2)}
+.login-card .alert{font-size:13.5px}.login-card .alert a{color:inherit;text-decoration:underline}
 .login{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px 16px}
 .login-card{width:min(440px,100%);padding:28px;display:flex;flex-direction:column;gap:14px}
 .login-card h1{font-size:20px}.login-card .sub{margin:-6px 0 0;font-size:13.5px}

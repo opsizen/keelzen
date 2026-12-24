@@ -45,12 +45,15 @@ function pickName(v: Localized, locale: string, def: string): string {
   return v[locale] ?? v[def] ?? Object.values(v)[0] ?? '';
 }
 
-/** A form as visitors see it: from the published snapshot (draft when the form was never published), options and opening hours resolved. */
-export function liveForm(site: Site, id: string): ResolvedForm | undefined {
+/**
+ * A form as visitors see it: from the published snapshot, options and opening hours resolved. A form of the draft is none of theirs.
+ * `draft`: also one that was never published, for somebody who may see the draft, and for a request that was already taken.
+ */
+export function liveForm(site: Site, id: string, { draft: withDraft = false }: { draft?: boolean } = {}): ResolvedForm | undefined {
   const live = loadPublished(site);
   const fromLive = live?.forms.get(id);
   if (fromLive && live) return resolveFormDef(fromLive, formEntries(live));
-  const draft = site.forms().get(id);
+  const draft = withDraft ? site.forms().get(id) : undefined;
   return draft ? resolveFormDef(draft, formEntries(site.loadDraft())) : undefined;
 }
 
@@ -68,7 +71,7 @@ export function placedForms(site: Site): FormDef[] {
 
 /** Site meta: the business email that an admin approved as recipient of leads; "" = none. */
 const APPROVED_EMAIL = 'notify.business_email';
-const businessEmail = (s: SiteData['settings']): string => (typeof s.business?.email === 'string' && s.business.email.includes('@') ? s.business.email : '');
+export const businessEmail = (s: SiteData['settings']): string => (typeof s.business?.email === 'string' && s.business.email.includes('@') ? s.business.email : '');
 const notifying = (s: SiteData['settings']) => (s.notifications?.provider ?? 'none') !== 'none';
 
 /**

@@ -97,6 +97,8 @@ describe('validateSubmission', () => {
     const r = validateSubmission(booking, { ...good, _kz_locale: 'fr', _kz_page: '//evil.example/x' }, opts());
     expect(r.locale).toBe('en');
     expect(r.page).toBeNull();
+    const page = (sent: string) => validateSubmission(booking, { ...good, _kz_page: sent }, opts()).page;
+    expect(['/book\nPage: /x', ' /book\r\n', '/\n/evil.example', '\t/book', '/a\\b', 'book'].map(page)).toEqual(['/bookPage: /x', '/book', null, '/book', null, null]);
     const contact: ResolvedForm = { id: 'c', fields: [{ name: 'message', type: 'textarea', label: 'Message' }] };
     expect(errorOf(() => validateSubmission(contact, {}, opts())).code).toBe('lead_empty');
   });

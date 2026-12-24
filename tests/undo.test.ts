@@ -698,7 +698,7 @@ describe('replaced pictures', () => {
     await expectShown('red', oldCover);
     // The draft preview shows the picture of the draft in the background too.
     const preview = await env.get('/_kz/preview/?site=demo', 'demo.test', { authorization: `Bearer ${env.token(['read'])}` });
-    expect(await preview.text()).toMatch(/\.a\{background:url\(\/media\/bg\.svg\?v=[0-9a-f]{16}\)\}/);
+    expect(await preview.text()).toMatch(/\.a\{background:url\(\/media\/bg\.svg\?v=[0-9a-f]{16}&ticket=[\w.-]+\)\}/);
     await env.ok('publish');
     await expectShown('blue', newCover);
     expect(await live()).toContain('.d{background:url(#dots)}img[src="/media/bg.svg"]{border:0}');

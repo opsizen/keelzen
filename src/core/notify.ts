@@ -3,7 +3,7 @@
 import { KzError } from './errors.js';
 import { escHtml } from './util.js';
 import { formatTime, pick, t } from '../i18n/index.js';
-import { EMAIL_RE, optionLabel, type FormDef, type FormField } from './forms.js';
+import { EMAIL_RE, optionLabel, pageSent, type FormDef, type FormField } from './forms.js';
 
 export interface MailMessage { to: string[]; from: string; replyTo?: string; subject: string; text: string; html?: string }
 export interface Mailer {
@@ -132,7 +132,8 @@ export function leadEmail(def: FormDef, lead: LeadForEmail, site: SiteForEmail):
   const custom = def.notify?.subject ? pick(def.notify.subject, L, L) : '';
   const subject = cap((custom ? fill(custom, vars(def, lead, site, L)) : t(L, name ? 'email.subject_named' : 'email.subject', { kind, site: site.name, name })).replace(/[\r\n]+/g, ' ').slice(0, 200));
   const rows = leadRows(def, lead.fields, L, L);
-  const pageUrl = lead.page ? (site.origin ? site.origin.replace(/\/$/, '') + lead.page : lead.page) : '';
+  const page = pageSent(lead.page); // a lead that was stored before 1.0.3 may still have a line break there
+  const pageUrl = page ? (site.origin ? site.origin.replace(/\/$/, '') + page : page) : '';
   const meta = [
     { label: t(L, 'email.received'), value: moment(lead.createdAt, L, site.timezone) },
     { label: t(L, 'email.language'), value: lead.locale },

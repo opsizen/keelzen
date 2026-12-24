@@ -1,6 +1,7 @@
 // Pages of the platform itself, which no site styles: the first-run setup, the approval of an app that asks for access (oauth.ts),
 // /admin on a server without the built admin, and what visitors see before the first publish. All but the last wear the icon and the
 // colours of the admin (admin/src/styles.css). They need no other file: the CSP allows them none.
+import type { Context } from 'hono';
 import { escHtml } from '../core/util.js';
 import { t, uiLocales } from '../i18n/index.js';
 
@@ -16,6 +17,7 @@ h1{margin:1.25rem 0 .5rem;font-size:1.5rem;line-height:1.25}
 a{color:#1d4ed8}
 label{display:grid;gap:.3rem;margin:1rem 0;font-weight:600}
 small{color:#5b6474;font-weight:400}
+summary{margin:1rem 0;cursor:pointer;color:#1d4ed8}
 input{width:100%;font:inherit;font-weight:400;color:inherit;padding:.55rem .7rem;border:1px solid #b6bdc6;border-radius:7px}
 button{font:inherit;font-weight:600;padding:.6rem 1.2rem;border:0;border-radius:7px;background:#c23c20;color:#f7f4ee;cursor:pointer}
 button:hover{background:#a33119}
@@ -39,6 +41,16 @@ legend{padding:0;font-weight:600}
 code,pre{background:#f7f4ee;border-radius:6px}
 code{padding:.1rem .35rem}
 pre{margin:.5rem 0 1rem;padding:.8rem 1rem;white-space:pre-wrap}`;
+
+/** The language of such a page: the one that the link asks for (`wish`), else the first of the browser's that Keelzen speaks. */
+export function pageLocale(c: Context, wish?: string): string {
+  const accepted = (c.req.header('accept-language') ?? '').split(',').map((x) => { const [tag, q] = x.trim().split(/\s*;\s*q=/); return { tag: tag!, q: q === undefined ? 1 : Number(q) || 0 }; }).sort((a, b) => b.q - a.q).map((x) => x.tag);
+  for (const tag of [...(wish ?? '').split(' '), ...accepted]) {
+    const lang = tag.toLowerCase().split('-')[0]!;
+    if (uiLocales().includes(lang)) return lang;
+  }
+  return 'en';
+}
 
 /** `body` is HTML; the caller escapes what comes from outside. */
 export function platformPage(title: string, body: string, lang = 'en'): string {

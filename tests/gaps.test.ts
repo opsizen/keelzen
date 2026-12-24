@@ -137,7 +137,7 @@ describe('G5 opening hours with unknown days', () => {
     expect((await (await env.get('/llms.txt')).text())).not.toMatch(/Saturday|Closed/);
     await env.ok('site.update', { patch: { business: { hours: [{ days: ['Mo'], opens: '09:00', closes: '12:00' }, { days: ['Mo'], opens: '13:00', closes: '18:00' }, { days: ['Su'], closed: true }] } } });
     const two = await publishAndGet(env, '/contact');
-    expect(two.html).toMatch(/Monday<\/th><td>9:00 AM – 12:00 PM, 1:00 PM – 6:00 PM/);
+    expect(two.html).toMatch(/Monday<\/th><td>9:00 AM – 12:00 PM, <wbr>1:00 PM – 6:00 PM/);
     expect(two.html).toMatch(/Sunday<\/th><td>Closed/);
     expect(two.html).not.toContain('Tuesday');
     expect((await env.run('site.update', { patch: { business: { hours: [{ days: ['Mo'], opens: '09:00' }] } } })).error.code).toBe('invalid_input');

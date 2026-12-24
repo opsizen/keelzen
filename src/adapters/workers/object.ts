@@ -9,6 +9,7 @@ import { Platform } from '../../core/platform.js';
 import type { Ports } from '../../core/ports.js';
 import { PassthroughImages } from '../passthrough-images.js';
 import { BindingAssets } from './assets.js';
+import { unpackBrotli } from './brotli.js';
 import { SqliteBlob } from './blob-sqlite.js';
 import { hostMail } from './email.js';
 import { BindingImages } from './images.js';
@@ -50,6 +51,7 @@ export class KeelzenObject {
       fetcher: new WorkersFetcher(),
       assets: new BindingAssets(env.ASSETS),
       email: hostMail(env.EMAIL),
+      brotli: unpackBrotli,
       log,
     }, { analytics: analyticsOf(env.KEELZEN_ANALYTICS, 'cloudflare'), ...(env.KEELZEN_SETUP_KEY ? { setupKey: env.KEELZEN_SETUP_KEY } : { setupRefused: NO_SETUP_KEY }) });
     this.app = createApp(this.platform);

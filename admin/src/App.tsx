@@ -1,11 +1,13 @@
-// App shell: login gate, header (site, content language, UI language, who am I), side navigation, routes, command palette.
+// App shell: login gate (sign in, or open an invitation), header (site, content language, UI language, who am I), side navigation, routes,
+// command palette.
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, setUnauthorizedHandler, tokenStore, type Me } from './lib/api';
+import { ApiError, api, forgetMe, people, setUnauthorizedHandler, signedInAs, tokenStore, type Me } from './lib/api';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSession, useSite, type Session } from './lib/session';
-import { go, hasUnsaved, href, mayLeave, siteHref, useRoute } from './lib/router';
+import { go, hasUnsaved, href, mayLeave, replaceRoute, siteHref, useRoute } from './lib/router';
 import { I18nCtx, LANGS, initialLang, loadDict, makeFmt, saveLang, translate, useI18n, useT, type I18n } from './i18n';
-import { ConfirmProvider, ErrorBox, Foot, Icon, Loading, Logo, ToastProvider, useLoad, useOpenDialog } from './ui/kit';
+import { ConfirmProvider, ErrorBox, Foot, Icon, Loading, Logo, ToastProvider, useAction, useLoad, useOpenDialog } from './ui/kit';
 import { Login } from './screens/Login';
+import { Invited } from './screens/Invited';
 import { Dashboard } from './screens/Dashboard';
 import { navItems } from './lib/nav';
 
@@ -24,6 +26,8 @@ const Seo = lazy(() => import('./screens/Seo'));
 const Items = lazy(() => import('./screens/Items'));
 const Leads = lazy(() => import('./screens/Leads'));
 const Publish = lazy(() => import('./screens/Publish'));
+const People = lazy(() => import('./screens/People'));
+const Account = lazy(() => import('./screens/Account'));
 const Agents = lazy(() => import('./screens/Agents'));
 const Settings = lazy(() => import('./screens/Settings'));
 const Palette = lazy(() => import('./screens/Palette'));
@@ -54,37 +58,65 @@ export function App() {
 
 function Gate() {
   const [session, setSession] = useState<Session | null>(null);
-  const [state, setState] = useState<'checking' | 'login' | 'ready'>(() => (tokenStore.get() ? 'checking' : 'login'));
+  const [state, setState] = useState<'checking' | 'login' | 'ready'>(() => (signedInAs() ? 'checking' : 'login'));
   const [error, setError] = useState<unknown>();
-  /** The key ran out while a form had unsaved text. The screen stays, and the sign-in lies over it. */
-  const [ended, setEnded] = useState(false);
+  /** The access ended while a form had unsaved text, and was that of a person or a token. The screen stays, and the sign-in lies over it. */
+  const [ended, setEnded] = useState<ReturnType<typeof signedInAs>>(null);
   const route = useRoute();
+  const run = useAction();
   const t = useT();
-  const logout = useCallback(() => { tokenStore.clear(); setSession(null); setEnded(false); setState('login'); }, []);
-  const start = useCallback(async (token: string, remember?: boolean) => {
+  const leave = useCallback(() => { forgetMe(); setSession(null); setEnded(null); setState('login'); }, []);
+  const logout = useCallback(() => void run(async () => { await people.signOut(); leave(); }, ''), [run, leave]);
+  /** Whoever is signed in now, or comes with a token. */
+  const start = useCallback(async (token?: string, remember?: boolean) => {
     const [me, cmds] = await Promise.all([api.whoami(token), api.commands(token)]);
-    if (remember !== undefined) tokenStore.set(token, remember);
+    if (token && remember !== undefined) tokenStore.set(token, remember);
+    setError(undefined);
     setSession(makeSession(me as Me, cmds.commands, logout));
-    setEnded(false);
+    setEnded(null);
     setState('ready');
   }, [logout]);
   useEffect(() => {
-    setUnauthorizedHandler(() => { if (hasUnsaved()) { tokenStore.clear(); setEnded(true); } else logout(); });
-    const tok = tokenStore.get();
-    if (tok) start(tok).catch((e) => { setError(e); tokenStore.clear(); setState('login'); });
-  }, [start, logout]);
-  /** With another key; one for another site would open that site instead of the text. */
-  const again = async (token: string, remember: boolean) => {
+    // Whoever was in and is refused now: the session or token ended, or somebody signed in as another person in this browser.
+    setUnauthorizedHandler(() => {
+      if (hasUnsaved()) { setEnded(signedInAs()); return forgetMe(); }
+      setError(new ApiError({ code: 'unauthorized', message: t('auth.ended') }, 401));
+      leave();
+    });
+  }, [leave, t]);
+  useEffect(() => {
+    if (signedInAs()) start().catch((e) => { if (!(e instanceof ApiError && e.status === 401)) setError(e); leave(); });
+  }, [start, leave]);
+  const [first, secret] = route.parts;
+  if (first === 'invite') {
+    // The link stays in the address until it is used, so that it still works after a reload.
+    return <Invited key={secret} secret={secret ?? ''} onSignIn={() => replaceRoute(href())} onAccept={async (password, remember) => {
+      await people.accept(secret ?? '', password, remember);
+      setSession(null);
+      setState('checking');
+      replaceRoute(href());
+      await start().catch((e) => { setError(e); leave(); });
+    }} />;
+  }
+  /** Signed in again, over unsaved text. Access to another site would open that one in place of the text. */
+  const sameSite = async (token?: string) => {
     const { site } = await api.whoami(token);
-    if (site && site !== route.parts[1]) throw new Error(t('auth.otherSite', { site }));
-    await start(token, remember);
+    if (!site || site === route.parts[1]) return;
+    if (!token) await people.signOut();
+    throw new ApiError({ code: 'other_site', message: t('auth.otherSite', { site }) });
   };
   if (state === 'checking') return <Loading />;
-  if (state === 'login' || !session) return <Login initialError={error} onLogin={start} />;
+  if (state === 'login' || !session) return <Login initialError={error} onToken={start} onPassword={async (...typed) => { await people.signIn(...typed); await start(); }} />;
   return (
     <SessionCtx.Provider value={session}>
       <Shell />
-      {ended && <Over onClose={async () => { if (await mayLeave()) logout(); }}><Login initialError={new Error(t('auth.again'))} onLogin={again} /></Over>}
+      {ended && (
+        <Over onClose={async () => { if (await mayLeave()) leave(); }}>
+          <Login initialError={new Error(t('auth.again'))} keyFirst={ended === 'token'}
+            onToken={async (token, remember) => { await sameSite(token); await start(token, remember); }}
+            onPassword={async (...typed) => { await people.signIn(...typed); await sameSite(); await start(); }} />
+        </Over>
+      )}
     </SessionCtx.Provider>
   );
 }
@@ -110,7 +142,7 @@ function Shell() {
   if (route.parts[0] === 'sites' || !site) {
     return (
       <Frame site={undefined} instanceAdmin={instanceAdmin}>
-        <Suspense fallback={<Loading />}>{instanceAdmin ? <Sites /> : <ErrorBox error={new Error(t('sites.noAccess'))} />}</Suspense>
+        <Suspense fallback={<Loading />}>{route.parts[0] === 'people' && s.can('people.list') ? <People /> : instanceAdmin ? <Sites /> : <ErrorBox error={new Error(t('sites.noAccess'))} />}</Suspense>
       </Frame>
     );
   }
@@ -150,6 +182,7 @@ function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams 
     case 'items': el = <Items type={a} />; break;
     case 'leads': el = <Leads form={query.get('form') ?? undefined} />; break;
     case 'publish': el = <Publish />; break;
+    case 'people': el = <People site={site.slug} />; break;
     case 'agents': el = <Agents />; break;
     case 'settings': el = <Settings />; break;
     default: el = <ErrorBox error={new Error('Not found')} />;
@@ -164,6 +197,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
   const types = useContext(SiteCtx)?.types;
   const [menuOpen, setMenuOpen] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [account, setAccount] = useState(false);
   const main = useRef<HTMLElement>(null);
   useEffect(() => setMenuOpen(false), [route]);
   useEffect(() => {
@@ -173,7 +207,13 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, []);
-  const screen = site ? route.parts[2] ?? '' : 'sites';
+  const screen = site ? route.parts[2] ?? '' : route.parts[0] === 'people' ? 'people' : 'sites';
+  const me = (
+    <>
+      <span className="avatar" aria-hidden="true">{s.me.name.slice(0, 1).toUpperCase()}</span>
+      <span className="hide-sm"><b>{s.me.name}</b><small>{s.me.email ? t('role.' + s.me.scopes[0]) : s.me.scopes.join(', ')}{s.me.site ? ` · ${s.me.site}` : ''}</small></span>
+    </>
+  );
   return (
     <div className="app">
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); main.current?.focus(); }}>{t('common.skip')}</a>
@@ -193,8 +233,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
           </select>
         </label>
         <div className="who" title={`${s.me.name} · ${s.me.scopes.join(', ')}`}>
-          <span className="avatar" aria-hidden="true">{s.me.name.slice(0, 1).toUpperCase()}</span>
-          <span className="hide-sm"><b>{s.me.name}</b><small>{s.me.scopes.join(', ')}{s.me.site ? ` · ${s.me.site}` : ''}</small></span>
+          {s.me.email ? <button type="button" className="me" onClick={() => setAccount(true)} aria-label={t('account.open', { name: s.me.name })}>{me}</button> : me}
           <button type="button" className="icon-btn" onClick={async () => { if (await mayLeave()) s.logout(); }} aria-label={t('auth.logout')} title={t('auth.logout')}><Icon name="logout" size={17} /></button>
         </div>
       </header>
@@ -203,6 +242,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
         <div className="side-col">
           <nav className={'side' + (menuOpen ? ' open' : '')} aria-label={t('nav.label')}>
             {instanceAdmin && <a className={'nav' + (screen === 'sites' ? ' on' : '')} href={href('sites')}><Icon name="sites" />{t('nav.sites')}</a>}
+            {!site && s.can('people.list') && <a className={'nav' + (screen === 'people' ? ' on' : '')} href={href('people')}><Icon name="people" />{t('nav.people')}</a>}
             {site && navItems(s.can, types).map((n) => (
               <a key={n.id} className={'nav' + (screen === n.id ? ' on' : '')} href={siteHref(site, n.id)} aria-current={screen === n.id ? 'page' : undefined}>
                 <Icon name={n.icon} />{t('nav.' + (n.id || 'dashboard'))}
@@ -224,6 +264,7 @@ function Frame({ site, instanceAdmin, children }: { site: string | undefined; in
           <Foot />
         </main>
       </div>
+      {account && <Suspense fallback={null}><Account onClose={() => setAccount(false)} /></Suspense>}
       {palette && <Suspense fallback={null}><Palette site={site} types={types} onClose={() => setPalette(false)} /></Suspense>}
     </div>
   );

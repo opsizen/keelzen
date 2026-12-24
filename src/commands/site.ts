@@ -178,9 +178,9 @@ define({
 
 define({
   name: 'auth.whoami', title: 'Describe the calling token', scope: 'read', instance: true,
-  description: 'Name, scopes and bound site (null = instance-wide) of the token making the call, plus the server version.',
+  description: 'Name, scopes and bound site (null = instance-wide) of the token or person making the call, plus the server version.',
   input: o({}),
-  run: (ctx) => ({ id: ctx.actor.id, name: ctx.actor.name, scopes: ctx.actor.scopes, site: ctx.actor.site, via: ctx.actor.via, version: VERSION }),
+  run: (ctx) => ({ id: ctx.actor.id, name: ctx.actor.name, ...(ctx.actor.session ? { email: ctx.platform.people.get(ctx.actor.id).email } : {}), scopes: ctx.actor.scopes, site: ctx.actor.site, via: ctx.actor.via, version: VERSION }),
 });
 
 define({
@@ -199,12 +199,12 @@ define({
   },
 });
 
-/** Who may see an app and end its access: an admin, whoever has the token it was connected with, and the app itself. */
+/** Who may see an app and end its access: an admin, the person or whoever has the token it was connected with, and the app itself. */
 const ownApp = ({ actor }: Ctx) => (a: ConnectedApp) => hasScope(actor.scopes, 'admin') || actor.id === a.keyId || actor.id === a.id;
 
 define({
   name: 'auth.apps.list', title: 'List connected apps', scope: 'read',
-  description: 'Apps like ChatGPT or Claude that somebody connected to this site by signing in: name, scope, the access token it was connected with (key) and last use. An admin token sees all of them, another one those that were connected with it.',
+  description: 'Apps like ChatGPT or Claude that somebody connected to this site by signing in: name, scope, the person or access token it was connected with (key) and last use. An admin sees all of them, others those that were connected with their own sign-in.',
   input: o({}),
   run: (ctx) => ({ apps: ctx.platform.oauth.apps(ctx.site.slug).filter(ownApp(ctx)) }),
 });

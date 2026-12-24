@@ -6,18 +6,30 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { api, ApiError, type ErrorBody } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import Agents from '../src/screens/Agents';
+import ArticleEditor from '../src/screens/ArticleEditor';
 import Items from '../src/screens/Items';
+import PageEdit from '../src/screens/PageEdit';
 import Pages from '../src/screens/Pages';
+import Publish from '../src/screens/Publish';
 import Sites from '../src/screens/Sites';
 import type { ItemType } from '../src/screens/shared';
 import { FormModal } from '../src/ui/FormModal';
 import { MediaPicker } from '../src/ui/Pictures';
 import { ConfirmProvider, Field, ToastProvider } from '../src/ui/kit';
 
+vi.mock('../src/ui/BodyEditor', () => ({ default: ({ label }: { label: string }) => <textarea aria-label={label} /> }));
+
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const team = { id: 'team', name: 'Team', fields: [{ name: 'role', label: 'Role', type: 'text', required: true }] } as ItemType;
+const posts = { id: 'posts', name: 'Article', kind: 'article', url: '/blog/{slug}', fields: [{ name: 'body', label: 'Text', type: 'richtext', required: true }] } as ItemType;
 const services = { id: 'services', locale: 'en', slug: 'services', title: 'Services', status: 'published', path: '/services', group: 'services', seo: {}, sections: [], translations: [], updatedAt: 'v1' };
+
+/** What `validate` and `publish.pending` answer. */
+const REPORT = {
+  ok: true, errors: [], checked: { routes: 2, sections: 1 }, live: null, snapshots: [], added: [], changed: [], removed: [], revisions: [], review: 'r',
+  warnings: [{ code: 'duplicate_path', where: 'page:x', message: 'The page "x" cannot be opened.', fix: 'Give one of them another address (pages.update {"id":"x","slug":"…"}).' }, { code: 'no_alt', where: 'section:s', message: 'A picture has no text.', fix: 'Add alt.' }],
+};
 
 /** A screen on a server that refuses `command` with `error` until `allow()`. */
 function open(ui: React.ReactNode, command: string, error: ErrorBody) {
@@ -29,12 +41,13 @@ function open(ui: React.ReactNode, command: string, error: ErrorBody) {
       if (refused) throw new ApiError(error);
       return { id: 'new', token: 'kz_new' };
     }
-    return { pages: [services], entries: [], tokens: [], types: [team], media: [], sites: [{ slug: 'demo', name: 'Demo', createdAt: '2027-01-31T00:00:00Z', domains: [] }] };
+    if (name === 'pages.get') return { ...services, path: null, sectionOutlines: [] };
+    return { ...REPORT, pages: [services], entries: [], tokens: [], types: [team], media: [], sites: [{ slug: 'demo', name: 'Demo', createdAt: '2027-01-31T00:00:00Z', domains: [] }] };
   };
   vi.spyOn(api, 'call').mockImplementation(call as typeof api.call);
-  const commands = ['pages.create', 'pages.translate', 'entries.create', 'site.create', 'site.domains.add', 'auth.tokens.create', 'media.upload'];
+  const commands = ['pages.create', 'pages.translate', 'pages.update', 'entries.create', 'site.create', 'site.domains.add', 'auth.tokens.create', 'media.upload'];
   const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: null }, commands.map((name) => ({ name, title: '', scope: 'admin' as const, write: true })), () => {});
-  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: { name: 'Demo', locales: ['en', 'vi'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, types: [team], error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call };
+  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: { name: 'Demo', locales: ['en', 'vi'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 }, types: [team, posts], error: undefined, reload: () => {}, locale: 'en', setLocale: () => {}, call };
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return { sent, allow: () => { refused = false; } };
 }
@@ -139,4 +152,43 @@ it('a site is created without a currency unless the person names one', async () 
   send();
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1].currency).toBe('EUR');
+});
+
+describe('a refusal on a screen speaks to a person too', () => {
+  const said = () => [...document.querySelectorAll('.toast, .alert, .has-err')].map((x) => x.textContent).join(' ');
+
+  it('a new article without its text: the field has the name that the screen gives it', async () => {
+    const { sent } = open(<ArticleEditor type="posts" />, 'entries.create', { code: 'field_required', field: 'fields.body', message: 'Field "body" is required for Article.', fix: 'Send fields.body.' });
+    fireEvent.change(await screen.findByLabelText(/^Title \*/), { target: { value: 'A new door' } });
+    await press(/^Save draft/);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect((await screen.findAllByText('Fill in “Text”.')).map((x) => !!x.closest('.toast'))).toEqual(expect.arrayContaining([true, false]));
+    expect(screen.getByText('Fill in this field.').closest('.has-err')!.textContent).toMatch(/^Text \*/);
+    expect(said()).not.toMatch(/fields\.|"body"/);
+  });
+
+  it('a page that moves to an address in use: no call for agents at the field or in the message', async () => {
+    const { sent } = open(<PageEdit id="services" />, 'pages.update', { code: 'address_taken', field: 'slug', ...FOR_AGENTS, data: { path: '/x', ...holder('entry', 'Brakes') } });
+    fireEvent.change(await screen.findByDisplayValue('services'), { target: { value: 'brakes' } });
+    fireEvent.submit(document.querySelector('form')!);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const texts = await screen.findAllByText(/^The entry “Brakes” has this address already\./);
+    expect(texts.map((x) => !!x.closest('.has-err')).sort()).toEqual([false, true]);
+    expect(said()).not.toMatch(/Words for agents|a\.command/);
+  });
+
+  it('the check before a publish says what to do about an address that two have, without a call; other fixes stay', async () => {
+    open(<Publish />, 'publish', { code: 'x', message: '' });
+    const fixes = (await screen.findAllByText(/^— /)).map((x) => x.textContent);
+    expect(fixes).toEqual(['— Give it another address: change its slug.', '— Add alt.']);
+  });
+});
+
+it('the dialog for a new page says where an empty slug leads', async () => {
+  const { sent } = open(<Pages />, 'pages.create', { code: 'network', message: 'No.' });
+  await press('New page');
+  write('Title', 'What we do');
+  expect(field('Slug').closest('.field')!.textContent).toContain('Empty = made from the title.');
+  send();
+  await waitFor(() => expect(sent).toMatchObject([{ slug: 'what-we-do' }]));
 });

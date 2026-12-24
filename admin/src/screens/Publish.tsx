@@ -12,10 +12,12 @@ import { actorName } from './shared';
 import { CloudflarePanel } from './CloudflarePanel';
 
 interface Issue { code: string; message: string; fix: string; where: string }
+/** The fix of an address that another page or Keelzen itself has is a call for agents; here somebody changes the slug on its screen. */
+const ADDRESS = ['duplicate_path', 'address_reserved'];
 interface Report { ok: boolean; errors: Issue[]; warnings: Issue[]; checked: { routes: number; sections: number } }
 interface Snapshot { id: number; createdAt: string; actor: string; message: string; records: number; published: boolean }
 interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string } }
-interface Restored { restoredFrom: number; kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[]; warnings?: string[] }
+interface Restored { restoredFrom: number; kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[]; scriptsKept?: string[]; warnings?: string[] }
 
 export default function Publish() {
   const t = useT();
@@ -26,6 +28,7 @@ export default function Publish() {
   const toast = useToast();
   const confirm = useConfirm();
   const report = useLoad(() => site.call<Report>('validate'), [site.slug]);
+  const fixOf = (x: Issue) => (ADDRESS.includes(x.code) ? t('publish.fixAddress') : x.fix);
   const pending = useLoad(() => site.call<Pending>('publish.pending'), [site.slug]);
   const hist = useLoad(() => site.call<{ live: number | null; snapshots: Snapshot[] }>('history.list', { limit: 50 }), [site.slug]);
   const revs = useLoad(() => site.call<{ revisions: Revision[] }>('revisions.list', { limit: 50 }), [site.slug]);
@@ -63,7 +66,9 @@ export default function Publish() {
   };
   const rollback = async (sn: Snapshot) => {
     if (!(await confirm(t('publish.confirmRollback', { id: sn.id }), { danger: true, ok: t('publish.rollback') }))) return;
-    if (await run(() => site.call('rollback', { snapshot: sn.id }), t('publish.rolledBack', { id: sn.id })) === undefined) return;
+    const done = await run(() => site.call<{ scriptsKept?: string[] }>('rollback', { snapshot: sn.id }), t('publish.rolledBack', { id: sn.id }));
+    if (!done) return;
+    if (done.scriptsKept) toast(t('publish.scriptsKept', { names: done.scriptsKept.join(', '), id: sn.id }), 'info');
     reloadAll();
     // The draft is as it was: without this the next publish quietly brings the newer state back.
     if (!s.can('history.restore')) toast(t('publish.draftNewer', { id: sn.id }), 'info');
@@ -73,7 +78,7 @@ export default function Publish() {
     const r = await run(() => site.call<Restored>('history.restore', { snapshot: sn.id }), t('publish.restored', { id: sn.id }));
     if (!r) return;
     for (const w of r.warnings ?? []) toast(w, 'bad');
-    if (r.kept.length || r.removed.length) setRestored(r);
+    if (r.kept.length || r.removed.length || r.scriptsKept) setRestored(r);
     reloadAll();
   };
   const restore = async (sn: Snapshot) => {
@@ -95,8 +100,8 @@ export default function Publish() {
                 </div>
                 {(report.data.errors.length > 0 || report.data.warnings.length > 0) && (
                   <ul className="issues">
-                    {report.data.errors.map((x, i) => <li key={'e' + i}><Tag kind="bad">{x.code}</Tag> <code>{x.where}</code> {x.message} <span className="fix">— {x.fix}</span></li>)}
-                    {report.data.warnings.slice(0, 30).map((x, i) => <li key={'w' + i}><Tag kind="warn">{x.code}</Tag> <code>{x.where}</code> {x.message} <span className="fix">— {x.fix}</span></li>)}
+                    {report.data.errors.map((x, i) => <li key={'e' + i}><Tag kind="bad">{x.code}</Tag> <code>{x.where}</code> {x.message} <span className="fix">— {fixOf(x)}</span></li>)}
+                    {report.data.warnings.slice(0, 30).map((x, i) => <li key={'w' + i}><Tag kind="warn">{x.code}</Tag> <code>{x.where}</code> {x.message} <span className="fix">— {fixOf(x)}</span></li>)}
                   </ul>
                 )}
               </>
@@ -159,6 +164,7 @@ export default function Publish() {
       {restored && (
         <Modal title={t('publish.restored', { id: restored.restoredFrom })} onClose={() => setRestored(null)} footer={<Btn kind="pri" onClick={() => setRestored(null)}>{t('common.ok')}</Btn>}>
           {restored.locales && <div className="alert warn">{t('publish.keptLocales', { locales: restored.locales.map((l) => l.toUpperCase()).join(', '), id: restored.restoredFrom })}</div>}
+          {restored.scriptsKept && <div className="alert warn">{t('publish.scriptsKept', { names: restored.scriptsKept.join(', '), id: restored.restoredFrom })}</div>}
           {(['kept', 'removed'] as const).map((what) => restored[what].length > 0 && (
             <section key={what}>
               <h3 className="lbl">{t(`publish.${what}`)}</h3>

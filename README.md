@@ -15,9 +15,15 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
 - **Undo**: every change can be taken back on its own, by the agent or the person who made it, without losing the others.
 - **Fast pages by default**: server-rendered HTML, inline CSS, self-hosted fonts, responsive AVIF/WebP images, no client framework.
 - **Safe content**: no scripts in content, CSP on every page, SSRF-guarded media fetches, scoped tokens, an action journal.
+- **An access for each person**: invite the people who look after a site; they sign in with email and password, and the journal names them:
+  [docs/people.md](docs/people.md).
 - **Edit with your own assistant**: connect ChatGPT or Claude by signing in on your site, and decide whether it may publish:
   [docs/assistants.md](docs/assistants.md).
 - **A blog** with categories, authors, paged lists, an RSS feed and structured data, set up with one command: [docs/blog.md](docs/blog.md).
+- **Video and motion** without a script of your own: silent loops, parts that come in, scenes that follow the scroll; calm by default,
+  and never in the way of people who want less motion: [docs/motion.md](docs/motion.md).
+- **A character of its own** for each site: its typeface, and small scripts that only an admin can set, as data and not as a changed
+  copy: [docs/fonts-and-scripts.md](docs/fonts-and-scripts.md).
 - **Multilingual**: English by default; extra locales live under `/vi/...` style prefixes with hreflang and sitemap alternates.
 - **Many sites** on one Node or Docker host, chosen by the domain of the request.
 
@@ -43,15 +49,19 @@ npm install
 npm start
 ```
 
+`npm install` may report vulnerabilities: they are in the tools for development, tests and Cloudflare, and none of them runs in a Keelzen
+that serves a site (`npm audit --omit=dev` finds 0).
+
 The first `npm start` builds Keelzen, then it prints an address like this one:
 
 ```
 http://localhost:8080/_kz/setup?key=...
 ```
 
-Open it and name your site. The next page shows your **admin token** once, so store it, and with it the address for AI agents and the link
-to the admin. Your site is at `http://localhost:8080/`. Visitors and search engines see only that it is not published yet, until you
-publish it for the first time: in the admin on the **Publish** screen, or through an agent. The preview in the admin shows it before that.
+Open it, name your site and choose the email and password you sign in with; the page speaks English or Vietnamese, as your browser asks
+for. The next page shows your **admin token** once, so store it, and with it the address for AI agents and the link to the admin. Your
+site is at `http://localhost:8080/`. Visitors and search engines see only that it is not published yet, until you publish it for the
+first time: in the admin on the **Publish** screen, or through an agent. The preview in the admin shows it before that.
 
 The key in the address keeps strangers from setting up your installation before you do. It is printed at every start until the setup is
 done. On a server, open the same address with the name of your server instead of `localhost`.
@@ -157,10 +167,11 @@ article and publish. How to write, translate and restyle: **[docs/blog.md](docs/
 
 ## Admin
 
-Open `http://localhost:8080/admin/` and paste a token (kept for the tab; tick "remember" to keep it on the device). Admin tokens
-manage every site; site tokens manage one site, and actions the token's scopes do not allow are hidden. Screens: sites and domains,
+Open `http://localhost:8080/admin/` and sign in with email and password, or with an access token (kept for the tab; tick "remember" to keep it
+on the device). On the **People** screen an admin invites others, for one site or all: [docs/people.md](docs/people.md). Actions that your role or
+the scopes of the token do not allow are hidden. Screens: sites and domains,
 dashboard, business (opening hours, contact, the line at the top), pages per language with a section editor and live draft preview, blog, design tokens and presets, media, menus, redirects,
-SEO, item types and entries, forms and leads, publish/rollback/restore, agents and tokens, and settings. The admin speaks English and
+SEO, item types and entries, forms and leads, publish/rollback/restore, people, agents and tokens, and settings. The admin speaks English and
 Vietnamese; each browser picks its own language. Ctrl+K jumps to any page or section.
 
 When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the **SEO**
@@ -201,7 +212,8 @@ when an admin saves it.
 The **Menus** screen has a menu `main` for the header and a menu `footer` for the footer, per language. The plus on an item adds a
 sub-item:
 
-- In the header the sub-items open below their item, with the mouse and with the Tab key; on phones the menu button lists them all.
+- In the header the sub-items open below their item, with the mouse and with the Tab key, and Escape closes them; on phones the menu
+  button lists them all.
 - In the footer an item with sub-items becomes a column of links with its label as heading. Items without sub-items stand with your phone
   number, email and address.
 
@@ -363,7 +375,8 @@ tar -czf ../keelzen-backup.tar.gz .data
 
 With Docker the data is in a volume: [docs/docker.md](docs/docker.md#backup) has the commands.
 
-To restore, stop Keelzen and put the folder back in its place. The copy holds the data of your visitors, so keep it private.
+To restore, stop Keelzen and put the folder back in its place. It also brings back the people and tokens of its day:
+[what to do then](docs/people.md#after-a-backup-is-put-back). The copy holds the data of your visitors, so keep it private.
 
 A mistake in the content needs no backup: every change and every publish is kept, and the **Publish** screen of the admin
 [takes them back](#take-a-change-back).

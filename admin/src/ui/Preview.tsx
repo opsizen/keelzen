@@ -1,5 +1,6 @@
 // Live draft preview in a sandboxed iframe (/_kz/preview/*) at a real 1440 or 390 px viewport, scaled to fit the panel. The switch
-// "As a visitor" leaves out what is still a draft.
+// "As a visitor" leaves out what is still a draft. The frame runs the scripts of the site, so it has an origin of its own: without
+// allow-same-origin nothing in it reaches this window, or the access key in the storage of the browser.
 import { useEffect, useRef, useState } from 'react';
 import { openPreview, previewUrl } from '../lib/api';
 import { useT } from '../i18n';
@@ -50,7 +51,7 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
         <a className="btn sm ghost" href={src} target="_blank" rel="noopener noreferrer" aria-label={t('preview.open')}><Icon name="ext" size={15} /></a>
       </div>
       <div className="preview-box" ref={box}>
-        <iframe ref={frame} key={`${version}${visitor}`} title={t('preview.title')} src={ready === site ? src : 'about:blank'} sandbox="allow-same-origin" loading="lazy" referrerPolicy="no-referrer" />
+        <iframe ref={frame} key={`${version}${visitor}`} title={t('preview.title')} src={ready === site ? src : 'about:blank'} sandbox="allow-scripts" loading="lazy" referrerPolicy="no-referrer" />
       </div>
     </div>
   );

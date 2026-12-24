@@ -28,3 +28,24 @@ it('saves a heading without its link, and says where sub-items show', async () =
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({ name: 'main', locale: 'en', items: [{ label: 'Company', children: items[0]!.children }, items[1]] });
 });
+
+it('a new row takes the focus, so that what somebody types next goes into its label', async () => {
+  const items = [{ label: 'Company', href: '/about', children: [{ label: 'Team', href: '/team' }] }, { label: 'Contact', href: '/contact' }];
+  const site = { slug: 'demo', locale: 'en', call: async () => ({ menus: [{ name: 'main', locale: 'en', items }] }) } as unknown as SiteState;
+  const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, [{ name: 'menus.set', title: '', scope: 'content', write: true }], () => {});
+  render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Menus /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
+  const labels = async () => (await screen.findAllByLabelText('Label')) as HTMLInputElement[];
+  const rows = async () => (await labels()).map((x) => x.value + (x === document.activeElement ? '|' : ''));
+  expect(await rows()).toEqual(['Company', 'Team', 'Contact']);
+  const press = (name: string, i = 0) => { const b = screen.getAllByRole('button', { name })[i]!; b.focus(); fireEvent.click(b); };
+  press('Add sub-item');
+  expect(await rows()).toEqual(['Company', 'Team', '|', 'Contact']);
+  press('Add sub-item', 1); // the first one of an item
+  expect(await rows()).toEqual(['Company', 'Team', '', 'Contact', '|']);
+  press('Add item');
+  expect(await rows()).toEqual(['Company', 'Team', '', 'Contact', '', '|']);
+  // Only when it is new: the focus stays where somebody goes afterwards.
+  (await labels())[0]!.focus();
+  fireEvent.change((await labels())[0]!, { target: { value: 'Us' } });
+  expect(await rows()).toEqual(['Us|', 'Team', '', 'Contact', '', '']);
+});

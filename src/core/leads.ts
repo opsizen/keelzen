@@ -4,7 +4,7 @@ import { KzError } from './errors.js';
 import { randomHex } from './util.js';
 import { sha256Hex } from './sha256.js';
 import { t } from '../i18n/index.js';
-import { validateSubmission, WIRE } from './forms.js';
+import { pageSent, validateSubmission, WIRE } from './forms.js';
 import { liveForm } from './form-data.js';
 import type { Site } from './site.js';
 import type { Platform } from './platform.js';
@@ -79,8 +79,9 @@ const s1 = (v: unknown) => (Array.isArray(v) ? String(v[0] ?? '') : typeof v ===
  * Accept a submission for a site. Honeypot filled → pretend success, store nothing. Throws KzError with messages in the
  * visitor's locale (rate_limited, lead_unknown_form, lead_invalid with `fields`, lead_empty). The notification is queued in
  * the same row that stores the lead, so it survives a restart, and never blocks or fails the submission.
+ * `preview`: somebody who may see the draft tries the form, so one that was never published takes it too.
  */
-export function acceptLead(platform: Platform, site: Site, bodyIn: Record<string, unknown>, meta: { ip?: string }): LeadResult {
+export function acceptLead(platform: Platform, site: Site, bodyIn: Record<string, unknown>, meta: { ip?: string; preview?: boolean }): LeadResult {
   const body = legacyWire(bodyIn);
   const s = site.settings();
   const formId = s1(body[WIRE.form]) || 'contact';
@@ -89,15 +90,14 @@ export function acceptLead(platform: Platform, site: Site, bodyIn: Record<string
   const visitor = sha256Hex(`${site.slug}|${meta.ip ?? 'unknown'}`).slice(0, 24);
   const allowed = takeRate(site.db, [{ key: 'v:' + visitor, ...LEAD_LIMITS.perVisitor }, { key: 's:' + site.slug, ...LEAD_LIMITS.perSite }], platform.now().getTime());
   if (!allowed) throw new KzError('rate_limited', t(locale, 'lead.rate_limited'), 'Wait a few minutes before sending again.');
-  const def = /^[a-z0-9][a-z0-9-]{0,79}$/.test(formId) ? liveForm(site, formId) : undefined;
+  const def = /^[a-z0-9][a-z0-9-]{0,79}$/.test(formId) ? liveForm(site, formId, { draft: meta.preview }) : undefined;
   if (!def) throw new KzError('lead_unknown_form', t(locale, 'lead.unknown_form'), 'Check the form name in <kz-form name="…">.', 'form');
   let sub;
   try {
     sub = validateSubmission(def, body, { now: platform.now(), locales: s.locales, defaultLocale: s.defaultLocale });
   } catch (e) {
     if (e instanceof KzError && e.code === 'spam') {
-      const page = s1(body[WIRE.page]);
-      return { ok: true, id: 'lead_' + randomHex(8), form: formId, locale, page: page.startsWith('/') && !page.startsWith('//') ? page : null, spam: true };
+      return { ok: true, id: 'lead_' + randomHex(8), form: formId, locale, page: pageSent(body[WIRE.page]), spam: true };
     }
     throw e;
   }

@@ -10,6 +10,9 @@ const BUILTINS = ['assert', 'async_hooks', 'buffer', 'child_process', 'cluster',
 const BAD_IMPORT = new RegExp(String.raw`(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)['"](node:[^'"]+|${BUILTINS.map((b) => b.replace('/', '\\/')).join('|')}|sharp|@hono/node-server[^'"]*)['"]`);
 const BAD_GLOBAL = /(?<![\w.$])(process\s*\.|Buffer\s*\.|__dirname|__filename|require\s*\()/;
 
+/** The one exception: the flag nodejs_compat of wrangler.jsonc gives the Worker this module. */
+const ALLOWED = new Map([['src/adapters/workers/brotli.ts', 'node:zlib']]);
+
 const problems = [];
 const walk = (dir) => {
   if (!fs.existsSync(dir)) return;
@@ -20,6 +23,8 @@ const walk = (dir) => {
       const lines = fs.readFileSync(f, 'utf8').split('\n');
       lines.forEach((line, i) => {
         const code = line.replace(/\/\/.*$/, '').replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, (m) => (BAD_IMPORT.test(line) ? m : '""'));
+        const module = BAD_IMPORT.exec(line)?.[1];
+        if (module && module === ALLOWED.get(path.relative(root, f).replaceAll('\\', '/'))) return;
         if (BAD_IMPORT.test(line)) problems.push(`${path.relative(root, f)}:${i + 1}: imports a runtime-specific module: ${line.trim()}`);
         else if (BAD_GLOBAL.test(code)) problems.push(`${path.relative(root, f)}:${i + 1}: uses a Node global: ${line.trim()}`);
       });

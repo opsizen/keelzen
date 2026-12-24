@@ -19,7 +19,7 @@ export const MAX_GZIP_BYTES = 3_000_000;
 export async function bundlePlatformWorker(entry = path.join(root, 'src', 'entry', 'worker.ts')) {
   const r = await build({
     entryPoints: [entry], absWorkingDir: root, bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', minify: true, keepNames: true, write: false,
-    conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], legalComments: 'none', logLevel: 'silent',
+    external: ['node:zlib'], conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], legalComments: 'none', logLevel: 'silent',
   });
   return r.outputFiles[0].text;
 }

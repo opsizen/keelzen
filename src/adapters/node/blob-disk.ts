@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { Blob, BlobObject } from '../../core/ports.js';
+import type { Blob, BlobObject, ByteRange } from '../../core/ports.js';
 
-const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.ico': 'image/x-icon' };
+const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.pdf': 'application/pdf', '.ico': 'image/x-icon' };
 
 export class DiskBlob implements Blob {
   private readonly root: string;
@@ -24,12 +24,28 @@ export class DiskBlob implements Blob {
     await fs.promises.writeFile(tmp, body);
     await fs.promises.rename(tmp, f);
   }
-  async get(key: string): Promise<BlobObject | null> {
+  async get(key: string, range?: ByteRange): Promise<BlobObject | null> {
     try {
+      if (range) return await this.part(key, range);
       const body = new Uint8Array(await fs.promises.readFile(this.file(key)));
       return { body, size: body.length, contentType: TYPES[path.extname(key).toLowerCase()] };
     } catch {
       return null;
+    }
+  }
+  private async part(key: string, { start, end }: ByteRange): Promise<BlobObject> {
+    const file = await fs.promises.open(this.file(key));
+    try {
+      const { size } = await file.stat();
+      const body = new Uint8Array(Math.max(0, Math.min(end + 1, size) - start));
+      for (let at = 0; at < body.length;) {
+        const { bytesRead } = await file.read(body, at, body.length - at, start + at);
+        if (!bytesRead) throw new Error('the file got shorter while it was being read');
+        at += bytesRead;
+      }
+      return { body, size, contentType: TYPES[path.extname(key).toLowerCase()] };
+    } finally {
+      await file.close();
     }
   }
   async has(key: string): Promise<boolean> {

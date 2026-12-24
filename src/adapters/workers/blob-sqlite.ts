@@ -1,8 +1,14 @@
 // Blob port in the object's own SQLite: files are cut into parts of 1 MB, because one value may hold at most 2 MB. Parts are
 // read one by one, so a file is in memory at most once, and pictures on their way to visitors one part at a time.
-import type { Blob, BlobObject, SiteDb } from '../../core/ports.js';
+import type { Blob, BlobObject, ByteRange, SiteDb } from '../../core/ports.js';
 
 const PART = 1024 * 1024;
+
+/** On Workers a stream has to know its length: an answer without a Content-Length is no good for a video. */
+const withLength = (body: ReadableStream<Uint8Array>, length: number): ReadableStream<Uint8Array> => {
+  const Fixed = (globalThis as { FixedLengthStream?: new (n: number) => ReadableWritablePair<Uint8Array, Uint8Array> }).FixedLengthStream;
+  return Fixed ? body.pipeThrough(new Fixed(length)) : body;
+};
 
 export class SqliteBlob implements Blob {
   /** How often a key was replaced since the object started, so a stream notices that its file is another one now. */
@@ -27,28 +33,34 @@ export class SqliteBlob implements Blob {
         this.db.run(`INSERT INTO ${this.table}(key, part, type, body) VALUES(?,?,?,?)`, key, part, opts.contentType ?? null, body.slice(part * PART, (part + 1) * PART));
     });
   }
-  async get(key: string): Promise<BlobObject | null> {
+  /** What a part has of a range; the parts of a range are those from floor(start / PART) on. */
+  private cut(bytes: Uint8Array, part: number, { start, end }: ByteRange): Uint8Array {
+    return bytes.subarray(Math.max(0, start - part * PART), Math.min(bytes.length, end + 1 - part * PART));
+  }
+  async get(key: string, range?: ByteRange): Promise<BlobObject | null> {
     const head = this.head(key);
     if (!head) return null;
-    const body = new Uint8Array(head.size);
-    for (let part = 0; part * PART < head.size; part++) body.set(this.part(key, part)!, part * PART);
-    return { body, size: body.length, ...(head.type ? { contentType: head.type } : {}) };
+    const want = { start: range?.start ?? 0, end: Math.min(range?.end ?? Infinity, head.size - 1) };
+    const body = new Uint8Array(want.end + 1 - want.start);
+    for (let part = Math.floor(want.start / PART); part * PART <= want.end; part++) body.set(this.cut(this.part(key, part)!, part, want), Math.max(0, part * PART - want.start));
+    return { body, size: head.size, ...(head.type ? { contentType: head.type } : {}) };
   }
-  async stream(key: string): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null> {
+  async stream(key: string, range?: ByteRange): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null> {
     const head = this.head(key);
     if (!head) return null;
     const version = this.writes.get(key);
-    let part = 0;
+    const want = { start: range?.start ?? 0, end: Math.min(range?.end ?? Infinity, head.size - 1) };
+    let part = Math.floor(want.start / PART);
     const body = new ReadableStream<Uint8Array>({
       pull: (out) => {
-        if (part * PART >= head.size) return out.close();
-        const bytes = this.writes.get(key) === version ? this.part(key, part++) : undefined;
+        if (part * PART > want.end) return out.close();
+        const bytes = this.writes.get(key) === version ? this.part(key, part) : undefined;
         // Replaced or deleted half way: break off instead of sending a mix of two files.
-        if (bytes) out.enqueue(bytes);
+        if (bytes) out.enqueue(this.cut(bytes, part++, want));
         else out.error(new Error('the file was changed while it was being sent'));
       },
     }, { highWaterMark: 0 });
-    return { body, size: head.size };
+    return { body: withLength(body, want.end + 1 - want.start), size: head.size };
   }
   async has(key: string): Promise<boolean> {
     return !!this.db.get(`SELECT key FROM ${this.table} WHERE key=? AND part=0`, key);

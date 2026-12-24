@@ -90,7 +90,9 @@ export function footerHtml(ctx: RenderCtx): string {
   const year = ctx.now.getUTCFullYear();
   const note = s.footer.note === undefined ? t(L, 'rights', { year, name: s.name }) : pick(s.footer.note, L, s.defaultLocale).replaceAll('{year}', String(year)).trim();
   const bottom = (note && `<span>${escHtml(note)}</span>`) + languagesHtml(ctx, 'kz-chips');
-  return `<footer class="kzf"><div class="kz-container"><div class="kzf-grid${groups.length ? ' kzf-cols' : ''}">${cols.join('')}</div>${bottom && `<div class="kzf-bottom">${bottom}</div>`}</div></footer>`;
+  // Side by side as long as there is room. Four and five columns break into rows where the last one would not stand alone (css.ts).
+  const shape = !groups.length ? '' : ' kzf-cols' + (cols.length > 5 ? ' kzf-many' : cols.length > 3 ? ` kzf-${cols.length}` : '');
+  return `<footer class="kzf"><div class="kz-container"><div class="kzf-grid${shape}">${cols.join('')}</div>${bottom && `<div class="kzf-bottom">${bottom}</div>`}</div></footer>`;
 }
 
 export function dockHtml(ctx: RenderCtx): string {

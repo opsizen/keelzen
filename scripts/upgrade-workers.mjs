@@ -67,11 +67,11 @@ async function get(url, token, o = {}) {
 }
 const json = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 
-/** The version that runs at the address, and the oldest one its database can go back to. Releases from before /_kz/health told their version to everybody. */
+/** The version that runs at the address, the oldest one its database can go back to, and whether an admin has a key (told since 1.0.3). Releases from before /_kz/health told their version to everybody. */
 export async function running(url, token) {
   const r = await get(`${url}/_kz/health`, token);
   const body = json(r.text);
-  if (r.status === 200 && body?.version) return { version: body.version, oldest: body.database.oldest };
+  if (r.status === 200 && body?.version) return { version: body.version, oldest: body.database.oldest, adminToken: body.adminToken };
   if (r.status === 401) throw new Refused(`${url} does not know the key in KEELZEN_TOKEN. Make one in its admin under Agents & tokens; the right to read is enough.`);
   const old = await get(`${url}/healthz`);
   const version = json(old.text)?.version;
@@ -217,6 +217,8 @@ async function put(o, id, version, was, message) {
   }
   return wrong;
 }
+/** Before 1.0.3 there are only keys. */
+const knowsPeople = (version) => compare(version, '1.0.3-0') >= 0;
 const list = (lines) => lines.map((line) => `  - ${line}`).join('\n');
 
 /** Puts `next` up, and `last` again when something does not work with it. Returns the exit code. */
@@ -270,7 +272,7 @@ export async function upgrade(given) {
   for (const { version: v, lines } of changesBetween(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), last.version, version)) o.say(`\nNew in ${v} (all of it in CHANGELOG.md):\n${list(lines)}`);
   const oldest = await oldestOfSource();
   o.say(compare(last.version, oldest) < 0 ? `\nAttention: ${version} changes the database so that ${last.version} cannot use it any more. There is no way back after this upgrade; make a backup first (docs/workers.md).\n`
-    : `\nThe way back to ${last.version} stays open.\n`);
+    : `\nThe way back to ${last.version} stays open.${knowsPeople(last.version) || !knowsPeople(version) ? '' : ` Nobody can sign in with email and password there, so keep a key with the right admin.`} docs/upgrade.md says what ${last.version} leaves out of the new things.\n`);
 
   buildForWorkers({ reuse: true });
   const bindings = bindingsOf(o.name) ?? [];
@@ -295,6 +297,7 @@ export async function goBack(given) {
   const before = lastUpgrade(o.name, last.id, last.version);
   if (!before) throw new Refused(`the last versions of "${o.name}" on Cloudflare hold no upgrade to ${last.version} by this command. See them with "npx wrangler versions list --name ${o.name}" and put one up with "npx wrangler rollback <version id> --name ${o.name}".`);
   if (compare(before.from, last.oldest) < 0) throw new Refused(`there is no way back to ${before.from}: ${last.version} changed the database, and no version before ${last.oldest} can use it.`);
+  if (!knowsPeople(before.from) && last.adminToken === false) throw new Refused(`nobody could open the admin of ${before.from}, which knows no sign-in with email and password. Make a key with the right admin first, in the admin under Agents & tokens, and keep it.`);
   if (o.dryRun) { o.say(`Without --dry-run it goes back to ${before.from}. Nothing was changed.\n`); return 0; }
   const code = await swap(o, { id: before.id, version: before.from, oldest: '0.0.0', message: `Keelzen ${before.from} again after ${last.version}` }, last, await look(o.url, o.token));
   if (code === 0) o.say(`\n"${o.name}" runs Keelzen ${before.from} again. Content, requests and keys are those of now; what only ${last.version} can do does not work until the next upgrade.\n`);

@@ -13,7 +13,7 @@ export const sharp: typeof import('sharp').default = createRequire(fromWrangler.
 export const script = (name: string): Promise<any> => import(new URL(`../scripts/${name}`, import.meta.url).href);
 
 export const SETUP_KEY = 'test-setup-key';
-export const ADMIN_HTML = '<!doctype html><title>Keelzen admin</title><script type="module" src="/admin/assets/index-test.js"></script>';
+export const ADMIN_HTML = '<!doctype html><head><title>Keelzen admin</title><script type="module" src="/admin/assets/index-test.js"></script>';
 const bundles = new Map<string | undefined, Promise<string>>();
 
 export interface Sim {
@@ -42,7 +42,7 @@ export async function startSim(dir: string, o: { setupKey?: string | null; entry
   class EmailLog extends Log { logWithLevel(_level: unknown, line: string) { if (line.includes('send_email')) email!(line); } }
   const mf = new Miniflare(convertV4MiniflareOptions({
     ...(email ? { email: { send_email: [{ name: 'EMAIL' }] }, log: new EmailLog() } : {}),
-    name: 'keelzen', cf: false, port: 0, host: '127.0.0.1', compatibilityDate: '2026-06-01', resourcePersistencePath: path.join(dir, 'data'),
+    name: 'keelzen', cf: false, port: 0, host: '127.0.0.1', compatibilityDate: '2026-06-01', compatibilityFlags: ['nodejs_compat'], resourcePersistencePath: path.join(dir, 'data'),
     modules: [{ type: 'ESModule', path: 'worker.js', contents: await bundles.get(o.entry) }],
     bindings: { ...(key ? { KEELZEN_SETUP_KEY: key } : {}), ...o.vars },
     ...(o.images === false ? {} : { images: { binding: 'IMAGES' } }),
@@ -58,9 +58,9 @@ export async function startSim(dir: string, o: { setupKey?: string | null; entry
   };
 }
 
-/** First-run setup; returns the admin token. */
-export async function setUp(url: string, slug = 'demo'): Promise<string> {
-  const html = await (await fetch(`${url}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo Studio', slug, key: SETUP_KEY }) })).text();
+/** First-run setup; returns the admin token. `me`: the first person, with a password. */
+export async function setUp(url: string, slug = 'demo', me: { person: string; email: string; password: string } | {} = {}): Promise<string> {
+  const html = await (await fetch(`${url}/_kz/setup`, { method: 'POST', body: new URLSearchParams({ name: 'Demo Studio', slug, key: SETUP_KEY, ...me }) })).text();
   const token = /kz_[A-Za-z0-9_-]{20,}/.exec(html)?.[0];
   if (!token) throw new Error('setup failed: ' + html);
   return token;

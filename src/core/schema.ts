@@ -4,6 +4,7 @@ export type { FormDef } from './forms.js';
 import { z } from 'zod';
 import { DAY_CODES } from './hours.js';
 import { EXAMPLES } from './starter.js';
+import { EASE } from './motion.js';
 
 export const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color must be a 6-digit hex code, for example "#8a6624".');
 export const idStr = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/, 'Lowercase letters, digits and hyphens, starting with a letter or digit.');
@@ -43,6 +44,12 @@ export const TokensSchema = z.strictObject({
   shape: z.looseObject({ card: z.enum(RADII), button: z.enum(RADII), input: z.enum(RADII) }),
   shadow: z.object({ s: z.string(), m: z.string(), l: z.string() }),
   layout: z.looseObject({ container: z.number(), gutter: z.number() }),
+  motion: z.strictObject({
+    duration: z.number().min(0).max(5000).optional().describe('Length of an entrance in milliseconds (default 600).'),
+    distance: z.number().min(0).max(200).optional().describe('How far an element comes in from, in pixels (default 20).'),
+    ease: z.string().max(80).regex(EASE, 'An easing like "ease-out" or "cubic-bezier(.2,.65,.3,1)".').optional(),
+    stagger: z.number().min(0).max(1000).optional().describe('Milliseconds between the parts of a group (default 70).'),
+  }).optional().describe('Entrances with data-kz-in, and --kz-motion-duration, -distance, -ease and -stagger for the site stylesheet.'),
 });
 export type Tokens = z.infer<typeof TokensSchema>;
 
@@ -193,6 +200,7 @@ export const SettingsSchema = z.looseObject({
     image: z.string().optional().describe('Share picture of every page without its own (seo.image, or the cover of an article): /media/… or https, PNG, JPEG, WebP or GIF, best 1200×630 pixels.'),
     noindex: z.boolean().default(false),
   }).default({ titleTemplate: '%s | %site', noindex: false }),
+  pageTransitions: z.boolean().optional().describe('true: pages change with a short cross-fade in browsers that can (view transitions between pages), not with reduced motion. Default: off.'),
   css: z.string().max(200_000).default('').describe('Site stylesheet (theme.setCss).'),
   notifications: NotificationsSchema.optional().describe('Lead notifications (notifications.set). The provider secret is stored apart and never shown.'),
 });

@@ -7,6 +7,7 @@ import { fail } from './errors.js';
 import { LruCache } from './cache.js';
 import { Notifier } from './notifier.js';
 import { OAuth } from './oauth.js';
+import { People } from './people.js';
 import { MAX_API_BODY } from './media.js';
 
 /** The version of package.json (scripts/gen-assets.mjs). */
@@ -39,6 +40,8 @@ export class Platform {
   readonly notifier: Notifier;
   /** Apps that people connect to /mcp by signing in. */
   readonly oauth: OAuth;
+  /** People who sign in with email and password. */
+  readonly people: People;
   private readonly open = new Map<string, Open>();
   private readonly locks = new Map<string, Promise<unknown>>();
 
@@ -48,6 +51,7 @@ export class Platform {
     this.instance = new Instance(ports.instanceDb, this.now, ports.instanceTablePrefix);
     this.notifier = new Notifier(this);
     this.oauth = new OAuth(this);
+    this.people = new People(this);
     const idle = opts.idleMs ?? 10 * 60_000;
     ports.runner.every('evict-idle-sites', Math.min(idle, 60_000), () => this.evictIdle(idle));
   }

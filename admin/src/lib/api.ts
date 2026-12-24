@@ -1,5 +1,6 @@
-// API client: one door for every screen. POST /api/cmd/<name> with a bearer token; errors follow the server contract
-// {ok:false, error:{code, message, fix, field, data}}. The token lives in sessionStorage (or localStorage when "remember" is on).
+// API client: one door for every screen. POST /api/cmd/<name>; errors follow the server contract
+// {ok:false, error:{code, message, fix, field, data}}. Who asks is either a person who signed in with a password (a cookie that no script can
+// read, and the key of this page) or an access token, which lives in sessionStorage (or localStorage when "remember" is on).
 
 export interface ErrorBody { code: string; message: string; fix?: string; field?: string; data?: unknown }
 export interface Issue { field?: string; message: string; fix?: string; code?: string; where?: string }
@@ -55,6 +56,27 @@ export const tokenStore = {
 let memToken: string | null = null;
 const currentToken = () => memToken ?? tokenStore.get();
 
+/** What the server wrote into the page for this browser alone (src/http/people.ts). */
+function pageMeta(name: string): string | null {
+  const m = document.querySelector(`meta[name="${name}"]`);
+  m?.remove();
+  return m?.getAttribute('content') || null;
+}
+/**
+ * The key of the session, which goes with every request beside the cookie. It stays in this variable: storage is shared with the public
+ * pages of the site, whose scripts could then use the session.
+ */
+let pageKey = pageMeta('kz-session');
+/** Nobody has a password yet, so the sign-in page asks for the access token first. */
+export const onlyTokens = pageMeta('kz-sign-in') === 'token';
+export const signedInAs = (): 'person' | 'token' | null => (pageKey ? 'person' : currentToken() ? 'token' : null);
+/** Headers and cookies that say who asks: the given token ('' = nobody yet), else who is signed in. */
+function identity(token?: string): { key: string | null; headers: Record<string, string>; credentials: RequestCredentials } {
+  if (token === undefined && pageKey) return { key: pageKey, headers: { 'x-keelzen-session': pageKey }, credentials: 'same-origin' };
+  const key = token ?? currentToken();
+  return key ? { key, headers: { authorization: `Bearer ${key}` }, credentials: 'omit' } : { key: null, headers: {}, credentials: 'same-origin' };
+}
+
 let onUnauthorized: () => void = () => {};
 export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn; }
 
@@ -68,14 +90,14 @@ export function unwrap<T>(status: number, json: unknown): T {
   return ('data' in j ? j.data : json) as T;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, site?: string, token = currentToken()): Promise<T> {
-  const headers: Record<string, string> = { accept: 'application/json' };
-  if (token) headers.authorization = `Bearer ${token}`;
+async function request<T>(method: string, path: string, body?: unknown, site?: string, token?: string): Promise<T> {
+  const who = identity(token);
+  const headers: Record<string, string> = { accept: 'application/json', ...who.headers };
   if (site) headers['x-keelzen-site'] = site;
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: who.credentials, cache: 'no-store' });
   } catch {
     throw new ApiError({ code: 'network', message: 'Could not reach the server.', fix: 'Check the connection and try again.' }, 0);
   }
@@ -84,8 +106,9 @@ async function request<T>(method: string, path: string, body?: unknown, site?: s
   try {
     return unwrap<T>(res.status, json);
   } catch (e) {
-    // Not for a key that somebody tries on the sign-in page, nor for the late answer to one that was replaced.
-    if (isSignedOut(e) && token && token === currentToken()) onUnauthorized();
+    // Only for who is in: a wrong password or token on the sign-in page is an answer for that page, and the late answer to an access that was
+    // replaced says nothing.
+    if (isSignedOut(e) && who.key && who.key === identity().key) onUnauthorized();
     throw e;
   }
 }
@@ -99,14 +122,47 @@ export const hasScope = (have: Scope[], need: Scope) => have.some((s) => RANK[s]
 /** One line in the answer of `batch`. */
 export type OpResult = { cmd: string } & ({ ok: true; data: any } | { ok: false; error: ErrorBody });
 
-export interface Me { id: string; name: string; scopes: Scope[]; site: string | null; version?: string }
+/** `email`: of a person who signed in with a password; an access token has none. */
+export interface Me { id: string; name: string; email?: string; scopes: Scope[]; site: string | null; version?: string }
+
+export interface Device { id: string; name: string; signedInAt: string; lastSeenAt: string; expiresAt: string; here: boolean }
+/** Whom an invitation is for. `again`: they have a password already and choose a new one. */
+export interface Invitation { name: string; email: string; again: boolean; site?: string }
+
+/** Sign in as a person: a token that this browser kept is forgotten, so nothing that can be read from storage is left. */
+async function enter(path: string, body: Record<string, unknown>): Promise<void> {
+  pageKey = null;
+  const { key } = await request<{ key: string }>('POST', path, body, undefined, '');
+  tokenStore.clear();
+  previewOpened.clear();
+  pageKey = key;
+}
+export const people = {
+  signIn: (email: string, password: string, remember: boolean) => enter('/api/session', { email, password, remember }),
+  accept: (token: string, password: string, remember: boolean) => enter('/api/invitation/accept', { token, password, remember }),
+  invitation: (token: string) => request<Invitation>('POST', '/api/invitation', { token }, undefined, ''),
+  /** Signed out here, whatever this was before. Rejects when the server did not hear it: the session then goes on. */
+  async signOut(): Promise<void> {
+    if (pageKey) await request('DELETE', '/api/session').catch((e: unknown) => { if (!(e instanceof ApiError && e.status === 401)) throw e; });
+    forgetMe();
+  },
+  devices: () => request<{ devices: Device[] }>('GET', '/api/session/devices').then((r) => r.devices),
+  endDevice: (id: string) => request('DELETE', `/api/session/devices/${encodeURIComponent(id)}`),
+};
+/** What this page knows of who is signed in. */
+export function forgetMe(): void {
+  pageKey = null;
+  tokenStore.clear();
+  previewOpened.clear();
+}
 
 export const api = {
   /** Run a command; `site` targets a site for instance-wide tokens (X-Keelzen-Site). */
   call: <T = any>(name: string, input: Record<string, unknown> = {}, site?: string) => request<T>('POST', '/api/cmd/' + name, input, site),
-  commands: (token?: string) => request<{ commands: CommandInfo[] }>('GET', '/api/commands', undefined, undefined, token ?? currentToken()),
-  whoami: (token?: string) => request<Me>('POST', '/api/cmd/auth.whoami', {}, undefined, token ?? currentToken()),
-  token: currentToken,
+  commands: (token?: string) => request<{ commands: CommandInfo[] }>('GET', '/api/commands', undefined, undefined, token),
+  whoami: (token?: string) => request<Me>('POST', '/api/cmd/auth.whoami', {}, undefined, token),
+  /** The access token this browser is signed in with; null for a person who signed in with a password. */
+  token: () => (pageKey ? null : currentToken()),
 };
 
 /** Draft preview URL for an <iframe>. Frames cannot send headers: call openPreview(site) first, which sets the cookie. `visitor`: without the pages and entries that are drafts. */
@@ -120,8 +176,8 @@ const legacyPreview = new Set<string>();
 const previewOpened = new Map<string, number>();
 
 /**
- * Trade the bearer token for the preview cookie of a site (HttpOnly, for /_kz/preview and for the pictures of the draft
- * under /media), so the token never appears in a URL. Renewed when half of its lifetime has passed. Resolves false when the
+ * Trade the token or session for the preview cookie of a site (HttpOnly, for /_kz/preview and for the pictures of the draft
+ * under /media), so neither appears in a URL. Renewed when half of its lifetime has passed. Resolves false when the
  * server refuses.
  */
 export async function openPreview(site: string, now = Date.now()): Promise<boolean> {
@@ -129,7 +185,7 @@ export async function openPreview(site: string, now = Date.now()): Promise<boole
   if (until && until > now) return true;
   let res: Response;
   try {
-    res = await fetch('/_kz/preview-entry', { method: 'POST', headers: { accept: 'application/json', authorization: `Bearer ${currentToken() ?? ''}`, 'x-keelzen-site': site }, credentials: 'same-origin', cache: 'no-store' });
+    res = await fetch('/_kz/preview-entry', { method: 'POST', headers: { accept: 'application/json', ...identity().headers, 'x-keelzen-site': site }, credentials: 'same-origin', cache: 'no-store' });
   } catch {
     return false;
   }

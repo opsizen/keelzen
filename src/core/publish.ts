@@ -3,18 +3,22 @@
 // SQLite caps a value at 2 MB) and unchanged records are shared between snapshots. Rollback repoints `meta.published`.
 import { sha256Hex } from './sha256.js';
 import { freeName, stableJson } from './util.js';
+import { lastRevision, REVISIONS } from './db-schema.js';
 import { fail } from './errors.js';
+import { hasScope, type Actor } from './instance.js';
+import { scriptHash, type SiteScript } from './scripts.js';
+import type { SiteFont } from './site-fonts.js';
 import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect } from './schema.js';
 import { newStep, type ComponentRec, type Site, type SiteData } from './site.js';
 import { refGroups } from './refs.js';
 import { different, settle, type Target } from './undo.js';
 import { autoRedirects, buildUrlTable, inLoop, routesOf, type Route } from './urls.js';
 import { normalizeFormDef } from './forms.js';
-import { readStored, storedForm, storedSettings } from './stored.js';
+import { readStored, storedComponent, storedEntry, storedForm, storedHtml, storedSettings, storedTokens } from './stored.js';
 
 export interface SnapshotInfo { id: number; createdAt: string; actor: string; message: string; records: number; published: boolean }
 
-/** Manifest keys: settings, tokens, page:<id>, section:<id>, component:<name>, menu:<name>:<locale>, form:<id>, type:<id>, entry:<id>, redirects, media. */
+/** Manifest keys: settings, tokens, page:<id>, section:<id>, component:<name>, menu:<name>:<locale>, form:<id>, type:<id>, entry:<id>, font:<id>, script:<id>, redirects, media. */
 type Manifest = Record<string, string>;
 
 const bodyOf = (value: unknown): string => (typeof value === 'string' ? JSON.stringify(value) : stableJson(value));
@@ -54,6 +58,8 @@ function recordsOf(d: SiteData): Map<string, unknown> {
   for (const [key, items] of d.menus) m.set('menu:' + key, items);
   for (const [id, f] of d.forms) m.set('form:' + id, f);
   for (const [id, t] of d.types) m.set('type:' + id, t);
+  for (const [id, f] of d.fonts) m.set('font:' + id, f);
+  for (const [id, s] of d.scripts) m.set('script:' + id, s);
   m.set('redirects', d.redirects);
   m.set('media', [...d.media.values()]);
   return m;
@@ -61,43 +67,68 @@ function recordsOf(d: SiteData): Map<string, unknown> {
 
 /** Store the records of a view; returns their hashes. */
 function storeManifest(site: Site, d: SiteData): Manifest {
-  const m = recordsOf(d).set('settings', storedSettings(d.settings));
-  for (const [id, f] of d.forms) m.set('form:' + id, storedForm(f, d.settings.business));
-  return Object.fromEntries([...m].map(([key, value]) => [key, putObject(site, value)]));
+  const stored = (key: string, value: any): unknown => {
+    switch (key.split(':')[0]) {
+      case 'settings': return storedSettings(value);
+      case 'tokens': return storedTokens(value, d.fonts);
+      case 'form': return storedForm(value, d.settings.business);
+      case 'section': return storedHtml(value);
+      case 'component': return storedComponent(value);
+      case 'entry': return storedEntry(value);
+      default: return value;
+    }
+  };
+  return Object.fromEntries([...recordsOf(d)].map(([key, value]) => [key, putObject(site, stored(key, value))]));
 }
 
-const viewCache = new WeakMap<Site, { id: number; data: SiteData }>();
+const viewCache = new WeakMap<Site, { key: string; data: SiteData }>();
 
-/** Load a snapshot as a renderable view (cached per site for the live snapshot). */
-export function loadSnapshot(site: Site, id: number): SiteData {
-  const hit = viewCache.get(site);
-  if (hit && hit.id === id) return hit.data;
+function manifestOf(site: Site, id: number): { at: string; m: Manifest } {
   const row = site.db.get<{ manifest: string; created_at: string }>('SELECT manifest, created_at FROM snapshots WHERE id=?', id);
-  if (!row) fail('snapshot_not_found', `Snapshot ${id} does not exist.`, 'List snapshots with history.list.');
-  const m = JSON.parse(row!.manifest) as Manifest;
+  if (!row) fail('snapshot_not_found', `Snapshot ${id} does not exist.`, 'List snapshots with history.list.', 'snapshot');
+  return { at: row!.created_at, m: JSON.parse(row!.manifest) as Manifest };
+}
+
+const scriptsIn = (site: Site, m: Manifest): Map<string, SiteScript> =>
+  new Map(Object.entries(m).filter(([key]) => key.startsWith('script:')).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, hash]) => [key.slice('script:'.length), getObject<SiteScript>(site, hash)]));
+
+/** Load a snapshot as a renderable view (cached per site for the live snapshot). `scriptsFrom`: the snapshot that its scripts are taken from (rollback). */
+export function loadSnapshot(site: Site, id: number, scriptsFrom = id): SiteData {
+  const hit = viewCache.get(site);
+  const cacheKey = `${id}:${scriptsFrom}`;
+  if (hit && hit.key === cacheKey) return hit.data;
+  const { at, m } = manifestOf(site, id);
   const d: SiteData = {
-    snapshotId: id, at: row!.created_at,
+    snapshotId: id, at,
     settings: SettingsSchema.parse(readStored('settings', getObject(site, m.settings!))),
-    tokens: TokensSchema.parse(getObject(site, m.tokens!)),
+    tokens: TokensSchema.parse(readStored('tokens', getObject(site, m.tokens!))),
     pages: [], sections: new Map(), components: new Map(), menus: new Map(), forms: new Map(), types: new Map(), entries: [],
     redirects: m.redirects ? getObject<Redirect[]>(site, m.redirects) : [],
     media: new Map((m.media ? getObject<MediaItem[]>(site, m.media) : []).map((x) => [x.path, x])),
+    fonts: new Map(), scripts: scriptsIn(site, scriptsFrom === id ? m : manifestOf(site, scriptsFrom).m), ...(scriptsFrom === id ? {} : { scriptsFrom }),
   };
   for (const [key, hash] of Object.entries(m).sort(([a], [b]) => (a < b ? -1 : 1))) {
     const i = key.indexOf(':');
     if (i < 0) continue;
     const kind = key.slice(0, i), rest = key.slice(i + 1);
     if (kind === 'page') d.pages.push(getObject<Page>(site, hash));
-    else if (kind === 'entry') d.entries.push(getObject<Entry>(site, hash));
-    else if (kind === 'section') d.sections.set(rest, getObject<string>(site, hash));
-    else if (kind === 'component') d.components.set(rest, getObject<ComponentRec>(site, hash));
+    else if (kind === 'entry') d.entries.push(readStored('entry', getObject(site, hash)));
+    else if (kind === 'section') d.sections.set(rest, readStored('section', getObject(site, hash)));
+    else if (kind === 'component') d.components.set(rest, readStored('component', getObject(site, hash)));
     else if (kind === 'menu') d.menus.set(rest, getObject<MenuItem[]>(site, hash));
     else if (kind === 'form') d.forms.set(rest, normalizeFormDef(readStored('form', getObject(site, hash)), rest));
     else if (kind === 'type') d.types.set(rest, getObject<ItemType>(site, hash));
+    else if (kind === 'font') d.fonts.set(rest, getObject<SiteFont>(site, hash));
+  }
+  // An older release that published on this database left out the fonts of the site, which it does not know.
+  const own = site.fonts();
+  for (const role of ['heading', 'body', 'accent'] as const) {
+    const id = d.tokens.fonts[role]?.family, font = id && !d.fonts.has(id) && own.get(id);
+    if (font) d.fonts.set(id, font);
   }
   d.pages.sort((a, b) => a.locale.localeCompare(b.locale) || a.order - b.order || a.slug.localeCompare(b.slug));
   d.entries.sort((a, b) => a.type.localeCompare(b.type) || a.locale.localeCompare(b.locale) || a.order - b.order || a.title.localeCompare(b.title));
-  viewCache.set(site, { id, data: d });
+  viewCache.set(site, { key: cacheKey, data: d });
   return d;
 }
 
@@ -106,10 +137,20 @@ export const publishedId = (site: Site): number | null => {
   return v ? Number(v) : null;
 };
 
+/**
+ * meta: the snapshot whose scripts are live. It is another one than `published` after a rollback without admin, and after an older release, which
+ * knows no scripts, published or rolled back on this database: what an admin took off the site does not come back with that either.
+ */
+const LIVE_SCRIPTS = 'published_scripts';
+const setLive = (site: Site, id: number, scriptsFrom = id): void => {
+  site.setMeta('published', String(id));
+  site.setMeta(LIVE_SCRIPTS, String(scriptsFrom));
+};
+
 /** The live view, or null when nothing was published yet. */
 export function loadPublished(site: Site): SiteData | null {
   const id = publishedId(site);
-  return id === null ? null : loadSnapshot(site, id);
+  return id === null ? null : loadSnapshot(site, id, Number(site.meta(LIVE_SCRIPTS) ?? id));
 }
 
 /** Redirects that a publish of `draft` adds or changes, because pages moved. */
@@ -128,10 +169,10 @@ export function visitorDraft(site: Site): SiteData {
 }
 
 export interface PendingRecord {
-  kind: 'settings' | 'tokens' | 'page' | 'section' | 'entry' | 'component' | 'menu' | 'form' | 'type' | 'media' | 'redirect';
+  kind: 'settings' | 'tokens' | 'page' | 'section' | 'entry' | 'component' | 'menu' | 'form' | 'type' | 'media' | 'redirect' | 'font' | 'script';
   /** Id of the record; path of a media file, address of a redirect, name of a menu or component; "site" for settings and tokens. */
   id: string;
-  /** Title of a page or entry, name of an item type; for a section the title of the page or entry that shows it. */
+  /** Title of a page or entry, name of an item type or a font; for a section the title of the page or entry that shows it. */
   title?: string;
   locale?: string;
   /** Item type of an entry. */
@@ -166,7 +207,7 @@ function describeRecord(key: string, value: unknown, d: SiteData): PendingRecord
       const on = [...d.pages, ...d.entries].find((x) => x.status === 'published' && x.sections.includes(id));
       return { kind, id, ...(on ? { title: on.title, locale: on.locale } : {}) };
     }
-    case 'type': return { kind, id, title: (value as ItemType).name };
+    case 'type': case 'font': return { kind, id, title: (value as ItemType | SiteFont).name };
     case 'menu': { const [name, locale] = id.split(':'); return { kind, id: name!, locale }; }
     default: return { kind, id };
   }
@@ -182,9 +223,9 @@ function contentOf(key: string, value: unknown): string {
 /** What publishing now would add to, change on and remove from the live site. Reads only. */
 export function pending(site: Site): Pending {
   // Read before the draft: what another process saves while this one reads counts as saved after the review.
-  const last = site.db.get<{ id: number | null }>('SELECT MAX(id) AS id FROM revisions')!.id ?? 0;
+  const last = lastRevision(site.db);
   const liveId = publishedId(site);
-  const live = liveId === null ? null : loadSnapshot(site, liveId);
+  const live = loadPublished(site);
   const draft = withMoved(live, site.loadDraft());
   const now = singleRecords(draft);
   const was = live ? singleRecords(live) : new Map<string, unknown>();
@@ -232,7 +273,7 @@ const recordKey = (r: PendingRecord) => `${r.kind}:${r.id}${r.kind === 'menu' ? 
 
 /** Keys of the records that were saved after a review, without what the steps `own` saved. */
 const savedSince = (site: Site, review: string, own: string[] = []): Set<string> =>
-  new Set(site.db.all<{ entity: string; entity_id: string; step: string | null }>('SELECT DISTINCT entity, entity_id, step FROM revisions WHERE id>?', Number(review.split('-')[0]))
+  new Set(site.db.all<{ entity: string; entity_id: string; step: string | null }>(`SELECT DISTINCT entity, entity_id, step FROM ${REVISIONS} WHERE id>?`, Number(review.split('-')[0]))
     .filter((r) => r.step === null || !own.includes(r.step)).map((r) => `${r.entity}:${r.entity_id}`));
 
 function refuse(now: Pending, saved: Set<string>): never {
@@ -272,15 +313,33 @@ export function publish(site: Site, by: string, message: string, guard: PublishG
     const manifest = storeManifest(site, draft);
     site.db.run('INSERT INTO snapshots(created_at, actor, message, manifest) VALUES(?,?,?,?)', site.iso(), by, message, JSON.stringify(manifest));
     const id = Number(site.db.get<{ id: number }>('SELECT last_insert_rowid() AS id')!.id);
-    site.setMeta('published', String(id));
+    setLive(site, id);
     return { snapshot: id, redirectsAdded: added };
   });
 }
 
-/** Point the live site at an older (or newer) snapshot. The draft is not touched. */
-export function rollback(site: Site, id: number): void {
-  if (!site.db.get('SELECT id FROM snapshots WHERE id=?', id)) fail('snapshot_not_found', `Snapshot ${id} does not exist.`, 'List snapshots with history.list.', 'snapshot');
-  site.setMeta('published', String(id));
+/**
+ * What became of the scripts, where the snapshot has others than now. An admin takes over those of the snapshot (`scriptsBack`: new or
+ * changed by it). For everybody else they stay as they are (`scriptsKept`): a script that an admin took off the site must not come back
+ * because somebody rolls back a price.
+ */
+export interface ScriptsAnswer { scriptsBack?: string[]; scriptsRemoved?: string[]; scriptsKept?: string[] }
+function scriptsAnswer(actor: Actor, now: SiteData['scripts'], then: SiteData['scripts']): ScriptsAnswer {
+  const same = (id: string) => { const [a, b] = [now.get(id), then.get(id)]; return !!a && !!b && scriptHash(a) === scriptHash(b) && stableJson(a) === stableJson(b); };
+  const back = [...then.keys()].filter((id) => !same(id)), removed = [...now.keys()].filter((id) => !then.has(id));
+  if (!hasScope(actor.scopes, 'admin')) return back.length || removed.length ? { scriptsKept: [...new Set([...back, ...removed])].sort() } : {};
+  return { ...(back.length ? { scriptsBack: back } : {}), ...(removed.length ? { scriptsRemoved: removed } : {}) };
+}
+
+/** Point the live site at an older (or newer) snapshot. The draft is not touched. The scripts change with it for an admin only (ScriptsAnswer). */
+export function rollback(site: Site, actor: Actor, id: number): ScriptsAnswer {
+  return site.db.transaction(() => {
+    const { m } = manifestOf(site, id);
+    const live = loadPublished(site);
+    const answer = scriptsAnswer(actor, live?.scripts ?? new Map(), scriptsIn(site, m));
+    setLive(site, id, answer.scriptsKept ? live!.scriptsFrom ?? live!.snapshotId! : id);
+    return answer;
+  });
 }
 
 export function snapshots(site: Site, limit = 50): SnapshotInfo[] {
@@ -295,7 +354,7 @@ export function snapshots(site: Site, limit = 50): SnapshotInfo[] {
  */
 export interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string } }
 /** `locales`: languages that stay on for the kept drafts written in them, although the snapshot does not have them. */
-export interface Restored { kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[] }
+export interface Restored extends ScriptsAnswer { kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[] }
 
 /**
  * The entries of `now` that a restore would take away from the entries that need them: the targets of their ref fields, and the
@@ -324,9 +383,9 @@ function referred(back: Entry[], drafts: Entry[], now: Entry[], types: Map<strin
  * Replace the draft with the content of a snapshot. Pages and entries that have status draft now stay, with what they show and
  * the languages they are written in: a snapshot never holds drafts, so it can neither say that they are gone nor bring their
  * text back. Entries that a ref field needs stay as well when the snapshot does not have them, like the category of a draft
- * article. Media files, sections and the notification settings stay too.
+ * article. Media files, fonts, sections and the notification settings stay too, and the scripts unless an admin restores (ScriptsAnswer).
  */
-export function restoreDraft(site: Site, by: string, id: number): Restored {
+export function restoreDraft(site: Site, by: Actor, id: number): Restored {
   const snapshot = loadSnapshot(site, id);
   return site.db.transaction(() => {
     const now = site.loadDraft();
@@ -438,11 +497,13 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
 
     const of = (entity: string, list: Iterable<[string, unknown]>): Target[] => [...list].map(([key, value]) => ({ entity, id: key, value }));
     const byId = <T extends { id: string }>(list: T[]) => list.map((x): [string, T] => [x.id, x]);
+    const scripts = scriptsAnswer(by, now.scripts, snapshot.scripts);
     const removable = (v: SiteData, p: Page[], e: Entry[]) => [
+      ...(scripts.scriptsKept ? [] : of('script', v.scripts)),
       ...of('page', byId(p)), ...of('entry', byId(e)), ...of('component', v.components), ...of('menu', v.menus), ...of('form', v.forms), ...of('type', v.types),
       ...of('redirect', v.redirects.map((r): [string, Redirect] => [r.from, r])),
     ];
-    const lasting = (v: SiteData): Target[] => [{ entity: 'settings', id: 'site', value: v.settings }, { entity: 'tokens', id: 'site', value: v.tokens }, ...of('section', v.sections), ...of('media', v.media)];
+    const lasting = (v: SiteData): Target[] => [{ entity: 'settings', id: 'site', value: v.settings }, { entity: 'tokens', id: 'site', value: v.tokens }, ...of('section', v.sections), ...of('media', v.media), ...of('font', v.fonts)];
     const keyOf = (t: Target) => `${t.entity}:${t.id}`;
     const wanted = [...removable(d, [...backPages, ...keptPages], [...d.entries, ...keptEntries]), ...extra.values()];
     const names = new Set(wanted.map(keyOf));
@@ -459,7 +520,7 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
     });
     return {
       kept: [...of('page', byId(keptPages)), ...of('entry', byId(keptEntries)), ...of('section', copies), ...extra.values()].map(describe), removed: gone.map(describe),
-      ...(locales.length ? { locales } : {}),
+      ...(locales.length ? { locales } : {}), ...scripts,
     };
   });
 }

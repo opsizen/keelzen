@@ -6,7 +6,8 @@ import type { Platform } from './platform.js';
 import { sniff, variantKey } from './media.js';
 import { readOriginal } from './originals.js';
 
-const inflight = new Map<string, Promise<Uint8Array | null>>();
+/** By installation: a second one in the same process, as in the tests, has the same keys and other files. */
+const inflight = new WeakMap<Platform, Map<string, Promise<Uint8Array | null>>>();
 const gate = { max: 2, running: 0, waiting: [] as (() => void)[] };
 
 async function gated<T>(fn: () => Promise<T>): Promise<T> {
@@ -23,7 +24,9 @@ async function gated<T>(fn: () => Promise<T>): Promise<T> {
 /** Bytes of a variant, generating and storing it when missing. null: the Images port cannot transform or the original is gone. */
 export function ensureVariant(platform: Platform, slug: string, item: MediaItem, width: number, fmt: ImageFormat): Promise<Uint8Array | null> {
   const key = variantKey(slug, item.sha, width, fmt);
-  let p = inflight.get(key);
+  let mine = inflight.get(platform);
+  if (!mine) inflight.set(platform, mine = new Map());
+  let p = mine.get(key);
   if (!p) {
     p = (async () => {
       const hit = await platform.ports.blob.get(key);
@@ -37,8 +40,8 @@ export function ensureVariant(platform: Platform, slug: string, item: MediaItem,
         if (out && platform.instance.hasSite(slug)) await platform.ports.blob.put(key, out, { contentType: sniff(out) ?? `image/${fmt}` });
         return out;
       });
-    })().finally(() => inflight.delete(key));
-    inflight.set(key, p);
+    })().finally(() => mine.delete(key));
+    mine.set(key, p);
   }
   return p;
 }

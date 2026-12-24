@@ -40,16 +40,20 @@ export interface BlobObject {
   size: number;
 }
 
+/** Part of a file, both ends included, counted from 0. */
+export interface ByteRange { start: number; end: number }
+
 /** Binary storage (media originals, image variants, upload parts). Disk on Node; rows of SQLite on Workers. Keys use `/` separators. */
 export interface Blob {
   put(key: string, body: Uint8Array, opts?: { contentType?: string }): Promise<void>;
-  get(key: string): Promise<BlobObject | null>;
+  /** The file, or only `range` of it (within the file); `size` is always that of the whole file. */
+  get(key: string, range?: ByteRange): Promise<BlobObject | null>;
   has(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;
   /** Keys under a prefix, sorted. */
   list(prefix: string): Promise<string[]>;
   /** Like get(), but read piece by piece while it is sent, for runtimes with little memory; undefined: callers use get(). */
-  stream?(key: string): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null>;
+  stream?(key: string, range?: ByteRange): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null>;
   /** Public URL when the store serves objects directly (CDN / R2 public bucket); undefined: served by Keelzen. */
   url?(key: string): string | undefined;
 }
@@ -143,6 +147,8 @@ export interface Ports {
   runner: Runner;
   fetcher: Fetcher;
   assets: Assets;
+  /** Unpacks the tables of a WOFF2 file to at most `max` bytes; throws when the data is damaged or longer. */
+  brotli?: (body: Uint8Array, max: number) => Promise<Uint8Array>;
   /** Undefined: this host sends no email itself (Node). */
   email?: HostMail;
   /** Largest request body of /api/cmd and /mcp in bytes. Default: MAX_API_BODY. */

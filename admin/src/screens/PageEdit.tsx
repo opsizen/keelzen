@@ -73,7 +73,7 @@ function Editor({ page: p, setPage }: { page: PageFull; setPage: (p: PageFull) =
             seo: { title: f.seoTitle || null, description: f.description || null, image: f.image || null, noindex: f.noindex || null },
           }),
         });
-      } catch (x) { setErrs(fieldErrors(x)); throw x; }
+      } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
     }, '');
     if (r) { saved(f); toast(t('common.saved')); await refresh(); }
     setBusy(false);

@@ -109,6 +109,31 @@ describe('pictures on Workers', () => {
     expect(sha256Hex(await bytesOf(`${s.url}/apple-touch-icon.png`))).toBe(sha256Hex(icon));
   });
 
+  it('a video comes in parts, from the store and from the cache of the front Worker', async () => {
+    const { s, ok } = await start({ images: false });
+    // Longer than two rows of the store: a real clip, filled up behind its end.
+    const film = noise(2_500_000);
+    film.set(fs.readFileSync(path.join(root, 'tests', 'fixtures', 'clip.mp4')));
+    await uploadFile(ok as any, new Blob([film as Uint8Array<ArrayBuffer>]), 'clip.mp4');
+    await showAndLoad(s, ok, []);
+    const part = async (range: string) => {
+      const r = await fetch(`${s.url}/media/clip.mp4`, { headers: { range } });
+      return { status: r.status, range: r.headers.get('content-range'), sha: sha256Hex(new Uint8Array(await r.arrayBuffer())), cache: r.headers.get('cf-cache-status') };
+    };
+    const n = film.length;
+    const check = async () => {
+      for (const [ask, a, b] of [['bytes=0-1', 0, 2], ['bytes=1048570-1048600', 1048570, 1048601], ['bytes=2400000-', 2400000, n], ['bytes=-9', n - 9, n]] as const) {
+        expect(await part(ask), ask).toMatchObject({ status: 206, range: `bytes ${a}-${b - 1}/${n}`, sha: sha256Hex(film.slice(a, b)) });
+      }
+      for (const ask of [`bytes=${n}-`, 'bytes=9-3']) expect((await part(ask)).status, ask).toBe(416);
+    };
+    await check();
+    // A browser begins with "bytes=0-". That answer holds the whole file, so everything after it comes from the cache.
+    expect(await part('bytes=0-')).toMatchObject({ status: 206, range: `bytes 0-${n - 1}/${n}`, sha: sha256Hex(film) });
+    await expect.poll(async () => (await part('bytes=0-1')).cache).toBe('HIT');
+    await check();
+  });
+
   it('site.delete removes the stored files as well, upload parts included', async () => {
     const { s, ok } = await start({ entry: 'tests/workers-images-entry.ts' });
     const rows = async () => ((await (await fetch(`${s.url}/__test/rows`)).json()) as { n: number }).n;

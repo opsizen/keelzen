@@ -620,7 +620,7 @@ describe('components', () => {
   });
   it('Login submits the trimmed token and shows server errors', async () => {
     let got = '';
-    render(<Login onLogin={async (t) => { got = t; throw new ApiError({ code: 'unauthorized', message: 'Missing or invalid bearer token.' }, 401); }} />);
+    render(<Login keyFirst onPassword={async () => {}} onToken={async (t) => { got = t; throw new ApiError({ code: 'unauthorized', message: 'Missing or invalid bearer token.' }, 401); }} />);
     fireEvent.change(screen.getByPlaceholderText('kz_…'), { target: { value: '  kz_x  ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -784,7 +784,7 @@ describe('components', () => {
 
   it('Agents lists the connected apps and ends the access of one after a question', async () => {
     const settings = { name: 'Salon', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' };
-    let apps = [{ id: 'app_1', name: 'ChatGPT', scope: 'design', key: 'owner', createdAt: '2027-01-01T00:00:00Z', lastUsedAt: new Date().toISOString() }];
+    let apps = [{ id: 'app_1', name: 'ChatGPT', scope: 'design', key: 'owner', keyId: 'tok_1', createdAt: '2027-01-01T00:00:00Z', lastUsedAt: new Date().toISOString() }, { id: 'app_2', name: 'Claude', scope: 'publish', key: 'Ann Miller', keyId: 'per_1', createdAt: '2027-01-01T00:00:00Z' }];
     const ended: unknown[] = [];
     const call = async (name: string, input?: Record<string, unknown>) => {
       if (name === 'auth.apps.list') return { apps };
@@ -797,7 +797,8 @@ describe('components', () => {
     const row = (await screen.findByText('connected with the token "owner"')).closest('tr')!;
     expect(row.textContent).toContain('ChatGPT');
     expect(row.textContent).toContain('Prepare changes');
-    fireEvent.click(screen.getByRole('button', { name: 'End access' }));
+    expect(screen.getByText('connected by Ann Miller').closest('tr')!.textContent).toContain('Claude');
+    fireEvent.click(screen.getAllByRole('button', { name: 'End access' })[0]!);
     await screen.findByText(/End the access of "ChatGPT"\?/);
     expect(ended).toEqual([]);
     fireEvent.click(screen.getAllByRole('button', { name: 'End access' }).at(-1)!);

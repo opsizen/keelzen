@@ -5,7 +5,7 @@ import type { SiteDb } from './ports.js';
 import { sha256Hex } from './sha256.js';
 import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 7;
+export const SITE_SCHEMA_VERSION = 8;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -252,14 +252,97 @@ CREATE INDEX IF NOT EXISTS ${p}oauth_tokens_grant ON ${p}oauth_tokens(grant_id);
 CREATE TABLE IF NOT EXISTS ${p}rate_limits(key TEXT PRIMARY KEY, until INTEGER NOT NULL, n INTEGER NOT NULL);
 `;
 
+const LATER_REVISIONS = `
+CREATE TABLE IF NOT EXISTS later_revisions(
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  step TEXT,
+  step_actor TEXT,
+  undoes TEXT
+);
+`;
+/**
+ * v8 (additive): font files (site-fonts.ts) and scripts (scripts.ts) that belong to the site; `def` is the record as JSON. Their revisions are
+ * apart, in `later_revisions`: undo and revisions.revert of an older release stop at a kind of record that they do not know. Both tables count
+ * together, and this version reads them as one (REVISIONS).
+ */
+const SITE_V8 = `
+CREATE TABLE IF NOT EXISTS fonts(id TEXT PRIMARY KEY, def TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scripts(id TEXT PRIMARY KEY, def TEXT NOT NULL, updated_at TEXT NOT NULL);
+${LATER_REVISIONS}`;
+const REVISION = 'id, at, actor, entity, entity_id, before, after, step, step_actor, undoes';
+/** All revisions, in place of the name of a table. */
+export const REVISIONS = `(SELECT ${REVISION} FROM revisions UNION ALL SELECT ${REVISION} FROM later_revisions)`;
+/** The number of the newest one, 0 when there is none. */
+export const lastRevision = (db: SiteDb): number => db.get<{ id: number }>(`SELECT id FROM ${REVISIONS} ORDER BY id DESC LIMIT 1`)?.id ?? 0;
+/** Kinds of records that came after 1.0.0. */
+const LATER_KINDS: readonly string[] = ['font', 'script'];
+export interface Revision { at: string; actor: string; entity: string; entityId: string; before: string | null; after: string | null; step?: string; stepActor?: string | null; undoes?: string }
+export function addRevision(db: SiteDb, r: Revision): void {
+  const row = [r.at, r.actor, r.entity, r.entityId, r.before, r.after, r.step ?? null, r.stepActor ?? null, r.undoes ?? null];
+  const add = () => db.run('INSERT INTO revisions(at, actor, entity, entity_id, before, after, step, step_actor, undoes) VALUES(?,?,?,?,?,?,?,?,?)', ...row);
+  if (!LATER_KINDS.includes(r.entity)) { add(); return; }
+  db.transaction(() => {
+    add(); // the number comes from the one table for both, which never gives it out again
+    const { id } = db.get<{ id: number }>('SELECT last_insert_rowid() AS id')!;
+    db.run('DELETE FROM revisions WHERE id=?', id);
+    db.run(`INSERT INTO later_revisions(${REVISION}) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, ...row);
+  });
+}
+
+/**
+ * People who sign in with email and password, and where they are signed in (people.ts). Passwords are stored as slow hashes (password.ts),
+ * invitations and sessions as sha256 hashes. An invitation is part of its person: a new one takes the place of the one before.
+ */
+const instancePeople = (p: string) => `
+CREATE TABLE IF NOT EXISTS ${p}people(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL,
+  site TEXT,
+  password TEXT,
+  invite_hash TEXT UNIQUE,
+  invite_expires_at TEXT,
+  created_at TEXT NOT NULL,
+  signed_in_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ${p}sessions(
+  hash TEXT PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  person_id TEXT NOT NULL,
+  device TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  used_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ${p}sessions_person ON ${p}sessions(person_id);
+`;
+
+/**
+ * The people of a site go with it, whoever deletes it: a later site with the same slug is another one. A trigger, because an older release that
+ * runs on this database for a while does not know them.
+ */
+const instancePeopleOfSite = (p: string) => `
+CREATE TRIGGER IF NOT EXISTS ${p}people_of_site AFTER DELETE ON ${p}sites BEGIN
+  DELETE FROM ${p}sessions WHERE person_id IN (SELECT id FROM ${p}people WHERE site = OLD.slug);
+  DELETE FROM ${p}people WHERE site = OLD.slug;
+END;
+`;
+
 /** One change of the database. `breaks`: programs older than this release cannot use the database after it. Leave it out for what they do not notice: a new table, a new column, a value that has a default. */
 interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
 
 /** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
 const FIRST = { release: '1.0.0', site: 6, instance: 1 };
 
-const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }];
-const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }];
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }];
+const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }, { up: instancePeople(p) }, { up: instancePeopleOfSite(p) }];
 
 /** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */
 export const oldestStep = (steps: Step[], first: number): number => Math.max(first, steps.findLastIndex((s) => s.breaks) + 1);
@@ -289,6 +372,9 @@ export function migrate(db: SiteDb, steps: Step[], first: number, meta = 'meta')
   });
 }
 
-export const migrateSite = (db: SiteDb) => migrate(db, SITE_STEPS, FIRST.site);
+export function migrateSite(db: SiteDb): void {
+  migrate(db, SITE_STEPS, FIRST.site);
+  db.exec(LATER_REVISIONS); // the databases of trial builds of 1.0.3 have step 8 without it
+}
 /** `prefix` goes before every instance table name, for an instance that shares its database with a site (both have `meta` and `journal`). */
 export const migrateInstance = (db: SiteDb, prefix = '') => migrate(db, instanceSteps(prefix), FIRST.instance, `${prefix}meta`);

@@ -1,5 +1,5 @@
 // Menus per content language: items with label + link and one level of children; reorder, save, delete.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useUnsaved } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
@@ -24,6 +24,8 @@ export default function Menus() {
   const current = menus.find((m) => m.name === name);
   const at = `${site.locale}/${name}`;
   const items = edits[at] ?? current?.items ?? [];
+  /** The row that was just added: its label takes the focus, so that what somebody types next goes there and not to the button. */
+  const added = useRef('');
   const setItems = (next: MenuItem[]) => setEdits((e) => ({ ...e, [at]: next }));
   useEffect(() => setErrs({}), [at]);
   const unsaved = (key: string) => key in edits && !same(edits[key], data.data?.menus.find((m) => `${m.locale}/${m.name}` === key)?.items ?? []);
@@ -34,7 +36,7 @@ export default function Menus() {
   const canEdit = s.can('menus.set');
   const save = async () => {
     const r = await run(async () => {
-      try { return await site.call<Menu>('menus.set', { name, locale: site.locale, items }); } catch (e) { setErrs(fieldErrors(e)); throw e; }
+      try { return await site.call<Menu>('menus.set', { name, locale: site.locale, items }); } catch (e) { setErrs(fieldErrors(e, t)); throw e; }
     });
     if (!r) return;
     setErrs({});
@@ -67,12 +69,12 @@ export default function Menus() {
   };
   const row = (it: MenuItem, path: number[], siblings: number) => (
     <div className={'menu-row' + (path.length === 2 ? ' child' : '')}>
-      <input className="inp sm" value={it.label} aria-label={t('menus.label')} placeholder={t('menus.label')} onChange={(e) => update(path, { label: e.target.value })} readOnly={!canEdit} />
+      <input ref={(el) => { if (el && added.current === path.join('.')) { added.current = ''; el.focus(); } }} className="inp sm" value={it.label} aria-label={t('menus.label')} placeholder={t('menus.label')} onChange={(e) => update(path, { label: e.target.value })} readOnly={!canEdit} />
       <input className={'inp sm mono' + (errs[`items.${path.join('.children.')}.href`] ? ' bad' : '')} value={it.href ?? ''} aria-label={t('menus.href')} placeholder={it.children ? t('menus.noHref') : '/page'} onChange={(e) => update(path, { href: e.target.value || undefined })} readOnly={!canEdit} />
       {canEdit && <>
         <button type="button" className="icon-btn" disabled={path[path.length - 1] === 0} aria-label={t('common.moveUp')} onClick={() => move(path, -1)}><Icon name="up" size={15} /></button>
         <button type="button" className="icon-btn" disabled={path[path.length - 1] === siblings - 1} aria-label={t('common.moveDown')} onClick={() => move(path, 1)}><Icon name="down" size={15} /></button>
-        {path.length === 1 && <button type="button" className="icon-btn" aria-label={t('menus.addChild')} title={t('menus.addChild')} onClick={() => update(path, { children: [...(it.children ?? []), { label: '', href: '/' }] })}><Icon name="plus" size={15} /></button>}
+        {path.length === 1 && <button type="button" className="icon-btn" aria-label={t('menus.addChild')} title={t('menus.addChild')} onClick={() => { added.current = `${path[0]}.${it.children?.length ?? 0}`; update(path, { children: [...(it.children ?? []), { label: '', href: '/' }] }); }}><Icon name="plus" size={15} /></button>}
         <button type="button" className="icon-btn" aria-label={t('common.remove')} onClick={() => update(path, null)}><Icon name="trash" size={15} /></button>
       </>}
     </div>
@@ -99,7 +101,7 @@ export default function Menus() {
             ))}
           </div>
         )}
-        {canEdit && <Btn small icon="plus" onClick={() => setItems([...items, { label: '', href: '/' }])}>{t('menus.addItem')}</Btn>}
+        {canEdit && <Btn small icon="plus" onClick={() => { added.current = String(items.length); setItems([...items, { label: '', href: '/' }]); }}>{t('menus.addItem')}</Btn>}
       </Card>
     </>
   );

@@ -101,7 +101,7 @@ describe('the guide', () => {
     expect(guide).not.toContain('{"preset":"booking"}');
     // Where an agent gets to a matter that has a topic, it is sent there, not only by the table at the end.
     const text = guide.slice(0, guide.indexOf('## 8. Topics'));
-    for (const id of ['blog', 'forms', 'languages', 'mail', 'price-list', 'restore']) expect(text, id).toMatch(new RegExp(`(topic|blog|language|appointments) \`${id}\``));
+    for (const id of ['blog', 'fonts-scripts', 'forms', 'languages', 'mail', 'motion', 'people', 'price-list', 'restore']) expect(text, id).toMatch(new RegExp(`(topic|blog|language|appointments) \`${id}\``));
     expect(guide).toContain('write `.kz-split.top` or take another name');
     expect(guide).toContain(EXAMPLES.repair.name);
     // Agents read all of it before they start. Move something into a topic (src/mcp/guide) before you raise this.

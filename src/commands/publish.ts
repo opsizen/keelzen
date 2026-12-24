@@ -3,9 +3,12 @@ import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
 import { bodyOf, changeOf, decode, isUndone, laterThan, revertRevision, revision, sameStep, scopeFor, undo, type RevisionRow } from '../core/undo.js';
 import { hasOriginal } from '../core/originals.js';
+import { REVISIONS } from '../core/db-schema.js';
 import { fail } from '../core/errors.js';
+import { hasScope } from '../core/instance.js';
+import { scriptBytes, scriptHash, type SiteScript } from '../core/scripts.js';
 import { formRecipientWarnings, leadEmailWarnings } from '../core/form-data.js';
-import { checkReview, pending, publish, publishedId, restoreDraft, rollback, snapshots, visitorDraft } from '../core/publish.js';
+import { checkReview, loadPublished, pending, publish, publishedId, restoreDraft, rollback, snapshots, visitorDraft } from '../core/publish.js';
 import { validate } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
 import { canonicalOrigin } from '../core/origin.js';
@@ -81,29 +84,35 @@ define({
 
 define({
   name: 'rollback', title: 'Make an older snapshot live', scope: 'publish', write: true, openWorld: true,
-  description: 'Points the live site at another snapshot (history.list), pictures included. The draft is unchanged and still holds the newer state, so the next publish brings that back: take the mistake out of the draft with undo or revisions.revert, or bring the whole draft back with history.restore.',
+  description: 'Points the live site at another snapshot (history.list), pictures and fonts included. Its scripts come along only with an admin token; otherwise the live ones stay, and scriptsKept names those that are different there. The draft is unchanged and still holds the newer state, so the next publish brings that back: take the mistake out of the draft with undo or revisions.revert, or bring the whole draft back with history.restore.',
   input: o({ snapshot: z.number().int().positive() }),
   example: { snapshot: 3 },
   run(ctx, input) {
     const from = publishedId(ctx.site);
-    rollback(ctx.site, input.snapshot);
+    const scripts = rollback(ctx.site, ctx.actor, input.snapshot);
     ctx.platform.purge(ctx.site.slug);
-    return { live: input.snapshot, previous: from, next: `The draft still holds the newer state, and the next publish makes it live again. To bring the draft back too: history.restore {"snapshot":${input.snapshot}}.` };
+    const live = loadPublished(ctx.site)!.scripts;
+    const newer = [...ctx.site.scripts()].filter(([id, s]) => !live.has(id) || scriptHash(live.get(id)!) !== scriptHash(s)).map(([id]) => id);
+    return { live: input.snapshot, previous: from, ...scripts, next: `The draft still holds the newer state${newer.length ? `, also of the scripts ${newer.join(', ')}` : ''}, and the next publish makes it live again. To bring the draft back too: history.restore {"snapshot":${input.snapshot}}.` };
   },
 });
 
 define({
   name: 'history.list', title: 'List published snapshots', scope: 'read',
+  description: 'Every publish with its number, time, author and message, and which one is live. scriptsFrom: the scripts of the live site are those of that snapshot, because it was rolled back without an admin token.',
   input: o({ limit: z.number().int().min(1).max(200).default(30) }),
-  run: (ctx, input) => ({ live: publishedId(ctx.site), snapshots: snapshots(ctx.site, input.limit) }),
+  run(ctx, input) {
+    const live = loadPublished(ctx.site);
+    return { live: live?.snapshotId ?? null, ...(live?.scriptsFrom ? { scriptsFrom: live.scriptsFrom } : {}), snapshots: snapshots(ctx.site, input.limit) };
+  },
 });
 
 define({
   name: 'history.restore', title: 'Restore the draft from a snapshot', scope: 'publish', write: true,
-  description: 'Replaces the draft with the content of a snapshot, undoing every edit since. Pages and entries with status draft are kept with their text, also those that the snapshot has as published; one whose address a restored page or entry needs, also a page and an article at the same address, gets a new slug (slug in the answer), and a section it shares with a restored page is copied under a new id. Entries that a ref field still needs, like the category of a draft article, are kept with their status when the snapshot does not have them. A locale that such a draft is written in stays enabled when the snapshot does not have it (locales in the answer), and a draft page whose parent is gone, or is below it in the snapshot, becomes a top-level page (parent in the answer). The notification settings (notifications.set) and who gets the leads, of the site and of each form, stay as they are. Answers with what it kept and removed. One undo takes the whole restore back. Publish afterwards to make it live.',
+  description: 'Replaces the draft with the content of a snapshot, undoing every edit since. Pages and entries with status draft are kept with their text, also those that the snapshot has as published; one whose address a restored page or entry needs, also a page and an article at the same address, gets a new slug (slug in the answer), and a section it shares with a restored page is copied under a new id. Entries that a ref field still needs, like the category of a draft article, are kept with their status when the snapshot does not have them. A locale that such a draft is written in stays enabled when the snapshot does not have it (locales in the answer), and a draft page whose parent is gone, or is below it in the snapshot, becomes a top-level page (parent in the answer). The notification settings (notifications.set) and who gets the leads, of the site and of each form, stay as they are; so do the scripts, unless an admin token restores (scriptsKept names those that are different in the snapshot). Answers with what it kept and removed. One undo takes the whole restore back. Publish afterwards to make it live.',
   input: o({ snapshot: z.number().int().positive() }),
   async run(ctx, input) {
-    const r = restoreDraft(ctx.site, ctx.actor.name, input.snapshot);
+    const r = restoreDraft(ctx.site, ctx.actor, input.snapshot);
     return { restoredFrom: input.snapshot, ...r, ...(await afterReverting(ctx)) };
   },
 });
@@ -153,13 +162,24 @@ define({
   },
 });
 
+/** The record before and after a revision. The code of a script is for admins, like scripts.get. */
+function bodiesOf(ctx: RunCtx, r: RevisionRow): { before: string | null; after: string | null } {
+  if (r.entity !== 'script' || hasScope(ctx.actor.scopes, 'admin')) return { before: bodyOf(r.entity, r.before), after: bodyOf(r.entity, r.after) };
+  const shown = (text: string | null) => {
+    if (text === null) return null;
+    const { code, ...rest } = JSON.parse(text) as SiteScript;
+    return JSON.stringify({ ...rest, bytes: scriptBytes(code) });
+  };
+  return { before: shown(r.before), after: shown(r.after) };
+}
+
 define({
   name: 'revisions.get', title: 'Read a revision', scope: 'read',
   description: 'One draft change with the record before and after it (null: it was not there), whether it is undone already, the later changes of the record that revisions.revert would refuse to lose, and the other revisions of the same command.',
   input: o({ id: z.number().int().positive() }),
   run(ctx, input) {
     const r = revision(ctx.site, input.id);
-    return { ...revisionView(r), before: bodyOf(r.entity, r.before), after: bodyOf(r.entity, r.after), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(revisionView), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView) };
+    return { ...revisionView(r), ...bodiesOf(ctx, r), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(revisionView), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView) };
   },
 });
 
@@ -169,8 +189,8 @@ define({
   input: o({ entity: z.string().optional(), id: z.string().optional(), limit: z.number().int().min(1).max(200).default(30), withBodies: z.boolean().default(false) }),
   run(ctx, input) {
     const rows = ctx.site.db.all<RevisionRow>(
-      'SELECT * FROM revisions WHERE (? IS NULL OR entity=?) AND (? IS NULL OR entity_id=?) ORDER BY id DESC LIMIT ?',
+      `SELECT * FROM ${REVISIONS} WHERE (? IS NULL OR entity=?) AND (? IS NULL OR entity_id=?) ORDER BY id DESC LIMIT ?`,
       input.entity ?? null, input.entity ?? null, input.id ?? null, input.id ?? null, input.limit);
-    return { revisions: rows.map((r) => ({ ...revisionView(r), ...(input.withBodies ? { before: bodyOf(r.entity, r.before), after: bodyOf(r.entity, r.after) } : {}) })) };
+    return { revisions: rows.map((r) => ({ ...revisionView(r), ...(input.withBodies ? bodiesOf(ctx, r) : {}) })) };
   },
 });

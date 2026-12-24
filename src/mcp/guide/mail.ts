@@ -20,8 +20,9 @@ Forms & leads.
 
 3. \`notifications_test\`, and read what it answers.
 
-**Who gets them.** Without \`to\` the leads go to \`business.email\` as it was at that call: when the business email changes later, ask the owner
-to set the recipient too (\`notifications_get\` shows it as \`fallback\`). While notifications are on, \`to\` counts only from an admin token:
+**Who gets them.** Without \`to\` the leads go to \`business.email\` as it was at that call: when the business email changes later, they stay
+where they went (\`notifications_get\`: \`fallback\` gets them, \`businessEmail\` is the new one). Ask the owner, and with an admin token send
+\`to: null\` and \`businessEmail\`, the address they agreed to. While notifications are on, \`to\` counts only from an admin token:
 otherwise the leads stay where they went, and the answer has the call for the owner.
 
 **A form with recipients of its own** (\`notify.to\`) uses them only after an admin token has approved them by name, also when mail is turned on

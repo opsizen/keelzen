@@ -1,8 +1,9 @@
 // Access for apps that a person connects by signing in (OAuth 2.1 for /mcp): registered apps, authorization codes, and grants with
 // their access and refresh tokens, in the instance database beside the access tokens. The pages and endpoints are in http/oauth.ts.
 //
-// A grant is bound to the app, one site, the address of /mcp and the access token ("key") of the person who gave it: it can do no
-// more than that key, and ends with it. Codes and tokens are random and stored as sha256 hashes only.
+// A grant is bound to the app, one site, the address of /mcp and its "key": the person who gave it (per_), or the access token (tok_) that
+// somebody gave it with. It can do no more than that person or token can now, and ends with them. Codes and tokens are random and stored
+// as sha256 hashes only.
 import type { Platform } from './platform.js';
 import type { Actor, Scope, TokenRec } from './instance.js';
 import { hasScope } from './instance.js';
@@ -36,20 +37,23 @@ export const MAX_CLIENTS = 200;
 const UNUSED_CLIENT_MS = DAY;
 const IDLE_CLIENT_MS = REFRESH_MS;
 
-/** An app with access, as the admin shows it. `key` is the name of the access token it was connected with. */
+/** An app with access, as the admin shows it. `key` is the name of the person or the access token it was connected with. */
 export interface ConnectedApp { id: string; name: string; scope: AppScope; key: string; keyId: string; site: string; createdAt: string; lastUsedAt?: string }
-export interface CodeRequest { client: OAuthClient; redirectUri: string; challenge: string; resource: string; site: string; scope: AppScope; key: TokenRec }
+export interface CodeRequest { client: OAuthClient; redirectUri: string; challenge: string; resource: string; site: string; scope: AppScope; key: Pick<TokenRec, 'id' | 'name'> }
 export interface Issued { access: string; refresh: string; expiresIn: number; scope: AppScope }
 export type Refused = 'invalid_grant' | 'invalid_target';
 
-interface GrantRow { id: string; client_id: string; client_name: string; resource: string; site: string; scope: AppScope; key_id: string; key_name: string; created_at: string; last_used_at: string | null }
+/** `role`: of the person, now; NULL when the grant was given with an access token, whose scopes never change. */
+interface GrantRow { id: string; client_id: string; client_name: string; resource: string; site: string; scope: AppScope; key_id: string; key_name: string; role: Scope | null; created_at: string; last_used_at: string | null }
 
 /** base64url(sha256(verifier)), the S256 of RFC 7636. */
 const s256 = (verifier: string) => base64Encode(Uint8Array.from(sha256Hex(verifier).match(/../g)!, (h) => parseInt(h, 16))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-const appOf = (r: GrantRow): ConnectedApp => ({ id: r.id, name: r.client_name, scope: r.scope, key: r.key_name, keyId: r.key_id, site: r.site, createdAt: r.created_at, ...(r.last_used_at ? { lastUsedAt: r.last_used_at } : {}) });
+/** What the app may do now: what was allowed, but no more than the person may by now. */
+const scopeOf = (r: GrantRow): AppScope => (r.role && !hasScope([r.role], r.scope) ? appScopeOf([r.role]) : r.scope);
+const appOf = (r: GrantRow): ConnectedApp => ({ id: r.id, name: r.client_name, scope: scopeOf(r), key: r.key_name, keyId: r.key_id, site: r.site, createdAt: r.created_at, ...(r.last_used_at ? { lastUsedAt: r.last_used_at } : {}) });
 /** The app as the one who does something: "ChatGPT (owner)" in the journal and the list of versions. */
-const actorOf = (r: GrantRow): Actor => ({ id: r.id, name: `${r.client_name} (${r.key_name})`, scopes: [r.scope], site: r.site, via: 'mcp', app: r.client_name });
+const actorOf = (r: GrantRow): Actor => ({ id: r.id, name: `${r.client_name} (${r.key_name})`, scopes: [scopeOf(r)], site: r.site, via: 'mcp', app: r.client_name });
 
 export class OAuth {
   readonly documents: ClientDocuments;
@@ -65,9 +69,11 @@ export class OAuth {
   private iso(ms = 0) {
     return new Date(this.platform.now().getTime() + ms).toISOString();
   }
-  /** Grants with the name of their key. A revoked key has none. */
+  /** Grants with the name of their key. A revoked token, a removed person and one who now has another site have none. */
   private get grants() {
-    return `SELECT g.*, k.name AS key_name FROM ${this.p}grants g JOIN ${this.platform.instance.p}tokens k ON k.id = g.key_id AND k.revoked_at IS NULL`;
+    const { p } = this.platform.instance;
+    return `SELECT g.*, COALESCE(k.name, w.name) AS key_name, w.role FROM ${this.p}grants g LEFT JOIN ${p}tokens k ON k.id = g.key_id AND k.revoked_at IS NULL
+      LEFT JOIN ${p}people w ON w.id = g.key_id AND (w.site IS NULL OR w.site = g.site) WHERE (k.id IS NOT NULL OR w.id IS NOT NULL)`;
   }
 
   // ---- apps that register ----
@@ -144,7 +150,7 @@ export class OAuth {
       this.db.run(`UPDATE ${this.p}tokens SET used_at=? WHERE hash=?`, this.iso(), sha256Hex(token));
       this.db.run(`UPDATE ${this.p}clients SET used_at=? WHERE id=?`, this.iso(), r.client_id);
       this.purge();
-      return this.issue(r.id, r.scope);
+      return this.issue(r.id, scopeOf(r));
     });
   }
 
@@ -194,12 +200,12 @@ export class OAuth {
   // ---- connected apps ----
   /** The apps that have access to a site. */
   apps(site: string): ConnectedApp[] {
-    return this.db.all<GrantRow>(`${this.grants} WHERE g.site=? AND EXISTS (SELECT 1 FROM ${this.p}tokens t WHERE t.grant_id = g.id AND t.kind='refresh' AND t.used_at IS NULL AND t.expires_at > ?) ORDER BY g.created_at, g.id`, site, this.iso()).map(appOf);
+    return this.db.all<GrantRow>(`${this.grants} AND g.site=? AND EXISTS (SELECT 1 FROM ${this.p}tokens t WHERE t.grant_id = g.id AND t.kind='refresh' AND t.used_at IS NULL AND t.expires_at > ?) ORDER BY g.created_at, g.id`, site, this.iso()).map(appOf);
   }
   /** End the access of an app at once. `why`: for the journal of the site, when nobody gave a command. */
   end(id: string, why?: string): void {
     this.db.transaction(() => {
-      const r = why && this.db.get<GrantRow>(`${this.grants} WHERE g.id=?`, id);
+      const r = why && this.db.get<GrantRow>(`${this.grants} AND g.id=?`, id);
       if (r) this.platform.site(r.site).journal(`${actorOf(r).name} (${id})`, 'http', 'auth.apps.revoke', JSON.stringify({ id, why }), true);
       this.db.run(`DELETE FROM ${this.p}tokens WHERE grant_id=?`, id);
       this.db.run(`DELETE FROM ${this.p}grants WHERE id=?`, id);

@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { makeEnv, run } from './helpers.js';
-import { book, NEW, type On } from './new-data.js';
+import { book, knows, NEW, type On } from './new-data.js';
+import { Browser, sendTo } from './people-client.js';
 import { commands, fill, release, releases, root, state, visit } from './releases.js';
 import { script, setUp, simDir } from './workers-sim.js';
 
@@ -51,10 +52,10 @@ const deploy = (dir: string, name: string, token: string, ...args: string[]) => 
 /** An installation with content. `more`: bindings that its owner added. */
 async function site(name: string, version = own, more: any[] = [], worker = program(version)) {
   const w = await cloud.worker(name, worker, path.join(d.dir, 'assets'), more);
-  const token = await setUp(w.url);
-  const { reader } = await fill(w.url, token);
+  const o = { token: await setUp(w.url) };
+  const { reader } = await fill(w.url, o.token);
   const runs = async () => (await (await fetch(`${w.url}/_kz/health`, { headers: { authorization: `Bearer ${reader}` } })).json()).version;
-  return { ...w, w, token, reader, runs, state: () => state(w.url, token, reader), up: (dir: string, ...args: string[]) => deploy(dir, name, reader, '--url', w.url, ...args) };
+  return Object.assign(o, w, { w, reader, runs, state: () => state(w.url, o.token, reader), up: (dir: string, ...args: string[]) => deploy(dir, name, reader, '--url', w.url, ...args) });
 }
 
 describe('npm run deploy:workers -- --upgrade', () => {
@@ -111,6 +112,18 @@ describe('npm run deploy:workers -- --upgrade', () => {
       for (const x of NEW) await x.make(on);
       await on.cmd('publish', { message: 'All that is new' });
       await book(on, 'Ann New');
+      // Who has a password needs no key any more, but the older release knows nothing else.
+      if (!knows(tag, { since: '1.0.3' })) {
+        expect(up.stdout).toContain('keep a key with the right admin');
+        const boss = new Browser(sendTo(on.url));
+        await boss.open();
+        await boss.accept((await on.cmd('people.invite', { name: 'Kim Boss', email: 'kim@example.com', role: 'admin' })).link);
+        for (const t of (await on.cmd('auth.tokens.list')).tokens) if (t.scopes.includes('admin')) expect(await boss.cmd('auth.tokens.revoke', { id: t.id })).toMatchObject({ ok: true });
+        const refused = await s.up(path.join(d.dir, `keelzen-9.6.${version.split('.').at(-1)}`), '--rollback');
+        expect([refused.status, await s.runs()], refused.out).toEqual([1, `9.6.${version.split('.').at(-1)}`]);
+        expect(refused.stderr).toContain('Make a key with the right admin first');
+        s.token = (await boss.cmd('auth.tokens.create', { name: 'admin', scopes: ['admin'] })).data.token;
+      }
       const back = await s.up(path.join(d.dir, `keelzen-9.6.${version.split('.').at(-1)}`), '--rollback');
       expect(back.status, back.out).toBe(0);
       expect(back.stdout).toContain(`runs Keelzen ${version} again`);
@@ -206,7 +219,9 @@ describe('the version of an installation', () => {
     try {
       await env.ok('publish', { message: 'x' });
       const auth = { authorization: `Bearer ${env.token(['read'])}` };
-      expect(await (await env.get('/_kz/health', 'demo.test', auth)).json()).toEqual({ ok: true, version: own, database: { oldest: expect.stringMatching(/^\d+\.\d+\.\d+$/) } });
+      expect(await (await env.get('/_kz/health', 'demo.test', auth)).json()).toEqual({ ok: true, version: own, database: { oldest: expect.stringMatching(/^\d+\.\d+\.\d+$/) }, adminToken: false });
+      env.token(['admin'], null);
+      expect(await (await env.get('/_kz/health', 'demo.test', auth)).json()).toMatchObject({ adminToken: true });
       expect((await env.get('/_kz/health')).status).toBe(401);
       expect(await (await env.get('/healthz')).json()).toEqual({ ok: true });
       for (const at of ['/', '/_kz/health', '/_kz/agent/SKILL.md', '/admin/', '/robots.txt', '/llms.txt', '/nothing']) {

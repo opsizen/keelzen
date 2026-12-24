@@ -1,10 +1,13 @@
-// Design: color tokens with swatches and contrast check, fonts, spacing, radius, shapes; presets; components list.
+// Design: color tokens with swatches and contrast check, fonts, spacing, radius, shapes, motion; presets; components list; fonts and scripts of
+// the site.
 import { useEffect, useState } from 'react';
 import { useUnsaved } from '../lib/editing';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Btn, Card, Empty, ErrorBox, Field, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
 import { contrastRatio } from './shared';
+import { MOTION } from '../../../src/core/motion';
+import { FontFiles, Scripts, type Font } from './SiteFiles';
 
 type Pair = [number, number];
 interface Tokens {
@@ -15,11 +18,11 @@ interface Tokens {
   space: Record<string, number>;
   radius: Record<string, number>;
   shape: { card: string; button: string; input: string };
+  motion?: Partial<typeof MOTION>;
   [k: string]: unknown;
 }
 interface Contrast { pair: string; ratio: number; min: number; fix: string; suggestion: { role: string; color: string } }
 interface Preset { id: string; name: string; note?: string; colors: Record<string, string> }
-interface Font { id: string; family: string; category: string; weights: number[] }
 
 const PAIRS: [string, string][] = [['ink', 'surface'], ['ink-soft', 'surface'], ['muted', 'surface'], ['primary-ink', 'primary'], ['accent-ink', 'accent'], ['ink', 'surface-alt']];
 const RADII = ['none', 's', 'm', 'l', 'pill'];
@@ -39,6 +42,8 @@ export default function Design() {
     ]);
     return { ...tok, presets: presets.presets, fonts: fonts.fonts, components: comps.components };
   }, [site.slug]);
+  /** The list after a font was added or deleted: loading everything again would lose what is not saved. */
+  const [fonts, setFonts] = useState<Font[]>();
   const [tok, setTok] = useState<Tokens | null>(null);
   const [contrast, setContrast] = useState<Contrast[]>([]);
   const [busy, setBusy] = useState(false);
@@ -110,7 +115,7 @@ export default function Design() {
                     <Field key={role} label={t('design.font.' + role)}>
                       <select className="inp" value={cur?.family ?? ''} onChange={(e) => setTok({ ...tok, fonts: { ...tok.fonts, [role]: e.target.value ? { ...(cur ?? {}), family: e.target.value } : undefined } })}>
                         {role === 'accent' && <option value="">—</option>}
-                        {data.data!.fonts.map((f) => <option key={f.id} value={f.id}>{f.family}</option>)}
+                        {(fonts ?? data.data!.fonts).map((f) => <option key={f.id} value={f.id}>{f.family}</option>)}
                       </select>
                     </Field>
                   );
@@ -139,6 +144,16 @@ export default function Design() {
               </div>
             </fieldset>
           </Card>
+          <Card title={t('design.motion')}>
+            <fieldset disabled={!canEdit} className="form">
+              <div className="grid g3">
+                {([['duration', 0, 5000, 50], ['distance', 0, 200, 2], ['stagger', 0, 1000, 10]] as const).map(([k, min, max, step]) => (
+                  <Field key={k} label={t('design.motion.' + k)}><input className="inp sm" type="number" min={min} max={max} step={step} value={tok.motion?.[k] ?? MOTION[k]} onChange={(e) => setTok({ ...tok, motion: { ...tok.motion, [k]: Number(e.target.value) } })} /></Field>
+                ))}
+              </div>
+              <p className="hint">{t('design.motionHint')}</p>
+            </fieldset>
+          </Card>
         </div>
         <div className="stack">
           <Card title={t('design.presets')} pad={false}>
@@ -159,6 +174,8 @@ export default function Design() {
               </ul>
             )}
           </Card>
+          <FontFiles fonts={fonts ?? data.data.fonts} onChange={setFonts} />
+          <Scripts />
         </div>
       </div>
     </>

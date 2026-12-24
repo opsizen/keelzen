@@ -181,6 +181,50 @@ describe.skipIf(!chrome)('in a browser', () => {
     }
   });
 
+  it('the script says whether a submenu is open, and Escape closes it', async () => {
+    await site();
+    await menu('main', [...NESTED, { label: 'Jobs', href: '/jobs' }]);
+    await browse({ width: 1440, height: 900 }, {}, async (page) => {
+      const nav = page.locator('.kzh-nav');
+      const [services, company] = [nav.locator('>li>a', { hasText: 'Services' }), nav.locator('>li>a', { hasText: 'Company' })];
+      const brakes = nav.getByRole('link', { name: 'Brakes' });
+      /** What a screen reader hears of the two items, and what is on the screen. */
+      const state = async () => Promise.all([services.getAttribute('aria-expanded'), brakes.isVisible(), company.getAttribute('aria-expanded'), nav.getByRole('link', { name: 'About' }).isVisible()]);
+      const CLOSED = ['false', false, 'false', false], FIRST = ['true', true, 'false', false], SECOND = ['false', false, 'true', true];
+      expect(await state()).toEqual(CLOSED);
+      expect(await nav.locator('[aria-expanded]').count()).toBe(2);
+      const focused = () => page.evaluate(() => document.activeElement?.textContent);
+
+      // The mouse: closed until it comes back.
+      await services.hover();
+      expect(await state()).toEqual(FIRST);
+      await page.keyboard.press('Escape');
+      expect(await state()).toEqual(CLOSED);
+      await page.mouse.move(700, 700);
+      await company.hover();
+      expect(await state()).toEqual(SECOND);
+      await services.hover();
+      expect(await state()).toEqual(FIRST);
+      await page.mouse.move(700, 700);
+      expect(await state()).toEqual(CLOSED);
+
+      // The keyboard: from a sub-item back to its item, and on to the next one.
+      await services.focus();
+      await page.keyboard.press('Tab');
+      expect([await focused(), ...await state()]).toEqual(['Brakes', ...FIRST]);
+      await page.keyboard.press('Escape');
+      expect([await focused(), ...await state()]).toEqual(['Services', ...CLOSED]);
+      await page.keyboard.press('Tab'); // past the sub-items, which are closed
+      expect([await focused(), ...await state()]).toEqual(['Company', ...SECOND]);
+      for (const [key, now] of [['Enter', CLOSED], ['Enter', SECOND], ['Space', CLOSED], ['Space', SECOND]] as const) { // a heading is a button
+        await page.keyboard.press(key);
+        expect([await focused(), ...await state()], key).toEqual(['Company', ...now]);
+      }
+      await page.keyboard.press('Shift+Tab');
+      expect([await focused(), ...await state()]).toEqual(['Services', ...FIRST]);
+    });
+  });
+
   it('a finger reaches every sub-item: on a wide touch screen and on a phone the menu button lists them', async () => {
     await site();
     await menu('main', [...NESTED, { label: 'More', children: Array.from({ length: 20 }, (_, i) => ({ label: `Tire ${i + 1}`, href: '/tires' })) }]);
@@ -191,6 +235,46 @@ describe.skipIf(!chrome)('in a browser', () => {
       expect(await list.isVisible()).toBe(true); // a heading leads nowhere, so the menu stays open
       await list.getByRole('link', { name: 'Tire 20' }).tap();
       await page.waitForURL('**/tires');
+    });
+  });
+
+  it('no column of the footer drops alone into a new row, and each day of the opening hours stays on one line', async () => {
+    await site();
+    const DAYS = [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr'], opens: '08:00', closes: '17:30' }];
+    const group = (label: string) => ({ label, children: [{ label: 'Brakes', href: '/brakes' }, { label: 'A longer name of a page', href: '/tires' }] });
+    await env!.ok('site.update', { patch: { description: 'A workshop with two lifts, where the person who answers the phone also works on your car.', business: { phone: '+15555550123', email: 'service@example.com', address: { street: '12 Example Street', locality: 'Springfield' }, hours: DAYS } } });
+    // Rows of columns by the width of the window: name, groups, contact and hours.
+    const rows: Record<number, [width: number, rows: number[]][]> = {
+      0: [[1440, [3]], [1024, [3]], [800, [3]], [390, [1, 1, 1]]],
+      1: [[1440, [4]], [1100, [4]], [1024, [4]], [1000, [2, 2]], [768, [2, 2]], [390, [1, 1, 1, 1]]],
+      2: [[1440, [5]], [1280, [5]], [1024, [3, 2]], [768, [3, 2]], [390, [1, 1, 1, 1, 1]]],
+      3: [[1440, [3, 3]], [1024, [3, 3]], [768, [3, 3]]],
+    };
+    for (const [groups, cases] of Object.entries(rows)) {
+      await menu('footer', ['Services', 'Company', 'More'].slice(0, Number(groups)).map(group));
+      for (const [width, want] of cases) await browse({ width, height: 900 }, {}, async (page) => {
+        const where = `${groups} groups at ${width} px`;
+        const { tops, days, sideways } = await page.evaluate(() => {
+          const box = (x: Element) => x.getBoundingClientRect();
+          return {
+            tops: [...document.querySelectorAll('.kzf-grid>div')].map((x) => Math.round(box(x).top)),
+            days: [...document.querySelectorAll('.kzf .kz-hours tr')].map((x) => box(x).height / parseFloat(getComputedStyle(x).lineHeight)),
+            sideways: Math.max(document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('.kzf-grid>div')].map((x) => x.scrollWidth - x.clientWidth)),
+          };
+        });
+        expect([...new Set(tops)].map((y) => tops.filter((x) => x === y).length), where).toEqual(want);
+        expect(days.length, where).toBe(7);
+        for (const lines of days) expect(lines, where).toBeLessThan(2);
+        expect(sideways, where).toBeLessThanOrEqual(0);
+      });
+    }
+    // Two ranges of a day may stand below each other, each of them whole.
+    await env!.ok('site.update', { patch: { business: { hours: [{ days: ['Mo'], opens: '08:00', closes: '12:00' }, { days: ['Mo'], opens: '13:00', closes: '17:30' }] } } });
+    await menu('footer', [group('Services')]);
+    await browse({ width: 1024, height: 900 }, {}, async (page) => {
+      const day = page.locator('.kzf .kz-hours tr').first();
+      expect(await day.innerText()).toMatch(/8:00\sAM – 12:00\sPM,\s*1:00\sPM – 5:30\sPM/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     });
   });
 

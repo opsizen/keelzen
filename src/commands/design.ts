@@ -1,4 +1,4 @@
-// Design commands: tokens (colors, fonts, sizes, radius), presets, site stylesheet, components, catalogs (fonts, icons, classes).
+// Design commands: tokens (colors, fonts, sizes, radius), presets, site stylesheet, components, catalogs (icons, classes).
 import { z } from 'zod';
 import { define, o } from './registry.js';
 import { TokensSchema, idStr } from '../core/schema.js';
@@ -22,14 +22,15 @@ define({
 
 define({
   name: 'tokens.update', title: 'Change design tokens', scope: 'design', write: true,
-  description: 'JSON merge patch on tokens. Changing a token restyles the whole site. Font families must come from fonts.list. Returns contrast issues (fix them unless the owner accepted).',
+  description: 'JSON merge patch on tokens. Changing a token restyles the whole site. Font families must come from fonts.list; fonts.upload adds one to the site. Returns contrast issues (fix them unless the owner accepted).',
   input: o({ patch: z.record(z.string(), z.unknown()) }),
   example: { patch: { colors: { primary: '#8a6624', accent: '#c4953a', 'surface-alt': '#f8f2e9' }, fonts: { heading: { family: 'playfair-display', weight: 600 } } } },
   run(ctx, input) {
     const next = TokensSchema.parse(mergePatch(ctx.site.tokens(), input.patch));
+    const own = ctx.site.fonts();
     for (const role of ['heading', 'body', 'accent'] as const) {
       const f = next.fonts[role];
-      if (f && !fontInfo(f.family)) fail('font_unknown', `Font "${f.family}" is not available.`, `Pick one of: ${fontCatalog().map((x) => x.id).join(', ')}.`, `patch.fonts.${role}.family`);
+      if (f && !fontInfo(f.family) && !own.has(f.family)) fail('font_unknown', `Font "${f.family}" is not available.`, `Pick one of: ${[...fontCatalog().map((x) => x.id), ...own.keys()].join(', ')}. Or add its files to the site with fonts.upload.`, `patch.fonts.${role}.family`);
     }
     ctx.site.setTokens(ctx.actor.name, next);
     return { tokens: next, contrast: checkContrast(next) };
@@ -54,13 +55,6 @@ define({
     ctx.site.setTokens(ctx.actor.name, next);
     return { tokens: next, contrast: checkContrast(next) };
   },
-});
-
-define({
-  name: 'fonts.list', title: 'List available fonts', scope: 'read',
-  description: 'Self-hosted fonts (latin subset). Use the id in tokens.update fonts.*.family.',
-  input: o({}),
-  run: () => ({ fonts: fontCatalog() }),
 });
 
 define({

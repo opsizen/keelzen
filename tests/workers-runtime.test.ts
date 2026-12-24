@@ -45,6 +45,18 @@ describe('Keelzen on Workers', () => {
     await hidden(a.url);
     const preview = await fetch(`${a.url}/_kz/preview/`, { headers: { authorization: `Bearer ${token}` } });
     expect([preview.status, (await preview.text()).includes('Demo Studio')]).toEqual([200, true]);
+    // Nor does a form of the draft take a request from them; somebody with a key tries it in the preview.
+    await a.cmd(token, 'forms.set', CONTACT);
+    await a.cmd(token, 'sections.create', { id: 'ask', page: 'home', html: '<section data-kz-section="ask" class="kz-section"><div class="kz-container"><h2>Ask</h2><kz-form name="contact"></kz-form></div></section>' });
+    for (const fields of [{}, { name: 'Ann' }]) {
+      const { ok, error } = await postLead(a.url, fields as Record<string, string>);
+      expect([ok, error.code, error.fields]).toEqual([false, 'lead_unknown_form', undefined]);
+    }
+    expect((await a.cmd(token, 'leads.list')).data.total).toBe(0);
+    const draft = await (await fetch(`${a.url}/_kz/preview/`, { headers: { authorization: `Bearer ${token}` } })).text();
+    const to = /<form[^>]* action="([^"]*)"/.exec(draft)![1]!.replaceAll('&amp;', '&');
+    expect((await fetch(a.url + to, { method: 'POST', headers: { origin: 'null', accept: 'application/json' }, body: new URLSearchParams({ _form: 'contact', name: 'Ann' }) })).status).toBe(200);
+    expect((await a.cmd(token, 'leads.list')).data.total).toBe(1);
     await a.stop();
     running.pop();
 

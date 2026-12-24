@@ -42,10 +42,11 @@ npm run start:workers
 ```
 
 The first start writes a random setup key to `.dev.vars` and prints an address like
-`http://localhost:8787/_kz/setup?key=...`. Open it, name your site and keep the token it shows: it is shown once. Then:
+`http://localhost:8787/_kz/setup?key=...`. Open it, name your site, choose your email and password, and keep the token it shows: it is shown
+once. Then:
 
 - the site is on `http://localhost:8787/`; visitors see only that it is not published yet, until its first publish
-- the admin UI is on `http://localhost:8787/admin/` (paste the token)
+- the admin UI is on `http://localhost:8787/admin/` (sign in with email and password, or with the token)
 - agents connect to `http://localhost:8787/mcp` with the header `Authorization: Bearer <token>`; ChatGPT and Claude can connect only
   after you [go live](#go-live)
 
@@ -201,7 +202,7 @@ In the folder you downloaded, with the number of the [newest release](https://gi
 
 ```sh
 git fetch --tags
-git checkout v1.0.2
+git checkout v1.0.3
 npm ci
 npm run deploy:workers -- --name my-site --upgrade
 ```
@@ -270,7 +271,11 @@ the paid plan of Workers or the [static copy](deploy-cloudflare.md).
 Deleting a picture in the media library does not free its storage, because an older published version may still show it. Deleting the site
 frees everything.
 
-The CPU time Keelzen needs per request has not been measured on Cloudflare.
+The CPU time Keelzen needs per request has not been measured on Cloudflare. The longest is a sign-in with a password, on purpose: about half a
+second on a computer of 2018, in the local simulator too. It runs in the Durable Object, which may use
+[30 seconds](https://developers.cloudflare.com/durable-objects/platform/limits/) for one request; the 10 milliseconds of the free plan are for
+the Worker in front of it. Other requests wait meanwhile, so [no more than 200 passwords in ten minutes](people.md#what-keeps-others-out) are
+looked at.
 
 ## Backup
 
@@ -295,7 +300,8 @@ curl --fail-with-body -L -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -o kee
 ```
 
 (These two are for a Unix shell or Git Bash.) The zip holds `main.sqlite` and `main.sqlite-wal`; keep them together and open
-`main.sqlite` with any SQLite program. If there is an `INCOMPLETE.txt` in it, download again. With `&timestamp=2027-01-31T08:00:00Z`
+`main.sqlite` with any SQLite program. When you go back to such a state, it has
+[the people and sessions of its day](people.md#after-a-backup-is-put-back). If there is an `INCOMPLETE.txt` in it, download again. With `&timestamp=2027-01-31T08:00:00Z`
 at the end of the address you get the state of that moment, up to 30 days back. Keep the file private: it holds the data of your
 visitors.
 
@@ -329,6 +335,7 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
   the admin keeps its Content Security Policy.
 - Emails go through the binding `EMAIL`. It is not in `wrangler.jsonc`: a deploy that sends email writes a copy of that file with the
   binding to `dist/workers/wrangler.json` and uses it.
+- The flag `nodejs_compat` is on for one thing: unpacking the font files that you upload.
 - A lead notification that fails or is cut off is tried again by an alarm of the Durable Object, set to the time of the earliest
   waiting one. It also runs when the object was no longer in memory.
 - `npm run build` prints the compressed size of the Worker and fails above 3 MB.

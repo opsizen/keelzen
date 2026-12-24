@@ -23,7 +23,7 @@ installation before you do. Open the address (on a server with the name of the s
 store the **admin token** that the next page shows once. Then:
 
 - the site is on `http://localhost:8080/`; visitors see only that it is not published yet, until its first publish
-- the admin is on `http://localhost:8080/admin/` (paste the token)
+- the admin is on `http://localhost:8080/admin/`: sign in with the email and password you chose, or with the token
 - agents connect to `http://localhost:8080/mcp` with the header `Authorization: Bearer <token>`
 
 `-v keelzen-data:/data` keeps all your data in the volume `keelzen-data`, outside the container. Leave it out and the data is lost to you
@@ -86,7 +86,8 @@ docker rm -f keelzen
 docker run --rm --user 0 --entrypoint tar -v keelzen-data-2:/data -v "$PWD":/backup ghcr.io/opsizen/keelzen -xzf /backup/keelzen-backup.tar.gz -C /data
 ```
 
-Then start Keelzen as in [Start](#start) with `-v keelzen-data-2:/data`. The old volume stays until you remove it.
+Then start Keelzen as in [Start](#start) with `-v keelzen-data-2:/data`. The old volume stays until you remove it. The copy also brings back the
+people and tokens of its day: [what to do then](people.md#after-a-backup-is-put-back).
 
 ## The volume belongs to another user
 

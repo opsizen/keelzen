@@ -46,6 +46,21 @@ button,input,select,textarea{font:inherit;color:inherit}
 .kz-cover-bg{position:absolute;inset:0;z-index:-1;overflow:hidden}
 .kz-cover-bg img,.kz-cover-bg picture{width:100%;height:100%;object-fit:cover}
 .kz-cover-bg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--kz-surface-dark) 86%,transparent),color-mix(in srgb,var(--kz-surface-dark) 35%,transparent))}
+.kz-section:has(>.kz-cover-bg){position:relative;isolation:isolate}
+.kz-video{position:relative;overflow:clip;aspect-ratio:var(--kz-v)}
+.kz-video img,.kz-video video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.kz-video video{height:round(down,100%,1px)}
+.kz-video>video:not([controls]){opacity:0;transition:opacity .4s}
+.kz-video>video[data-on]{opacity:1}
+.kz-video:has(>video[controls]){background:var(--kz-surface-dark)}
+.kz-cover-bg .kz-video,.kz-media .kz-video{width:100%;height:100%;aspect-ratio:auto}
+.kz-video-btn{position:absolute;right:1rem;bottom:1rem;z-index:2;display:grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;border:1px solid rgb(255 255 255/.5);border-radius:50%;background:rgb(0 0 0/.6);color:#fff;cursor:pointer}
+.kz-video-btn:hover{background:rgb(0 0 0/.8)}
+.kz-video-btn::before{content:"";width:.7rem;height:.8rem;border:solid;border-width:0 .22rem}
+.kz-video-btn[data-off]::before{width:.8rem;margin-left:.15rem;border:0;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+@media (max-width:767px){.kz-video{aspect-ratio:var(--kz-vm,var(--kz-v))}}
+@media screen and (prefers-reduced-motion:no-preference){.kz-video:has(>video[data-on]) picture,.kz-video:has(>video[data-on])>img{opacity:0;transition:opacity 0s .4s}}
+@media print,(prefers-reduced-motion:reduce){.kz-video>video:not([controls]),.kz-video-btn{display:none}}
 .kz-section-head{display:flex;flex-direction:column;gap:.75rem;max-width:45rem;margin-bottom:clamp(1.75rem,1.2rem + 2vw,2.75rem)}
 .kz-section-head.center{margin-inline:auto;text-align:center;align-items:center}
 .kz-eyebrow{display:inline-block;font:700 var(--kz-fs-xs)/1.2 var(--kz-ff-body);letter-spacing:.12em;text-transform:uppercase;color:var(--kz-hl)}
@@ -236,7 +251,10 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzh-lang{font-size:var(--kz-fs-s);font-weight:600;text-decoration:none;min-height:2.75rem;display:flex;align-items:center;padding-inline:.5rem}
 .kzf{background:var(--kz-surface-dark);color:var(--kz-on-dark);padding-block:var(--kz-sp-2xl) var(--kz-sp-l);${DARK}}
 .kzf-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:var(--kz-sp-l)}
-.kzf-cols{grid-template-columns:minmax(16rem,2fr) repeat(auto-fit,minmax(11rem,1fr))}
+.kzf-cols{grid-auto-flow:column;grid-template-columns:2fr;grid-auto-columns:1fr}
+.kzf-many{grid-auto-flow:row;grid-template-columns:repeat(3,1fr)}
+.kzf .kz-hours th,.kzf .kz-hours td{white-space:nowrap}
+.kzf .kz-hours th{padding-right:.75rem}
 .kzf-cols ul ul{padding:.45rem 0 0 1rem}
 .kzf h2{font-size:var(--kz-fs-l);color:#fff;margin-bottom:.75rem}
 .kzf-grid ul{list-style:none;padding:0;display:grid;gap:.45rem}
@@ -246,14 +264,16 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzf-social a{display:grid;place-items:center;width:2.75rem;height:2.75rem;border:1px solid var(--kz-line);border-radius:50%}
 .kzf-bottom{margin-top:var(--kz-sp-xl);padding-top:var(--kz-sp-s);border-top:1px solid var(--kz-line);font-size:var(--kz-fs-s);color:var(--kz-fg-muted);display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.5rem;justify-content:space-between}
 .kz-dock{display:none}
+@media (max-width:1279px){.kzf-5{grid-auto-flow:row;grid-template-columns:repeat(3,1fr)}}
 @media (max-width:1023px){
+.kzf-4{grid-auto-flow:row;grid-template-columns:repeat(2,1fr)}
 .kz-grid.cols-4,.kz-grid.cols-5{grid-template-columns:repeat(2,minmax(0,1fr))}
 .kz-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 .kzh-nav,.hide-t{display:none!important}
 .kzh-menu{display:block}
 }
 @media (max-width:767px){
-.kz-grid.cols-2,.kz-grid.cols-3,.kz-split,.kz-steps,.kzf-grid{grid-template-columns:minmax(0,1fr)}
+.kz-grid.cols-2,.kz-grid.cols-3,.kz-split,.kz-steps,.kzf-grid{grid-auto-flow:row;grid-template-columns:minmax(0,1fr)}
 .kz-split.reverse>:first-child{order:0}
 .kz-grid.keep-2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .hide-m{display:none!important}
@@ -511,7 +531,7 @@ function cssAddresses(source: string): { addresses: string[]; hidden?: string } 
 /** Safety checks for the site stylesheet (agents write it). Returns a problem or undefined. */
 export function cssProblem(css: string): string | undefined {
   if (/<\/?style|<\/?script|<!--/i.test(css)) return 'contains HTML tags';
-  if (/expression\s*\(|javascript:|behavior\s*:|-moz-binding/i.test(css)) return 'contains script-like values';
+  if (/expression\s*\(|javascript:|(?<![\w-])behavior\s*:|-moz-binding/i.test(css)) return 'contains script-like values';
   if (/@import/i.test(css)) return 'uses @import (load fonts through tokens instead)';
   const { addresses, hidden } = cssAddresses(css);
   for (const address of addresses) if (!/^(\/media\/|data:image\/|#)/i.test(address)) return `loads "${address.slice(0, 100)}", which is not under /media/`;

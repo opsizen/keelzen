@@ -1,6 +1,8 @@
 // Design tokens → CSS variables (--kz-*), color presets, WCAG AA contrast checks.
 import { COLOR_ROLES, FONT_SIZES, SPACES, type ColorRole, type Tokens } from './schema.js';
 import { fontStack } from './fonts.js';
+import { MOTION, motionVars } from './motion.js';
+import type { SiteFonts } from './site-fonts.js';
 
 type Colors = Record<ColorRole, string>;
 const base = { success: '#15803d', warning: '#b45309', danger: '#b91c1c', 'primary-ink': '#ffffff', 'accent-ink': '#ffffff' };
@@ -30,6 +32,7 @@ export function defaultTokens(preset = 'slate'): Tokens {
     shape: { card: 'l', button: 'pill', input: 'm' },
     shadow: { s: '0 1px 2px rgba(15,23,42,.06)', m: '0 12px 32px rgba(15,23,42,.08)', l: '0 24px 60px rgba(15,23,42,.14)' },
     layout: { container: 1200, gutter: 24 },
+    motion: { ...MOTION },
   };
 }
 
@@ -91,7 +94,7 @@ const fluid = ([a, b]: [number, number]) => {
 };
 
 /** `:root{--kz-…}` from tokens. Change a token and the whole site follows. */
-export function tokensCss(t: Tokens): string {
+export function tokensCss(t: Tokens, fonts?: SiteFonts): string {
   const c = t.colors;
   const v: string[] = [];
   for (const r of COLOR_ROLES) v.push(`--kz-${r}:${c[r]}`);
@@ -107,9 +110,9 @@ export function tokensCss(t: Tokens): string {
   v.push('--kz-on-dark:color-mix(in srgb,white 86%,var(--kz-surface-dark))');
   v.push('--kz-on-dark-muted:color-mix(in srgb,white 66%,var(--kz-surface-dark))');
   v.push('--kz-line-dark:color-mix(in srgb,white 14%,var(--kz-surface-dark))');
-  v.push(`--kz-ff-heading:${fontStack(t.fonts.heading.family)}`);
-  v.push(`--kz-ff-body:${fontStack(t.fonts.body.family)}`);
-  v.push(`--kz-ff-accent:${fontStack((t.fonts.accent ?? t.fonts.heading).family)}`);
+  v.push(`--kz-ff-heading:${fontStack(t.fonts.heading.family, fonts)}`);
+  v.push(`--kz-ff-body:${fontStack(t.fonts.body.family, fonts)}`);
+  v.push(`--kz-ff-accent:${fontStack((t.fonts.accent ?? t.fonts.heading).family, fonts)}`);
   v.push(`--kz-fw-heading:${t.fonts.heading.weight ?? 700}`);
   v.push(`--kz-fw-body:${t.fonts.body.weight ?? 400}`);
   const nums = (t.fonts as { numerals?: string }).numerals;
@@ -120,6 +123,7 @@ export function tokensCss(t: Tokens): string {
   v.push(`--kz-r-card:var(--kz-r-${t.shape.card})`, `--kz-r-btn:var(--kz-r-${t.shape.button})`, `--kz-r-input:var(--kz-r-${t.shape.input})`);
   for (const [k, s] of Object.entries(t.shadow)) v.push(`--kz-sh-${k}:${s}`);
   v.push(`--kz-container:${t.layout.container}px`, `--kz-gutter:${t.layout.gutter}px`);
+  v.push(...motionVars(t.motion));
   v.push('--kz-fg:var(--kz-ink)', '--kz-fg-soft:var(--kz-ink-soft)', '--kz-fg-muted:var(--kz-muted)', '--kz-line:var(--kz-border)', '--kz-hl:var(--kz-accent-text)', '--kz-ground:var(--kz-surface)');
   return `:root{${v.join(';')}}`;
 }
