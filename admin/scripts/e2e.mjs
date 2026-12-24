@@ -7,7 +7,8 @@
 // the moment when a step failed).
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
-// npx playwright-core install webkit. Exits non-zero on the first failed step.
+// npx playwright-core install webkit. Exits non-zero on the first failed step. E2E_SLOW=6 slows the browser six times (Chromium), as on a small
+// machine of a git host: a step that reads the screen before it is drawn again fails here, not after the release.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -75,6 +76,7 @@ let failed = false;
 try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
+  if (process.env.E2E_SLOW && engine === chromium) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.E2E_SLOW) });
   let shooting = false; // in WebKit, Playwright adds a stylesheet of its own for each picture, which the CSP of the admin refuses
   page.on('console', (m) => { if (m.type() === 'error' && !(shooting && /apply a stylesheet/.test(m.text()))) consoleErrors.push(m.text()); });
   page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
@@ -1039,6 +1041,8 @@ try {
   await inChromium('a new font and a new script count in the bar, stand in the list of changes, and go back from there', async () => {
     const waiting = async () => { const now = await apiCall('publish.pending'); return now.added.length + now.changed.length + now.removed.length; };
     const inBar = async () => Number(/\d+/.exec(await page.locator('.bar .state-n').innerText())?.[0] ?? 0);
+    // The number follows the list as soon as it was read again, on a slow machine a moment later.
+    const barSays = async (n) => { for (let i = 0; (await inBar()) !== n; i++) { check(i < 100, `the bar says ${await inBar()}, not ${n}`); await page.waitForTimeout(100); } };
     await page.reload();
     await page.locator('.bar .state-n').waitFor();
     const before = await inBar(); // a new page and its sections are one change there
@@ -1047,7 +1051,7 @@ try {
     const n = await waiting();
     await page.reload();
     await page.locator('.bar .state-n').waitFor();
-    check((await inBar()) === before + 2, `the bar says ${await inBar()}, before it was ${before}`);
+    await barSays(before + 2);
     await openPanel();
     for (const name of ['Brand Sans', 'A bell']) await panel.locator('.ch', { hasText: name }).waitFor();
     await shot('25c-files-wait-1440');
@@ -1057,7 +1061,7 @@ try {
     }
     check((await waiting()) === n - 2, 'more or less than the two went back');
     check((await apiCall('scripts.list')).scripts.length === 0 && !(await apiCall('fonts.list')).fonts.some((f) => f.site), 'the font or the script is still there');
-    check((await inBar()) === before, `the bar still says ${await inBar()}`);
+    await barSays(before);
     await closePanel();
   });
   await inChromium('going back to an older version says what happens to the newer changes, and takes them back when asked; drafts survive', async () => {
