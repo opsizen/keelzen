@@ -24,10 +24,10 @@ export const run = (cmd: string, args: readonly string[], cwd: string, env = pro
   child.once('close', (status) => resolve({ status, ...r }));
 });
 
-/** How many ms it takes, the best of three: on a busy computer one time says nothing. */
+/** How many ms of the processor it takes, the best of three. Not the time on the clock: on a busy computer that says how busy it is. */
 export async function quickest(work: () => unknown): Promise<number> {
   let best = Infinity;
-  for (let i = 0; i < 3; i++) { const t = performance.now(); await work(); best = Math.min(best, performance.now() - t); }
+  for (let i = 0; i < 3; i++) { const t = process.cpuUsage(); await work(); const { user, system } = process.cpuUsage(t); best = Math.min(best, (user + system) / 1000); }
   return best;
 }
 

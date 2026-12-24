@@ -9,9 +9,10 @@ import { iconExists } from '../core/icons.js';
 import { KzError } from '../core/errors.js';
 import { textWidth, tryDecode } from '../core/util.js';
 import { sampleTexts } from '../core/starter.js';
+import { pick } from '../i18n/index.js';
 import type { SiteData } from '../core/site.js';
 import { fontInfo } from '../core/fonts.js';
-import { buildUrlTable, hiddenRoutes, normPath, routesOf, separateFix, serverUse, type AddressHolder, type UrlTable } from '../core/urls.js';
+import { buildUrlTable, hiddenRoutes, localePrefix, normPath, routesOf, separateFix, serverUse, type AddressHolder, type UrlTable } from '../core/urls.js';
 import { KZ_TAGS, textOf } from './expand.js';
 import { pagedRoute, renderRoute } from './page.js';
 import { shareProblem } from './share.js';
@@ -102,6 +103,11 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   const warnings: Found[] = [];
   const table = buildUrlTable(d);
   const s = d.settings;
+  // A language that is off is off: what is stored in it waits until it is on again, and nobody has to repair it before.
+  const isOn = (locale: string) => s.locales.includes(locale);
+  const pages = d.pages.filter((p) => p.status === 'published' && isOn(p.locale)), entries = d.entries.filter((e) => isOn(e.locale));
+  const localeOf = (menu: string) => menu.slice(menu.lastIndexOf(':') + 1);
+  const off = new Set([...draft.pages, ...draft.entries].map((x) => x.locale).concat([...d.menus.keys()].map(localeOf)).filter((L) => !isOn(L)));
   const classes = new Set([...knownClasses(), ...classesIn(s.css ?? '')]);
   const defined = new Set([...d.scripts.values()].flatMap((x) => x.elements));
   /** Custom elements that no script defines, once each at the narrowest place: section, component, else page. */
@@ -124,21 +130,18 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   warnings.push(...hiddenRoutes(draft, { drafts: true }).filter(({ route: r }) => !live.has(`${r.kind}:${r.id}`)).map((h) => shared(h, ' One of them is a draft: the two cannot be published together.')));
   // From before such addresses were refused: no error, so that the rest of the site can still be published.
   for (const r of routesOf(d)) if (serverUse(r.path)) warnings.push({ code: 'address_reserved', message: `The ${r.kind} "${r.id}" ("${r.title}") has the address ${r.path}, but ${serverUse(r.path)}.`, fix: `Give it another slug: ${r.kind === 'page' ? 'pages' : 'entries'}.update {"id":"${r.id}","slug":"…"}.`, where: `${r.kind}:${r.id}`, data: { path: r.path } });
-  for (const p of d.pages.filter((x) => x.status === 'published')) {
-    if (!s.locales.includes(p.locale)) warnings.push({ code: 'locale_not_enabled', message: `Page "${p.id}" is in locale "${p.locale}", which the site does not enable.`, fix: 'Add the locale with site.update {locales} or delete the page.', where: 'page:' + p.id, data: { locale: p.locale } });
-  }
   // Translation coverage.
   if (s.locales.length > 1) {
     const groups = new Map<string, Set<string>>();
-    for (const p of d.pages.filter((x) => x.status === 'published')) (groups.get(p.group) ?? groups.set(p.group, new Set()).get(p.group)!).add(p.locale);
+    for (const p of pages) (groups.get(p.group) ?? groups.set(p.group, new Set()).get(p.group)!).add(p.locale);
     for (const [g, ls] of groups) for (const L of s.locales) if (!ls.has(L)) warnings.push({ code: 'translation_missing', message: `Page group "${g}" has no "${L}" version.`, fix: `Create it with pages.translate {"id":"${g}","locale":"${L}"}.`, where: 'page:' + g, data: { locale: L } });
   }
 
   // Sections used by live pages/entries.
   const used = new Map<string, string>();
   const samples = new Map<string, Set<string>>();
-  for (const p of d.pages.filter((x) => x.status === 'published')) for (const id of p.sections) used.set(id, 'page:' + p.id);
-  for (const e of d.entries.filter((x) => x.status === 'published')) for (const id of e.sections) used.set(id, 'entry:' + e.id);
+  for (const p of pages) for (const id of p.sections) used.set(id, 'page:' + p.id);
+  for (const e of entries) for (const id of e.sections) used.set(id, 'entry:' + e.id);
   for (const id of used.keys()) {
     const html = d.sections.get(id);
     if (html === undefined) continue; // reported by rendering
@@ -162,7 +165,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   }
 
   // Menus.
-  for (const [key, items] of d.menus) {
+  for (const [key, items] of d.menus) if (isOn(localeOf(key))) {
     const walk = (list: typeof items) => {
       for (const it of list) {
         if (it.href?.startsWith('/') && !linkResolves(d, table, it.href)) errors.push({ code: 'broken_link', message: `Menu "${key}" links to ${it.href}, which does not exist.`, fix: 'Point the item at an existing page path, or create the page.', where: 'menu:' + key, data: { to: it.href, label: it.label } });
@@ -171,6 +174,13 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     };
     walk(items);
   }
+  // Links in the settings. A site may have gone live with one that leads nowhere, before anybody was told: a warning, so that it can still publish.
+  const line = s.announcement, shown = line && !(line.until && Date.parse(line.until) <= opts.now.getTime()) && pick(line.text, s.defaultLocale, s.defaultLocale);
+  for (const [field, name, href] of [
+    ['header.cta', 'The button of the header', s.header.cta?.href], ['dock.cta', 'The main button of the dock', s.dock.enabled ? s.dock.cta?.href : undefined],
+    ['announcement', 'The announcement', shown ? line.href : undefined], ['business.directionsUrl', 'The way to the business (business.directionsUrl)', s.business.directionsUrl],
+  ] as const) if (href?.startsWith('/') && !linkResolves(d, table, href))
+    warnings.push({ code: 'broken_link', message: `${name} links to ${href}, which does not exist.`, fix: `Point it at an existing page path with site.update (patch.${field}${field.startsWith('business') ? '' : '.href'}), take it out with null, or create the page.`, where: `settings.${field}`, data: { to: href } });
 
   // Render every route, and every further page of its lists.
   const todo = table.routes().map((route) => ({ route, n: 1 }));
@@ -227,7 +237,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     if (id && !fontInfo(id) && !d.fonts.has(id)) warnings.push({ code: 'font_missing', message: `The font "${id}" (fonts.${role}) is not there: the text shows in a font of the visitor's device.`, fix: 'Choose one from fonts.list with tokens.update, or add its files with fonts.upload.', where: 'tokens', data: { font: id } });
   }
   for (const c of checkContrast(d.tokens)) warnings.push({ code: 'low_contrast', message: `Contrast ${c.pair} is ${c.ratio}:1 (needs ${c.min}:1).`, fix: c.fix, where: 'tokens' });
-  for (const r of d.redirects) if (r.to.startsWith('/') && !linkResolves(d, table, r.to)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from, data: { from: r.from, to: r.to } });
+  for (const r of d.redirects) if (r.to.startsWith('/') && !linkResolves(d, table, r.to) && ![...off].some((L) => `${r.from}/`.startsWith(`${localePrefix(L, s.defaultLocale)}/`))) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from, data: { from: r.from, to: r.to } });
 
   for (const { time, field } of wrongTimes(s.business)) warnings.push({ code: 'invalid_hours', message: `The opening hours have the time "${time}", which no clock shows.`, fix: 'Send the right hours with site.update {"patch":{"business":{"hours":[…]}}}: times from "00:00" to "24:00".', where: `settings.${field}`, data: { time } });
   checkShareImage(d, s.seo.image, 'settings.seo.image', 'site.update {"patch":{"seo":{"image":"/media/<path>"}}}', warnings);
@@ -240,7 +250,7 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
   const placeOf = (where: string, section?: string): IssueData['at'] => {
     const kind = where.split(':')[0]!, id = where.slice(kind.length + 1);
     if (kind === 'section') { const owner = used.get(id); return owner ? placeOf(owner, id) : undefined; }
-    if (kind === 'menu') return { kind, id: id.slice(0, id.lastIndexOf(':')), locale: id.slice(id.lastIndexOf(':') + 1) };
+    if (kind === 'menu') return { kind, id: id.slice(0, id.lastIndexOf(':')), locale: localeOf(id) };
     if (kind !== 'page' && kind !== 'entry') return undefined;
     // The group of a translation stands for the page that it began with.
     const x = kind === 'page' ? draft.pages.find((p) => p.id === id) ?? draft.pages.find((p) => p.group === id) : draft.entries.find((e) => e.id === id);

@@ -14,16 +14,20 @@ import { Fold } from '../ui/Fold';
 import { useCreate } from '../ui/FormModal';
 import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
+import { goodHref, leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
 import { CloudflarePanel } from './CloudflarePanel';
-import { loc, type Localized } from './shared';
+import { loc, same, type Localized } from './shared';
 import { t as siteText, textFor } from '../../../src/i18n';
 import './Settings.css';
 
 /** The texts of the page for a wrong address, with the key of the standard one and of the label. */
 const NOT_FOUND = [['title', 'not_found.title', 'settings.notFoundTitle'], ['text', 'not_found.body', 'settings.notFoundText'], ['button', 'not_found.back', 'settings.notFoundButton']] as const;
-const GROUPS = ['name', 'languages', 'footer', 'pages', 'address', 'cloudflare', 'delete'] as const;
+const GROUPS = ['name', 'buttons', 'languages', 'footer', 'pages', 'address', 'cloudflare', 'delete'] as const;
 type Group = (typeof GROUPS)[number];
+/** The button of the header, or the one of the bar on phones. */
+interface Link { label: Localized; href: string }
+const linkOf = (x: unknown): Link => { const { label = '', href = '' } = (x as { cta?: Partial<Link> } | undefined)?.cta ?? {}; return { label, href }; };
 const FORM = 'settings';
 
 export default function Settings() {
@@ -47,8 +51,11 @@ export default function Settings() {
     locales: st.locales, defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '',
     note: (st.footer as { note?: Localized } | undefined)?.note ?? null, profiles: ((st.business as { sameAs?: string[] } | undefined)?.sameAs ?? []).join('\n'),
     notFound: { title, text, button }, pageTransitions: !!st.pageTransitions,
-    main: main ?? domains[0] ?? '', redirect: !!st.redirectToPrimary,
+    main: main ?? domains[0] ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header), bar: linkOf(st.dock),
   };
+  const targets = useTargets();
+  // On phones the bar has a button of its own, or that of the header.
+  const hasBar = !!(st.dock as { enabled?: boolean } | undefined)?.enabled && !!stored.bar.href;
   const { form: f, set, dirty, clash, saved } = useTyped(stored);
   useUnsaved(dirty);
   const update = useSaveSettings(clash);
@@ -64,6 +71,13 @@ export default function Settings() {
   const notFound = () => {
     const texts = Object.entries(f.notFound).map(([k, v]) => [k, written(v)] as const);
     return texts.some(([, v]) => v !== null) ? Object.fromEntries(texts) : null;
+  };
+  /** The patch for a button that changed; without a text it goes, and a language without one shows that of another. */
+  const cta = (part: 'header' | 'dock', { label, href }: Link, was: Link) => {
+    if (same({ label, href }, was)) return {};
+    const text = written(label), to = cleanHref(href);
+    if (text !== null && !goodHref(to)) throw new Said(t(to ? 'business.errHref' : 'menus.errLink'), `${part}.cta`);
+    return { [part]: { cta: text === null ? null : { label: typeof text === 'string' ? text : Object.fromEntries(Object.entries(text).map(([l, x]) => [l, x.trim() || null])), href: to } } };
   };
   const profiles = () => f.profiles.split('\n').map((x) => x.trim()).filter(Boolean).map((address) => {
     const to = cleanHref(address);
@@ -83,6 +97,7 @@ export default function Settings() {
           logo: f.logo ? { src: f.logo, alt: f.logoAlt.trim() || null, ...(f.logoElement ? {} : { element: null }) } : { src: null, alt: null, element: null },
           locales: f.locales, defaultLocale: f.defaultLocale, timezone: f.timezone.trim(), currency: f.currency || null,
           footer: { note: f.note }, business: { sameAs: links.length ? links : null }, notFound: notFound(), pageTransitions: f.pageTransitions || null,
+          ...cta('header', f.top, stored.top), ...cta('dock', f.bar, stored.bar),
           ...(f.main !== stored.main || f.redirect !== stored.redirect ? { primaryDomain: f.main || null, redirectToPrimary: f.redirect || null } : {}),
         });
       } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
@@ -106,53 +121,69 @@ export default function Settings() {
       <div className="with-side set" ref={box}>
         <Menu groups={groups} />
         <div className="main-c">
-          <form id={FORM} className="stack" onSubmit={save} noValidate>
-            <Part id="name" mark={<><NotLive of="settings:name" /><NotLive of="settings:logo" /></>}>
-              <fieldset disabled={!canEdit}>
-                <Field label={t('settings.name')} error={err('name')}><input className="inp" required maxLength={120} value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-                <Field label={inHere(t('settings.tagline'))} hint={t('settings.taglineMore')} error={err('tagline')}><input className="inp" value={loc(f.tagline, site.locale)} onChange={(e) => set({ tagline: change(f.tagline, e.target.value) })} /></Field>
-                <div className="grid g2">
-                  <FieldGroup label={t('settings.logo')} hint={f.logoElement ? t('settings.logoMoves') : t('settings.logoHint')} error={err('logo')}>
-                    <PictureInput label={t('settings.logo')} readOnly={!canEdit} value={f.logo} onChange={(x) => set({ logo: x, logoElement: '' })} onPick={(p) => { if (p.alt) set({ logoAlt: p.alt }); }} />
-                    {f.logo && <input className="inp" aria-label={t('settings.logoAlt')} placeholder={t('settings.logoAlt')} value={f.logoAlt} onChange={(e) => set({ logoAlt: e.target.value })} />}
+          <form id={FORM} className="set-f" onSubmit={save} noValidate>
+            <div className="stack">
+              <Part id="name" mark={<><NotLive of="settings:name" /><NotLive of="settings:logo" /></>}>
+                <fieldset disabled={!canEdit}>
+                  <Field label={t('settings.name')} error={err('name')}><input className="inp" required maxLength={120} value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+                  <Field label={inHere(t('settings.tagline'))} hint={t('settings.taglineMore')} error={err('tagline')}><input className="inp" value={loc(f.tagline, site.locale)} onChange={(e) => set({ tagline: change(f.tagline, e.target.value) })} /></Field>
+                  <div className="grid g2">
+                    <FieldGroup label={t('settings.logo')} hint={f.logoElement ? t('settings.logoMoves') : t('settings.logoHint')} error={err('logo')}>
+                      <PictureInput label={t('settings.logo')} readOnly={!canEdit} value={f.logo} onChange={(x) => set({ logo: x, logoElement: '' })} onPick={(p) => { if (p.alt) set({ logoAlt: p.alt }); }} />
+                      {f.logo && <input className="inp" aria-label={t('settings.logoAlt')} placeholder={t('settings.logoAlt')} value={f.logoAlt} onChange={(e) => set({ logoAlt: e.target.value })} />}
+                    </FieldGroup>
+                    <FieldGroup label={t('settings.icon')} hint={t('settings.iconMore')} error={err('icon')}><PictureInput label={t('settings.icon')} types={['image/png', 'image/svg+xml']} readOnly={!canEdit} value={f.icon} onChange={(x) => set({ icon: x })} /></FieldGroup>
+                  </div>
+                </fieldset>
+              </Part>
+              <Part id="buttons" mark={<><NotLive of="settings:button" /><NotLive of="settings:dock" /></>}>
+                <fieldset disabled={!canEdit}>
+                  {([['top', 'header.cta', 'area.button', 'settings.buttonHint'], ...(hasBar ? [['bar', 'dock.cta', 'area.dock', 'settings.barHint'] as const] : [])] as const).map(([k, field, name, hint]) => (
+                    <FieldGroup key={k} label={t(name)} hint={leadsNowhere(f[k].href, targets) ? <span className="warn-t">{t('menus.lost')}</span> : t(hint)} error={err(field)}>
+                      <div className="grid g2">
+                        <input className="inp" aria-label={inHere(t('business.text'))} placeholder={t('business.text')} value={loc(f[k].label, site.locale)} onChange={(e) => set({ [k]: { ...f[k], label: change(f[k].label, e.target.value) } })} />
+                        <LinkPick label={t('business.link')} value={f[k].href} targets={targets} disabled={!canEdit} invalid={!!err(field)} onChange={(href) => set({ [k]: { ...f[k], href } })} />
+                      </div>
+                    </FieldGroup>
+                  ))}
+                </fieldset>
+              </Part>
+              <Part id="languages">
+                <fieldset disabled={!canEdit}>
+                  <Languages value={f.locales} main={f.defaultLocale} was={st.locales} error={err('locales')} readOnly={!canEdit} onChange={(locales) => set({ locales })} />
+                  <Field label={t('settings.defaultLocale')} hint={t('settings.mainHint')} error={err('defaultLocale')}><select className="inp" value={f.defaultLocale} onChange={(e) => set({ defaultLocale: e.target.value })}>{f.locales.map((l) => <option key={l} value={l}>{language(l)}</option>)}</select></Field>
+                  <div className="grid g2">
+                    <Field label={t('settings.timezone')} hint={time ? t('settings.timeNow', { time }) : <span className="warn-t">{t('settings.zoneBad')}</span>} error={err('timezone')}>
+                      <input className="inp" list="tz-list" value={f.timezone} onChange={(e) => set({ timezone: e.target.value })} />
+                      <datalist id="tz-list">{zones.map((z) => <option key={z} value={z} />)}</datalist>
+                    </Field>
+                    <Field label={t('settings.currency')} hint={t('settings.currencyMore')} error={err('currency')}>
+                      <select className="inp" value={f.currency} onChange={(e) => set({ currency: e.target.value })}><option value="">{t('settings.noCurrency')}</option>{money.map(({ c, name }) => <option key={c} value={c}>{name === c ? c : `${name} (${c})`}</option>)}</select>
+                    </Field>
+                  </div>
+                </fieldset>
+              </Part>
+            </div>
+            <div className="stack">
+              <Part id="footer">
+                <fieldset disabled={!canEdit}>
+                  <FieldGroup label={t('settings.closingLine')} error={err('footer')}>
+                    <label className="check"><input type="radio" name="closing" checked={f.note === null} onChange={() => set({ note: null })} />{siteText(site.locale, 'rights', { year: new Date().getFullYear(), name: f.name })}</label>
+                    <label className="check"><input type="radio" name="closing" checked={f.note !== null} onChange={() => set({ note: f.note ?? stored.note ?? `© {year} ${f.name}` })} />{t('settings.ownLine')}</label>
+                    {f.note !== null && <><input className="inp" aria-label={inHere(t('settings.closingLine'))} value={loc(f.note, site.locale)} onChange={(e) => set({ note: change(f.note, e.target.value) })} /><span className="hint">{t('settings.ownLineHint')}</span></>}
                   </FieldGroup>
-                  <FieldGroup label={t('settings.icon')} hint={t('settings.iconMore')} error={err('icon')}><PictureInput label={t('settings.icon')} types={['image/png', 'image/svg+xml']} readOnly={!canEdit} value={f.icon} onChange={(x) => set({ icon: x })} /></FieldGroup>
-                </div>
-              </fieldset>
-            </Part>
-            <Part id="languages">
-              <fieldset disabled={!canEdit}>
-                <Languages value={f.locales} main={f.defaultLocale} was={st.locales} error={err('locales')} readOnly={!canEdit} onChange={(locales) => set({ locales })} />
-                <Field label={t('settings.defaultLocale')} hint={t('settings.mainHint')} error={err('defaultLocale')}><select className="inp" value={f.defaultLocale} onChange={(e) => set({ defaultLocale: e.target.value })}>{f.locales.map((l) => <option key={l} value={l}>{language(l)}</option>)}</select></Field>
-                <div className="grid g2">
-                  <Field label={t('settings.timezone')} hint={time ? t('settings.timeNow', { time }) : <span className="warn-t">{t('settings.zoneBad')}</span>} error={err('timezone')}>
-                    <input className="inp" list="tz-list" value={f.timezone} onChange={(e) => set({ timezone: e.target.value })} />
-                    <datalist id="tz-list">{zones.map((z) => <option key={z} value={z} />)}</datalist>
-                  </Field>
-                  <Field label={t('settings.currency')} hint={t('settings.currencyMore')} error={err('currency')}>
-                    <select className="inp" value={f.currency} onChange={(e) => set({ currency: e.target.value })}><option value="">{t('settings.noCurrency')}</option>{money.map(({ c, name }) => <option key={c} value={c}>{name === c ? c : `${name} (${c})`}</option>)}</select>
-                  </Field>
-                </div>
-              </fieldset>
-            </Part>
-            <Part id="footer">
-              <fieldset disabled={!canEdit}>
-                <FieldGroup label={t('settings.closingLine')} error={err('footer')}>
-                  <label className="check"><input type="radio" name="closing" checked={f.note === null} onChange={() => set({ note: null })} />{siteText(site.locale, 'rights', { year: new Date().getFullYear(), name: f.name })}</label>
-                  <label className="check"><input type="radio" name="closing" checked={f.note !== null} onChange={() => set({ note: f.note ?? stored.note ?? `© {year} ${f.name}` })} />{t('settings.ownLine')}</label>
-                  {f.note !== null && <><input className="inp" aria-label={inHere(t('settings.closingLine'))} value={loc(f.note, site.locale)} onChange={(e) => set({ note: change(f.note, e.target.value) })} /><span className="hint">{t('settings.ownLineHint')}</span></>}
-                </FieldGroup>
-                <Field label={t('settings.profiles')} hint={t('settings.profilesHint')} error={err('business.sameAs')}><textarea className="inp grows" rows={3} value={f.profiles} onChange={(e) => set({ profiles: e.target.value })} /></Field>
-              </fieldset>
-            </Part>
-            <Part id="pages">
-              <fieldset disabled={!canEdit}>
-                <FieldGroup label={inHere(t('settings.notFound'))} hint={t('settings.notFoundMore')} error={err('notFound')}>
-                  <div className="stack">{NOT_FOUND.map(([key, standard, label]) => <Field key={key} label={t(label)}><input className="inp" placeholder={siteText(site.locale, standard)} value={textFor(f.notFound[key], site.locale)} onChange={(e) => set({ notFound: { ...f.notFound, [key]: change(f.notFound[key], e.target.value) } })} /></Field>)}</div>
-                </FieldGroup>
-                <label className="check"><input type="checkbox" checked={f.pageTransitions} onChange={(e) => set({ pageTransitions: e.target.checked })} /><span>{t('settings.pageTransitions')}<span className="hint block">{t('settings.pageTransitionsHint')}</span></span></label>
-              </fieldset>
-            </Part>
+                  <Field label={t('settings.profiles')} hint={t('settings.profilesHint')} error={err('business.sameAs')}><textarea className="inp grows" rows={3} value={f.profiles} onChange={(e) => set({ profiles: e.target.value })} /></Field>
+                </fieldset>
+              </Part>
+              <Part id="pages">
+                <fieldset disabled={!canEdit}>
+                  <FieldGroup label={inHere(t('settings.notFound'))} hint={t('settings.notFoundMore')} error={err('notFound')}>
+                    <div className="stack">{NOT_FOUND.map(([key, standard, label]) => <Field key={key} label={t(label)}><input className="inp" placeholder={siteText(site.locale, standard)} value={textFor(f.notFound[key], site.locale)} onChange={(e) => set({ notFound: { ...f.notFound, [key]: change(f.notFound[key], e.target.value) } })} /></Field>)}</div>
+                  </FieldGroup>
+                  <label className="check"><input type="checkbox" checked={f.pageTransitions} onChange={(e) => set({ pageTransitions: e.target.checked })} /><span>{t('settings.pageTransitions')}<span className="hint block">{t('settings.pageTransitionsHint')}</span></span></label>
+                </fieldset>
+              </Part>
+            </div>
             <button type="submit" hidden />
           </form>
           <div className="stack">
@@ -204,7 +235,9 @@ function Menu({ groups }: { groups: Group[] }) {
     const on = () => {
       if (held.current) return;
       const down = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-      setAt((down && window.scrollY > 0 ? groups.at(-1) : groups.findLast((g) => (document.getElementById(`set-${g}`)?.getBoundingClientRect().top ?? Infinity) < 200)) ?? groups[0]!);
+      // In two columns: the one whose head passed last, and of two at the same height the first.
+      const above = groups.map((g) => ({ g, top: document.getElementById(`set-${g}`)?.getBoundingClientRect().top ?? Infinity })).filter((x) => x.top < 200);
+      setAt((down && window.scrollY > 0 ? groups.at(-1) : above.sort((a, b) => b.top - a.top)[0]?.g) ?? groups[0]!);
     };
     const hands = ['wheel', 'touchmove', 'keydown'] as const;
     for (const h of hands) window.addEventListener(h, free, { passive: true });

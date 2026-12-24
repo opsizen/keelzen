@@ -126,6 +126,9 @@ export function freeName(base: string, taken: (name: string) => boolean, { suffi
   throw new Error(`Found no free name for "${base}".`);
 }
 
+/** The HTML of a section for a copy of it with another id. */
+export const sectionCopy = (html: string, id: string, as: string): string => html.replace(`data-kz-section="${id}"`, `data-kz-section="${as}"`);
+
 /** Decode the percent codes of an address; undefined when one is broken ("%E0%A4%A"), where the built-in functions throw. */
 export function tryDecode(s: string, decode: (s: string) => string = decodeURIComponent): string | undefined {
   try { return decode(s); } catch { return undefined; }

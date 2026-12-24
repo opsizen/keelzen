@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { ApiError } from '../lib/api';
 import { useUnsaved } from '../lib/editing';
 import { useLiveMaybe } from '../lib/live';
+import { isAbout } from '../lib/log';
 import { isOutside, pathOf, readLines, targetOf, type Address, type Redirect } from '../lib/redirects';
 import { detailsOf, told } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
@@ -74,7 +75,7 @@ export default function Redirects() {
     return (
       <>
         <NotLive of={`redirect:${r.from}`} />
-        {w ? <Tag kind="warn">{t('redirects.' + w)}</Tag> : is === 'gone' ? <Tag kind="bad">{t('redirects.missing')}</Tag> : is === 'works' ? <Tag kind="ok">{t('redirects.works')}</Tag> : is === 'notLive' && !live?.changes.some((c) => c.key === `redirect:${r.from}`) ? <Tag kind="warn">{t('redirects.noAnswer')}</Tag> : null}
+        {w ? <Tag kind="warn">{t('redirects.' + w)}</Tag> : is === 'gone' ? <Tag kind="bad">{t('redirects.missing')}</Tag> : is === 'works' ? <Tag kind="ok">{t('redirects.works')}</Tag> : is === 'notLive' && !live?.changes.some((c) => isAbout(c, `redirect:${r.from}`)) ? <Tag kind="warn">{t('redirects.noAnswer')}</Tag> : null}
         {r.auto && <span className="sub" title={t('redirects.autoHint')}>{t('redirects.auto')}</span>}
         {(r.code === 302 || r.code === 307) && <span className="sub">{t('redirects.forNow')}</span>}
       </>

@@ -6,6 +6,7 @@ import { useClash } from '../lib/clash';
 import { useSaveKey, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { AIR, facesOf, faultsOf, FONT_ROLES, isColour, lookCss, meet, near, PAIRS, patchOfLook, repaired, SHAPES, spaceOf, type Font, type FontRole, type Shape, type Tokens } from '../lib/look';
+import { partName } from '../lib/own';
 import { remarksOf } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
 import { useSteps } from '../lib/steps';
@@ -135,7 +136,7 @@ function Editor() {
           <Field label={t('design.css')} hint={t('design.cssHint')} error={errs.css}><textarea className="inp mono grows" rows={10} spellCheck={false} readOnly={!s.can('theme.setCss')} value={now.css} onChange={(e) => steps.set((x) => x && { ...x, css: e.target.value }, 'css')} /></Field>
           {remarksOf({ warnings }, t).map((x) => <div key={x.text} className="note warn"><Icon name="warn" /><div>{x.text}{x.details && <Support text={x.details} />}</div></div>)}
           <h3>{t('design.components')}</h3>
-          {stored.components.length === 0 ? <p className="hint">{t('design.noComponentsHint')}</p> : <ul className="rows flush">{stored.components.map((c) => <li key={c.name}><code>{c.name}</code><span className="sub grow">{c.description}</span><span className="sub nowrap">{fmt.bytes(c.bytes)}</span></li>)}</ul>}
+          {stored.components.length === 0 ? <p className="hint">{t('design.noComponentsHint')}</p> : <ul className="rows flush">{stored.components.map((c) => <li key={c.name}><code>{c.name}</code><span className="sub grow">{partName(t, c.description ?? '')}</span><span className="sub nowrap">{fmt.bytes(c.bytes)}</span></li>)}</ul>}
         </div>
       </Fold>
       {!dirty && bar}

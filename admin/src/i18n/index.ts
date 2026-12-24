@@ -68,6 +68,8 @@ export interface Fmt {
   money(n: number): string;
   /** A price as it stands in a field, without the sign of the currency: 15.50, or 15 when it is whole. Never another number than `n`. */
   price(n: number): string;
+  /** The same with everything in words: "Thursday, December 24, 2026". */
+  fullDay(d: string): string;
   /** The day of the week, the day and the month, without the year; with an hour "HH:MM" also that. */
   weekday(d: string, hhmm?: string): string;
   /** "Today", "Yesterday", or the day of the week with the date: the head of a day in a list. */
@@ -95,6 +97,7 @@ function newFmt(id: string, o: { timeZone?: string; currency?: string }): Fmt {
   const dt = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone() }));
   const d = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: zone() }));
   const utc = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'UTC' }));
+  const full = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC' }));
   const short = once(() => new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }));
   const visit = once(() => new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short', hour: /^00/.test(plain().format(0)) ? '2-digit' : 'numeric', minute: '2-digit', timeZone: 'UTC' })); // 09:30 where a time alone is written so
   const hour = once(() => new Intl.DateTimeFormat(lang, { timeStyle: 'short', timeZone: zone() }));
@@ -110,6 +113,7 @@ function newFmt(id: string, o: { timeZone?: string; currency?: string }): Fmt {
     date: (x) => (x == null || x === '' ? '—' : isNaN(+parse(x)) ? String(x) : dt().format(parse(x))),
     dateOnly: (x) => (!x ? '—' : isNaN(+parse(x)) ? x : d().format(parse(x))),
     day: (x) => (isNaN(Date.parse(x)) ? x : utc().format(new Date(x))),
+    fullDay: (x) => (isNaN(Date.parse(x)) ? x : full().format(new Date(x))),
     relative: (x) => {
       if (!x) return '—';
       const s = (+parse(x) - Date.now()) / 1000;

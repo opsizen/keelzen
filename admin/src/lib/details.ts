@@ -188,7 +188,7 @@ export const areaKey = (area = 'settings') => PARTS[area]?.name ?? `area.${area}
 const HOLDS = Object.entries(PARTS).flatMap(([part, x]) => x.holds.map((path) => [path, part] as const)).sort(([a], [b]) => b.length - a.length);
 /** The name of their part says it all. */
 const SILENT = new Set(['css', 'home']);
-const partOf = (path: string) => HOLDS.find(([top]) => under(path, top))?.[1] ?? 'settings';
+export const partOf = (path: string) => HOLDS.find(([top]) => under(path, top))?.[1] ?? 'settings';
 
 /** The merge patch that gives the settings the values of `to` at these paths; null takes one away. What was not there at all goes as a whole. */
 function patchTo(to: Rec, paths: string[]): Rec {

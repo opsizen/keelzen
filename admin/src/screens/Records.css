@@ -1,9 +1,10 @@
 /* A list as a sheet: every cell is a field. On a phone name and price stay in one line, the rest is in the dialog of the entry. So are the columns
    that have no room: .r0 is the one that always stays, the price, and of .r1 to .r3 the last gives way first. */
 .sheet-t th{padding-inline:14px;white-space:normal}.sheet-t th.c-text{overflow-wrap:anywhere}.sheet-t td{padding:3px 4px}
-.c-title{min-width:140px;width:30%}.c-title .cell{font-weight:600}.c-text{min-width:120px}.c-money{width:150px}.c-money.r0{min-width:150px}.c-number{width:96px}.c-on,.c-more,.c-pic{width:1px}.c-number,.c-number .cell{text-align:end}th.c-money{text-align:end}.c-number,.c-money{font-variant-numeric:tabular-nums}.off .cell{color:var(--muted)}
+.c-title{min-width:140px;width:30%}tr:not(:has(.c-text)) .c-title{width:auto}.c-title .cell{font-weight:600}.c-text{min-width:120px}.c-money{width:150px}.c-money.r0{min-width:150px}.c-number{width:96px}.c-on,.c-more,.c-pic{width:1px}.c-number,.c-number .cell{text-align:end}th.c-money{text-align:end}.c-number,.c-money{font-variant-numeric:tabular-nums}.off .cell{color:var(--muted)}
 .priced{display:grid;grid-template-columns:minmax(auto,1fr) 90px;align-items:center;gap:8px}.was{text-align:end;white-space:nowrap}.money{justify-content:flex-end;gap:2px;font-weight:600;cursor:text}.money.after{flex-direction:row-reverse;justify-content:flex-start}.money i{font-style:normal;color:var(--muted);font-weight:400}.money input{width:6ch;text-align:end}
 @supports (field-sizing:content){.money input{width:auto;min-width:2ch;field-sizing:content}}
+.sheet-t .date{gap:0}.sheet-t .date small{padding:0 10px 6px}
 .sheet-t .moved .cell{background-color:var(--keel-soft);border-color:color-mix(in srgb,var(--keel) 35%,transparent)}
 .sheet-t .cell:is([aria-invalid=true],:has([aria-invalid=true])){border-color:var(--bad);background-color:var(--bad-soft,var(--surface))}.c-title .not-live{margin:0 0 6px 10px}
 .many{display:grid;gap:10px;padding:10px;width:290px;max-width:calc(100vw - 48px)}.many .inp{width:90px}

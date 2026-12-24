@@ -181,7 +181,7 @@ function Connect({ way, made, newKey, apps, look }: { way?: Way; made?: string; 
   const ask = t('agents.askWords');
   const question = <div className="cn-a row"><q>{ask}</q><CopyBtn text={ask} /></div>;
   return (
-    <div className="with-side">
+    <div className="with-side cn-w">
       <div className="main-c">
         <div className="tabs" role="tablist" aria-label={t('agents.connect')}>
           {WAYS.map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t('agents.client.' + k)}</button>)}

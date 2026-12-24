@@ -7,6 +7,7 @@ import { useSiteFmt } from '../lib/fmt';
 import { addressOfEntry, place, slugOfNewEntry, sortOf } from '../lib/records';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
+import { DateInput } from '../ui/DateInput';
 import { FieldInput } from '../ui/FieldInput';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Field, Switch, useAction, useConfirm, useToast } from '../ui/kit';
@@ -65,7 +66,7 @@ export default function RecordForm({ type, entry, all, typed, onClose, onDone, o
             <div className="grid g2">
               {sortOf(type) === 'order' && others.length > 0 && <Field label={t('list.place')}><select className="inp" value={at} onChange={(e) => setAt(Number(e.target.value))}><option value={0}>{t('list.first')}</option>{others.map((e, i) => <option key={e.id} value={i + 1}>{t('list.behind', { name: e.title })}</option>)}</select></Field>}
               {type.url && <Field label={t('blog.address')} hint={entry ? undefined : t('pages.addressNew', { address: addressOfEntry(type, site.locale, site.info!.settings.defaultLocale, slugOfNewEntry(type, form.title, all)) })} error={errs.slug}><input className="inp" value={form.slug} placeholder={entry?.slug} onChange={(e) => set({ slug: e.target.value })} /></Field>}
-              <Field label={t('blog.date')} hint={t('items.dateHint')} error={errs.date}><input className="inp" type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+              <Field label={t('blog.date')} hint={t('items.dateHint')} error={errs.date}><DateInput value={form.date} onChange={(e) => set({ date: e.target.value })} /></Field>
             </div>
           </details>
         </fieldset>

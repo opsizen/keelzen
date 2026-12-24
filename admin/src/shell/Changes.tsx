@@ -1,18 +1,18 @@
 // The panel of changes: what is not live yet, by the one who changed it, with old and new values; take one back, or publish exactly this list.
 // What was taken back stays in its place, so that nothing moves under the finger, and can be put back there. The screen behind reads it again.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ApiError } from '../lib/api';
 import { useSiteFmt } from '../lib/fmt';
 import { saves } from '../lib/details';
 import { useLive } from '../lib/live';
-import { stories, type Change } from '../lib/log';
+import { isAbout, stories, type Change } from '../lib/log';
 import { useSession, useSite } from '../lib/session';
 import { siteHref } from '../lib/router';
 import { useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
 import { Btn, ErrorBox, Icon, useAction, useToast } from '../ui/kit';
 import { Drawing, SidePanel, useSaid } from '../ui/parts';
-import { Pieces, Story, useMayUndo } from '../ui/Pieces';
+import { Pieces, rowKey, Story, useMayUndo } from '../ui/Pieces';
 import { liveUrl } from './Shell';
 
 /** Until the screen behind has read everything again it is empty; its height stays meanwhile, so that it does not jump to its top. */
@@ -47,12 +47,15 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const goneOf = (c: Change) => gone.find((x) => x.change.key === c.key && x.change.at === c.at);
   const { pending } = live;
   const stops = useNotes(live.errors);
+  /** Links in the settings that lead nowhere: visitors would meet them on every page, but they stop no publish. */
+  const minds = useNotes(useMemo(() => live.warnings.filter((x) => x.code === 'broken_link'), [live.warnings]));
   const changes = live.changes.filter((c) => !goneOf(c));
   const n = changes.length;
   // What somebody just made ready to go live stands on top, with the others of the same person after it.
   const first = live.panel && live.panel.first;
-  const shown = [...changes, ...gone.map((x) => x.change).filter((c) => !changes.some((x) => x.key === c.key))].sort(byTime);
-  const told = stories(first ? shown.sort((a, b) => Number(b.key === first) - Number(a.key === first)) : shown);
+  // What came back can have changes of its own that are not live: they stand beside the line that brings it back.
+  const shown = [...changes, ...gone.map((x) => x.change).filter((c) => !changes.some((x) => x.key === c.key && (c.act !== 'removed' || x.act === 'removed')))].sort(byTime);
+  const told = stories(first ? shown.sort((a, b) => Number(isAbout(b, first)) - Number(isAbout(a, first))) : shown);
   const publish = async () => {
     if (!pending) return;
     setBusy(true); setError(undefined); setAgain(undefined);
@@ -105,10 +108,11 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
       </>
     ) : <p className="hint">{t('panel.ask')}</p>}>
       {stops.length > 0 && <div className="note bad"><Icon name="warn" /><div className="grow"><b>{t('panel.stops', { n: stops.length })}</b><Notes of={stops} onGo={onClose} /></div></div>}
+      {minds.length > 0 && <div className="note warn"><Icon name="warn" /><div className="grow"><b>{t('panel.minds')}</b><Notes of={minds} onGo={onClose} /></div></div>}
       {again && <div className="note warn" role="alert"><Icon name="info" /><span>{t('publish.again')}</span></div>}
       {error ? <ErrorBox error={error} /> : null}
       {told.map((story) => (
-        <Story key={story.changes[0]!.key} who={story.who} at={story.at && fmt.relative(story.at)} more={story.changes.length > 1 && story.changes.every(may) && !story.changes.every(goneOf) && <button type="button" className="link" disabled={busy} onClick={() => void undo(...story.changes)}>{t('panel.undoAll')}</button>}>
+        <Story key={rowKey(story.changes[0]!)} who={story.who} at={story.at && fmt.relative(story.at)} more={story.changes.length > 1 && story.changes.every(may) && !story.changes.every(goneOf) && <button type="button" className="link" disabled={busy} onClick={() => void undo(...story.changes)}>{t('panel.undoAll')}</button>}>
           <Pieces of={story.changes} undo={(c) => void undo(c)} undoText={t('panel.undo')} fresh={since} undone={undone} busy={busy} />
         </Story>
       ))}

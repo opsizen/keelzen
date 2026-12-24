@@ -31,6 +31,11 @@ afterEach(cleanup);
 const srcDir = path.join(import.meta.dirname, '..', 'src');
 const sources = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []));
 
+// The browser draws a date field in its own language, so nobody uses one without the day in words under it.
+it('there is one field for a day', () => {
+  expect(sources(srcDir).filter((f) => /type="date"|'date' : 'text'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.basename(f))).toEqual(['DateInput.tsx']);
+});
+
 describe('i18n', () => {
   it('Vietnamese text lives only in vi.json', () => {
     const viChars = /[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i;
@@ -53,6 +58,7 @@ describe('i18n', () => {
   });
   it('shows a calendar day as that day in every time zone', () => {
     for (const timeZone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) expect(makeFmt('en-US', { timeZone }).day('2027-01-31')).toBe('Jan 31, 2027');
+    expect(['en', 'nb', 'de', 'ja', 'vi'].map((id) => makeFmt(id, { timeZone: 'Pacific/Pago_Pago' }).fullDay('2027-04-03'))).toEqual(['Saturday, April 3, 2027', 'lørdag 3. april 2027', 'Samstag, 3. April 2027', '2027年4月3日土曜日', 'Thứ Bảy, 3 tháng 4, 2027']);
     expect(dayIn('2027-01-31', 'America/Chicago')).toBe('2027-01-31');
     expect(dayIn('2027-02-01T03:00:00Z', 'America/Chicago')).toBe('2027-01-31');
   });

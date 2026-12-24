@@ -6,12 +6,14 @@ import { articleForm, articleInput, mergeForm, sameForm, type ArticleForm } from
 import { updateEntry, useSaveKey, useUnsaved } from '../lib/editing';
 import { langName, upper } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
+import { fieldName } from '../lib/own';
 import { addressOfEntry, allEntries, slugOfNewEntry } from '../lib/records';
 import { told } from '../lib/refused';
 import { replaceRoute, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { useI18n, useT } from '../i18n';
+import { DateInput } from '../ui/DateInput';
 import { FieldInput } from '../ui/FieldInput';
 import { Btn, Empty, ErrorBox, Field, Icon, Loading, Switch, fieldErrors, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
@@ -20,9 +22,6 @@ import { roomFor, TEXT_MAX } from '../lib/seo';
 import { Serp } from '../ui/Serp';
 import { articleTypes, type Entry, type ItemType, type TypeField } from './shared';
 import './ArticleEditor.css';
-
-/** The fields that blog.setup makes have their words here; a label that somebody changed is shown as it is. */
-const FIELD_WORDS: Record<string, string> = { summary: 'Summary', cover: 'Cover picture', body: 'Text', categories: 'Categories', author: 'Author' };
 
 export default function ArticleEditor({ id, type }: { id?: string; type?: string }) {
   const site = useSite();
@@ -74,7 +73,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   const set = (patch: Partial<ArticleForm>) => setForm((f) => ({ ...f, ...patch }));
   const setField = (name: string, v: unknown) => setForm((f) => ({ ...f, fields: { ...f.fields, [name]: v } }));
 
-  const nameOf = (f: TypeField) => (FIELD_WORDS[f.name] === f.label ? t('blog.field.' + f.name) : f.label);
+  const nameOf = (f: TypeField) => fieldName(t, f.label);
   const names = Object.fromEntries(type.fields.map((f) => [`fields.${f.name}`, nameOf(f)]));
   const mayOverwrite = (now: Entry) => confirm(t('blog.confirmOverwrite', { when: fmt.date(now.updatedAt) }), { danger: true, ok: t('common.overwrite') });
   /** The editor goes on with what the server has now; `next` is the form that was sent. */
@@ -154,7 +153,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
             <fieldset disabled={!canSave}>
               <label className="row between"><h2>{t('write.where')}</h2><Switch on={form.status === 'published'} onChange={(on) => set({ status: on ? 'published' : 'draft' })} /></label>
               {locales.length > 1 && <Field label={t('common.language')}><select className="inp" value={locale} disabled={!!entry} onChange={(e) => setLocale(e.target.value)}>{locales.map((l) => <option key={l} value={l}>{upper(langName(l, lang), lang)}</option>)}</select></Field>}
-              <Field label={t('blog.date')} error={errs.date}><input className="inp" type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+              <Field label={t('blog.date')} error={errs.date}><DateInput value={form.date} onChange={(e) => set({ date: e.target.value })} /></Field>
             </fieldset>
           </section>
           <section className="box"><fieldset disabled={!canSave}>{side.map(input)}</fieldset></section>

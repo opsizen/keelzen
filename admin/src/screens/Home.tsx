@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Entry } from './shared';
 import { siteMedia } from '../../../src/core/media';
-import { clock, openNow, useSiteFmt } from '../lib/fmt';
+import { useSiteFmt, useToday } from '../lib/fmt';
 import type { Issue } from '../lib/issues';
 import { useLive } from '../lib/live';
 import { changesOf, madeBy, sayTold, stories, tell, type Kind, type Revision, type Told } from '../lib/log';
@@ -14,7 +14,7 @@ import { useSession, useSite } from '../lib/session';
 import { sameWho, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
 import { ErrorBox, Icon, useLoad } from '../ui/kit';
-import { Drawing, Face, SitePicture, Tile, useSaid, useWho } from '../ui/parts';
+import { Drawing, Face, SitePicture, Tile, Today, useSaid, useWho } from '../ui/parts';
 import { Say } from '../ui/Say';
 import { liveUrl } from '../shell/Shell';
 import './Home.css';
@@ -26,13 +26,6 @@ export function Home() {
   if (live.failed) return <ErrorBox error={live.failed} onRetry={() => void live.reload()} />;
   if (!live.pending) return <div className="home"><div className="home-wait" aria-busy="true" /></div>;
   return <div className="home">{live.live ? <><Harbour /><div className="stack home-a"><Waiting /><Lately /></div><div className="stack home-b"><Often /><Better /></div></> : <Steps />}</div>;
-}
-
-export function useOpenLine(): string | undefined {
-  const { t, lang } = useI18n();
-  const st = useSite().info!.settings;
-  const now = openNow(st.business as Parameters<typeof openNow>[0], st.timezone);
-  return now && t('home.' + now.k, { at: now.at ? clock(lang, now.at) : '' });
 }
 
 const HANDS = ['pointerdown', 'keydown', 'wheel'] as const;
@@ -59,7 +52,7 @@ function Harbour() {
   const { changes, live, openPanel, setStrip } = useLive();
   const fmt = useSiteFmt();
   const said = useSaid();
-  const line = useOpenLine();
+  const today = useToday();
   const n = changes.length;
   // Each frame runs the page with all of its scripts, and a click has to be answered all the same. So the first waits until this screen stands, and
   // the second until nobody has pressed anything for a while. A small window has only the first.
@@ -79,7 +72,7 @@ function Harbour() {
       <div className="chart above">
         <div className="harbour-t">
           <h1>{site.info!.settings.name}</h1>
-          <p className="harbour-s">{line && <span className="row"><Icon name="clock" size={16} />{line}</span>}<span className="row"><Icon name="globe" size={16} />{site.info!.domains[0] ?? t('shell.noDomain')}</span></p>
+          <p className="harbour-s">{today && <Today of={today} />}<span className="row"><Icon name="globe" size={16} />{site.info!.domains[0] ?? t('shell.noDomain')}</span></p>
           {s.can('pages.update') && <a className="btn paper" href={siteHref(site.slug, 'pages')}><Icon name="edit" size={17} />{t('home.editPages')}</a>}
         </div>
         <a className="frames" href={liveUrl(site.info!.domains)} target="_blank" rel="noopener" aria-label={t('shell.view')}>
@@ -139,7 +132,7 @@ function Often() {
   const site = useSite();
   const fmt = useSiteFmt();
   const { revisions } = useLive();
-  const line = useOpenLine();
+  const today = useToday();
   const types = site.types ?? [];
   const lists = types.filter((x) => !x.kind).slice(0, 4);
   const article = types.find((x) => x.kind === 'article');
@@ -158,7 +151,7 @@ function Often() {
       const picture = image && all.map((e) => e.fields[image.name]).find((v): v is string => typeof v === 'string');
       out.push({ key: x.id, to: ['items', x.id], kind: 'item', icon: listIcon(x), name: x.name, picture: picture && siteMedia(picture, site.slug), fact: !prices.length ? t('home.records', { n: all.length }) : t(low < high ? 'home.prices' : 'home.price', { n: prices.length, from: fmt.money(low), to: fmt.money(high) }) });
     }
-    if (s.can('site.update')) out.push({ key: 'settings', to: ['business'], kind: 'site', icon: 'clock', name: t('nav.business'), fact: line ?? t('home.noHours') });
+    if (s.can('site.update')) out.push({ key: 'settings', to: ['business'], kind: 'site', icon: 'clock', name: t('nav.business'), fact: today?.hours ?? t('home.noHours') });
     if (article) {
       const last = [...(data.data?.[article.id] ?? [])].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
       const cover = last && Object.values(last.fields).find((v): v is string => typeof v === 'string' && v.startsWith('/media/'));
@@ -167,7 +160,7 @@ function Often() {
     const mine = new Map<string, number>();
     for (const r of revisions) if (r.who?.id === s.me.id) { const k = r.entity === 'entry' ? String((() => { try { return JSON.parse(r.after ?? r.before ?? '{}').type; } catch { return ''; } })()) : r.entity; mine.set(k, (mine.get(k) ?? 0) + 1); }
     return out.sort((a, b) => (mine.get(b.key) ?? 0) - (mine.get(a.key) ?? 0));
-  }, [data.data, types, line, revisions]);
+  }, [data.data, types, today?.hours, revisions]);
   return (
     <section className="box often">
       <header className="box-h"><h2>{t('home.often')}</h2></header>

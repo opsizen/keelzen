@@ -2,5 +2,10 @@
 .hist-w{gap:14px;width:100%;padding:12px 14px 12px 22px;border-radius:var(--r);background:var(--keel-soft);color:var(--keel-t);font-weight:620;text-align:start}.hist-w small{display:block;color:inherit}.hist-w:hover small{text-decoration:underline}
 .hl-t{gap:12px;overflow-wrap:anywhere}
 .hist-d{gap:18px;padding:24px 28px 28px}.hist-d>header{gap:16px}.hist-d h2{font-size:22px;overflow-wrap:anywhere}.hist-t{flex:1 1 260px}.hist-d .story{padding:0;border:0;box-shadow:none}
-.hist-c{max-width:860px}.hist-c .rows>li{align-items:flex-start}.hist-c .blk{padding:6px 0 0;border:0}
+.hist-c .rows>li{align-items:flex-start}.hist-c .blk{padding:6px 0 0;border:0}
+/* with room for it who and when stand in a column of their own, and a new price beside the name of what it belongs to */
+@container deck (min-width:1100px){
+  .hist-c li>.grow{display:grid;grid-template-columns:240px minmax(0,1fr);gap:0 24px}.hist-c .hl-t{grid-row:1/99;flex-flow:column;align-items:start;justify-content:start;gap:4px}.hist-c .grow>:not(.hl-t){grid-column:2}.hist-c .blk:nth-child(2){padding:0}
+  .hist-c .short .ch-b{justify-content:start}.hist-c .short .ch-t{flex:0 1 360px}
+}
 @container deck (max-width:820px){.hist-d{padding:16px}.hist-c .hl-t{flex-wrap:wrap;gap:2px 12px}}

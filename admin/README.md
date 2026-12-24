@@ -17,12 +17,12 @@ React, TypeScript and plain CSS, built by Vite into one page at `/admin/`. It ha
 
 1. Start with `PageHead`: the name, one line of what it is for, and at most one main button.
 2. Put things in a `Card`. A table (`.tbl`, `.fold` for phones) or `.rows` goes to its edges with `pad={false}`; a form goes in `.stack`, short fields side by side in `.grid.g2`.
-3. Two columns are `.with-side`: the work in `.main-c`, what goes with it in `.side-c`. `.with-side.even` has two columns of the same width. They follow the width of the page, not of the window.
+3. Two columns are `.with-side`: the work in `.main-c`, what goes with it in `.side-c`. `.with-side.even` has two columns of the same width. They follow the width of the page, not of the window. A screen reaches both edges, however wide it is; `npm run e2e:admin` measures it.
 4. What is typed and not saved shows in a `Saver` at the lower edge, which is there only while there is something to save. `useUnsaved` asks before it gets lost, `useSaveKey` saves with Ctrl+S.
 5. A question is a `Modal`, a short form a `FormModal`. A `SidePanel` is for something to read beside the page.
 6. What few people need stands in a `Fold`, closed. Who changed what, with the old and the new value, is `Pieces` in a `Story`.
 7. Never leave a hole: `Loading` while it loads, `ErrorBox` with "Try again" when it fails, `Empty` with the next step when nothing is there.
-8. A small red "Not live yet" beside a thing is `<NotLive of="entry:<id>" />`; it shows only while that thing waits. The input for a field that the site made up itself is `<FieldInput field={…}>`.
+8. A small red "Not live yet" beside a thing is `<NotLive of="entry:<id>" />`; it shows only while that thing waits. The input for a field that the site made up itself is `<FieldInput field={…}>`, the one for a day `<DateInput>`, which writes it out in words.
 9. Say `s.can('command')` before a button, and add the screen with its command to `lib/nav.ts`. Who may not change it does not see it in the menu; its address shows it for reading, with one line that says who can change it.
 10. Give the screen its words in `find.<screen>` of each language file: what people call it when they search, separated by commas.
 11. Read what is stored when the screen opens, and never keep it anywhere else: after an undo in the panel `site.renew()` reads the site again and opens the screen anew. Where a command knows no version, compare what is stored now with what was read, and ask with `useClash` before saving over it.

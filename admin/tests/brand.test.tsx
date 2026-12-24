@@ -21,7 +21,7 @@ describe.each([['en', en], ['vi', viTexts]] as const)('the brand in the admin (%
   beforeEach(() => saveLang(lang));
   const wears = () => {
     expect(document.querySelector('.foot .logo')!.getAttribute('src')).toBe('/admin/icon.svg');
-    expect(document.querySelector('footer.foot')!.textContent).toMatch(/^Keelzen( [\d.]+)? · made by Opsizen$/);
+    expect(document.querySelector('footer.foot')!.textContent).toMatch(new RegExp(`^Keelzen( [\\d.]+)? · ${texts['shell.madeBy'].replace('{name}', 'Opsizen')}$`));
     expect(screen.getByRole('link', { name: 'Opsizen' }).getAttribute('href')).toBe('https://opsizen.com');
   };
   it('on the sign-in page', async () => {

@@ -2,21 +2,22 @@
 // question, the line at the top of every page with its end, phone and address, and beside it the head and the foot of the site as they will look.
 // Saving sends only what changed (site.update, a merge patch). Times are written the way of the language of the admin, in the time zone of the site.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { formOf, KINDS, lastDayOf, mistakes, overnight, patchOf, quarters, tidy, untilAfter, zoneOf, type BusinessForm } from '../lib/business';
+import { formOf, kindName, KINDS, lastDayOf, mistakes, overnight, patchOf, quarters, tidy, untilAfter, zoneOf, type BusinessForm } from '../lib/business';
 import { writeContact, writeHours, writeLine, type Contact } from '../lib/chrome';
 import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
-import { dayName, openNow, span, useSiteFmt } from '../lib/fmt';
+import { dayName, span, useSiteFmt, useToday } from '../lib/fmt';
 import { langName, rowOf, rowSign, upper } from '../lib/langs';
 import { hourName, longDay, nowIn } from '../lib/moments';
 import { refused } from '../lib/refused';
 import { replaceRoute, siteHref, useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { LANGS, loadDict, useI18n } from '../i18n';
+import { DateInput } from '../ui/DateInput';
 import { FormModal } from '../ui/FormModal';
 import { Btn, Card, Field, Icon, PageHead, Refused, Saver, Tag, useLoad, useToast } from '../ui/kit';
-import { LinkPick, useTargets } from '../ui/LinkPick';
+import { leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
 import { LivePage, usePageHtml } from '../ui/LivePage';
-import { Drop } from '../ui/parts';
+import { Drop, Today } from '../ui/parts';
 import { Waiting } from '../ui/Waiting';
 import { same, today } from './shared';
 import { formatTime } from '../../../src/i18n';
@@ -96,12 +97,12 @@ export default function Business() {
 
   const moved = !same(f.address, stored.address);
   const linkHint = (field: 'directionsUrl' | 'mapEmbed') => (moved && f[field] && f[field] === stored[field] ? <span className="warn-t">{t('business.moved')}</span> : t(`business.${field}Hint`));
-  const kinds = [...new Set([...KINDS, f.type])].map((k) => ({ k, label: KINDS.includes(k) ? t('business.type.' + k) : k })).sort((a, b) => Number(a.k === 'LocalBusiness') - Number(b.k === 'LocalBusiness') || a.label.localeCompare(b.label, lang));
-  const now = openNow(st.business as Parameters<typeof openNow>[0], tz);
+  const kinds = [...new Set([...KINDS, f.type])].map((k) => ({ k, label: kindName(k, t) })).sort((a, b) => Number(a.k === 'LocalBusiness') - Number(b.k === 'LocalBusiness') || a.label.localeCompare(b.label, lang));
+  const now = useToday();
   return (
     <div className="with-side">
       <div className="main-c" ref={box}>
-        <PageHead title={t('nav.business')} sub={now && <><Icon name="clock" size={16} />{t('home.' + now.k, { at: now.at ? fmt.clock(now.at) : '' })}</>} actions={canEdit && <Btn kind="pri" icon="calendar" onClick={() => setAsking(true)}>{t('business.day')}</Btn>} />
+        <PageHead title={t('nav.business')} sub={now && <Today of={now} />} actions={canEdit && <Btn kind="pri" icon="calendar" onClick={() => setAsking(true)}>{t('business.day')}</Btn>} />
         <fieldset disabled={!canEdit} className="biz" onKeyDown={(e) => { if (e.key === 'Enter' && !e.defaultPrevented && (e.target as HTMLElement).matches('input:not([type=checkbox])')) void save(); }}>
           <Card title={t('business.hours')} actions={<Waiting of={['settings:hours']} />} pad={false}>
             <Week canEdit={canEdit} days={f.days} was={stored.days} tz={tz} time={time} error={err} onChange={(days) => set({ days })} />
@@ -281,11 +282,11 @@ function Line({ canEdit, f, set, err, tz, targets }: { canEdit: boolean; f: Busi
         ))}
         <div className="grid g2">
           <Field label={t('business.lastDay')} error={err('until')} hint={!ends ? t('business.lastDayHint') : over ? <span className="warn-t">{t('business.ended', { when: ends })}</span> : t('business.ends', { when: ends })}>
-            <input className="inp" type="date" value={f.until && lastDayOf(f.until, tz)} onChange={(e) => set({ until: e.target.value ? untilAfter(e.target.value, tz) : '' })} />
+            <DateInput value={f.until && lastDayOf(f.until, tz)} onChange={(e) => set({ until: e.target.value ? untilAfter(e.target.value, tz) : '' })} />
           </Field>
           <div className={'field' + (err('href') ? ' has-err' : '')}><span className="lbl" aria-hidden="true">{t('business.link')}</span>
             <LinkPick label={t('business.link')} value={f.href} targets={targets} invalid={!!err('href')} onChange={(href) => set({ href })} />
-            {err('href') ? <span className="err">{err('href')}</span> : <span className="hint">{t('business.linkHint')}</span>}
+            {err('href') ? <span className="err">{err('href')}</span> : leadsNowhere(f.href, targets) ? <span className="hint warn-t">{t('menus.lost')}</span> : <span className="hint">{t('business.linkHint')}</span>}
           </div>
         </div>
       </div>
@@ -337,8 +338,8 @@ function OneDay({ days, time, tz, locales, old, onClose, onDone }: { days: DayHo
     <FormModal dirty={touched} title={t('business.day')} onClose={onClose} footer={<Btn kind="pri" disabled={!day || missing.length === locales.length} onClick={() => onDone({ texts: Object.fromEntries(locales.map((l) => [l, texts[l] ?? ''])), href: '', until: untilAfter(end, tz) })}>{t('business.dayGo')}</Btn>}>
       <div className="picks" role="group" aria-label={t('business.firstDay')}>{[[now, 'business.today'], [add(1), 'business.tomorrow']].map(([d, k]) => <button key={d} type="button" className={day === d && !last ? 'on' : ''} aria-pressed={day === d && !last} onClick={() => { setDay(d!); setLast(''); }}>{t(k!)}</button>)}</div>
       <div className="grid g2">
-        <Field label={t('business.firstDay')}><input className="inp" type="date" min={now} value={day} onChange={(e) => { setTouched(true); setDay(e.target.value); }} /></Field>
-        <Field label={t('business.untilDay')} hint={t('business.untilDayHint')}><input className="inp" type="date" min={day || now} value={last} onChange={(e) => { setTouched(true); setLast(e.target.value); }} /></Field>
+        <Field label={t('business.firstDay')}><DateInput min={now} value={day} onChange={(e) => { setTouched(true); setDay(e.target.value); }} /></Field>
+        <Field label={t('business.untilDay')} hint={t('business.untilDayHint')}><DateInput min={day || now} value={last} onChange={(e) => { setTouched(true); setLast(e.target.value); }} /></Field>
       </div>
       <div className="row"><div className="seg" role="group" aria-label={t('business.hours')}>{[true, false].map((x) => <button key={String(x)} type="button" className={closed === x ? 'on' : ''} aria-pressed={closed === x} onClick={() => { setTouched(true); setClosed(x); }}>{t(x ? 'business.day.closed' : 'business.other')}</button>)}</div></div>
       {!closed && <div className="grid g2">{pick('opens')}{pick('closes')}</div>}

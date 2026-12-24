@@ -2,11 +2,12 @@
 // with refusals (refused.ts) the server's own words are for agents and stand behind "Details for support" where ours do not say it.
 import type { ItemType } from '../screens/shared';
 import type { IssueData } from '../../../src/render/validate';
+import { areaKey, partOf } from './details';
 import { siteHref } from './router';
 import type { T } from './refused';
 
 export interface Issue { code: string; message: string; fix: string; where: string; data?: IssueData }
-type Say = string | ((d: IssueData, t: T) => string);
+type Say = string | ((d: IssueData, t: T, where: string) => string);
 
 /** What a visitor would miss because of how the page is built; whoever built it reads the details. */
 const BUILT = ['component_missing', 'icon_unknown', 'type_unknown', 'slot_unknown', 'field_unknown', 'unknown_tag', 'unknown_class', 'element_undefined', 'field_outside_entry', 'list_where_invalid', 'list_per_page_invalid', 'bound_href_unsafe',
@@ -21,9 +22,9 @@ export const CHECKED: Record<string, Say> = {
   no_home: 'check.noHome', section_missing: 'sections.missingHint', form_missing: 'check.form', icon_missing: 'check.icon', icon_not_set: 'check.noIcon', favicon_redirect: 'check.favicon',
   duplicate_path: ({ at, by, path = '' }, t) => t('check.twice', { title: at?.title ?? '', other: by?.title ?? '', path }),
   address_reserved: ({ at, path = '' }, t) => t('check.server', { title: at?.title ?? '', path }),
-  locale_not_enabled: 'check.language', translation_missing: 'check.translation',
+  translation_missing: 'check.translation',
   sample_text: ({ at, empty, text }, t) => t(empty ? 'check.empty' : at?.section ? 'check.sample' : at ? 'check.samplePage' : 'check.sampleAround', { text: text ?? '' }),
-  broken_link: ({ at, to = '', label = '' }, t) => (at?.kind === 'menu' ? t('check.menuLink', { label, to }) : t('check.link', { to })),
+  broken_link: ({ at, to = '', label = '' }, t, where) => (at?.kind === 'menu' ? t('check.menuLink', { label, to }) : where.startsWith('settings.') ? t('check.partLink', { what: t(areaKey(partOf(where.slice(9)))), to }) : t('check.link', { to })),
   image_missing: ({ file = '' }, t) => t('check.picture', { file: nameOf(file) }), video_missing: 'check.video', video_heavy: ({ mb = 0 }, t) => t('check.heavy', { mb }),
   h1_count: 'check.heading', share_image_ignored: 'check.shareImage', font_missing: 'check.font', low_contrast: 'check.contrast', invalid_hours: ({ time = '' }, t) => t('check.hours', { time }),
   redirect_target_missing: ({ from = '', to = '' }, t) => t('check.redirect', { from, to }),
@@ -35,7 +36,7 @@ const nameOf = (file: string) => file.replace(/^\/media\//, '').replace(/\?.*$/,
 
 export function wordsOf(x: Issue, t: T): string {
   const say = Object.hasOwn(CHECKED, x.code) ? CHECKED[x.code] : undefined;
-  return typeof say === 'string' ? t(say) : say?.(x.data ?? {}, t) ?? t('check.built');
+  return typeof say === 'string' ? t(say) : say?.(x.data ?? {}, t, x.where) ?? t('check.built');
 }
 
 export interface Place { to: string; name: string }
@@ -53,7 +54,7 @@ export function placeOf({ where, data }: Pick<Issue, 'where' | 'data'>, { slug, 
     return types?.find((x) => x.id === at.type)?.kind === 'article' ? go(title + in_(at.locale), 'blog', 'edit', at.id) : { ...list, to: `${list.to}?find=${encodeURIComponent(title)}` };
   }
   const [kind = '', part = ''] = where.split(/[:.]/);
-  if (kind === 'settings') return part === 'business' ? go(t('nav.business'), 'business') : part === 'seo' ? go(t('nav.seo'), 'seo') : go(t('nav.settings'), 'settings', part === 'icon' || part === 'logo' ? 'name' : undefined);
+  if (kind === 'settings') return part === 'business' || part === 'announcement' ? go(t('nav.business'), 'business') : part === 'seo' ? go(t('nav.seo'), 'seo') : go(t('nav.settings'), 'settings', part === 'icon' || part === 'logo' ? 'name' : part === 'header' || part === 'dock' ? 'buttons' : undefined);
   if (kind === 'redirect') return go(t('nav.redirects'), 'redirects');
   if (kind === 'tokens' || kind === 'component') return go(t('nav.design'), 'design');
   return kind === 'pages' || kind === 'page' || kind === 'section' ? go(t('nav.pages'), 'pages') : undefined;

@@ -48,7 +48,7 @@ describe('the program', () => {
     const asked = [...code.matchAll(/\bt\(\s*'([a-zA-Z]+(?:\.[a-zA-Z_]+)+)'/g)].map((m) => m[1]!);
     expect([...new Set(asked)].filter((k) => !texts(en).has(k))).toEqual([]);
     const built = [...new Set([...code.matchAll(/['`]([a-zA-Z]+(?:\.[a-zA-Z_]+)*\.)(?:['`]\s*\+|\$\{)/g)].map((m) => m[1]!))]; // t('status.' + x)
-    expect([...texts(en)].filter((k) => !code.includes(`'${k}'`) && !code.includes(`\`${k}\``) && !built.some((p) => k.startsWith(p)))).toEqual([]);
+    expect([...texts(en)].filter((k) => !code.includes(`'${k}'`) && !code.includes(`\`${k}\``) && !code.includes(`k="${k}"`) && !built.some((p) => k.startsWith(p)))).toEqual([]);
   });
   it('asks for no text of a site that the build leaves out', () => {
     const asked = [...code.matchAll(/\bsiteText\([^,()]+, '([\w.]+)'|'(not_found\.\w+)'/g)].map((m) => m[1] ?? m[2]!).flatMap((k) => (k.endsWith('.') ? Object.keys(siteEn).filter((x) => x.startsWith(k)) : [k]));

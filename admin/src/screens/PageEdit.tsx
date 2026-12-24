@@ -7,6 +7,8 @@ import { useSiteFmt } from '../lib/fmt';
 import type { Issue } from '../lib/issues';
 import { langName } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
+import { isAbout } from '../lib/log';
+import { partName } from '../lib/own';
 import { go, siteHref } from '../lib/router';
 import { copyOf, isHidden, layout, nameOf, sourcesOf, type Stored } from '../lib/sections';
 import { editsFit, textPatch } from '../lib/sectionText';
@@ -145,7 +147,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   const rows = useMemo<SectionRow[]>(() => p.sections.map((sid) => {
     const html = sections[sid]?.html;
     const from = html === undefined ? undefined : sourcesOf(html)[0];
-    const name = (html !== undefined && nameOf(groupsOf(html))) || (from?.kind === 'list' ? site.types?.find((x) => x.id === from.name)?.name ?? from.name : from?.kind === 'form' ? t('sections.fromForm', { name: from.name }) : from?.kind === 'business' ? t('nav.business') : sid);
+    const name = (html !== undefined && nameOf(groupsOf(html))) || (from?.kind === 'list' ? partName(t, site.types?.find((x) => x.id === from.name)?.name ?? from.name) : from?.kind === 'form' ? t('sections.fromForm', { name: from.name }) : from?.kind === 'business' ? t('nav.business') : sid);
     return {
       id: sid, name, hidden: html !== undefined && isHidden(html), missing: html === undefined, shared: (sections[sid]?.usedBy?.length ?? 1) > 1,
       unsaved: changesIn(work[sid]) > 0, change: changes.find((c) => c.key === `section:${sid}`),
@@ -297,7 +299,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     setTimeout(() => go(siteHref(site.slug, 'pages'))); // after the form has let go of what was typed
   };
 
-  const change = changes.find((c) => c.key === `page:${id}`) ?? rows.find((r) => r.change)?.change ?? changes.find((c) => c.on === `page:${id}`);
+  const change = changes.find((c) => isAbout(c, `page:${id}`)) ?? rows.find((r) => r.change)?.change ?? changes.find((c) => c.on === `page:${id}`);
   const inThis = (list: Issue[] = []) => list.filter((x) => x.data?.at?.section === open);
   const stops = inThis(live?.errors), issues = [...stops, ...inThis(live?.warnings)];
   const now: Tab = room && tab === 'look' ? 'list' : tab;
@@ -319,7 +321,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
         <PageHead back={siteHref(site.slug, 'pages')} title={p.title} sub={<><span>{p.path ?? t('view.none')}</span>{p.status === 'draft' && <Tag>{t('status.draft')}</Tag>}{change && <NotLive of={change.key} />}</>} />
         {lacks && <div className="note"><Icon name="globe" /><span className="grow">{t('pages.lacks', { language: langName(lacks, lang) })}</span>{s.can('pages.translate') && <Btn small onClick={() => setTranslating(lacks)}>{t('pages.translate')}</Btn>}</div>}
         {!room && !row && <div className="seg pe-t" role="tablist">{(['look', 'list', 'details'] as const).map((x) => <button key={x} type="button" role="tab" aria-selected={tab === x} className={tab === x ? 'on' : ''} onClick={() => setTab(x)}>{t('pages.tab.' + x)}</button>)}</div>}
-        {lookAt && (p.path ? <PageView path={p.path} version={version} sections={shown} open={row?.id} hint={hint} field={field} typed={typed} full={!room && !row} onOpen={(sid, key) => openSection(sid, key)} /> : <div className="box"><Empty icon="page" title={t('view.none')}>{t('view.noneHint')}</Empty></div>)}
+        {lookAt && (p.path ? <PageView path={p.path} version={version} sections={shown} open={row?.id} hint={hint} field={field} typed={typed} full={!room && !row} onOpen={(sid, key) => openSection(sid, key)} /> : <div className="box"><Empty icon="page" title={t('view.none')}>{t(site.info!.settings.locales.includes(p.locale) ? 'view.noneHint' : 'check.language')}</Empty></div>)}
       </div>
       <div className="stack pe-b">
         {row ? (

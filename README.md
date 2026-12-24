@@ -42,8 +42,8 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
 
 ## Install from source
 
-You need Git and [Node.js](https://nodejs.org/) 23.4 or newer. The current LTS line, Node.js 26, is the best choice; Node.js 22 is too
-old.
+You need Git and [Node.js](https://nodejs.org/) 24 or newer; 23.4 works too, only npm warns there about vitest, which runs the tests.
+The current LTS line, Node.js 26, is the best choice; Node.js 22 is too old.
 
 ```sh
 git clone https://github.com/opsizen/keelzen.git

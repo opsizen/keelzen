@@ -98,6 +98,39 @@ describe('languages and region', () => {
   });
 });
 
+describe('the buttons', () => {
+  const group = (name: string) => within(screen.getByRole('group', { name }));
+  const cta = { label: { en: 'Contact', vi: 'Liên hệ' }, href: '/contact', icon: 'mail' };
+  it('the button at the top gets another text and link, only in the open language, and goes when it has no text', async () => {
+    const { saved, now, show } = open({ locales: ['en', 'vi'], header: { cta } }, { locale: 'vi' });
+    expect(screen.queryByRole('group', { name: 'Bar at the bottom of phones' })).toBe(null);
+    const top = group('Button at the top');
+    write(top.getByRole('textbox'), 'Đặt lịch');
+    const link = top.getByRole('combobox');
+    write(link, '/book');
+    fireEvent.blur(link);
+    await save(1, saved);
+    expect(saved()[0].header).toEqual({ cta: { label: { en: 'Contact', vi: 'Đặt lịch' }, href: '/book' } });
+    now.settings.header = { cta: { label: 'Contact', href: '/contact' } };
+    now.settings.locales = ['en'];
+    show();
+    write(group('Button at the top').getByRole('textbox'), '');
+    await save(2, saved);
+    expect(saved()[1].header).toEqual({ cta: null });
+  });
+  it('a button without a link is not saved, and what was not touched is not sent', async () => {
+    const { saved } = open({ dock: { enabled: true, cta } });
+    write(field('Name of the website'), 'Demo 2');
+    await save(1, saved);
+    expect([saved()[0].header, saved()[0].dock]).toEqual([undefined, undefined]);
+    expect(group('Bar at the bottom of phones').getByText(/the bar has the button from the top/)).toBeTruthy();
+    write(group('Button at the top').getByRole('textbox'), 'Book');
+    await press('Save');
+    expect(await screen.findByText('Choose where it leads.')).toBeTruthy();
+    expect(saved()).toHaveLength(1);
+  });
+});
+
 describe('the last line of every page', () => {
   const standard = () => screen.getByRole('radio', { name: /All rights reserved/ }) as HTMLInputElement;
   const line = () => screen.queryByRole('textbox', { name: /^Last line of every page/ }) as HTMLInputElement | null;

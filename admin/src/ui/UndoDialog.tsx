@@ -63,7 +63,7 @@ export function UndoDialog({ piece: p, revisions, places, onClose, onDone }: { p
     site.reload();
     onDone();
   };
-  const n = !lists(kind) || whole === undefined ? 0 : comes ? ((json(whole).sections ?? []) as string[]).length : more.length;
+  const own = (whole === undefined ? [] : json(whole).sections ?? []) as string[], n = comes ? own.length : revisions.filter((r) => more.includes(r.id) && r.entity === 'section' && own.includes(r.entityId)).length;
   const section = kind === 'section' && p.title ? sectionName(whole) : undefined;
   const says = whole === undefined ? t('undo.one.was', { name }) : kind === 'page' && n ? t(comes ? 'undo.page.comes' : 'undo.page.goes', { name, n })
     : section ? t(comes ? 'undo.section.comes' : 'undo.section.goes', { name: section, page: p.title! }) : t(comes ? 'undo.one.comes' : 'undo.one.goes', { name: kind === 'section' ? t('kind.section') : name });

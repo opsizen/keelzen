@@ -90,6 +90,15 @@ describe('the sheet', () => {
     expect(batches).toEqual([[{ cmd: 'entries.update', input: { id: 'gel', ifUpdatedAt: 'v1', fields: { price: 48 } } }]]);
     await waitFor(() => expect(screen.queryByText('Unsaved changes in 1 entry')).toBe(null));
   });
+  it('writes a day out in the language of the admin, under the field that the browser draws', async () => {
+    const events: ItemType = { id: 'event', name: 'Events', fields: [{ name: 'day', label: 'day', type: 'date' }] };
+    open(sheet, { types: [events], entries: [{ ...entry('Party'), type: 'event', fields: { day: '2027-04-03' } }] });
+    const day = await cell('day: Party'), told = () => document.getElementById(day.getAttribute('aria-describedby')!)!.textContent;
+    expect([day.type, told()]).toEqual(['date', 'Saturday, April 3, 2027']);
+    await type('day: Party', '');
+    expect(told()).toBe('');
+  });
+
   it('writes prices with cents like everywhere, and leaves alone what somebody types', async () => {
     const { batches } = open(sheet, { entries: [entry('Gel', 1, { fields: { price: 15.5 } }), entry('Dip', 2)] });
     const gel = await cell('Price: Gel');

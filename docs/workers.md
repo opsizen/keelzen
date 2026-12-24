@@ -32,7 +32,8 @@ have several sites there, or expect more visitors than the free plan of Workers 
 
 ## Try it on your computer
 
-You need [Node.js](https://nodejs.org/) 23.4 or newer and Git. No Cloudflare account, no login.
+You need [Node.js](https://nodejs.org/) 24 or newer and Git; 23.4 works too, only npm warns there about vitest,
+which runs the tests. No Cloudflare account, no login.
 
 ```sh
 git clone https://github.com/opsizen/keelzen.git

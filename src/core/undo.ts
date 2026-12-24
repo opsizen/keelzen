@@ -12,13 +12,13 @@ import { beyondContent } from './settings-scope.js';
 import type { ComponentRec, Site } from './site.js';
 import { readStored } from './stored.js';
 import { inLoop } from './urls.js';
-import { stableJson } from './util.js';
+import { freeName, sectionCopy, stableJson } from './util.js';
 
 export interface RevisionRow { id: number; at: string; actor: string; entity: string; entity_id: string; before: string | null; after: string | null; step: string | null; step_actor: string | null; step_app: string | null; undoes: string | null }
-/** A record and what it should be; undefined: it should not be there. */
-export interface Target { entity: string; id: string; value: unknown }
+/** A record and what it should be; undefined: it should not be there. `copyOf`: a section that comes back under a free id, because another one has its own. */
+export interface Target { entity: string; id: string; value: unknown; copyOf?: string }
 /** A record that was put back, with the revision that did it. */
-export interface Reverted { revision: number; entity: string; entityId: string; change: 'create' | 'update' | 'delete'; title?: string }
+export interface Reverted { revision: number; entity: string; entityId: string; copyOf?: string; change: 'create' | 'update' | 'delete'; title?: string }
 
 export const changeOf = (r: Pick<RevisionRow, 'before' | 'after'>): Reverted['change'] => (r.before === null ? 'create' : r.after === null ? 'delete' : 'update');
 
@@ -135,54 +135,68 @@ export function revision(site: Site, id: number): RevisionRow {
 
 type Listing = Page | Entry;
 const listing = (entity: string) => entity === 'page' || entity === 'entry';
-/** `list` with `id` behind the section that it follows in `was`; at the start when none of those is there. */
-function placed(list: string[], was: string[], id: string): string[] {
+/** `list` with `id` behind the section that it follows in `was`; at the start when none of those is there. `as`: the id that it has in `list`. */
+function placed(list: string[], was: string[], id: string, as = id): string[] {
   const before = was.slice(0, was.indexOf(id)).findLast((x) => list.includes(x));
-  return list.toSpliced(before === undefined ? 0 : list.indexOf(before) + 1, 0, id);
+  return list.toSpliced(before === undefined ? 0 : list.indexOf(before) + 1, 0, as);
 }
-/** The revisions that took the section off its pages and entries the last time: those of one command. */
-function takenOff(site: Site, id: string): RevisionRow[] {
-  const name = JSON.stringify(id);
-  const last = site.db.get<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity IN ('page', 'entry') AND instr(before, ?)>0 AND (after IS NULL OR instr(after, ?)=0) ORDER BY id DESC LIMIT 1`, name, name);
-  const lists = (r: RevisionRow, text: string | null) => (decode(r.entity, text) as Listing | undefined)?.sections.includes(id);
-  return last ? sameStep(site, last).filter((r) => listing(r.entity) && lists(r, r.before) && !lists(r, r.after)) : [];
+/** The revision that deleted the section first after `r`, or in the same command. */
+const goneSince = (site: Site, id: string, r: RevisionRow) => site.db.get<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND after IS NULL AND (id>=? OR step=?) ORDER BY id LIMIT 1`, id, r.id, r.step);
+/** Whether the section with this id is another one now than the one that `gone` deleted: made anew, with a text of its own. */
+const isAnother = (site: Site, id: string, gone: RevisionRow) => ![undefined, gone.before].includes(site.section(id))
+  && site.db.get<{ after: string }>(`SELECT after FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND before IS NULL ORDER BY id DESC LIMIT 1`, id)?.after !== gone.before;
+/** The revisions of pages and entries that lost a section with `gone`, which deleted it. */
+function takenOff(site: Site, gone: RevisionRow): RevisionRow[] {
+  const lists = (r: RevisionRow, text: string | null) => (decode(r.entity, text) as Listing | undefined)?.sections.includes(gone.entity_id);
+  return sameStep(site, gone).filter((r) => listing(r.entity) && lists(r, r.before) && !lists(r, r.after));
 }
 
 /**
  * A page or an entry and its sections hold together: none is left with a section that is not there. A section that goes away leaves the lists it
- * is in, one that comes back takes its place in those it was in, and a record that comes back brings the sections that are gone. With `keep`
- * a record that is there leaves alone which sections were made and deleted since: only their order goes back, and what else was listed.
+ * is in, one that comes back takes its place in those it was in, and a record that comes back brings the sections that are gone. When another
+ * section has the id of one of them by now, that one stays as it is, and the record gets its own under a free id. `rows`: what is taken back, oldest first.
  */
-function withSections(site: Site, targets: Target[], rows: RevisionRow[], keep: boolean): Target[] {
+function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Target[] {
   const all = new Map(targets.map((t) => [`${t.entity}:${t.id}`, t]));
-  const put = (entity: string, id: string, value: unknown) => all.set(`${entity}:${id}`, { entity, id, value });
+  const put = (entity: string, id: string, value: unknown, copyOf?: string) => all.set(`${entity}:${id}`, { entity, id, value, ...(copyOf ? { copyOf } : {}) });
   const read = <T>(entity: string, id: string) => { const t = all.get(`${entity}:${id}`); return (t ? t.value : KINDS[entity]!.get(site, id)) as T | undefined; };
-  const since = (id: string, r: RevisionRow) => !!site.db.get(`SELECT id FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND before IS NULL AND (id>? OR step=?)`, id, r.id, r.step);
+  const rowOf = (t: Target) => rows.find((r) => r.entity === t.entity && r.entity_id === t.id)!;
+  const wanted = new Set(targets.flatMap((t) => (listing(t.entity) && t.value !== undefined ? (t.value as Listing).sections : [])));
+  /** The ids under which sections come back, by the revision that deleted them and by the target that asks for one. */
+  const names = new Map<number | Target, string>();
+  const nameOf = (id: string, gone: RevisionRow): string => {
+    let as = names.get(gone.id);
+    if (as !== undefined) return as;
+    const given = [...names.values()].includes(id), t = given ? undefined : all.get(`section:${id}`), asked = t?.value as string | undefined;
+    if (given || isAnother(site, id, gone)) {
+      as = freeName(id, (x) => x === id || wanted.has(x) || all.has(`section:${x}`) || site.section(x) !== undefined);
+      if (asked !== undefined) all.delete(`section:${id}`);
+      put('section', as, sectionCopy(asked ?? gone.before!, id, as), id);
+    } else {
+      as = id;
+      if (read('section', id) === undefined) put('section', id, gone.before!);
+    }
+    names.set(gone.id, as);
+    if (t) names.set(t, as);
+    return as;
+  };
   for (const t of targets) if (listing(t.entity) && t.value !== undefined) {
     const value = t.value as Listing, now = (KINDS[t.entity]!.get(site, t.id) as Listing | undefined)?.sections;
-    if (keep && now) {
-      const r = rows.find((x) => x.entity === t.entity && x.entity_id === t.id)!;
-      const back = value.sections.filter((id) => read('section', id) !== undefined);
-      put(t.entity, t.id, { ...value, sections: now.filter((id) => !back.includes(id) && read('section', id) !== undefined && since(id, r)).reduce((list, id) => placed(list, now, id), back) });
-      continue;
-    }
-    for (const id of value.sections) if (read('section', id) === undefined) {
-      const gone = site.db.get<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND after IS NULL ORDER BY id DESC LIMIT 1`, id);
-      if (gone) put('section', id, decode('section', gone.before));
-    }
-    put(t.entity, t.id, { ...value, sections: value.sections.filter((id) => read('section', id) !== undefined) });
+    // A page that is there lists a section again as it is by now: only what comes back itself, the page or the section, needs a text of its own.
+    const listed = (id: string) => now && (now.includes(id) || (site.section(id) !== undefined && !targets.some((x) => x.entity === 'section' && x.id === id)));
+    const sections = value.sections.map((id) => { const gone = listed(id) ? undefined : goneSince(site, id, rowOf(t)); return gone ? nameOf(id, gone) : id; });
+    put(t.entity, t.id, { ...value, sections: sections.filter((id) => read('section', id) !== undefined) });
   }
-  for (const t of targets) if (t.entity === 'section') {
-    if (t.value === undefined) {
-      for (const [entity, x] of [...site.pages().map((p) => ['page', p] as const), ...site.entries().map((e) => ['entry', e] as const)]) {
-        const now = read<Listing>(entity, x.id);
-        if (now?.sections.includes(t.id)) put(entity, x.id, { ...now, sections: now.sections.filter((id) => id !== t.id) });
-      }
-    } else if (site.section(t.id) === undefined) {
-      for (const r of takenOff(site, t.id)) {
-        const now = read<Listing>(r.entity, r.entity_id);
-        if (now && !now.sections.includes(t.id)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, t.id) });
-      }
+  const away = new Set(targets.filter((t) => t.entity === 'section' && t.value === undefined).map((t) => t.id));
+  if (away.size) for (const [entity, x] of [...site.pages().map((p) => ['page', p] as const), ...site.entries().map((e) => ['entry', e] as const)]) {
+    const now = read<Listing>(entity, x.id);
+    if (now?.sections.some((id) => away.has(id))) put(entity, x.id, { ...now, sections: now.sections.filter((id) => !away.has(id)) });
+  }
+  for (const t of targets) if (t.entity === 'section' && t.value !== undefined) {
+    const gone = goneSince(site, t.id, rowOf(t)), as = names.get(t) ?? t.id;
+    if (gone && site.section(as) === undefined) for (const r of takenOff(site, gone)) {
+      const now = read<Listing>(r.entity, r.entity_id);
+      if (now && !now.sections.includes(as)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, t.id, as) });
     }
   }
   return different([...all.values()], (t) => KINDS[t.entity]!.get(site, t.id));
@@ -190,21 +204,35 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[], keep: 
 
 /**
  * What taking revisions back asks of the draft, one target per record. `rows`: oldest first. Fails when a record was changed
- * again by something else, unless `force`; `keep`: other sections on a page are no such change. Records that are back already are left out.
+ * again by something else, unless `force`. `keep`: a page or an entry that is there keeps the sections that were made and deleted since as they are,
+ * and the order of the others too when `rows` did not change it. Records that are back already are left out.
  */
 function targetsOf(site: Site, actor: Actor, rows: RevisionRow[], force: boolean, keep = false): Target[] {
-  const records = new Map<string, { first: RevisionRow; last: RevisionRow }>();
+  const records = new Map<string, { first: RevisionRow; last: RevisionRow; own?: (v: unknown) => unknown }>();
   for (const r of rows) records.set(`${r.entity}:${r.entity_id}`, { first: records.get(`${r.entity}:${r.entity_id}`)?.first ?? r, last: r });
   const read = (t: Target) => KINDS[t.entity]!.get(site, t.id);
-  const targets = different([...records.values()].map(({ first }) => ({ entity: first.entity, id: first.entity_id, value: decode(first.entity, first.before) })), read);
+  const targets = different([...records.values()].map((record) => {
+    const { first, last } = record, target = { entity: first.entity, id: first.entity_id, value: decode(first.entity, first.before) };
+    const now = read(target) as Listing | undefined, was = target.value as Listing | undefined;
+    if (!keep || !listing(target.entity) || !now || !was) return target;
+    const since = (id: string) => !!site.db.get(`SELECT id FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND (before IS NULL OR after IS NULL) AND (id>? OR step=?) LIMIT 1`, id, first.id, first.step);
+    const old = (v: unknown) => ((v as Listing | undefined)?.sections ?? []).filter((id) => !since(id));
+    const moved = stableJson(old(was)) !== stableJson(old(decode(last.entity, last.after)));
+    // What a later change must have left alone: the sections only when their order is taken back.
+    record.own = (v) => v && { ...(v as Listing), sections: moved ? old(v) : [] };
+    if (!moved && !force) return { ...target, value: { ...was, sections: now.sections } };
+    // With force it has its old list again; what was made since and is on no other page stays, and what is gone stays away.
+    const elsewhere = (id: string) => [...site.pages(), ...site.entries()].some((x) => x.id !== target.id && x.sections.includes(id));
+    const stays = (id: string) => !records.has(`section:${id}`) && since(id) && !(force && (was.sections.includes(id) ? site.section(id) !== undefined : elsewhere(id)));
+    return { ...target, value: { ...was, sections: now.sections.filter(stays).reduce((list, id) => placed(list, now.sections, id), was.sections.filter((id) => !stays(id))) } };
+  }), read);
   for (const t of targets) {
-    const { first, last } = records.get(`${t.entity}:${t.id}`)!;
+    const { first, last, own = (v: unknown) => v } = records.get(`${t.entity}:${t.id}`)!;
     const after = decode(t.entity, last.after);
     const now = read(t);
     for (const need of [scopeFor(t.entity, t.value, after), ...(t.entity === 'settings' ? [scopeFor(t.entity, t.value, now)] : [])])
       if (!hasScope(actor.scopes, need)) fail('forbidden', `Taking back revision ${first.id} (${t.entity} "${t.id}") needs scope "${need}", like the change itself.`, `Use a token with scope "${need}".`);
-    const bare = (v: unknown) => (keep && listing(t.entity) && v ? { ...(v as Listing), sections: [] } : v);
-    const newer = force || same(t.entity, t.id, bare(now), bare(after)) ? [] : laterThan(site, last);
+    const newer = force || same(t.entity, t.id, own(now), own(after)) ? [] : laterThan(site, last);
     if (newer.length) {
       fail('changed_later', `${t.entity} "${t.id}" was changed again after revision ${last.id}: ${newer.slice(-10).map((r) => `revision ${r.id} (${changeOf(r)} by ${r.actor}, ${r.at})`).join(', ')}.`,
         `Read them with revisions.get. To put the record back anyway and lose these later changes: revisions.revert {"id":${first.id},"force":true}.`, undefined,
@@ -227,7 +255,8 @@ function apply(site: Site, by: Actor, targets: Target[]): Reverted[] {
   return site.db.all<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE id>? ORDER BY id`, last).map((r) => {
     const v = decode(r.entity, r.after ?? r.before) as { title?: string; name?: string };
     const title = r.entity === 'page' || r.entity === 'entry' ? v.title : r.entity === 'type' || r.entity === 'font' ? v.name : undefined;
-    return { revision: r.id, entity: r.entity, entityId: r.entity_id, change: changeOf(r), ...(title ? { title } : {}) };
+    const copyOf = targets.find((t) => t.entity === r.entity && t.id === r.entity_id)?.copyOf;
+    return { revision: r.id, entity: r.entity, entityId: r.entity_id, ...(copyOf ? { copyOf } : {}), change: changeOf(r), ...(title ? { title } : {}) };
   });
 }
 
@@ -235,7 +264,7 @@ function apply(site: Site, by: Actor, targets: Target[]): Reverted[] {
 export function revertRevisions(site: Site, actor: Actor, ids: number[], force: boolean, keepSections: boolean): Reverted[] {
   return site.db.transaction(() => {
     const rows = [...new Set(ids)].sort((a, b) => a - b).map((id) => revision(site, id));
-    return apply(site, actor, withSections(site, targetsOf(site, actor, rows, force, keepSections), rows, keepSections));
+    return apply(site, actor, withSections(site, targetsOf(site, actor, rows, force, keepSections), rows));
   });
 }
 
@@ -261,7 +290,7 @@ export function undo(site: Site, actor: Actor, steps: number): UndoneStep[] {
       if (!r) break;
       const rows = sameStep(site, r);
       below = rows[0]!.id;
-      const targets = targetsOf(site, actor, rows, false);
+      const targets = withSections(site, targetsOf(site, actor, rows, false), rows);
       if (targets.length) undone.push({ at: r.at, records: site.marked({ ...site.step!, undoes: stepOf(r) }, () => apply(site, actor, targets)) });
     }
     if (!undone.length) fail('nothing_to_undo', 'There is no change of yours to undo.', 'revisions.list shows the changes of everybody; revisions.revert {id} takes one of them back.');

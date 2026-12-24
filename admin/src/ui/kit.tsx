@@ -4,7 +4,9 @@ import { createPortal } from 'react-dom';
 import { isSignedOut } from '../lib/api';
 import { focused, inPlace } from '../lib/focus';
 import { detailsOf, remarksOf, told, type Remarked } from '../lib/refused';
+import { onWrite } from '../lib/session';
 import { LANGS, useI18n, useT } from '../i18n';
+import { Say } from './Say';
 
 export { fieldErrors } from '../lib/refused';
 
@@ -86,7 +88,7 @@ export const Logo = () => <img className="logo" src={`${import.meta.env.BASE_URL
 
 /** Who makes it, small, at the foot of the menu and of the sign-in. */
 export const Foot = ({ version }: { version?: string }) => (
-  <footer className="foot"><Logo /><span><a href="https://keelzen.opsizen.com" target="_blank" rel="noopener noreferrer">Keelzen{version && ` ${version}`}</a> · made by <a href="https://opsizen.com" target="_blank" rel="noopener noreferrer">Opsizen</a></span></footer>
+  <footer className="foot"><Logo /><span><a href="https://keelzen.opsizen.com" target="_blank" rel="noopener noreferrer">Keelzen{version && ` ${version}`}</a> · <Say k="shell.madeBy" v={{ name: <a href="https://opsizen.com" target="_blank" rel="noopener noreferrer">Opsizen</a> }} /></span></footer>
 );
 
 /** The language of the admin; each one is written in its own name, so that whoever opened the wrong one finds the way back. */
@@ -203,7 +205,8 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | u
 }
 
 // ---- toasts ----
-interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info'; details?: string }
+/** `act`: how often somebody had pressed something when it came. `held`: somebody reads its details. */
+interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info'; details?: string; act: number; held?: boolean }
 const ToastCtx = createContext<(text: string, kind?: Toast['kind'], details?: string) => void>(() => {});
 /** The open dialogs, each over the one before. What stands outside the last one lies behind it, so the toasts go into it. */
 const DialogsCtx = createContext<(change: (open: HTMLElement[]) => HTMLElement[]) => void>(() => {});
@@ -213,26 +216,36 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [dialogs, setDialogs] = useState<HTMLElement[]>([]);
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   useEffect(() => { const all = timers.current; return () => all.forEach(clearTimeout); }, []);
+  const stop = useCallback((id: number) => { clearTimeout(timers.current.get(id)); timers.current.delete(id); }, []);
   /** Whoever opened the details reads as long as they like. */
-  const hold = useCallback((id: number) => { clearTimeout(timers.current.get(id)); timers.current.delete(id); }, []);
+  const hold = (id: number) => { stop(id); setList((l) => l.map((x) => (x.id === id ? { ...x, held: true } : x))); };
+  const acts = useRef(0);
+  useEffect(() => {
+    const act = () => { acts.current++; }, kinds = ['pointerdown', 'click', 'keydown'];
+    // Something was saved: what went wrong before somebody tried again is over. Errors of the same go, like of one file of many, stay.
+    const off = onWrite(() => setList((l) => l.filter(stands(acts.current))));
+    for (const k of kinds) window.addEventListener(k, act, true);
+    return () => { off(); for (const k of kinds) window.removeEventListener(k, act, true); };
+  }, []);
   const push = useCallback((text: string, kind: Toast['kind'] = 'ok', details?: string) => {
-    const id = Date.now() + Math.random();
+    const id = Date.now() + Math.random(), act = acts.current;
     // Said twice, like by two parts of one save, it stands there once.
-    setList((l) => [...l.filter((x) => x.text !== text).slice(-3), { id, text, kind, details }]);
-    timers.current.set(id, setTimeout(() => { hold(id); setList((l) => l.filter((x) => x.id !== id)); }, kind === 'bad' ? 9000 : 4000));
-  }, [hold]);
+    setList((l) => [...l.filter((x) => x.text !== text && stands(act)(x)).slice(-3), { id, text, kind, details, act }]);
+    timers.current.set(id, setTimeout(() => { stop(id); setList((l) => l.filter((x) => x.id !== id)); }, kind === 'bad' ? 9000 : 4000));
+  }, [stop]);
+  const top = dialogs.at(-1), box = useRef<HTMLDivElement>(null);
+  useFloor(box, list.length > 0, top);
   const toasts = (
-    <div className="toasts" role="status" aria-live="polite">
+    <div ref={box} className="toasts" role="status" aria-live="polite">
       {list.map((x) => (
         <div key={x.id} className={'toast ' + x.kind}>
           <Icon name={x.kind === 'bad' ? 'warn' : x.kind === 'info' ? 'info' : 'check'} />
           <div className="grow">{x.text}{x.details && <Support text={x.details} onOpen={() => hold(x.id)} />}</div>
-          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={() => { hold(x.id); setList((l) => l.filter((y) => y.id !== x.id)); }}><Icon name="x" size={14} /></button>
+          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={() => { stop(x.id); setList((l) => l.filter((y) => y.id !== x.id)); }}><Icon name="x" size={14} /></button>
         </div>
       ))}
     </div>
   );
-  const top = dialogs.at(-1);
   return (
     <ToastCtx.Provider value={push}>
       <DialogsCtx.Provider value={setDialogs}>{children}</DialogsCtx.Provider>
@@ -241,6 +254,35 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 export const useToast = () => useContext(ToastCtx);
+/** An error goes when somebody did something after it and heard of the result, unless they read its details. */
+const stands = (act: number) => (x: Toast) => x.kind !== 'bad' || !!x.held || x.act >= act;
+
+/**
+ * Where the messages stand, on every screen, panel and dialog: at the lower edge of what can be seen, which a keyboard on the glass moves up, and
+ * above the buttons that are there. Never over the head of a dialog: when there is no room below it, they stand above it. `top`: the open dialog.
+ */
+function useFloor(ref: RefObject<HTMLElement | null>, on: boolean, top?: HTMLElement) {
+  useLayoutEffect(() => {
+    if (!on) return;
+    const el = ref.current!, v = window.visualViewport, GAP = 12;
+    const place = () => {
+      const me = el.getBoundingClientRect(), start = v?.offsetTop ?? 0;
+      const near = (of: string) => [...(top ?? document).querySelectorAll(of)].map((x) => x.getBoundingClientRect()).filter((r) => r.height > 0 && r.left < me.right && r.right > me.left);
+      let floor = start + (v?.height ?? innerHeight) - GAP;
+      const hits = (r: DOMRect) => r.top < floor && r.bottom > floor - me.height;
+      for (const r of near('.dock,.saver,.panel-f,.modal-f').sort((a, b) => b.bottom - a.bottom)) if (hits(r)) floor = r.top - GAP;
+      if (top) for (const r of near('.panel-h,.modal-h')) if (hits(r)) floor = Math.max(r.top - GAP, start + GAP + me.height);
+      const by = me.bottom - floor;
+      if (Math.abs(by) > 0.5) el.style.bottom = `${parseFloat(getComputedStyle(el).bottom || '0') + by}px`;
+    };
+    place();
+    const seen = new MutationObserver(place);
+    seen.observe(document.body, { childList: true, subtree: true });
+    const kinds = ['resize', 'scroll', 'animationend'];
+    for (const k of kinds) { window.addEventListener(k, place, true); v?.addEventListener(k, place); }
+    return () => { seen.disconnect(); for (const k of kinds) { window.removeEventListener(k, place, true); v?.removeEventListener(k, place); } };
+  }, [ref, on, top]);
+}
 
 /** Tells of a refusal in a toast. `text`: when the screen has words of its own for it. */
 export function useRefusal() {

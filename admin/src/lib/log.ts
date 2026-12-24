@@ -1,7 +1,9 @@
 // What people and assistants changed, in plain words: one Change for each thing that is not live yet, with who, when, and the old and new value,
 // made from publish.pending and the revisions with their bodies. Pure functions; the words come from the i18n tables (keys log.*).
 import type { ItemType } from '../screens/shared';
+import { hasScope } from './api';
 import { areaKey, detailsOf, json, nameIn, partsOf, partText, same, sectionName, type Detail, type Rec } from './details';
+import { partKey, partName } from './own';
 import type { MadeBy, Who } from './who';
 
 /** `sinceReview`: somebody saved it after the list that was shown before. `on`: what shows a section, like "page:home". */
@@ -20,8 +22,10 @@ export interface Change {
   who?: Who; at?: string;
   /** What it is called: the title of a page or record; undefined for the parts of the settings, which `area` names. */
   title?: string; area?: string; type?: ItemType; locale?: string;
-  /** The key of its name, for a form that is one of the usual kinds. */
+  /** The key of its name, for a form that is one of the usual kinds and for a part that Keelzen makes itself. */
   called?: string;
+  /** The keys of what the same command made or took away along with it, which is no line of its own. */
+  also?: string[];
   /** For a section: what shows it, like "page:home", which `title` names. `section`: its own name, when it is new or gone. */
   on?: string; section?: string;
   details: Detail[];
@@ -29,12 +33,17 @@ export interface Change {
   undid?: boolean;
   /** The revisions that make it what it is, without those that were taken back or replaced by what is live. */
   made: number[];
-  /** The first revision of each of its records after the last publish. Taking them back puts it as it is on the live site. */
+  /**
+   * What an undo takes back: of what was changed the first revision after the last publish, which puts it as it is on the live site; of what was
+   * added the one that made it, with those of its sections; of what was removed only the removal. It comes back as it was just before, and what was changed until then is a change of its own.
+   */
   undo?: number[]; needs?: Revision['needs'];
   /** For a part of the settings: the merge patches that bring the live value back, and the new one again (saves in lib/details). */
   patch?: Rec; again?: Rec;
 }
 
+/** Whether the change is about the record with this key, alone or along with others. */
+export const isAbout = (c: Change, key: string) => c.key === key || !!c.also?.includes(key);
 const whoOf = (r: Revision): Who => r.who ?? { name: r.actor };
 const keyOf = (r: PendingRecord) => `${r.kind}:${r.id}${r.kind === 'menu' && r.locale ? `:${r.locale}` : ''}`;
 /** The revisions of each record, in the order in which they come. */
@@ -56,6 +65,21 @@ export function placesOf(revisions: Revision[], pages: { id: string; title: stri
 
 /** The record without the times of saving, to compare its content. */
 const content = (body: string | null | undefined) => (body?.startsWith('{') ? JSON.stringify({ ...json(body), updatedAt: undefined, createdAt: undefined }) : body ?? null);
+/** The sections of a page or an entry. */
+const listed = (body: string | null | undefined) => (body?.startsWith('{') ? json(body).sections ?? [] : []) as string[];
+/** What visitors could see of a record: nothing of a page or an entry that is a draft. */
+const seen = (kind: string, body: string | null | undefined) => ((kind === 'page' || kind === 'entry') && json(body).status === 'draft' ? null : body ?? null);
+/** The revision that took a record away the last time: that deleted it, or made it a draft. A section made anew under its name with another text is not the one that went. Oldest first. */
+export function removalOf(revs: Revision[]): Revision | undefined {
+  let removal: Revision | undefined, another = false;
+  for (const r of revs) {
+    if (r.change === 'create') another = r.entity === 'section' && !!removal && r.after !== removal.before;
+    if (!another && seen(r.entity, r.before) !== null && seen(r.entity, r.after) === null) removal = r;
+  }
+  return removal;
+}
+/** The revision that made a record the last time, whatever had its name before; the first one of a record that was there. Oldest first. */
+const madeAt = (revs: Revision[]) => revs.findLast((r) => r.change === 'create') ?? revs[0];
 /**
  * What revisions made of their records, in the form of publish.pending; a record that ended as it began is left out. `onSite`: only what visitors
  * could see, so a page that was a draft before and after is no change. `revisions`: newest first.
@@ -65,8 +89,7 @@ export function madeBy(revisions: Revision[], places: Places = new Map(), onSite
   const near = placesOf(revisions);
   for (const list of byRecord(revisions).values()) {
     const [last, first] = [list[0]!, list.at(-1)!], { entity: kind, entityId: id } = last;
-    const seen = (body: string | null | undefined) => (onSite && (kind === 'page' || kind === 'entry') && json(body).status === 'draft' ? null : body ?? null);
-    const [before, after] = [seen(first.before), seen(last.after)];
+    const [before, after] = [first.before, last.after].map((body) => (onSite ? seen(kind, body) : body ?? null)) as [string | null, string | null];
     if (content(before) === content(after)) continue;
     const place = kind === 'section' ? places.get(id) ?? near.get(id) : undefined;
     out[before === null ? 'added' : after === null ? 'removed' : 'changed'].push({ kind, id, title: place?.title ?? nameIn(kind, id, after ?? before), type: kind === 'entry' ? json(after ?? before).type : undefined, on: place?.on });
@@ -91,6 +114,33 @@ const kindOf = (r: PendingRecord, type?: ItemType): Kind => (r.kind === 'page' |
 /** The revisions after the record was the last time as it is live: what came before was taken back. Oldest first. */
 const standing = (revs: Revision[], text: (body: string | null | undefined) => unknown): Revision[] => revs.slice(revs.findLastIndex((r) => text(r.after) === text(revs[0]!.before)) + 1);
 
+/** A record that a command made or took away: its line, the revision that did it, and for a page the group of its translations. */
+interface Made { c: Change; r: PendingRecord; id: number; group?: string }
+/**
+ * Which line stands for everything that one command made, like a blog: its page in the main language, or the section or the list that it made.
+ * None when it made several pages: then each stands for itself.
+ */
+function leadOf(made: Made[]): Made | undefined {
+  const pages = made.filter((x) => x.group !== undefined), sections = made.filter((x) => x.r.kind === 'section');
+  if (pages.length) return new Set(pages.map((x) => x.group)).size > 1 ? undefined : pages.reduce((a, b) => (b.id < a.id ? b : a));
+  return sections.length === 1 ? sections[0] : made.find((x) => x.r.kind === 'type' && x.c.called === partKey('Article')) ?? made.find((x) => x.r.kind === 'type');
+}
+/**
+ * Shared parts and lists that a command made along with something belong to its line, with the entries of those lists and the translations of the
+ * page: a person did one thing, and takes all of it back with one undo. Returns the lines that are none of their own.
+ */
+function join(made: Made[]): Change[] {
+  const lead = leadOf(made), lists = new Set(made.flatMap((x) => (x.r.kind === 'type' ? x.r.id : [])));
+  const rest = lead ? made.filter((x) => x !== lead && (DESIGN.has(x.r.kind) || (x.r.kind === 'entry' && lists.has(x.r.type!)) || (x.group !== undefined && x.group === lead.group))).map((x) => x.c) : [];
+  if (!lead || !rest.length) return [];
+  const all = [lead.c, ...rest], last = all.reduce((a, b) => ((b.at ?? '') > (a.at ?? '') ? b : a));
+  Object.assign(lead.c, {
+    who: last.who, at: last.at, made: all.flatMap((c) => c.made), also: rest.map((c) => c.key), undo: all.flatMap((c) => c.undo ?? []),
+    needs: all.map((c) => c.needs ?? 'content').reduce((a, b) => (hasScope([a], b) ? a : b)),
+  } satisfies Partial<Change>);
+  return rest;
+}
+
 /**
  * `revisions`: newest first, with their bodies. `liveAt`: when the live version was published. `known`: more revisions, where `revisions` are only
  * some of them, to tell what took an earlier change back.
@@ -110,14 +160,14 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
     if (there === act || !own) { parts.set(on, [...(parts.get(on) ?? []), own ? revs : []]); inside.add(r); }
     else alone.set(on, (alone.get(on) ?? new Set()).add(r.id));
   }
-  const out: Change[] = [];
+  const out: Change[] = [], commands = new Map<string, Made[]>();
   for (const act of ['added', 'changed', 'removed'] as const) for (const r of pending[act]) {
-    const key = keyOf(r), revs = of(key), first = revs[0], last = revs.at(-1);
+    const key = keyOf(r), revs = of(key), first = revs[0], last = revs.at(-1), removal = act === 'removed' ? removalOf(revs) : undefined;
     if (inside.has(r)) continue;
     const type = r.type ? types.find((x) => x.id === r.type) : undefined;
     // What the record went through before these changes, also before the last publish: they may only bring back what was there then.
     const steps = first ? [...(act === 'changed' ? (before.get(key) ?? []).filter((x) => x.id < first.id) : []), { before: first.before, after: last!.after }] : [];
-    const base = { act, type, kind: kindOf(r, type), locale: r.locale, who: last && whoOf(last), at: last?.at, made: [], needs: first?.needs };
+    const base = { act, type, kind: kindOf(r, type), locale: r.locale, who: last && whoOf(last), at: last?.at, made: [], needs: (removal ?? first)?.needs };
     if (r.kind === 'settings') {
       // The settings are one record for the server, and several things for a person: each part has whoever changed it last.
       // Who gets the email about requests is decided at once, and waits for no publish.
@@ -140,24 +190,34 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
       if (!same(list(a), list(b))) details.push({ key: 'log.sections', as: 'text' });
       else if (mine && rest(a) === rest(b)) continue;
     }
+    // A section of another page that somebody deleted and made anew on this one goes from here with the undo, unless the other has it again.
+    const other = (id: string) => [...since].some(([k, x]) => k !== key && listed(x.at(-1)?.after).includes(id));
+    const anew = act !== 'changed' ? [] : listed(last?.after).filter((id) => !listed(first?.before).includes(id) && !alone.get(key)?.has(id) && !other(id)).flatMap((id) => madeAt(of(`section:${id}`))?.id ?? []);
     const with_ = parts.get(key) ?? [], latest = [...revs, ...with_.flat()].reduce<Revision | undefined>((x, y) => (x && x.id > y.id ? x : y), undefined);
     // Sections of a page that was there as a draft stay: only what came with it goes with it.
-    const together = act === 'added' && first?.before != null ? [] : with_.flatMap((x) => x[0]?.id ?? []);
-    const body = last?.after ?? first?.before, form = r.kind === 'form' ? json(body).kind : undefined;
-    out.push({
-      ...base, key, title: r.title ?? nameIn(r.kind, r.id, body), called: form && form !== 'custom' ? `forms.kind.${form}` : undefined, area: r.kind === 'entry' || r.kind === 'media' ? undefined : r.kind, on: r.on, details,
+    const from = act === 'added' ? madeAt(revs) : first, together = act === 'added' && from?.before != null ? [] : with_.flatMap((x) => madeAt(x)?.id ?? []);
+    /** Its sections, which went with it or after it, also those that were never live. */
+    const went = (x: Revision) => x.entity === 'section' && x.after == null && (x.id > removal!.id || (!!x.step && x.step === removal!.step)) && listed(removal!.before).includes(x.entityId);
+    const undo = removal ? [removal.id, ...revisions.filter(went).map((x) => x.id)] : from && [from.id, ...together, ...anew];
+    const body = last?.after ?? first?.before, form = r.kind === 'form' ? json(body).kind : undefined, name = nameIn(r.kind, r.id, body);
+    const c: Change = {
+      ...base, key, title: r.title ?? name, called: form && form !== 'custom' ? `forms.kind.${form}` : r.kind === 'type' || r.kind === 'component' ? partKey(name) : undefined, area: r.kind === 'entry' || r.kind === 'media' ? undefined : r.kind, on: r.on, details,
       section: r.kind === 'section' && act !== 'changed' ? sectionName(act === 'added' ? last?.after : first?.before) : undefined, who: latest && whoOf(latest), at: latest?.at,
-      made: [...(first ? standing(revs, content) : []), ...with_.flat()].map((x) => x.id), undo: first && [first.id, ...together],
+      made: [...(first ? standing(revs, content) : []), ...with_.flat()].map((x) => x.id), undo,
       undid: tookBack(steps.map((x) => ({ before: content(x.before), after: content(x.after) }))),
-    });
+    };
+    out.push(c);
+    const by = act === 'added' ? from : removal, step = by?.step && `${act}:${by.step}`;
+    if (step) commands.set(step, [...(commands.get(step) ?? []), { c, r, id: by.id, group: r.kind === 'page' ? json(body).group ?? r.id : undefined }]);
   }
-  return out.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  const joined = new Set([...commands.values()].flatMap(join));
+  return out.filter((c) => !joined.has(c)).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 }
 
 /** One line of a story, like "Changed 5 prices in Manicures". `what`: a key of the i18n tables for the {title} in it. */
 export interface Told { k: string; v: Record<string, string | number>; kind: Kind; what?: string }
 /** The line in words. */
-export const sayTold = (t: (k: string, v?: Record<string, any>) => string, x: Told): string => t(x.k, x.what ? { ...x.v, title: t(x.what) } : x.v);
+export const sayTold = (t: (k: string, v?: Record<string, any>) => string, x: Told): string => t(x.k, { ...x.v, ...(x.what ? { title: t(x.what) } : {}), ...(x.v.type ? { type: partName(t, String(x.v.type)) } : {}) });
 export interface Story { who?: Who; at?: string; changes: Change[]; told: Told[] }
 
 /** Changes as whole sentences, one for each kind of thing. What was taken back is called that, and stands last. */
@@ -183,7 +243,7 @@ export function tell(changes: Change[]): Told[] {
     else out.push({ k: `log.area.${SAID.has(c.area!) ? c.area : 'settings'}`, v: {}, kind: 'site' });
   }
   const [c] = undid;
-  if (c) out.push(undid.length > 1 ? { k: 'log.undidMany', v: { n: undid.length }, kind: c.kind } : { k: 'log.undidOne', v: { title: c.section ?? c.title ?? '' }, kind: c.kind, ...(c.title ? {} : { what: areaKey(c.area) }) });
+  if (c) out.push(undid.length > 1 ? { k: 'log.undidMany', v: { n: undid.length }, kind: c.kind } : { k: 'log.undidOne', v: { title: c.section ?? c.title ?? '' }, kind: c.kind, ...(c.called ? { what: c.called } : c.title ? {} : { what: areaKey(c.area) }) });
   return out;
 }
 

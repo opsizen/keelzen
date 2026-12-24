@@ -1,6 +1,6 @@
 // What is not live yet: told in words, with the old and new values; the panel that takes it back or publishes it; and the article that opens it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { api, ApiError } from '../src/lib/api';
 import { LiveProvider, useLive, useViewed } from '../src/lib/live';
 import { changesOf, madeBy, sayTold, stories, tell, type Revision } from '../src/lib/log';
@@ -123,6 +123,20 @@ const press = async (name: string | RegExp) => fireEvent.click(await screen.find
 const panel = async () => within(await screen.findByRole('dialog'));
 const gel = { kind: 'entry', id: 'gel', title: 'Gel', type: 'manicure' };
 
+describe('the state on a phone', () => {
+  it('says at the top that all is live, with the way to the panel; while something waits the strip at the foot says it', async () => {
+    const { now } = open(<><div data-testid="top"><StateControl at="top" /></div><div data-testid="foot"><StateControl at="foot" /></div></>, { list: pending() });
+    const top = await within(await screen.findByTestId('top')).findByRole('button', { name: 'Everything is live' });
+    expect(screen.getByTestId('foot').innerHTML).toBe('');
+    fireEvent.click(top);
+    expect((await panel()).getByRole('heading', { name: 'Everything is live' })).toBeTruthy();
+    now.list = pending({ changed: [gel] });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await within(screen.getByTestId('foot')).findByRole('button', { name: /not live yet/ });
+    expect(screen.getByTestId('top').innerHTML).toBe('');
+  });
+});
+
 describe('the panel', () => {
   const revisions = [rev({ before: entry('gel', 'Gel', 45), after: entry('gel', 'Gel', 48) })];
 
@@ -150,6 +164,32 @@ describe('the panel', () => {
     await press('Publish');
     await press('Undo: Gel');
     await waitFor(() => expect(sent('revisions.revert')).toEqual([{ id: revisions[0]!.id, force: true, keepSections: true }]));
+  });
+  it('a page that comes back leaves its line, and beside it what was changed before it was deleted', async () => {
+    const page = (title: string) => JSON.stringify({ id: 'team', title, status: 'published', sections: [] }), of = { entity: 'page', entityId: 'team' };
+    const revs = [rev({ ...of, before: page('Team'), after: page('Our team') }), rev({ ...of, change: 'delete', before: page('Our team'), after: null })], team = { kind: 'page', id: 'team', title: 'Team' };
+    const { sent } = open(null, { list: pending({ removed: [team] }), revisions: revs, answer: (name, _input, now) => {
+      if (name !== 'revisions.revert') return undefined;
+      revs.push(rev({ ...of, change: 'create', before: null, after: page('Our team') }));
+      now.list = pending({ changed: [{ ...team, title: 'Our team' }], review: '2-b' });
+      return { revision: revs[2]!.id };
+    } });
+    await press('Publish');
+    expect((await screen.findByRole('button', { name: 'Undo: Team' })).title).toBe('“Team” comes back.');
+    await press('Undo: Team');
+    expect(await screen.findByRole('button', { name: 'Undo: Our team' })).toBeTruthy();
+    expect(sent('revisions.revert')).toEqual([{ id: revs[1]!.id, force: true, keepSections: true }]);
+    await press('Put it back: Team');
+    await waitFor(() => expect(sent('revisions.revert')[1]).toEqual({ id: revs[2]!.id, force: false, keepSections: true }));
+  });
+  it('names a link of the settings that leads nowhere, with the way to it, and lets the publish go on', async () => {
+    const dead = (where: string) => ({ code: 'broken_link', message: '', fix: '', where, data: { to: '/contact' } });
+    open(null, { list: pending({ changed: [gel] }), revisions, answer: (name) => (name === 'validate' ? { errors: [], warnings: [dead('settings.header.cta'), dead('settings.announcement'), { code: 'icon_not_set', message: '', fix: '', where: 'settings.icon' }] } : undefined) });
+    await press('Publish');
+    const note = (await screen.findByText('Does not stop the publish, but needs a look')).closest('.note') as HTMLElement;
+    expect(within(note).getAllByRole('listitem').map((x) => x.textContent)).toEqual([expect.stringContaining('“Button at the top” leads to /contact, but there is no page there.'), expect.stringContaining('“Line at the top” leads to /contact')]);
+    expect(within(note).getAllByRole('link').map((x) => x.getAttribute('href'))).toEqual([expect.stringMatching(/\/settings\/buttons$/), expect.stringMatching(/\/business$/)]);
+    expect((screen.getByRole('button', { name: 'Publish 1 change' }) as HTMLButtonElement).disabled).toBe(false);
   });
   it('what was taken back stays in its place and can be put back; the screen behind reads again, and a second tap takes nothing else', async () => {
     const dip = { ...gel, id: 'dip', title: 'Dip' };

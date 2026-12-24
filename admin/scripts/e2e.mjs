@@ -4,11 +4,12 @@
 // long article with the mouse, writes an article without HTML, undoes a change, rolls back and restores the draft, changes the opening
 // hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, signs in
 // as a person for every website at two addresses, and takes screenshots at 1440 and 390 px, of the tables also at the widths of a tablet (failed.png:
-// the moment when a step failed).
+// the moment when a step failed). It measures every screen at 1440, 1920 and 2560 px, and the names in the search in every language.
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
-// npx playwright-core install webkit. Exits non-zero on the first failed step. E2E_SLOW=6 slows the browser six times (Chromium), as on a small
-// machine of a git host: a step that reads the screen before it is drawn again fails here, not after the release.
+// npx playwright-core install webkit. Exits non-zero on the first failed step. E2E_SLOW=6 slows the browser six times (Chromium) and
+// lets every answer of the server come 0.25 s late, as on the small machine of a git host: a step that reads the screen before it is drawn
+// again fails here, not after the release.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -76,7 +77,10 @@ let failed = false;
 try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  if (process.env.E2E_SLOW && engine === chromium) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.E2E_SLOW) });
+  if (process.env.E2E_SLOW && engine === chromium) {
+    await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.E2E_SLOW) });
+    await ctx.route('**/api/cmd/**', async (r) => { await new Promise((x) => setTimeout(x, 250)); await r.continue().catch(() => undefined); });
+  }
   let shooting = false; // in WebKit, Playwright adds a stylesheet of its own for each picture, which the CSP of the admin refuses
   page.on('console', (m) => { if (m.type() === 'error' && !(shooting && /apply a stylesheet/.test(m.text()))) consoleErrors.push(m.text()); });
   page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
@@ -680,6 +684,10 @@ try {
     await page.getByText('Your blog is ready at /blog').waitFor();
     await page.getByText('No articles in this language').waitFor();
     await shot('16-blog-empty-1440');
+    await openPanel();
+    const lines = await panel.locator('.ch-t').allInnerTexts();
+    check(lines.filter((x) => /^Blog\b/.test(x)).length === 1 && !lines.some((x) => /Shared part|Articles|Authors|Categories/.test(x)), `the blog is not one line: ${lines.join(' | ')}`);
+    await closePanel();
   });
   /** Presses `key`, which keeps the page busy for a moment, and types `text` meanwhile: what fast typing on a slow computer is. */
   const typeWhileBusy = async (key, text) => {
@@ -1042,7 +1050,7 @@ try {
     const waiting = async () => { const now = await apiCall('publish.pending'); return now.added.length + now.changed.length + now.removed.length; };
     const inBar = async () => Number(/\d+/.exec(await page.locator('.bar .state-n').innerText())?.[0] ?? 0);
     // The number follows the list as soon as it was read again, on a slow machine a moment later.
-    const barSays = async (n) => { for (let i = 0; (await inBar()) !== n; i++) { check(i < 100, `the bar says ${await inBar()}, not ${n}`); await page.waitForTimeout(100); } };
+    const barSays = async (n) => { for (let i = 0, is; (is = await inBar()) !== n; i++) { check(i < 100, `the bar says ${is}, not ${n}`); await page.waitForTimeout(100); } };
     await page.reload();
     await page.locator('.bar .state-n').waitFor();
     const before = await inBar(); // a new page and its sections are one change there
@@ -1141,6 +1149,29 @@ try {
     await page.getByRole('button', { name: 'Content' }).click();
     await page.locator('dialog.sheet').getByRole('link', { name: 'Pictures & files' }).click();
     await page.locator('.file-c').first().waitFor();
+  });
+  await inChromium('on a phone no message lies over buttons or over the head of the panel, and a sign says when all is live', async () => {
+    const free = async (...of) => {
+      const [said, ...others] = await Promise.all(['.toast', ...of].map((x) => page.locator(x).evaluateAll((l) => l.map((el) => el.getBoundingClientRect()).filter((r) => r.height).map((r) => [Math.round(r.top), Math.round(r.bottom)]))));
+      for (const [top, bottom] of said) for (const [t, b] of others.flat()) check(bottom <= t || top >= b, `a message at ${top}-${bottom} lies over ${of} at ${t}-${b}`);
+      return said.length;
+    };
+    await page.goto(`${base}/admin/#/s/demo/settings`);
+    await page.getByLabel(/^Tagline/).fill('Nails by the harbour');
+    await button('Save').click();
+    await toast(/^Saved/);
+    await page.locator('.saver').waitFor({ state: 'detached' });
+    check(await free('.dock', '.bar'), 'there is no message');
+    await page.locator('.in-dock .state-go').click();
+    await panel.locator('.ch').first().waitFor();
+    await page.waitForTimeout(400);
+    await free('.panel-h', '.panel-f');
+    await shot('21b-message-390');
+    await goLive.click();
+    await panel.getByText('Your changes are live').waitFor();
+    await closePanel();
+    await page.locator('.bar').getByRole('button', { name: 'Everything is live' }).waitFor();
+    await shot('21c-live-390');
   });
   await inChromium('old addresses get a page from the list, many come in by paste, and the check says what works', async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1356,6 +1387,95 @@ try {
         await shot(`38-${screen.replace('items/', '')}-${width}`);
       }
     }
+  });
+  await inChromium('every screen fills its width at 1440, 1920 and 2560 px, with nothing left empty at one side', async () => {
+    await apiCall('types.set', { id: 'staff', def: { name: 'Staff', fields: [{ name: 'photo', label: 'Photo', type: 'image' }] } });
+    await apiCall('entries.create', { type: 'staff', title: 'Robin Example', status: 'published' });
+    const last = async (name, key, input = {}) => (await apiCall(name, input))[key].at(-1).id;
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(`${base}/admin/#/s/demo/items/staff`);
+    await page.locator('nav.m').getByRole('link', { name: 'Staff' }).waitFor();
+    // All that the menu has, and the screens behind them.
+    const screens = [...await page.locator('nav.m a').evaluateAll((list) => list.map((a) => a.getAttribute('href'))), ...[
+      'items', 'items/author', 'items/category', 'pages/services', 'pages/services/sections/services-1', 'blog/new', `blog/edit/${await last('entries.list', 'entries', { type: 'article' })}`, `leads/${await last('leads.list', 'leads')}`,
+      'agents/connect', `history/${await last('history.list', 'snapshots')}`, 'history/changes', '100',
+    ].map((x) => `#/s/demo/${x}`), '#/sites', '#/people'];
+    check(screens.length > 28, `only ${screens.length} screens`);
+    /** For how much of its height, in percent, the content below the heading reaches the start and the end of the screen; a note or a button alone is little. */
+    const reach = () => page.evaluate(() => {
+      const main = document.querySelector('#main'), pad = getComputedStyle(main), at = main.getBoundingClientRect();
+      const start = at.left + parseFloat(pad.paddingLeft), end = at.right - parseFloat(pad.paddingRight);
+      const seen = [...main.querySelectorAll('*')].filter((el) => !el.closest('.page-h, .list-h, .write-h, dialog')).map((el) => {
+        const s = getComputedStyle(el);
+        return { r: el.getBoundingClientRect(), hidden: s.visibility === 'hidden', ground: s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.borderBottomWidth !== '0px' || /^(IMG|IFRAME|INPUT|SELECT|TEXTAREA)$/.test(el.tagName), text: [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) };
+      }).filter(({ r, hidden, ground, text }) => !hidden && r.width > 8 && r.height > 8 && (ground || text));
+      const top = Math.min(...seen.map(({ r }) => r.top)), bottom = Math.min(innerHeight, Math.max(...seen.map(({ r }) => r.bottom)));
+      const share = (list) => {
+        let sum = 0, y = top;
+        for (const { r } of list.sort((a, b) => a.r.top - b.r.top)) { const to = Math.min(r.bottom, bottom); if (to > y) { sum += to - Math.max(r.top, y); y = to; } }
+        return Math.round((sum / (bottom - top)) * 100);
+      };
+      return {
+        start: share(seen.filter(({ r }) => r.left <= start + 48)), end: share(seen.filter(({ r, ground }) => ground && r.right >= end - 2)), wide: document.documentElement.scrollWidth - innerWidth,
+        loose: [...main.querySelectorAll('.sheet-t .c-more button')].filter((b) => b.closest('.box').getBoundingClientRect().right - b.getBoundingClientRect().right > 40).length,
+      };
+    });
+    const bad = [];
+    for (const hash of screens) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.goto(`${base}/admin/${hash}`);
+      await page.locator('main :is(h1, h2, .title, .note):visible').first().waitFor();
+      await page.waitForFunction(() => !document.querySelector('main .loading, main [aria-busy=true]'));
+      const tabs = page.locator('main .tabs button');
+      for (let i = 0, n = await tabs.count(); i < Math.max(1, n); i++) {
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        if (n) await tabs.nth(i).click();
+        for (const width of [1440, 1920, 2560]) {
+          await page.setViewportSize({ width, height: 1000 });
+          await page.waitForTimeout(200);
+          const r = await reach();
+          if (r.start < 10 || r.end < 10 || r.wide > 0 || r.loose) bad.push(`${hash}${n ? ` tab ${i + 1}` : ''} at ${width}: ${JSON.stringify(r)}`);
+          if (width === 1920 && /changes|settings|staff|connect|demo$/.test(hash)) await shot(`39-${hash.replace(/#\/s\/demo\/?/, '').replaceAll('/', '-') || 'home'}-${i + 1}-1920`);
+        }
+      }
+    }
+    check(!bad.length, bad.join('\n     '));
+    // The page before somebody is in, and the same over the screen when the key has ended: a drawing and the form, each a half.
+    const door = await (await browser.newContext()).newPage();
+    for (const width of [1440, 1920, 2560]) {
+      await door.setViewportSize({ width, height: 1000 });
+      await door.goto(`${base}/admin/`);
+      await door.locator('.door-b h1').waitFor();
+      const halves = await door.evaluate(() => ['.door-a', '.door-b'].map((x) => { const r = document.querySelector(x).getBoundingClientRect(); return [r.left, r.right, r.height >= innerHeight]; }));
+      check(JSON.stringify(halves) === JSON.stringify([[0, width / 2, true], [width / 2, width, true]]), `the sign-in page at ${width}: ${JSON.stringify(halves)}`);
+    }
+    await door.context().close();
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+  await inChromium('in every language the search names each action and screen in full on a phone, and the headings of the search texts stay in their card', async () => {
+    const speak = (id) => page.evaluate((x) => localStorage.setItem('kz.lang', x), id);
+    const ids = fs.readdirSync(path.join(root, 'admin', 'src', 'i18n')).filter((f) => f.endsWith('.json')).map((f) => path.basename(f, '.json'));
+    const bad = [];
+    for (const id of ids) {
+      await speak(id);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${base}/admin/#/s/demo/seo`);
+      await page.reload();
+      await page.locator('.seo-t th').first().waitFor();
+      bad.push(...await page.evaluate((lang) => [...document.querySelectorAll('.seo-t th')].filter((th) => { const words = document.createRange(); words.selectNodeContents(th); const a = words.getBoundingClientRect(), b = th.getBoundingClientRect(); return a.left < b.left || a.right > b.right; }).map((th) => `${lang}: the heading ${th.textContent}`), id));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.keyboard.press('Control+K');
+      const found = page.locator('.palette [role=option]');
+      await found.nth(25).waitFor();
+      await page.waitForTimeout(300);
+      bad.push(...await found.evaluateAll((list, lang) => list.flatMap((li) => [...li.querySelectorAll('span')]).filter((x) => x.scrollWidth > x.clientWidth || x.scrollHeight > x.clientHeight + 4).map((x) => `${lang}: ${x.textContent}`), id));
+      if (['nb', 'ja', 'hi'].includes(id)) await page.screenshot({ path: path.join(out, `40-search-${id}-390.png`) });
+      await page.keyboard.press('Escape');
+    }
+    await speak('en');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    check(!bad.length, bad.join('\n     '));
   });
   await inChromium('on a phone the menu is closed after Cancel in the question about unsaved text, and an address with a broken % keeps the menu', async () => {
     await page.setViewportSize({ width: 390, height: 844 });

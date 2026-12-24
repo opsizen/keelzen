@@ -21,7 +21,7 @@ export interface BusinessForm extends Record<(typeof PLAIN)[number], string> {
 }
 
 type Facts = Pick<Settings, 'business' | 'announcement'>;
-const factsOf = (st: SiteSettings) => st as unknown as Partial<Facts>;
+export const factsOf = (st: SiteSettings) => st as unknown as Partial<Facts>;
 /** Time zone of the site; one that the browser does not know would stop the screen. */
 export const zoneOf = (st: SiteSettings) => (validTimeZone(st.timezone) ? st.timezone : 'UTC');
 
@@ -135,4 +135,7 @@ export const untilAfter = (day: string, tz: string) => dayStart(addDays(day, 1),
 export const quarters = (...more: string[]): string[] => [...new Set([...Array.from({ length: 96 }, (_, i) => fromMinutes(i * 15)), ...more])].sort();
 
 /** Kinds of business in schema.org that visitors look for; a text of its own each (business.type.<kind>). */
-export const KINDS = ['AccountingService', 'Attorney', 'AutoDealer', 'AutoRepair', 'Bakery', 'BarOrPub', 'BeautySalon', 'BedAndBreakfast', 'BookStore', 'CafeOrCoffeeShop', 'ChildCare', 'ClothingStore', 'DaySpa', 'Dentist', 'DryCleaningOrLaundry', 'Electrician', 'ExerciseGym', 'Florist', 'GeneralContractor', 'GroceryStore', 'HairSalon', 'Hotel', 'InsuranceAgency', 'JewelryStore', 'Locksmith', 'MedicalClinic', 'MovingCompany', 'NailSalon', 'PetStore', 'Pharmacy', 'Plumber', 'ProfessionalService', 'RealEstateAgent', 'Restaurant', 'RoofingContractor', 'Store', 'TattooParlor', 'TravelAgency', 'VeterinaryCare', 'LocalBusiness'];
+export const KINDS = ['AccountingService', 'Attorney', 'AutoDealer', 'AutoRepair', 'Bakery', 'BarOrPub', 'BeautySalon', 'BedAndBreakfast', 'BikeStore', 'BookStore', 'CafeOrCoffeeShop', 'ChildCare', 'ClothingStore', 'DaySpa', 'Dentist', 'DryCleaningOrLaundry', 'Electrician', 'ExerciseGym', 'Florist', 'GeneralContractor', 'GroceryStore', 'HairSalon', 'Hotel', 'InsuranceAgency', 'JewelryStore', 'Locksmith', 'MedicalClinic', 'MovingCompany', 'NailSalon', 'PetStore', 'Pharmacy', 'Plumber', 'ProfessionalService', 'RealEstateAgent', 'Restaurant', 'RoofingContractor', 'Store', 'TattooParlor', 'TravelAgency', 'VeterinaryCare', 'LocalBusiness'];
+/** A kind in words. A program can set any of schema.org; one that is not in the list reads "Shoe store" for "ShoeStore". */
+export const kindName = (kind: string, t: (key: string) => string): string =>
+  KINDS.includes(kind) ? t('business.type.' + kind) : kind.replace(/([a-z\d])([A-Z])|([A-Z])([A-Z][a-z])/g, '$1$3 $2$4').replace(/ [A-Z](?=[a-z])/g, (x) => x.toLowerCase());

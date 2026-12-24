@@ -75,6 +75,16 @@ describe('usedOn', () => {
     expect(await usedOn('price')).toEqual([]);
   });
 
+  it('names the pages that list the entries before those where only a form offers them', async () => {
+    await type('service');
+    await env.ok('forms.set', { id: 'book', fields: [{ name: 'what', label: 'What', type: 'select', optionsFrom: { type: 'service' } }] });
+    for (const id of ['book', 'services', 'visit']) await env.ok('pages.create', { id, slug: id, title: id });
+    await section('book', 'form', '<kz-form name="book"></kz-form>');
+    await section('services', 'all', '<kz-slot name="list" of="service"></kz-slot>');
+    await section('visit', 'both', '<kz-slot name="list" of="service"></kz-slot><kz-form name="book"></kz-form>');
+    expect((await usedOn('service')).map((x: any) => x.id)).toEqual(['services', 'visit', 'book']);
+  });
+
   it('counts the page of an entry when a section of its own shows the type', async () => {
     await type('price');
     await type('team', { url: '/team/{slug}' });

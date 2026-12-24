@@ -2,6 +2,8 @@
 import { useMemo } from 'react';
 import { makeFmt, tagOf, useI18n } from '../i18n';
 import { DAY_CODES, weekHours, type DayCode, type HoursSource } from '../../../src/core/hours';
+import { pick } from '../../../src/i18n';
+import { factsOf, zoneOf } from './business';
 import { rowOf } from './langs';
 import { useSite } from './session';
 
@@ -39,4 +41,18 @@ export function openNow(b: HoursSource | undefined, timeZone: string, now = new 
   const inside = day.ranges.find((r) => at >= r.opens && (at < r.closes || r.closes < r.opens));
   const next = day.ranges.find((r) => at < r.opens);
   return inside ? { k: 'open', at: inside.closes } : next ? { k: 'opens', at: next.opens } : { k: 'closed' };
+}
+
+/**
+ * Today in two facts: how the business stands by the hours of the week, and the line that visitors read at the top of every page while one stands
+ * there. The line can say that this day is different, or something else; so beside it the first one says where it comes from. Undefined without both.
+ */
+export function useToday(): { hours?: string; line?: string } | undefined {
+  const { t, lang } = useI18n();
+  const site = useSite();
+  const st = site.info!.settings, { business, announcement: a } = factsOf(st);
+  const line = a && !(a.until && Date.parse(a.until) <= Date.now()) ? pick(a.text, site.locale, st.defaultLocale) : '';
+  const now = openNow(business, zoneOf(st));
+  if (!now && !line) return undefined;
+  return { hours: now && t('home.' + now.k + (line ? 'Week' : ''), { at: now.at ? clock(lang, now.at) : '' }), line };
 }

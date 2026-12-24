@@ -7,7 +7,7 @@ import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, type Op
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
-import { addressFor, freeName, mergePatch } from '../core/util.js';
+import { addressFor, freeName, mergePatch, sectionCopy } from '../core/util.js';
 import { buildUrlTable, formerPath, inLoop, localePrefix, normPath, redirectStart, safePath, serverUse } from '../core/urls.js';
 import { EXAMPLES } from '../core/starter.js';
 
@@ -182,7 +182,7 @@ define({
       const html = ctx.site.section(sid);
       if (html === undefined) continue;
       const nid = freeName(sid, (x) => ctx.site.section(x) !== undefined, { suffix });
-      ctx.site.putSection(ctx.actor.name, nid, html.replace(`data-kz-section="${sid}"`, `data-kz-section="${nid}"`));
+      ctx.site.putSection(ctx.actor.name, nid, sectionCopy(html, sid, nid));
       sections.push(nid);
     }
     let parent: string | undefined;
@@ -324,7 +324,8 @@ define({
   name: 'menus.delete', title: 'Delete a menu', scope: 'content', write: true,
   input: o({ name: idStr, locale: localeStr.optional() }),
   run(ctx, input) {
-    const L = siteLocale(ctx, input.locale);
+    // One in a language that the site has no more can go too.
+    const there = input.locale !== undefined && ctx.site.menus().has(`${input.name}:${input.locale}`), L = there ? input.locale! : siteLocale(ctx, input.locale);
     ctx.site.deleteMenu(ctx.actor.name, input.name, L);
     return { deleted: `${input.name}:${L}` };
   },

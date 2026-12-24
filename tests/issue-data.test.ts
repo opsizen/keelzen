@@ -24,6 +24,41 @@ it('validate names the menu, the item, the page and the section', async () => {
   expect(v.warnings.filter((x: any) => x.code === 'sample_text').map((x: any) => x.data)).toEqual(['New section', 'Write the content here.'].map((text) => ({ at: { ...at, section: 'home-2', nr: 2 }, text })));
 });
 
+it('a language that is off stops nothing: what is stored in it is not checked, comes back with it, and its menu can be deleted', async () => {
+  env = await makeEnv({ locales: ['en', 'nb'] });
+  await env.ok('pages.create', { id: 'om', slug: 'om', locale: 'nb', title: 'Om oss' });
+  await env.ok('sections.create', { id: 'om-1', page: 'om', html: newSection.replace('</h2>', '</h2><a href="/borte">Borte</a><kz-icon name="none"></kz-icon>') });
+  await env.ok('menus.set', { name: 'main', locale: 'nb', items: [{ label: 'Kontakt', href: '/nb/kontakt' }] });
+  await env.ok('redirects.set', { from: '/nb/gammel', to: '/nb/ny' });
+  const about = async () => { const { errors, warnings } = await env!.ok('validate'); return [...errors, ...warnings].filter((x: any) => /nb|om\b|om-1/.test(`${x.where} ${x.message}`)).map((x: any) => `${x.code} ${x.where}`); };
+  const all = await about();
+  expect(all).toEqual(expect.arrayContaining(['broken_link menu:main:nb', 'broken_link page:om', 'icon_unknown section:om-1', 'redirect_target_missing redirect:/nb/gammel']));
+  await env.ok('site.update', { patch: { locales: ['en'] } });
+  expect(await about()).toEqual([]);
+  await env.ok('publish');
+  expect((await env.get('/nb')).status).toBe(404);
+  expect((await env.get('/')).status).toBe(200);
+  await env.ok('site.update', { patch: { locales: ['en', 'nb'] } });
+  expect(await about()).toEqual(all);
+  await env.ok('site.update', { patch: { locales: ['en'] } });
+  expect(await env.ok('menus.delete', { name: 'main', locale: 'nb' })).toEqual({ deleted: 'main:nb' });
+  expect((await env.run('menus.delete', { name: 'main', locale: 'nb' })).error.code).toBe('locale_not_enabled');
+});
+
+it('validate names links in the settings that lead nowhere, and the site can still be published', async () => {
+  env = await makeEnv();
+  const links = async (patch: object) => { await env!.ok('site.update', { patch }); return (await env!.ok('validate')).warnings.filter((x: any) => x.code === 'broken_link').map((x: any) => [x.where, x.data]); };
+  const cta = { label: 'Contact', href: '/contact' }, to = { to: '/contact' };
+  expect(await links({ header: { cta }, announcement: { text: 'Closed today', href: '/contact' }, dock: { enabled: true, cta }, business: { directionsUrl: '/contact' } }))
+    .toEqual([['settings.header.cta', to], ['settings.dock.cta', to], ['settings.announcement', to], ['settings.business.directionsUrl', to]]);
+  expect((await env.ok('validate')).errors).toEqual([]);
+  await env.ok('publish');
+  // What nobody sees leads nobody astray, and an address on the web is not checked.
+  expect(await links({ announcement: { until: '2020-01-01T00:00:00Z' }, dock: { enabled: false }, business: { directionsUrl: 'https://example.com' } })).toEqual([['settings.header.cta', to]]);
+  await env.ok('pages.create', { slug: 'contact', title: 'Contact' });
+  expect(await links({ announcement: { until: null }, dock: { enabled: true } })).toEqual([]);
+});
+
 it('a refusal names who has it, what kind of film it is and which rule an input broke', async () => {
   env = await makeEnv();
   await env.ok('blog.setup', { categories: [{ en: 'News' }] });

@@ -359,7 +359,7 @@ describe('settings that somebody else saved meanwhile', () => {
 describe('the date', () => {
   it('of an article is set in its editor', async () => {
     const { sent } = open(<ArticleEditor id="cut" />, (_name, db) => { db.entry.type = 'article'; });
-    fireEvent.change(await screen.findByLabelText('Date'), { target: { value: '2027-03-04' } });
+    fireEvent.change(await screen.findByLabelText(/^Date/), { target: { value: '2027-03-04' } });
     await press('Save');
     await screen.findByText('Saved', { selector: '.toast .grow' });
     expect(sent('entries.update')).toEqual([{ id: 'cut', ifUpdatedAt: 'v1', date: '2027-03-04' }]);

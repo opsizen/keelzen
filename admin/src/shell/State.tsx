@@ -6,7 +6,8 @@ import { useT } from '../i18n';
 import { useNotes } from '../ui/Issues';
 import { Icon } from '../ui/kit';
 
-export function StateControl({ dock }: { dock?: boolean }) {
+/** `at`: in the bar of a wide screen; at the foot of a phone, only while something waits; or at its top, where a small sign says that all is live. */
+export function StateControl({ at = 'bar' }: { at?: 'bar' | 'foot' | 'top' }) {
   const t = useT();
   const s = useSession();
   const { pending, changes, live, errors, openPanel } = useLive();
@@ -14,10 +15,12 @@ export function StateControl({ dock }: { dock?: boolean }) {
   if (!pending) return null;
   const n = changes.length;
   const open = () => openPanel(true);
-  if (!n && live) return dock ? null : <button type="button" className="btn ghost" onClick={open}><span className="ok-dot"><Icon name="check" size={13} /></span>{t('state.live')}</button>;
+  const calm = !n && !!live;
+  if (calm !== (at === 'top') && at !== 'bar') return null;
+  if (calm) return <button type="button" className="btn ghost state-ok" onClick={open}><span className="ok-dot"><Icon name="check" size={13} /></span><span className={at === 'top' ? 'vh' : undefined}>{t('state.live')}</span></button>;
   const text = live ? t('state.changes', { n }) : t('state.never');
   return (
-    <div className={'state wait' + (dock ? ' in-dock' : '')} role="status">
+    <div className={'state wait' + (at === 'foot' ? ' in-dock' : '')} role="status">
       <button type="button" className="btn state-n" onClick={open}><Hull /><span className="long">{text}</span><span className="short">{t(live ? 'state.short' : 'state.notLive', { n })}</span>{stops > 0 && <span className="count bad">{stops}</span>}</button>
       {s.can('publish') && <button type="button" className="btn live state-go" onClick={open}>{t('publish.publish')}</button>}
     </div>

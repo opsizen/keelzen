@@ -1,6 +1,7 @@
 // One section of a page as plain fields: its texts, links and pictures in the order of the page. Its HTML is the second view.
 import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Issue } from '../lib/issues';
+import { partName } from '../lib/own';
 import { siteHref } from '../lib/router';
 import { sectionTexts, textPatch, type TextField, type TextGroup } from '../lib/sectionText';
 import { sourcesOf, type Source, type Stored } from '../lib/sections';
@@ -85,7 +86,7 @@ function Sources({ list }: { list: Source[] }) {
       <p className="lbl">{t('sections.from')}</p>
       <ul className="rows flush">{list.map((x) => {
         const type = x.kind === 'list' ? site.types?.find((y) => y.id === x.name) : undefined;
-        const [tile, icon, text, to] = x.kind === 'list' ? ([type?.kind === 'article' ? 'article' : 'item', undefined, type?.name ?? x.name, type?.kind === 'article' ? ['blog'] : ['items', x.name]] as const)
+        const [tile, icon, text, to] = x.kind === 'list' ? ([type?.kind === 'article' ? 'article' : 'item', undefined, partName(t, type?.name ?? x.name), type?.kind === 'article' ? ['blog'] : ['items', x.name]] as const)
           : x.kind === 'form' ? (['design', 'form', t('sections.fromForm', { name: x.name }), ['forms']] as const)
             : x.kind === 'business' ? (['site', 'clock', t('nav.business'), ['business']] as const) : (['design', 'layers', t('sections.fromPart', { name: x.name }), undefined] as const);
         return <li key={x.kind + text}><Tile kind={tile} icon={icon} size={30} />{to ? <><a className="grow whole" href={siteHref(site.slug, ...to)}><b>{text}</b></a><Icon name="chev" size={16} /></> : <b>{text}</b>}</li>;

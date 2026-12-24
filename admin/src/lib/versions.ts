@@ -2,7 +2,7 @@
 // to an older one, and the revisions with their bodies. Pure functions for the screen History.
 import type { ItemType } from '../screens/shared';
 import { isObject, json, type Rec } from './details';
-import { byRecord, changesOf, madeBy, type Change, type Places, type Revision } from './log';
+import { byRecord, changesOf, madeBy, removalOf, type Change, type Places, type Revision } from './log';
 import type { Who } from './who';
 
 export interface Version { id: number; createdAt: string; actor: string; who?: Who; message: string; records: number; published: boolean }
@@ -22,7 +22,7 @@ export function baseOf(v: Version, line: Span[], versions: Version[]): Version |
   return versions.find((x) => x.id === line[at - 1]?.id);
 }
 
-/** A change with the first and the last of the revisions that it is made of. */
+/** A change with the first and the last of the revisions that an undo takes back. */
 export interface Piece extends Change { first: Revision; last: Revision }
 
 /**
@@ -32,7 +32,7 @@ export interface Piece extends Change { first: Revision; last: Revision }
 export function piecesOf(revisions: Revision[], types: ItemType[], places: Places, onSite = true): Piece[] {
   const records = byRecord(revisions);
   return changesOf(madeBy(revisions, places, onSite), revisions, undefined, types).map((c): Piece => {
-    const list = records.get(c.key.startsWith('settings') ? 'settings:site' : c.key)!, [last, first] = [list[0]!, list.at(-1)!];
+    const list = records.get(c.key.startsWith('settings') ? 'settings:site' : c.key)!, last = list[0]!, first = (c.act === 'removed' ? removalOf([...list].reverse()) : undefined) ?? list.at(-1)!;
     return { ...c, locale: first.entity === 'menu' ? first.entityId.split(':')[1] : json(last.after ?? last.before).locale ?? c.locale, first, last };
   });
 }

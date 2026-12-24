@@ -3,7 +3,7 @@
 // opens what shows it, and every minute.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Issue } from './issues';
-import { changesOf, type Change, type Pending, type Revision } from './log';
+import { changesOf, isAbout, type Change, type Pending, type Revision } from './log';
 import { onWrite, useSession, useSite } from './session';
 import { directory, type Who } from './who';
 
@@ -35,7 +35,7 @@ export const useLiveMaybe = () => useContext(Ctx);
 /** For the screen of one page or article: "View site" opens it, when visitors can open it too. `key`: like "page:about". */
 export function useViewed(key: string, path: string | null | undefined, shown: boolean): void {
   const live = useLiveMaybe();
-  const change = live?.changes.find((c) => c.key === key);
+  const change = live?.changes.find((c) => isAbout(c, key));
   // A new page is not there yet, and one with a new address still has the old one there.
   const to = path && shown && live?.live && change?.act !== 'added' && !change?.details.some((d) => d.key === 'log.address') ? path : '/';
   const set = live?.setViewed;

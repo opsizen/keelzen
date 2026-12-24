@@ -148,9 +148,9 @@ describe('a page and its sections', () => {
   const section = (id: string, title: string, on: string): PendingRecord => ({ kind: 'section', id, title, on });
 
   it('a deleted page is one thing with all its sections, and goes back with them', () => {
-    const revs = [rev('page', 'team', page('team', 'Team', ['t1', 't2']), null), rev('section', 't1', '<h1>Team</h1>', null), rev('section', 't2', '<p>Us</p>', null)];
+    const revs = [rev('page', 'team', page('team', 'Team', ['t1', 't2']), null), rev('section', 't1', '<h1>Team</h1>', null), rev('section', 't2', '<p>Us</p>', null)].map((r) => ({ ...r, step: 's1' }));
     const all = list({ removed: [{ kind: 'page', id: 'team', title: 'Team' }, section('t1', 'Team', 'page:team'), section('t2', 'Team', 'page:team')] }, revs);
-    expect(all.map(said)).toEqual([['page:team', 'removed', 'Team', undefined, revs.map((r) => r.id)]]);
+    expect(all.map(said)).toEqual([['page:team', 'removed', 'Team', undefined, [revs[0]!.id, revs[2]!.id, revs[1]!.id]]]);
   });
   it('one section deleted from a page or made on it is one thing, which names both; the list of the page is part of it', () => {
     const gone = [rev('page', 'home', page('home', 'Home', ['a', 'b']), page('home', 'Home', ['a'])), rev('section', 'b', '<h2>Our prices</h2>', null)];

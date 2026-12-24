@@ -5,6 +5,7 @@ import { slugify } from '../../../src/core/util';
 import { useClash } from '../lib/clash';
 import { useSiteFmt } from '../lib/fmt';
 import { useLiveMaybe } from '../lib/live';
+import { isAbout } from '../lib/log';
 import { facesOf, near, type Font } from '../lib/look';
 import { refused, type Remarked } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
@@ -40,7 +41,7 @@ function useMade(entity: 'font' | 'script') {
   const live = useLiveMaybe();
   const list = useLoad(async () => (await site.call<{ revisions?: { entityId: string; actor: string; by?: MadeBy; at: string }[] }>('revisions.list', { entity, limit: 200 })).revisions ?? [], [site.slug, live?.changes.length]);
   return (id: string): { who?: Who; at?: string; waits: boolean } => {
-    const waits = live?.changes.find((c) => c.key === `${entity}:${id}`);
+    const waits = live?.changes.find((c) => isAbout(c, `${entity}:${id}`));
     const last = list.data?.find((r) => r.entityId === id);
     return { who: waits?.who ?? (last && directory([], list.data!)(last.actor, last.by)), at: waits?.at ?? last?.at, waits: !!waits };
   };

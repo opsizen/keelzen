@@ -14,6 +14,7 @@ import { useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useI18n, useT } from '../i18n';
 import { BlogTabs } from '../ui/BlogTabs';
+import { DateInput } from '../ui/DateInput';
 import { PriceInput } from '../ui/FieldInput';
 import { Btn, ErrorBox, Icon, Loading, PageHead, Saver, Switch, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { Drawing, Drop, NotLive, SitePicture, Tile } from '../ui/parts';
@@ -192,7 +193,8 @@ export default function Records({ type }: { type: ItemType }) {
         {f.type === 'select' ? <select className="cell" aria-label={common['aria-label']} disabled={!can} value={v} onChange={common.onChange}><option value="">–</option>{f.options?.map((o) => <option key={o.slug} value={o.slug}>{loc(o.name, site.locale)}</option>)}</select>
           : f.type === 'money' ? <span className="priced"><small className="was">{was && was !== v ? <><span className="vh">{t('list.was', { value: '' })}</span><del title={t('list.visitors')}>{fmt.money(Number(was))}</del></> : null}</small><label className={'cell money' + (before ? '' : ' after')}><i>{cur}</i><PriceInput className="bare" {...common} onChange={(x) => put([e, f.name, x])} onFocus={(x) => x.target.select()} /></label></span>
           : f.type === 'text' ? <textarea className="cell" rows={1} {...common} onChange={(x) => put([e, f.name, oneLine(x.target.value)])} />
-          : <input className="cell" inputMode={f.type === 'number' ? 'decimal' : undefined} type={f.type === 'date' ? 'date' : 'text'} {...common} />}
+          : f.type === 'date' ? <DateInput {...common} className="cell" />
+          : <input className="cell" inputMode={f.type === 'number' ? 'decimal' : undefined} {...common} />}
       </td>
     );
   };

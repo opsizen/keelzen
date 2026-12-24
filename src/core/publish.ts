@@ -2,7 +2,7 @@
 // `objects` (sha256 of stable JSON), and a snapshot row holds the manifest key → hash. Rows stay small (Durable Object
 // SQLite caps a value at 2 MB) and unchanged records are shared between snapshots. Rollback repoints `meta.published`.
 import { sha256Hex } from './sha256.js';
-import { freeName, stableJson } from './util.js';
+import { freeName, sectionCopy, stableJson } from './util.js';
 import { lastRevision, REVISIONS } from './db-schema.js';
 import { fail } from './errors.js';
 import { hasScope, type Actor } from './instance.js';
@@ -454,7 +454,7 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
       if (html === undefined || !d.sections.has(s) || d.sections.get(s) === html) continue;
       const copy = draftName(s, (x) => [now.sections, d.sections, copies].some((m) => m.has(x)));
       copyOf.set(s, copy);
-      copies.set(copy, html.replace(`data-kz-section="${s}"`, `data-kz-section="${copy}"`));
+      copies.set(copy, sectionCopy(html, s, copy));
     }
     const withCopies = <T extends Page | Entry>(x: T): T => ({ ...x, sections: x.sections.map((s) => copyOf.get(s) ?? s) });
 

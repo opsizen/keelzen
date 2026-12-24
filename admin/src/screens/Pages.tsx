@@ -5,6 +5,7 @@ import { openPreview, previewUrl } from '../lib/api';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
 import { useLiveMaybe } from '../lib/live';
+import { isAbout } from '../lib/log';
 import { pageTree, type PageRow } from '../lib/pageTree';
 import { goSaved, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
@@ -42,7 +43,7 @@ export default function Pages() {
   const tree = useMemo(() => pageTree(pages ?? [], locales, site.locale), [pages, locales, site.locale]);
   const flat = useMemo(() => { const out: PageRow[] = []; const walk = (rows: PageRow[]) => rows.forEach((r) => { out.push(r); walk(r.under); }); walk(tree); return out; }, [tree]);
   /** What of a page is not live yet: the page itself or a section on it. Before the first publish that is everything, and the bar at the top says it. */
-  const changeOf = (p: PageSummary) => (live?.pending?.live ? live.changes : []).find((c) => c.key === `page:${p.id}` || c.on === `page:${p.id}` || (c.key.startsWith('section:') && p.sections.includes(c.key.slice(8))));
+  const changeOf = (p: PageSummary) => (live?.pending?.live ? live.changes : []).find((c) => isAbout(c, `page:${p.id}`) || c.on === `page:${p.id}` || (c.key.startsWith('section:') && p.sections.includes(c.key.slice(8))));
   const last = (p: PageSummary) => live?.revisions.find((r) => (r.entity === 'page' && r.entityId === p.id) || (r.entity === 'section' && p.sections.includes(r.entityId)));
   const is: Record<Pick, (p: PageSummary) => boolean> = { all: () => true, waits: (p) => !!changeOf(p), drafts: (p) => p.status === 'draft' };
   const has = (r: PageRow, x: Pick) => Object.values(r.byLocale).some((p) => p && is[x](p));

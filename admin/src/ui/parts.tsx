@@ -3,12 +3,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import type { DayCode, HoursSource } from '../../../src/core/hours';
 import { siteMedia } from '../../../src/core/media';
 import { previewUrl } from '../lib/api';
-import { KINDS, lastDayOf, zoneOf } from '../lib/business';
+import { kindName, lastDayOf, zoneOf } from '../lib/business';
 import { plain, type Detail } from '../lib/details';
-import { dayName, hoursByDay, useSiteFmt } from '../lib/fmt';
+import { dayName, hoursByDay, useSiteFmt, useToday } from '../lib/fmt';
 import { rowOf, upper } from '../lib/langs';
 import { useLiveMaybe } from '../lib/live';
-import type { Kind } from '../lib/log';
+import { isAbout, type Kind } from '../lib/log';
 import { currencyNames, languageNames } from '../lib/places';
 import { useSession, useSite } from '../lib/session';
 import { isProgram, type Who } from '../lib/who';
@@ -98,7 +98,7 @@ export function Diff({ detail: d }: { detail: Detail }) {
       case 'number': return fmt.number(Number(v));
       case 'yes': return t(v ? 'log.yes' : 'log.no');
       case 'languages': return rowOf([v].flat().map((x) => languageNames(lang)(String(x))), lang);
-      case 'business': return KINDS.includes(String(v)) ? t('business.type.' + String(v)) : String(v);
+      case 'business': return kindName(String(v), t);
       case 'mail': return t('mail.provider.' + String(v));
       case 'day': return fmt.day(dayIn(String(v), zoneOf(info!.settings)));
       case 'lastDay': return fmt.day(lastDayOf(String(v), zoneOf(info!.settings))) || String(v);
@@ -155,11 +155,17 @@ export function Drop({ label, className, children, align = 'end' }: { label: Rea
   );
 }
 
+/** The two facts of `useToday`, the same on Home and on Hours & contact. */
+export function Today({ of: { hours, line } }: { of: NonNullable<ReturnType<typeof useToday>> }) {
+  const t = useT();
+  return <>{hours && <span className="row"><Icon name="clock" size={16} />{hours}</span>}{line && <span className="row"><Icon name="info" size={16} /><span>{t('home.line', { text: line })} <NotLive of="settings:line" /></span></span>}</>;
+}
+
 /** Beside something that visitors do not see yet: opens the panel of changes with it on top. `of`: the key of the change, like "entry:<id>". */
 export function NotLive({ of, className = '' }: { of: string; className?: string }) {
   const t = useT();
   const live = useLiveMaybe();
-  const change = live?.changes.find((c) => c.key === of);
+  const change = live?.changes.find((c) => isAbout(c, of));
   if (!live || !change) return null;
   return <button type="button" className={`not-live ${className}`} onClick={() => live.openPanel(true, of)}>{t(change.act === 'added' ? 'state.notLive' : 'state.waits')}</button>;
 }

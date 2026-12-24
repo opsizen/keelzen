@@ -13,7 +13,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const LIVE = '2027-01-01T00:00:00Z';
 const lead = (id: string, name: string, status = 'new') => ({ id, form: 'booking', fields: { name, phone: '(555) 555-0100', service: 'Gel Manicure', date: '2027-01-09', time: '10:30', message: 'A soft pink?' }, locale: 'en', page: '/book', source: {}, createdAt: LIVE, status, notes: '' });
 
-function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?: boolean; answer?: (name: string, input: any) => any; scopes?: any[]; mail?: boolean } = {}) {
+function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?: boolean; answer?: (name: string, input: any) => any; scopes?: any[]; mail?: boolean; settings?: Record<string, unknown> } = {}) {
   const calls: [string, any][] = [];
   let leads = o.leads ?? [];
   const call = async (name: string, input: any = {}): Promise<any> => {
@@ -29,7 +29,7 @@ function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?
       default: return { revisions: [], entries: [], errors: [], warnings: [], pages: [], unheard: [] };
     }
   };
-  const settings = { name: 'Demo Studio', locales: ['en', 'es'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' };
+  const settings = { name: 'Demo Studio', locales: ['en', 'es'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', ...o.settings };
   const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: ['demo.example'], published: 1 }, types: [], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'es', setLocale: () => {}, call: call as SiteState['call'] };
   const names = ['publish.pending', 'history.list', 'leads.list', 'leads.update', 'leads.delete', 'pages.update', 'site.update', 'forms.update', 'publish', ...(o.mail ? ['notifications.get'] : [])].map((name) => ({ name, title: '', scope: name === 'publish' ? 'publish' as const : 'content' as const, write: true }));
   const Panel = () => <i data-testid="panel">{JSON.stringify(useLive().panel)}</i>;
@@ -87,6 +87,20 @@ describe('Home', () => {
     expect(screen.getByText('1 change is not live yet')).toBeTruthy();
     expect(screen.queryByText('Everything is live')).toBeNull();
   });
+  it('says beside the hours of the week the line at the top of the site, whatever that is about', async () => {
+    const business = { hours: [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'], opens: '00:00', closes: '23:59' }] };
+    open(<Home />, { settings: { business } });
+    expect(await screen.findAllByText('Open today until 11:59 PM')).toHaveLength(2);
+    cleanup();
+    for (const [en, es] of [['We are closed today.', 'Hoy cerramos.'], ['Free delivery', 'Envío gratis']]) {
+      open(<Home />, { settings: { business, announcement: { text: { en, es }, until: '2099-01-01T00:00:00Z' } } });
+      expect(await screen.findByText(`At the top of your website: “${es}”`)).toBeTruthy();
+      expect(screen.getAllByText('Open until 11:59 PM by your weekly hours')).toHaveLength(2);
+      expect(screen.queryByText(/^Open today/)).toBe(null);
+      cleanup();
+    }
+  });
+
   it('says how many lines there are besides those it shows', async () => {
     open(<Home />, { pending: { live: 1, added: [], removed: [], changed: ['tokens', 'page', 'menu', 'form', 'settings'].map((kind) => ({ kind, id: kind, title: kind === 'page' ? 'About' : undefined })), review: 'r' } });
     await screen.findByText('5 changes are not live yet');

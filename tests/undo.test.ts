@@ -274,6 +274,102 @@ describe('a page and its sections go back together', () => {
     await env.ok('pages.update', { id: 'team', title: 'Crew' });
     expect((await env.run('revisions.revert', { id: (await revisionsOf('page', 'team'))[1]!.id, keepSections: true })).error.code).toBe('changed_later');
   });
+
+  it('a deleted section finds its page, whatever other page had its name as id or slug since', async () => {
+    await start();
+    await env.ok('sections.delete', { id: 'b' });
+    await env.ok('pages.create', { id: 'b', slug: 'b', title: 'b' });
+    await env.ok('pages.update', { id: 'b', slug: 'bee' });
+    await env.ok('pages.delete', { id: 'b' });
+    expect((await env.ok('revisions.revert', { id: await last('section', 'b') })).along).toEqual([expect.objectContaining({ entity: 'page', entityId: 'team' })]);
+    expect(page()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a page comes back with its own text under a free id when another section has the id by now, and that one stays', async () => {
+    await start();
+    await env.ok('pages.delete', { id: 'team' });
+    const gone = [await last('page', 'team'), await last('section', 'a'), await last('section', 'b'), await last('section', 'c')];
+    await env.ok('pages.create', { id: 'shop', slug: 'shop', title: 'Shop' });
+    await env.ok('sections.create', { id: 'b', page: 'shop', html: text('b', 'Prices') });
+    const is = (sections?: string[]) => {
+      expect([page(), site().page('shop')!.sections, site().section('b')]).toEqual([sections, ['b'], text('b', 'Prices')]);
+      expect(site().section('b-2')).toBe(sections && text('b-2', 'b'));
+    };
+    const copy = expect.objectContaining({ entity: 'section', entityId: 'b-2', copyOf: 'b', change: 'create' });
+    // The page alone, and as the admin does it: with its sections, and with force.
+    const alone = await env.ok('revisions.revert', { id: gone[0] });
+    expect([alone.along[1], alone.sameCommand]).toEqual([copy, undefined]);
+    is(['a', 'b-2', 'c']);
+    await env.ok('undo');
+    is();
+    const r = await env.ok('revisions.revert', { id: gone[0], with: gone.slice(1), force: true, keepSections: true });
+    expect([r.with[1], r.along]).toEqual([copy, undefined]);
+    is(['a', 'b-2', 'c']);
+    await env.ok('revisions.revert', { id: r.revision, with: r.with.map((x: any) => x.revision), keepSections: true });
+    is();
+    // A section on its own page goes back to its text, also when it was deleted and made anew there: one line of the panel is gone with one undo.
+    await env.ok('sections.delete', { id: 'b' });
+    const b = await last('section', 'b');
+    await env.ok('sections.create', { id: 'b', page: 'shop', html: text('b', 'Hours') });
+    expect((await env.ok('revisions.revert', { id: b, force: true, keepSections: true })).along).toBeUndefined();
+    is();
+  });
+
+  it('keepSections without force: the order that somebody else made since stays, or stops what would lose it', async () => {
+    await start();
+    await env.ok('sections.create', { id: 'old', html: text('old') });
+    await env.ok('pages.update', { id: 'team', title: 'Our team' });
+    const title = await last('page', 'team');
+    await env.ok('pages.update', { id: 'team', sections: ['c', 'old', 'b', 'a'] });
+    const order = await last('page', 'team');
+    await env.ok('revisions.revert', { id: title, keepSections: true });
+    expect(site().page('team')).toMatchObject({ title: 'Team', sections: ['c', 'old', 'b', 'a'] });
+    await env.ok('pages.update', { id: 'team', sections: ['b', 'c', 'a'] });
+    expect((await env.run('revisions.revert', { id: order, keepSections: true })).error.code).toBe('changed_later');
+    await env.ok('revisions.revert', { id: order, keepSections: true, force: true });
+    expect(page()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('undo: a new section goes away from the page too on which somebody else put it', async () => {
+    await start();
+    const mine = actor('tok_mine', ['content']);
+    await env.ok('sections.create', { id: 'new', page: 'team', html: text('new') }, mine);
+    await env.ok('pages.create', { id: 'shop', slug: 'shop', title: 'Shop' });
+    await env.ok('pages.update', { id: 'shop', sections: ['new', 'a'] });
+    const { undone } = await env.ok('undo', {}, mine);
+    expect(undone[0].records.map((x: any) => `${x.change} ${x.entity}:${x.entityId}`).sort()).toEqual(['delete section:new', 'update page:shop', 'update page:team']);
+    expect([page(), site().page('shop')!.sections]).toEqual([['a', 'b', 'c'], ['a']]);
+    expect((await env.ok('validate')).errors).toEqual([]);
+  });
+
+  it('whatever is done and taken back: no page is left with a section that is not there, and undo takes each revert back exactly', async () => {
+    env = await makeEnv();
+    let seed = 105;
+    const below = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
+    const any = <T>(list: T[]) => list[below(list.length)]!;
+    const state = () => { const pages = site().pages().map(({ updatedAt: _, ...p }) => p); return { pages, sections: [...new Set([...'abcd'].flatMap((x) => [x, ...[2, 3, 4, 5, 6].map((n) => `${x}-${n}`)]))].map((s) => site().section(s)) }; };
+    const ids = (x: any) => ({ id: x[0].revision, with: x.slice(1).map((y: any) => y.revision) });
+    let reverts = 0;
+    for (let i = 0; i < 150; i++) {
+      const id = any(['p', 'q', 'r']), s = any([...'abcd']), html = text(s, `Words ${i}`), there = [...'abcd'].filter((x) => site().section(x));
+      const [name, input] = any<[string, unknown]>([
+        ['pages.create', { id, slug: id, title: id }], ['pages.delete', { id }], ['pages.update', { id, title: `Title ${i}` }], ['pages.update', { id, sections: there.filter(() => below(2)).sort(() => below(3) - 1) }],
+        ['sections.create', { id: s, page: id, html }], ['sections.create', { id: s, page: id, html }], ['sections.update', { id: s, html }], ['sections.delete', { id: s }], ['undo', {}],
+      ]);
+      await env.run(name, input);
+      const list = (await env.ok('revisions.list', { limit: 30 })).revisions as { id: number }[];
+      const before = state(), r = await env.run('revisions.revert', { id: any(list).id, ...(below(3) ? {} : { with: [any(list).id] }), force: !!below(3), keepSections: !!below(2) });
+      const after = state();
+      for (const p of after.pages) expect(p.sections.filter((x) => site().section(x) === undefined), `step ${i}: ${p.id}`).toEqual([]);
+      if (!r.ok || !r.data.reverted) { expect(after).toEqual(before); continue; }
+      reverts++;
+      const { undone } = await env.ok('undo');
+      expect(state(), `step ${i}`).toEqual(before);
+      await env.ok('revisions.revert', { ...ids(undone[0].records), force: true });
+      expect(state(), `step ${i}`).toEqual(after);
+    }
+    expect(reverts).toBeGreaterThan(50);
+  });
 });
 
 describe('history.restore', () => {

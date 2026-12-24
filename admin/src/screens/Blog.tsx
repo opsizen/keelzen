@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { siteMedia } from '../../../src/core/media';
 import { useSiteFmt } from '../lib/fmt';
 import { useLive } from '../lib/live';
+import { isAbout } from '../lib/log';
 import { allEntries, inOrder } from '../lib/records';
 import { siteHref, useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
@@ -84,7 +85,7 @@ function Articles({ type, types, write }: { type: ItemType; types: ItemType[]; w
   const count = (x: State) => (x === 'all' ? articles : articles.filter((e) => e.status === x)).length;
   const find = q.trim().toLowerCase();
   const shown = articles.filter((e) => (state === 'all' || e.status === state) && (!find || [e.title, String(e.fields.summary ?? ''), ...of(e)].join('\n').toLowerCase().includes(find)));
-  const isLive = (e: Entry) => e.status === 'published' && e.path && live.live && !live.changes.some((c) => c.key === `entry:${e.id}` && c.act === 'added');
+  const isLive = (e: Entry) => e.status === 'published' && e.path && live.live && !live.changes.some((c) => isAbout(c, `entry:${e.id}`) && c.act === 'added');
   const seen = articles.find((e) => e.id === look?.id) ?? shown[0];
   return (
     <div className="with-side">

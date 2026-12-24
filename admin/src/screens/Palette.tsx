@@ -15,7 +15,7 @@ import type { Entry, ItemType, PageSummary } from './shared';
 /** `find`: the key of other words for it, separated by commas. `found`: the server found it by what somebody typed. */
 interface Item { key: string; label: string; hint: string; icon: string; to?: string; act?: () => void; find?: string; found?: boolean }
 /** Settings that people look for by name, and the screen that has them. */
-const SETTINGS: [string, string, string][] = [['area.hours', 'business', 'clock'], ['area.phone', 'business', 'call'], ['area.email', 'business', 'mail'], ['area.address', 'business', 'store'], ['area.line', 'business', 'info'], ['area.logo', 'design', 'palette'], ['area.name', 'settings', 'gear']];
+const SETTINGS: [string, string, string][] = [['area.hours', 'business', 'clock'], ['area.phone', 'business', 'call'], ['area.email', 'business', 'mail'], ['area.address', 'business', 'store'], ['area.line', 'business', 'info'], ['area.button', 'settings', 'gear'], ['area.logo', 'design', 'palette'], ['area.name', 'settings', 'gear']];
 
 /** For a comparison: small letters without accents, so that "menu" finds "menú", and without the dot below Hindi letters, which many people leave out. */
 const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u093c]/g, '').replace(/\u0111/g, 'd');
@@ -109,7 +109,7 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
         {items.length === 0 && <li className="sub">{t(loading ? 'common.loading' : 'palette.none')}</li>}
         {items.map((it, i) => (
           <li key={it.key} id={'pal-' + i} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseEnter={() => setSel(i)} onClick={() => pick(it)}>
-            <Icon name={it.icon} size={16} /><span className="grow ellipsis">{it.label}</span><span className="sub ellipsis">{it.hint}</span>
+            <Icon name={it.icon} size={16} /><span className="grow wrap-any">{it.label}</span><span className="sub wrap-any">{it.hint}</span>
           </li>
         ))}
       </ul>

@@ -4,6 +4,7 @@ import { siteMedia } from '../../../src/core/media';
 import { useSiteFmt } from '../lib/fmt';
 import { useSite } from '../lib/session';
 import { coerceField, loc, type TypeField } from '../screens/shared';
+import { DateInput } from './DateInput';
 import { Field, FieldGroup, Loading } from './kit';
 import { PictureInput } from './Pictures';
 import { RefPicker } from './RefPicker';
@@ -34,7 +35,7 @@ export function FieldInput({ field: f, label: name = f.label, value: v, onChange
     case 'select': return <Field label={label} error={error}><select className="inp" value={text} onChange={on}><option value="">—</option>{f.options?.map((o) => <option key={o.slug} value={o.slug}>{loc(o.name, locale)}</option>)}</select></Field>;
     case 'money': return <Field label={label} error={error}><PriceInput className="inp" value={text} onChange={onChange} /></Field>;
     case 'number': return <Field label={label} error={error}><input className="inp" type="number" step="any" value={text} onChange={on} /></Field>;
-    case 'date': return <Field label={label} error={error}><input className="inp" type="date" value={text.slice(0, 10)} onChange={on} /></Field>;
+    case 'date': return <Field label={label} error={error}><DateInput value={text.slice(0, 10)} onChange={on} /></Field>;
     case 'text': return <Field label={label} hint={hint} error={error}><textarea className="inp grows" rows={hint ? 3 : 1} value={text} onChange={on} /></Field>;
     default: return <Field label={label} error={error}><input className="inp" value={text} onChange={on} /></Field>;
   }

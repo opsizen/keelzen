@@ -51,7 +51,7 @@ small,time,.sub,.hint,.look-h span{color:var(--muted);font-size:13px;font-weight
 
 .page-h{display:flex;align-items:center;justify-content:space-between;gap:12px 20px}
 .page-h h1{display:flex;align-items:center;gap:14px;font-size:27px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
-.page-h p{margin-top:4px;color:var(--muted);max-width:76ch}.page-h>.picks{flex:1 0 100%}
+.page-h p{margin-top:4px;color:var(--muted);max-width:76ch}.page-h>.picks{flex:1 0 100%}.page-h p:has(>.row){gap:4px 16px}.page-h>:has(>p>.row){flex:1 1 320px;min-width:0}
 .back{width:max-content;gap:5px;min-height:28px;color:var(--ink-2)}
 
 /* a box holds one thing: head, and a body of its own, a table or rows */
@@ -88,6 +88,8 @@ fieldset{margin:0;padding:0;border:0}
 .inp:hover:not(:disabled,:read-only){border-color:var(--muted)}.inp:disabled,.inp:read-only:not(select){background-color:var(--surface-2);color:var(--ink-2);opacity:1}::placeholder{color:var(--muted);opacity:1}
 .inp:focus,.find-in:focus-within,.cell:is(:focus,:focus-within){border-color:var(--ink);outline:0;background-color:var(--surface);box-shadow:var(--ring)}
 .inp.sm{width:auto;min-height:34px;padding-block:5px;font-size:13px}.inp.bad,.has-err .inp{border-color:var(--bad)}
+/* a day, and under the field the same day in words */
+.date{display:grid;gap:6px;min-width:0}.date small:empty{display:none}
 textarea.inp{resize:vertical}.grows{field-sizing:content;max-height:420px}@supports (field-sizing:content){.inp.grows{resize:none}}
 /* a field in the cell of a table: its frame shows when the pointer or the cursor is there */
 .cell{display:flex;align-items:center;width:100%;resize:none;field-sizing:content;min-height:38px;padding:6px 10px;border:1px solid transparent;border-radius:var(--r-s);background-color:transparent;color:var(--ink);font:inherit;text-overflow:ellipsis}.cell:where(:hover){border-color:var(--line-2)}textarea.cell{padding-block:8px}select.cell{padding-inline-end:28px}select.cell:not(:hover,:focus){background-image:none}
@@ -138,7 +140,8 @@ summary{display:flex;align-items:center;gap:10px;width:max-content;max-width:100
 .nothing{display:flex;flex-direction:column;align-items:center;gap:8px;padding:32px 20px 36px;text-align:center;color:var(--muted)}.nothing p{max-width:44ch}.nothing b{color:var(--ink);font-size:16px}.nothing .btn{margin-top:8px}
 .drawing{width:240px;max-width:100%;fill:none;stroke-linecap:round;stroke-linejoin:round}.d-grid{stroke:var(--line)}.d-line{stroke:var(--ink-2);stroke-width:1.7}.d-keel{fill:var(--keel)}.d-tick{stroke:var(--muted)}
 .loading{gap:10px;padding:24px;color:var(--muted)}.spin{flex:none;width:16px;height:16px;border:2px solid;border-inline-end-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
-.toasts{position:fixed;inset-inline-end:20px;bottom:20px;z-index:200;display:grid;gap:8px;max-width:min(420px,100vw - 28px)}:where(dialog) .toasts{inset-inline:20px auto}.toast.bad{background:var(--bad)}.toast .icon-btn:not(:hover){color:inherit}
+/* `bottom`: from where useFloor (kit.tsx) lifts them above the buttons that are there */
+.toasts{position:fixed;inset-inline-end:20px;bottom:12px;z-index:200;display:grid;gap:8px;max-width:min(420px,100vw - 28px)}:where(dialog) .toasts{inset-inline:20px auto}.toast.bad{background:var(--bad)}.toast .icon-btn:not(:hover){color:inherit}
 
 /* old and new values, and the picture of the site */
 .diff{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-variant-numeric:tabular-nums}.diff del,.diff-l,.diff ins.none{color:var(--muted)}.diff ins{text-decoration:none;font-weight:650}.diff ins.none{font-weight:400;font-style:italic}
@@ -174,5 +177,5 @@ iframe{display:block;border:0;background:#fff;transform-origin:0 0}.site-pic,.pr
   .fold tr{padding-inline:16px}
   .panel,.sheet{width:100vw;height:92dvh;margin:auto 0 0;border-radius:18px 18px 0 0;animation-name:up}.panel-h{padding:20px 12px 12px 18px}.panel-b,.panel-f{padding-inline:14px}
   .modal-h{padding:16px 8px 6px 16px}.modal-b{padding:8px 16px 16px}.modal-f{padding:12px 16px 16px}.modal-f .btn{flex:1 0 auto;max-width:100%}
-  .saver{padding-inline-start:16px;bottom:calc(76px + env(safe-area-inset-bottom))}.saver .btn{padding-inline:12px}.toasts{inset-inline:14px;bottom:auto;top:calc(70px + env(safe-area-inset-top))}
+  .saver{padding-inline-start:16px;bottom:calc(76px + env(safe-area-inset-bottom))}.saver .btn{padding-inline:12px}.toasts,dialog .toasts{inset-inline:14px}
 }

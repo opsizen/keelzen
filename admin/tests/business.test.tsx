@@ -38,7 +38,7 @@ function open(more: Record<string, unknown> = {}, { scope = 'content' as Scope, 
   view = render(tree());
   return saved;
 }
-const shown = (name: string) => { const x = screen.getByLabelText(name) as HTMLSelectElement; return [...x.options].find((o) => o.value === x.value)!.textContent; };
+const shown = (name: string | RegExp) => { const x = screen.getByLabelText(name) as HTMLSelectElement; return [...x.options].find((o) => o.value === x.value)!.textContent; };
 const field = (name: string | RegExp) => screen.getByLabelText(name, { selector: 'input,select' }) as HTMLInputElement;
 const put = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -186,6 +186,14 @@ describe('phone, email and address', () => {
     expect(screen.queryByText(/^Without the country code/)).toBe(null);
   });
 
+  it('a kind of business that the list does not know reads as words', () => {
+    open({ business: { ...BUSINESS, type: 'HVACBusiness' } });
+    expect(shown(/^Kind of business/)).toBe('HVAC business');
+    cleanup();
+    open({ business: { ...BUSINESS, type: 'BikeStore' } });
+    expect(shown(/^Kind of business/)).toBe('Bike shop');
+  });
+
   it('says when requests still go to the email address from before', async () => {
     open({}, { scope: 'publish', answer: () => ({ warnings: ['…'] }) });
     put(/^Email/, 'new@example.com');
@@ -253,6 +261,24 @@ describe('the line at the top of every page', () => {
     put(/^Text \(Dutch\)/, 'Wij zijn gesloten.');
     save();
     await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'We are closed from Thursday, December 24 to Saturday, December 26.', vi: 'Chúng tôi nghỉ từ Thứ Năm, 24 tháng 12 đến hết Thứ Bảy, 26 tháng 12.', nl: 'Wij zijn gesloten.' }, href: null, until: '2099-12-27T00:00:00-06:00' } }]));
+  });
+
+  it('stands also beside what the hours of the week say for today, for as long as visitors read it', async () => {
+    const always = { ...BUSINESS, hours: [{ days: [...DAYS, 'Sa', 'Su'], opens: '00:00', closes: '23:59' }] };
+    const under = () => screen.getByRole('heading', { level: 1 }).parentElement!.querySelector('p')!.textContent;
+    open({ business: always });
+    expect(under()).toMatch(/^Open today until 11:59.PM$/);
+    press('Close or change a day');
+    await screen.findByText(/^We are closed on /);
+    press('Use this line');
+    save();
+    await waitFor(() => expect(under()).toMatch(/^Open until 11:59.PM by your weekly hours\s*At the top of your website: “We are closed on .+\.”\s*$/));
+    cleanup();
+    open({ business: { ...BUSINESS, hours: [] }, announcement: { text: 'Free delivery' } });
+    expect(under()).toMatch(/^At the top of your website: “Free delivery”\s*$/);
+    cleanup();
+    open({ business: always, announcement: { text: 'We are closed on Monday.', until: '2020-01-31T00:00:00Z' } });
+    expect(under()).toMatch(/^Open today until 11:59.PM$/);
   });
 
   it('says other hours of one day', async () => {

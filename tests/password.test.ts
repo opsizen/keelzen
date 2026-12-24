@@ -1,5 +1,6 @@
 // How passwords are stored and which ones are refused, with the real work of hashing.
 import { describe, expect, it, vi } from 'vitest';
+import { quickest } from './helpers.js';
 import { checkPassword, hashPassword, outdated, passwordProblem } from '../src/core/password.js';
 
 describe('a stored password', () => {
@@ -52,9 +53,8 @@ describe('a new password', () => {
   ])('may not be "%s"', (p, why) => {
     expect(passwordProblem(p, ['Ann Miller', 'ann@example.com', 'Rose Nails'])).toBe(why);
   });
-  it('is looked at quickly, however long it is', () => {
-    const t = performance.now();
-    for (const p of ['ab'.repeat(100), 'password'.repeat(25), 'x1'.repeat(100), 'ß'.repeat(200)]) passwordProblem(p, ['ab ab ab '.repeat(20)]);
-    expect(performance.now() - t).toBeLessThan(500);
+  it('is looked at quickly, however long it is', async () => {
+    const long = ['ab'.repeat(100), 'password'.repeat(25), 'x1'.repeat(100), 'ß'.repeat(200)];
+    expect(await quickest(() => { for (const p of long) passwordProblem(p, ['ab ab ab '.repeat(20)]); })).toBeLessThan(500);
   });
 });

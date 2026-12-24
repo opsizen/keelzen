@@ -30,8 +30,9 @@ quotes: `"--"`).
 
 ## Requirements
 
-- Node 23.4 or newer, and a source or built install with dev dependencies (`npm install`). Wrangler is pinned to
-  `~4.160` because newer releases need Node's zstd support (Node 23.8 and later); `overrides` in `package.json` gives it a newer `ws`.
+- Node 24 or newer (23.4 works too, only npm warns there about vitest, which runs the tests), and a source or built
+  install with dev dependencies (`npm install`). Wrangler is pinned to `~4.160` because newer releases need Node's zstd
+  support (Node 23.8 and later); `overrides` in `package.json` gives it a newer `ws`.
 - A Cloudflare account that holds the site's zone, for example `example.com`.
 - Environment variables (Keelzen never stores them and never prints them):
   - `CLOUDFLARE_API_TOKEN`

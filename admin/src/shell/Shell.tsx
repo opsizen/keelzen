@@ -158,12 +158,13 @@ export function Shell({ children }: { children: ReactNode }) {
         head={<SiteSwitch />} menu={<MenuList />} of={site.info?.settings.name}
         group={at && at.group.id !== 'daily' ? t('group.' + at.group.id) : undefined} title={at ? at.item.name ?? t(at.item.label!) : ''}
         actions={<>
+          <div className="only-phone"><StateControl at="top" /></div>
           <a className="btn view" href={liveUrl(site.info?.domains ?? [], live.viewed)} target="_blank" rel="noopener" aria-label={t('shell.view')}><Icon name="ext" size={17} /><span>{t('shell.view')}</span></a>
           <div className="no-phone"><StateControl /></div>
         </>}
         sheets={{ content: <MenuList only={['business', 'content']} />, more: <MenuList only={['website', 'manage']} /> }}
         dock={({ sheet, open }) => <>
-          {!live.strip && <StateControl dock />}
+          {!live.strip && <StateControl at="foot" />}
           <nav className="tabs-b" aria-label={t('nav.label')}>
             <Tab icon="home" label={t('nav.home')} on={!sheet && !parts.length} to={siteHref(site.slug)} />
             {s.can('leads.list') && <Tab icon="inbox" label={t('nav.requests')} on={!sheet && parts[0] === 'leads'} to={siteHref(site.slug, 'leads')} n={live.newRequests} />}

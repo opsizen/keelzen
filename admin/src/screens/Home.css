@@ -1,5 +1,5 @@
 /* Home: the site on the line of the water, then what waits and what happened, and beside it what somebody changes most. */
-.home{display:grid;gap:20px;grid-template:"site site" "a b"/minmax(0,1fr) minmax(0,1fr);align-items:start;width:100%;max-width:1760px;margin-inline:auto}
+.home{display:grid;gap:20px;grid-template:"site site" "a b"/minmax(0,1fr) minmax(0,1fr);align-items:start;width:100%}
 .harbour,.home-wait{grid-area:site;border-radius:var(--r-l);background:var(--hull)}.home-wait{height:480px}
 .home-a{grid-area:a}.home-b{grid-area:b}.home>.stack{gap:20px}.home:has(.home-a:empty){grid-template:"site" "b"/minmax(0,1fr)}
 @container deck (min-width:1440px){.home{grid-template:"site a" auto "b a" 1fr/minmax(0,1.9fr) minmax(400px,1fr)}.ways{display:grid;grid-template-columns:1fr 1fr}}
