@@ -83,7 +83,7 @@ export function summarize(v: unknown, depth = 0): unknown {
   if (v && typeof v === 'object') {
     if (depth > 3) return '{…}';
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = /token|secret|password|base64|data/i.test(k) && typeof x === 'string' ? `[${x.length} chars]` : summarize(x, depth + 1);
+    for (const [k, x] of Object.entries(v)) out[k] = /token|secret|password|base64|data|^code$/i.test(k) && typeof x === 'string' ? `[${x.length} chars]` : summarize(x, depth + 1);
     return out;
   }
   return v;

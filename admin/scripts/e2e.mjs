@@ -207,6 +207,26 @@ try {
       await dialog.waitFor({ state: 'detached' });
       check(page.url() === at && (await field.inputValue()) === 'Half a thought', `after Back and Cancel the address is ${page.url()}`);
     }
+    // Cancel in the moment the question comes, and Back again at once, faster than a hand: each press asks.
+    const asked = await page.evaluate(async () => {
+      const open = () => document.querySelector('dialog[open]');
+      let last = null;
+      for (let n = 0; n < 5; n++) {
+        const next = new Promise((done) => {
+          new MutationObserver((_, seen) => { if (open() && open() !== last) { seen.disconnect(); done(open()); } }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['open'] });
+          setTimeout(done, 5000);
+        });
+        history.back();
+        last = await next;
+        if (!last) return n;
+        if (n < 4) [...last.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+      }
+      return 5;
+    });
+    check(asked === 5, `Back asked ${asked} times and then no more`);
+    await button('Cancel', dialog).click();
+    await dialog.waitFor({ state: 'detached' });
+    check(page.url() === at && (await field.inputValue()) === 'Half a thought', `after five times Cancel and Back the address is ${page.url()}`);
     // And then Back with Leave opens the screen from before, and Forward this one again.
     const number = () => page.evaluate(() => history.state.step);
     const n = await number();
@@ -1154,9 +1174,15 @@ try {
   await step('no console errors or CSP violations', async () => {
     if (relevant.length) throw new Error(relevant.slice(0, 5).join(' | '));
   });
-} catch {
+} catch (e) {
   failed = true;
-  for (const p of browser.contexts().flatMap((c) => c.pages())) await p.screenshot({ path: path.join(out, 'failed.png') }).catch(() => undefined);
+  // Which line it was, and what the browser had open: a run on another machine can only be read, not looked at.
+  console.log(String(e?.stack).split('\n').filter((x) => x.includes('e2e.mjs:')).join('\n'));
+  for (const p of browser.contexts().flatMap((c) => c.pages())) {
+    await p.screenshot({ path: path.join(out, 'failed.png') }).catch(() => undefined);
+    const now = await p.evaluate(() => ({ address: location.href, step: history.state?.step, dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.innerText) })).catch((x) => ({ error: x.message }));
+    console.log(`     open then: ${JSON.stringify(now)}`);
+  }
 } finally {
   await browser.close();
   server.kill();

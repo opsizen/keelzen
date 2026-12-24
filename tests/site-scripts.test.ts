@@ -81,9 +81,10 @@ describe('who may touch a script', () => {
     await env.ok('scripts.set', { id: 'logo', code: code('my-logo', 'secret-mark'), description: 'Logo that moves' });
     const reader = actor('read');
     expect((await env.ok('scripts.list', {}, reader)).scripts).toEqual([{ id: 'logo', elements: ['my-logo'], everywhere: false, description: 'Logo that moves', bytes: code('my-logo', 'secret-mark').length, by: 'test', at: expect.any(String), live: false }]);
-    const seen = JSON.stringify([await env.ok('revisions.list', { withBodies: true }, reader), await env.ok('revisions.get', { id: await lastOf('script') }, reader), await env.ok('publish.pending', {}, reader)]);
+    const seen = JSON.stringify([await env.ok('revisions.list', { withBodies: true }, reader), await env.ok('revisions.get', { id: await lastOf('script') }, reader), await env.ok('publish.pending', {}, reader), await env.ok('journal.list', {}, reader)]);
     expect(seen).toContain('"entityId":"logo"');
     expect(seen).not.toContain('secret-mark');
+    expect(seen).toContain(`[${code('my-logo', 'secret-mark').length} chars]`);
     expect((await env.ok('revisions.get', { id: await lastOf('script') })).after).toContain('secret-mark');
   });
 

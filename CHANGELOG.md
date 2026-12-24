@@ -18,7 +18,7 @@
 - You can go back from this version as well, to every release since 1.0.0, and go on publishing there: videos show the words between their tags, your own typeface a built-in one of its kind, and all of it is there again after the next upgrade. Signing in with email and password needs this version, so `--upgrade` and `--rollback` tell you to keep a token with the scope `admin`. `docs/upgrade.md` has the details.
 - You can write `scroll-behavior`, `overscroll-behavior` and `transition-behavior` in the site's stylesheet. `theme.setCss` refused them as script-like, because it took them for the old property `behavior`.
 - You start at the top when you open another screen of the admin from the side menu, also when the one before was scrolled down.
-- You are asked about unsaved text by the first press on Back, also after you chose **Cancel** once. Before, that press did nothing you could see.
+- You are asked about unsaved text by each press on Back, also right after you chose **Cancel**. Before, a press could do nothing you could see.
 - You read in the messages of the admin what a person can do: a required field has the name it has on the screen, and an address in use names the page that has it, without the calls that are meant for agents. The dialog for a new page says that an empty slug is made from the title.
 - You can type right after you added an item or a sub-item on the **Menus** screen: the cursor is in its label. Before, it stayed on the button, and a space added one more empty row.
 - You get the setup page in the language of your browser, English or Vietnamese.

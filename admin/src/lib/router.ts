@@ -54,22 +54,37 @@ export async function mayLeave(): Promise<boolean> {
   } finally { asking = false; }
 }
 
-window.addEventListener('hashchange', () => {
+/** Where somebody wanted to go from a screen with unsaved text, until the address is that of the screen again and the question can come. */
+let wish: { to: string; had: number | undefined } | undefined;
+
+// popstate, not hashchange: it comes with each change of the address, before the next one can happen. hashchange comes later; when somebody
+// presses Back again meanwhile, two of them read the same address, and one step is taken back twice or not at all.
+window.addEventListener('popstate', () => {
   const to = location.hash;
-  if (to === shown) return;
+  if (to === shown) {
+    step = numberOf() ?? step;
+    // Only now: when a question is answered while the address is still on its way back, the browser drops the next press on Back.
+    if (wish) void leaveFor(wish);
+    wish = undefined;
+    return;
+  }
   // Under another address the number of the shown screen counts as none: going 0 steps would load the page anew, and the text would be gone.
   const had = numberOf() === step ? undefined : numberOf();
   if (isScreen(to) && !guards.length) {
     number(had ?? step + 1);
+    wish = undefined;
     // Another screen starts at its top. Back and Forward go to where the browser remembers it.
     if (had === undefined && to.split('?')[0] !== shown.split('?')[0]) window.scrollTo({ top: 0, behavior: 'instant' });
     return show(to);
   }
-  const away = (had ?? step + 1) - step;
-  const back = new Promise<void>((done) => { window.addEventListener('hashchange', () => done(), { once: true }); });
-  history.go(-away);
-  if (isScreen(to)) void Promise.all([mayLeave(), back]).then(([ok]) => { if (ok) { if (had === undefined) go(to); else history.go(away); } });
+  if (isScreen(to)) wish ??= { to, had };
+  history.go(step - (had ?? step + 1));
 });
+
+async function leaveFor({ to, had }: NonNullable<typeof wish>) {
+  if (!(await mayLeave())) return;
+  if (had === undefined) go(to); else history.go(had - step);
+}
 
 /** Open another screen after the work of this one is stored: there is nothing left to ask. */
 export function goSaved(to: string) {

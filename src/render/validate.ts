@@ -29,7 +29,7 @@ const FIX: Record<string, string> = {
   icon_unknown: 'Pick a valid name with icons.list.',
   type_unknown: 'Create the item type (types.set) or fix the "of" attribute.',
   image_missing: 'Upload the file with media.upload or fix the src.',
-  video_missing: 'Upload an MP4 (H.264) or WebM file with media.upload or media.beginUpload, or fix the address.',
+  video_missing: 'Upload an MP4 (H.264) or WebM file with media.upload or media.uploadChunk, or fix the address.',
   video_no_poster: 'Save the first picture of the video (ffmpeg -i in.mp4 -frames:v 1 poster.webp), upload it and add poster="/media/….webp".',
   video_heavy: 'Make it shorter or smaller, like: ffmpeg -i in.mp4 -an -vf scale=1280:-2 -c:v libx264 -crf 28 -pix_fmt yuv420p -movflags +faststart out.mp4; or put it further down the page.',
   video_no_name: 'Add title="…" or alt="…" to the <kz-video>.',
