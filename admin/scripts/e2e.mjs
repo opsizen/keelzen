@@ -1633,6 +1633,7 @@ try {
       if (width > 700) await button('Preview').click();
       await words.click();
       await page.keyboard.type(` ${typed}. `);
+      const at = await page.evaluate(() => scrollY);
       if (width < 700) await button('Preview').click();
       const t0 = Date.now(), slow = 3000 * Number(process.env.E2E_SLOW ?? 1);
       await whole(`Article at ${width}`, page.frameLocator('.preview-box iframe'), { end: false, typed: new RegExp(typed) });
@@ -1640,7 +1641,17 @@ try {
       check(await words.isVisible() === width > 700, 'the sheet and the preview are not where they belong');
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the article scrolls sideways at ${width}`);
       await page.screenshot({ path: path.join(out, `42-long-article-${width}.png`) });
-      if (width < 700) await button('Edit').click();
+      // The sentence about what is saved can be read whole, and nothing lies on it.
+      await button('As a visitor').click();
+      const says = page.locator('.pv-says');
+      check(await says.evaluate((el) => { const r = el.getBoundingClientRect(); return el.scrollWidth <= el.clientWidth && r.height < 60 && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), `the sentence of the preview has no room at ${width}`);
+      await page.screenshot({ path: path.join(out, `42-long-article-visitor-${width}.png`) });
+      await button('As a visitor').click();
+      if (width < 700) {
+        await button('Edit').click();
+        const now = await page.evaluate(() => scrollY);
+        check(at > 100 && Math.abs(now - at) < 3, `the sheet stands at ${now} and not at ${at}`);
+      }
       check((await words.innerText()).includes(typed), 'what was typed is gone');
       await button('Save', page.locator('.write-h')).click();
       await page.locator('.write-s:not(.un)').waitFor();

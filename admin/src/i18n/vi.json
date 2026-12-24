@@ -720,6 +720,7 @@
  "preview.title": "Xem trước",
  "preview.visitor": "Như khách xem",
  "preview.visitorHint": "Những gì khách thấy sau khi đăng lên: không có trang và mục còn là bản nháp",
+ "preview.waits": "Bản xem trước đang chờ: có chỗ còn trống hoặc chưa nhập xong.",
  "preview.width": "Độ rộng xem trước",
  "publish.again": "Có thay đổi được lưu trong lúc bạn đang xem, nên chưa đăng gì lên. Danh sách phía trên đã được cập nhật: xem lại rồi đăng lên.",
  "publish.live": "đang chạy",

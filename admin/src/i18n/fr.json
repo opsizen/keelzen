@@ -722,6 +722,7 @@
  "preview.title": "Aperçu",
  "preview.visitor": "Vue visiteur",
  "preview.visitorHint": "Ce que les visiteurs verront après publication : sans les pages et les éléments en brouillon",
+ "preview.waits": "L’aperçu attend : quelque chose est vide ou incomplet.",
  "preview.width": "Largeur de l’aperçu",
  "publish.again": "Une modification a été enregistrée pendant votre relecture, et rien n’a été publié. La liste ci-dessus est à jour : relisez-la, puis publiez.",
  "publish.live": "en ligne",

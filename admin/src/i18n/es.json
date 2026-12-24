@@ -722,6 +722,7 @@
  "preview.title": "Vista previa",
  "preview.visitor": "Como visitante",
  "preview.visitorHint": "Lo que se verá después de publicar: sin las páginas y los elementos en borrador",
+ "preview.waits": "La vista previa espera: algo está vacío o sin terminar.",
  "preview.width": "Ancho de la vista previa",
  "publish.again": "Se guardó algo mientras revisabas, así que no se publicó nada. La lista de arriba ya está al día: revísala y vuelve a publicar.",
  "publish.live": "publicado",

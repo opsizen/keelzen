@@ -18,21 +18,26 @@ import './LivePage.css';
 export function useStillPage(path: string, version: number | string = 0, as?: 'visitor' | 'live', entry?: Record<string, unknown>) {
   const t = useT();
   const { call, slug } = useSite();
-  const last = useRef<{ of: string; page: StillPage }>(undefined);
+  const last = useRef<{ of: string; page: StillPage }>(undefined), asked = useRef(0);
+  /** The page stands still: what is typed cannot be shown yet. */
+  const [waits, setWaits] = useState(false);
   const of = `${slug} ${path}`;
-  return useLoad(async () => {
+  const page = useLoad(async () => {
+    const nr = ++asked.current;
     try {
       const html = await pageHtml(call, path, as, entry);
       if (!html?.includes('<body')) throw new Said(t('view.failed')); // a frame without a page would be white and say nothing
       const page = stillPage(html, slug);
-      last.current = { of, page };
+      if (nr === asked.current) { last.current = { of, page }; setWaits(false); } // a late answer is not the last one
       return page;
     } catch (e) {
       // What somebody types can be half done, like an address without its end: until it is whole, the page stays as it was.
-      if (entry && last.current?.of === of && e instanceof ApiError && !isSignedOut(e)) return last.current.page;
-      throw e;
+      if (!entry || last.current?.of !== of || !(e instanceof ApiError) || isSignedOut(e)) throw e;
+      if (nr === asked.current) setWaits(true);
+      return last.current.page;
     }
   }, [slug, path, version, as, JSON.stringify(entry)]);
+  return { ...page, waits };
 }
 
 const EMPTY = '<!doctype html><html><head></head><body></body></html>';

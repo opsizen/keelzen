@@ -722,6 +722,7 @@
  "preview.title": "Vorschau",
  "preview.visitor": "Als Gast",
  "preview.visitorHint": "So sieht die Website nach dem Veröffentlichen aus: ohne Seiten und Einträge, die noch Entwurf sind",
+ "preview.waits": "Die Vorschau wartet: Etwas ist noch leer oder nicht vollständig.",
  "preview.width": "Breite der Vorschau",
  "publish.again": "Inzwischen wurde etwas gespeichert, deshalb ist noch nichts veröffentlicht. Die Liste oben ist wieder aktuell: Sehen Sie sie durch und veröffentlichen Sie dann.",
  "publish.live": "online",

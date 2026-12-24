@@ -707,6 +707,7 @@
  "preview.title": "预览",
  "preview.visitor": "访客视角",
  "preview.visitorHint": "发布后访客看到的样子，不包含草稿页面和草稿条目",
+ "preview.waits": "预览暂未更新：有内容为空或尚未填写完整。",
  "preview.width": "预览宽度",
  "publish.again": "您查看期间又有新内容保存，因此没有发布。上面的列表已更新，请看过后再发布。",
  "publish.live": "已发布",

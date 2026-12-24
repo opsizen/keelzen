@@ -1,7 +1,7 @@
 // Article editor: a sheet of paper for the words, and at the side what belongs to them. Publish saves the article and opens the panel of changes with
 // it on top; from there it goes live, with all else that waits. The form follows the fields of the item type, so fields that somebody added to the
 // blog are there too.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { articleForm, articleInput, mergeForm, sameForm, type ArticleForm } from '../lib/article';
 import { updateEntry, useSaveKey, useSettled, useUnsaved } from '../lib/editing';
 import { langName, upper } from '../lib/langs';
@@ -116,6 +116,13 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   // The page keeps its address until the new one is saved.
   const { slug: _slug, status: _status, ...typed } = look && entry ? articleInput(type, form, base) : {};
   const shown = useSettled(JSON.stringify({ id: entry?.id, ...typed }));
+  // On a phone the preview stands in place of the sheet, which is then where it was.
+  const place = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (place.current === undefined) return;
+    window.scrollTo({ top: look ? 0 : place.current, behavior: 'instant' });
+    if (!look) place.current = undefined;
+  }, [look]);
 
   const label = (f: TypeField) => f.label + (f.required ? ' *' : '');
   const input = (f: TypeField) => <FieldInput key={f.name} field={f} label={f.label} big locale={locale} readOnly={!canSave} version={bodyKey} hint={f.name === 'summary' ? t('blog.summaryHint') : undefined}
@@ -136,7 +143,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
         {!dirty && entry && <NotLive of={`entry:${entry.id}`} className="no-phone" />}
         <span className="grow" />
         {entry?.path && <Btn icon="eye" className="no-phone" aria-pressed={look} onClick={() => setLook((x) => !x)}>{t('write.preview')}</Btn>}
-        {entry?.path && <span className="only-phone"><Btn icon={look ? 'edit' : 'eye'} aria-label={t(look ? 'common.edit' : 'write.preview')} title={t(look ? 'common.edit' : 'write.preview')} onClick={() => setLook((x) => !x)} /></span>}
+        {entry?.path && <span className="only-phone"><Btn icon={look ? 'edit' : 'eye'} aria-label={t(look ? 'common.edit' : 'write.preview')} title={t(look ? 'common.edit' : 'write.preview')} onClick={() => { if (!look) place.current = window.scrollY; setLook(!look); }} /></span>}
         {canSave && <Btn kind={s.can('publish') ? undefined : 'pri'} busy={busy === 'save'} disabled={!dirty || !!busy} onClick={save}>{t('common.save')}</Btn>}
         {canSave && s.can('publish') && <Btn kind="live" busy={busy === 'publish'} disabled={!!busy} onClick={publish}>{t('write.publish')}</Btn>}
       </div>

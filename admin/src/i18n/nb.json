@@ -722,6 +722,7 @@
  "preview.title": "Forhåndsvisning",
  "preview.visitor": "Som besøkende",
  "preview.visitorHint": "Det besøkende ser etter at du har publisert: uten sider og oppføringer som er utkast",
+ "preview.waits": "Forhåndsvisningen venter: Noe er tomt eller ikke helt ferdig.",
  "preview.width": "Bredden på forhåndsvisningen",
  "publish.again": "Noe ble lagret mens du leste, så ingenting er publisert. Listen over er oppdatert nå. Les gjennom den, og publiser igjen.",
  "publish.live": "publisert",

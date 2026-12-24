@@ -722,6 +722,7 @@
  "preview.title": "Preview",
  "preview.visitor": "As a visitor",
  "preview.visitorHint": "What visitors see after a publish: without the pages and items that are drafts",
+ "preview.waits": "The preview waits: something is still empty or not complete.",
  "preview.width": "Preview width",
  "publish.again": "Something was saved while you were looking, so nothing was published. The list above is up to date again: look at it, then publish.",
  "publish.live": "live",

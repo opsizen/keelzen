@@ -484,7 +484,10 @@ describe('Publish on an article', () => {
     await waitFor(() => expect(last()).toEqual({ id: 'a', title: 'Spring colours' }));
     fireEvent.change(field, { target: { value: 'Half' } });
     await waitFor(() => expect(last()).toEqual({ id: 'a', title: 'Half' }));
+    await screen.findByText('The preview waits: something is still empty or not complete.');
     expect([screen.queryByRole('alert'), sent('entries.update')]).toEqual([null, []]);
+    fireEvent.change(field, { target: { value: 'Whole again' } });
+    await waitFor(() => expect(screen.queryByText(/^The preview waits/)).toBe(null));
     // As a visitor: the saved page with its scripts, and a word that it is the saved one.
     await press('As a visitor');
     await screen.findByText('Your changes show here after you save');

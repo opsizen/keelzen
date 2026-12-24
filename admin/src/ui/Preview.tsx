@@ -17,7 +17,8 @@ export function useWayIn(site: string, version: number) {
 /** The page of an entry with what is typed in it, as the server makes it, so that it has the look and the lists of the site; without its scripts. */
 function Typed({ path, version, entry, width }: { path: string; version: number; entry: Record<string, unknown>; width: number }) {
   const t = useT();
-  return <LivePage fill page={useStillPage(path, version, undefined, entry)} width={width} title={t('preview.title')} />;
+  const page = useStillPage(path, version, undefined, entry);
+  return <>{page.waits && <p className="pv-says" role="status">{t('preview.waits')}</p>}<LivePage fill page={page} width={width} title={t('preview.title')} /></>;
 }
 
 /** `typed`: the entry of the page, with its id and what is not saved yet as for entries.update. "As a visitor" shows what is saved. */
@@ -56,10 +57,11 @@ export function Preview({ site, path, version, anchor, typed }: { site: string; 
           <button type="button" className={width === 390 ? 'on' : ''} aria-pressed={width === 390} onClick={() => setWidth(390)}><Icon name="phone" size={15} />390</button>
         </div>
         <div className="seg"><button type="button" className={visitor ? 'on' : ''} aria-pressed={visitor} title={t('preview.visitorHint')} onClick={() => setVisitor(!visitor)}><Icon name="eye" size={15} />{t('preview.visitor')}</button></div>
-        {visitor && typed && Object.keys(typed).length > 1 ? <span className="sub grow">{t('list.after')}</span> : <span className="sub mono grow ellipsis">{path}</span>}
+        <span className="sub mono grow ellipsis">{path}</span>
         <a className="btn sm ghost" href={src} target="_blank" rel="noopener noreferrer" aria-label={t('preview.open')}><Icon name="ext" size={15} /></a>
       </div>
       <div className="preview-box" ref={box}>
+        {visitor && typed && Object.keys(typed).length > 1 && <p className="pv-says">{t('list.after')}</p>}
         {typed && !visitor ? <Typed path={path} version={version} entry={typed} width={width} /> : way.error ? <div className="box-b"><ErrorBox error={way.error} onRetry={way.reload} /></div> : <iframe ref={frame} key={`${version}${visitor}`} title={t('preview.title')} src={way.data === site ? src : 'about:blank'} sandbox="allow-scripts" loading="lazy" referrerPolicy="no-referrer" />}
       </div>
     </div>
