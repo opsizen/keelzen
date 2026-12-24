@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.4 — 2026-12-24
 
 - You see at the top of every screen of the admin whether visitors have what you changed. While something waits, the bar says how much, and **Publish** beside it lists it by the person or the assistant who did it, with the old and the new values; each line has its own **Undo**. A page, an article or a price that is not live yet says so where it stands.
 - You change your mind about an **Undo** right there: the line stays with “Undone” and **Put it back**. The screen behind shows at once what is stored now, and nothing that you still see from before is saved over it without a question. A changed picture stands there as a small picture, a colour as a colour, and a font with its name.
