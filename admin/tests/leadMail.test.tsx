@@ -1,6 +1,7 @@
 // The card "Email about new requests" on the screen Forms & leads.
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ApiError } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import { LeadMail, type Notifications } from '../src/screens/LeadMail';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
@@ -123,6 +124,37 @@ describe('email about new requests', () => {
     open({ ...OFF, cloudflare: null });
     fireEvent.click(button('Set up email')!);
     expect([...(field(/^Sent through/) as unknown as HTMLSelectElement).options].map((x) => x.value)).toEqual(['none', 'resend', 'webhook']);
+  });
+
+  it('names a form with an address that no admin allowed, and sends it there only when the owner says so', async () => {
+    const asks = { ...OFF, recipients: [{ form: 'booking', to: ['salon@example.com'] }, { form: 'contact', to: ['salon@example.com'], unapproved: ['app@example.net', 'two@example.net'] }] };
+    const setUp = async (allow: boolean, answer?: () => unknown) => {
+      const o = open(asks, { answer });
+      fireEvent.click(button('Set up email')!);
+      write(field(/^Who gets it/), 'owner@example.com');
+      expect(screen.getByText(/The form “contact” asks for its requests to go to app@example\.net, two@example\.net\. No admin has allowed that\./)).toBeTruthy();
+      expect(screen.queryByText(/The form “booking”/)).toBeNull();
+      const box = field(/^Send the requests from “contact”/);
+      expect(box.checked).toBe(false);
+      if (allow) fireEvent.click(box);
+      fireEvent.click(button('Save')!);
+      await waitFor(() => expect(o.calls).toHaveLength(1));
+      return { ...o, sent: o.calls[0]!.input };
+    };
+    expect((await setUp(false)).sent).not.toHaveProperty('approve');
+    cleanup();
+    expect((await setUp(true)).sent).toMatchObject({ to: ['owner@example.com'], approve: [{ form: 'contact', to: ['app@example.net', 'two@example.net'] }] });
+    cleanup();
+
+    // The form names another address meanwhile: nothing is allowed any more, and the state is read again.
+    const o = await setUp(true, () => { throw new ApiError({ code: 'recipients_changed', message: 'Form "contact" names other@example.net now.', field: 'approve.0.to' }, 400); });
+    await waitFor(() => expect(o.reloads()).toBe(1));
+    expect(field(/^Send the requests from “contact”/).checked).toBe(false);
+    cleanup();
+
+    // Later the card still says it, and the dialog behind it asks.
+    open({ ...ON, recipients: asks.recipients });
+    expect(screen.getByText(/The form “contact” names app@example\.net, two@example\.net, which no admin has allowed/)).toBeTruthy();
   });
 
   it('without admin rights shows the state and the warning, but no address, no settings and no test', () => {

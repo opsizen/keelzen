@@ -147,15 +147,17 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (!body) return c.notFound();
     return c.body(body as unknown as ArrayBuffer, 200, { 'content-type': 'font/woff2', 'cache-control': IMMUTABLE, 'access-control-allow-origin': '*' });
   });
-  app.get('/_kz/agent/SKILL.md', (c) => {
-    const slug = siteOf(c);
-    // Anybody can read this: the name is the public one, and there is none before the first publish.
-    const site = slug ? { slug, name: loadPublished(platform.site(slug))?.settings.name } : undefined;
-    return c.body(skillMd(requestOrigin(c), platform.maxApiBody, site), 200, { 'content-type': 'text/markdown; charset=utf-8' });
-  });
+  /** The site for its guide, which anybody can read: without a key it has neither name nor id before the first publish. */
+  const guideSite = (c: Context): { slug: string; name?: string } | undefined => {
+    const slug = siteOf(c), actor = authenticate(c, 'http');
+    if (!slug) return undefined;
+    const name = loadPublished(platform.site(slug))?.settings.name;
+    return name !== undefined ? { slug, name } : actor && (!actor.site || actor.site === slug) ? { slug } : undefined;
+  };
+  app.get('/_kz/agent/SKILL.md', (c) => c.body(skillMd(requestOrigin(c), platform.maxApiBody, guideSite(c)), 200, { 'content-type': 'text/markdown; charset=utf-8' }));
   app.get('/_kz/agent/:file', (c) => {
     const topic = /^(.+)\.md$/.exec(c.req.param('file'))?.[1] ?? '';
-    const text = topicMd(topic, requestOrigin(c), platform.maxApiBody, siteOf(c));
+    const text = topicMd(topic, requestOrigin(c), platform.maxApiBody, guideSite(c)?.slug);
     if (text === undefined) return jsonError(c, 404, 'topic_not_found', 'The agent guide has no such topic.', `The main guide is /_kz/agent/SKILL.md, its topics are ${TOPICS.map((t) => `/_kz/agent/${t.id}.md`).join(', ')}.`);
     return c.body(text, 200, { 'content-type': 'text/markdown; charset=utf-8' });
   });

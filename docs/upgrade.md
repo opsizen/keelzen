@@ -56,6 +56,16 @@ If the command is cut off in the middle, run it again, or `--rollback`.
 The upgrade is in the [README](../README.md#upgrade), [docs/docker.md](docker.md#upgrade) and [docs/small-hosts.md](small-hosts.md#upgrade). To go
 back, start the older version on the same data.
 
+## What an older release does with new things
+
+It goes on with everything it knows, and what only the newer version can do is there again after the next upgrade. In between:
+
+- it sends no email through Cloudflare, which 1.0.2 brought: requests are stored and listed in the admin;
+- a booking form that follows your opening hours takes bookings in the hours that you had when you went back, and keeps those as its own when
+  you save the form there;
+- apps that you connected are refused, and work again after the upgrade;
+- the page "Page not found" has the standard text, and a redirect of a file under `/media/` answers 404.
+
 ## The database
 
 A new version may change the database at its first start: all of its changes or, when one fails, none. They go forward only and are tested with the data of every earlier

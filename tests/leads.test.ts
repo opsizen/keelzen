@@ -410,7 +410,7 @@ describe('who gets the leads changes only with admin scope', () => {
     /** Everything that sends or shows recipients agrees. */
     const expectLeadsAt = async (...list: string[]) => {
       expect(await deliveredTo()).toEqual(list);
-      expect((await env!.ok('notifications.get')).recipients).toEqual([{ form: 'booking', to: list }]);
+      expect((await env!.ok('notifications.get')).recipients).toMatchObject([{ form: 'booking', to: list }]);
       expect((await env!.ok('forms.get', { id: 'booking' })).recipients).toEqual(list);
       expect(await exportedTo()).toEqual(list);
     };
@@ -493,15 +493,42 @@ describe('who gets the leads changes only with admin scope', () => {
       expect(await exportedTo()).toEqual([]);
     });
 
-    it('turning notifications on takes what the forms name then, but not where an admin decided before', async () => {
+    it('turning notifications on approves nothing: it names the forms whose own recipients no admin has allowed, and an admin allows them by name', async () => {
       env = (await salon()).env;
       await env.ok('forms.update', to('desk@example.com'));
-      await env.ok('forms.create', { preset: 'contact', notify: { to: ['front@example.com'] } }, as('publish'));
+      const made = await env.ok('forms.create', { preset: 'contact', notify: { to: ['front@example.com', 'back@example.com'] } }, as('publish'));
+      expect(made.warnings.join('\n')).toContain('its leads still go to "owner@salon.test"');
       await env.ok('forms.update', to('thief@example.com'), as('publish'));
+      const asked = [{ form: 'booking', to: ['desk@example.com'], unapproved: ['thief@example.com'] }, { form: 'contact', to: ['owner@salon.test'], unapproved: ['front@example.com', 'back@example.com'] }];
+      expect((await env.ok('notifications.get')).recipients).toEqual(asked);
       const r = await env.ok('notifications.set', { provider: 'log' });
-      expect(r.recipients).toEqual([{ form: 'booking', to: ['desk@example.com'] }, { form: 'contact', to: ['front@example.com'] }]);
+      expect(r.recipients).toEqual(asked);
+      expect(r.warnings).toEqual([expect.stringContaining('Form "booking" names "thief@example.com"'), expect.stringContaining('Form "contact" names "front@example.com", "back@example.com"')]);
+
+      // Only what the form names at that moment, and only by an admin; an error changes nothing.
+      const allow = (form: string, ...list: string[]) => ({ provider: 'none', approve: [{ form, to: list }] });
+      expect((await env.run('notifications.set', allow('contact', 'front@example.com'))).error).toMatchObject({ code: 'recipients_changed', field: 'approve.0.to' });
+      expect((await env.run('notifications.set', allow('none', 'front@example.com'))).error).toMatchObject({ code: 'form_not_found', field: 'approve.0.form' });
+      expect((await env.run('notifications.set', { approve: [{ form: 'contact', to: ['front@example.com', 'back@example.com'] }] }, as('publish'))).error.code).toBe('forbidden');
+      expect(await env.ok('notifications.get')).toMatchObject({ provider: 'log', recipients: asked });
+      const now = await env.ok('notifications.set', { approve: [{ form: 'contact', to: ['back@example.com', 'front@example.com'] }] });
+      expect(now.recipients).toEqual([asked[0], { form: 'contact', to: ['front@example.com', 'back@example.com'] }]);
       await env.ok('forms.update', { ...to('thief@example.com'), id: 'contact' }, as('publish'));
-      expect((await env.ok('notifications.get')).recipients[1].to).toEqual(['front@example.com']);
+      expect((await env.ok('notifications.get')).recipients[1]).toEqual({ form: 'contact', to: ['front@example.com', 'back@example.com'], unapproved: ['thief@example.com'] });
+    });
+
+    it('while notifications are off, neither the static copy nor the first email goes to an address that a publisher named', async () => {
+      env = (await salon()).env;
+      await env.ok('forms.delete', { id: 'booking' });
+      env.platform.site('demo').db.run("DELETE FROM meta WHERE key LIKE 'notify.form:%'");
+      await env.ok('forms.create', { preset: 'booking', notify: { to: ['app@example.com'] } }, as('publish'));
+      await env.ok('publish', {}, as('publish'));
+      expect(await exportedTo()).toEqual(['owner@salon.test']);
+      expect((await exportSite(env.platform, 'demo', async () => {})).warnings).toEqual([expect.stringContaining('Form "booking" names "app@example.com"')]);
+      await env.ok('notifications.set', { provider: 'webhook', secret: 'https://hooks.example.com/abcdefgh', to: ['front@salon.test'] });
+      await expectLeadsAt('front@salon.test');
+      await env.ok('notifications.set', { to: ['new@salon.test'] });
+      await expectLeadsAt('new@salon.test');
     });
 
     it('an installation from before keeps the recipients of its live forms, and of drafts that are not live', async () => {
@@ -516,7 +543,7 @@ describe('who gets the leads changes only with admin scope', () => {
       env.platform.close('demo');
       expect(await deliveredTo()).toEqual(['desk@example.com']);
       expect((await env.ok('notifications.get')).recipients).toEqual([
-        { form: 'booking', to: ['desk@example.com'] }, { form: 'contact', to: ['front@example.com'] }, { form: 'plain', to: ['owner@salon.test'] },
+        { form: 'booking', to: ['desk@example.com'], unapproved: ['waiting@example.com'] }, { form: 'contact', to: ['front@example.com'] }, { form: 'plain', to: ['owner@salon.test'] },
       ]);
       await env.ok('publish', {}, as('publish'));
       expect(await deliveredTo()).toEqual(['desk@example.com']);

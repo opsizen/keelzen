@@ -7,6 +7,7 @@ import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, 
 import { defaultTokens } from './tokens.js';
 import { fail } from './errors.js';
 import { normalizeFormDef } from './forms.js';
+import { readStored, storedForm, storedSettings } from './stored.js';
 import { checkRefTypes } from './refs.js';
 import { checkSettingsLinks } from './links.js';
 import { checkAddresses, type Addressed, type AddressHolder } from './urls.js';
@@ -113,7 +114,7 @@ export class Site {
     const s = SettingsSchema.parse(settings);
     if (!s.locales.includes(s.defaultLocale)) s.locales.unshift(s.defaultLocale);
     this.db.transaction(() => {
-      this.setMeta('settings', JSON.stringify(s));
+      this.setMeta('settings', JSON.stringify(storedSettings(s)));
       this.setMeta('tokens', JSON.stringify(defaultTokens(preset)));
       this.setMeta('created_at', this.iso());
     });
@@ -166,17 +167,20 @@ export class Site {
   settings(): Settings {
     const raw = this.meta('settings');
     if (raw === undefined) fail('not_a_site', `Site "${this.slug}" is not set up yet.`, 'Create it with site.create (or `keelzen init`).');
-    return SettingsSchema.parse(JSON.parse(raw!));
+    return SettingsSchema.parse(readStored('settings', JSON.parse(raw!)));
   }
   /** `stored`: settings that were saved before and come back. Their links are taken as they are. */
   setSettings(by: string, next: Settings, { stored = false }: { stored?: boolean } = {}): void {
     const before = this.meta('settings');
     const s = SettingsSchema.parse(next);
     if (!stored) checkSettingsLinks(before === undefined ? undefined : this.settings(), s);
-    const write = () => {
-      this.setMeta('settings', JSON.stringify(s));
-      this.revise(by, 'settings', 'site', before, JSON.stringify(s));
-    };
+    const text = JSON.stringify(storedSettings(s));
+    const write = () => this.db.transaction(() => {
+      this.setMeta('settings', text);
+      this.revise(by, 'settings', 'site', before, text);
+      // The opening rows in the forms that follow the business. Nothing changed for this version, so there is no revision.
+      for (const [id, def] of this.forms()) if (def.booking?.openHours === 'business') this.db.run('UPDATE forms SET def=? WHERE id=?', JSON.stringify(storedForm(def, s.business)), id);
+    });
     const languages = (x: Settings) => JSON.stringify([x.defaultLocale, x.locales]);
     if (before !== undefined && languages(this.settings()) !== languages(s)) this.asOne(write); else write();
   }
@@ -304,18 +308,19 @@ export class Site {
 
   // ---- forms ----
   forms(): Map<string, FormDef> {
-    return new Map(this.db.all<{ id: string; def: string }>('SELECT id, def FROM forms ORDER BY id').map((r) => [r.id, normalizeFormDef(j(r.def, {}), r.id)]));
+    return new Map(this.db.all<{ id: string; def: string }>('SELECT id, def FROM forms ORDER BY id').map((r) => [r.id, normalizeFormDef(readStored('form', j(r.def, {})), r.id)]));
   }
   putForm(by: string, id: string, def: FormDef): void {
-    const before = this.forms().get(id);
-    this.db.run('INSERT INTO forms(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at', id, JSON.stringify(def), this.iso());
-    this.revise(by, 'form', id, before, def);
+    const before = this.forms().get(id), { business } = this.settings();
+    const next = storedForm(def, business);
+    this.db.run('INSERT INTO forms(id, def, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, updated_at=excluded.updated_at', id, JSON.stringify(next), this.iso());
+    this.revise(by, 'form', id, before && storedForm(before, business), next);
   }
   deleteForm(by: string, id: string): void {
     const before = this.forms().get(id);
     if (!before) return;
     this.db.run('DELETE FROM forms WHERE id=?', id);
-    this.revise(by, 'form', id, before, undefined);
+    this.revise(by, 'form', id, storedForm(before, this.settings().business), undefined);
   }
 
   // ---- secrets (provider keys): never part of the draft view, snapshots, exports or revisions ----

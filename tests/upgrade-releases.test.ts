@@ -1,4 +1,5 @@
-// Data of every earlier release opens in this version, works there, and opens again in the release it came from: on Workers and on Node.
+// Data of every earlier release opens in this version, works there, and opens again in the release it came from: on Workers and on Node. So does
+// data with everything that only this version can store (new-data.ts).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { OLDEST_RELEASE, migrate, oldestRelease } from '../src/core/db-schema.js
 import { VERSION } from '../src/core/platform.js';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { freePort } from './helpers.js';
+import { book, NEW, page, type On } from './new-data.js';
 import { commands, fill, release, releases, root, state, visit } from './releases.js';
 import { script, setUp, SETUP_KEY, simDir } from './workers-sim.js';
 
@@ -46,27 +48,84 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   expect({ ...again, leads: 0 }).toEqual({ ...back, leads: 0 });
 }
 
+/** Every record and every list can be read, and every page answers. */
+async function allOf(on: On): Promise<void> {
+  const { commands: list } = await (await fetch(`${on.url}/api/commands`, { headers: { authorization: `Bearer ${on.token}` } })).json() as { commands: { name: string; write: boolean; input: { required?: string[] } }[] };
+  for (const c of list) if (!c.write && !c.input.required?.length && c.name !== 'deploy.cloudflare.preflight') await on.cmd(c.name);
+  const { pages } = await on.cmd('pages.list');
+  for (const p of pages) { await on.cmd('pages.get', { id: p.id }); await on.cmd('preview.render', { path: p.path }); }
+  for (const f of (await on.cmd('forms.list')).forms) await on.cmd('forms.get', { id: f.id });
+  for (const s of (await on.cmd('sections.list')).sections) await on.cmd('sections.get', { id: s.id });
+  for (const r of (await on.cmd('revisions.list', { limit: 200, withBodies: true })).revisions) await on.cmd('revisions.get', { id: r.id });
+  for (const l of (await on.cmd('leads.list')).leads) await on.cmd('leads.get', { id: l.id });
+  const { entries } = await on.cmd('entries.list', { type: 'article' });
+  for (const at of [...pages, ...entries].filter((x: any) => x.status === 'published').map((x: any) => x.path)) await page(on, at);
+  await page(on, '/nothing', 404);
+}
+
+/** The way of a site that uses all that is new: made and filled by the version of today, run by the older release, and back again. */
+async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string>, workers: boolean) {
+  const at = async (which: 'old' | 'new', o: { token: string; kept: On['kept'] }): Promise<On> => { const url = await run(which); return { ...o, url, cmd: commands(url, o.token), workers }; };
+  const first = await run('new');
+  const o = { token: await setUp(first), kept: {} };
+  // Nobody published it yet: the older release says that too.
+  expect((await fetch((await at('old', o)).url)).status).toBe(503);
+  let on = await at('new', o);
+  const { reader } = await fill(on.url, on.token);
+  const things = NEW.filter((x) => x.only?.(on) ?? true);
+  for (const x of things) await x.make(on);
+  const live = (await on.cmd('publish', { message: 'All that is new' })).snapshot;
+  await book(on, 'Ann New');
+  const read = async () => Object.fromEntries(await Promise.all(things.map(async (x) => [x.what, await x.read(on)])));
+  const before = await read();
+  await on.cmd('pages.create', { slug: 'draft', title: 'Not published', status: 'draft' });
+  // Without the last visit, to the 404 page: the older release has its own text there.
+  const seen = async () => { const s = await state(on.url, on.token, reader); return { ...s, visitors: s.visitors.slice(0, -1) }; };
+  const was = await seen();
+
+  on = await at('old', o);
+  await allOf(on);
+  expect(await seen()).toEqual(was);
+  await book(on, 'Bo Old');
+  await visit(on.url, 'Cy Old');
+  for (const x of things) await x.older?.(on);
+  await on.cmd('pages.update', { id: was.pages.find((p: any) => p.path === '/contact')!.id, title: 'Write to us' });
+  await on.cmd('site.update', { patch: { tagline: 'By the older release' } });
+  await on.cmd('publish', { message: 'By the older release' });
+  await allOf(on);
+  await on.cmd('undo');
+  await on.cmd('history.restore', { snapshot: live });
+  await on.cmd('publish', { message: 'Back to all that is new' });
+  await allOf(on);
+
+  on = await at('new', o);
+  expect(await read()).toEqual(before);
+  await allOf(on);
+  const { added, changed, removed } = await on.cmd('publish.pending');
+  expect([added, changed, removed]).toEqual([[], [], []]);
+  expect(sent(await seen())).toEqual(['Ann New', 'Bo Old', 'Cy Old', 'Sam Before']);
+}
+
 it('knows the earlier releases on the git host, where nobody would see that none was tested', () => {
   if (process.env.CI) expect(tags).not.toEqual([]);
 });
 
-describe.each(tags)('data of %s', (tag) => {
-  it('goes up and back on Workers', async () => {
+/** Starts the release and the version of today in turn on the same data: as a Worker, or as a program on Node. */
+const RUN = {
+  async Workers(tag: string) {
     const [old, d] = [await release(tag), simDir()];
     const cloud = await cloudflareSim(d.dir);
     cleaners.push(d.clean, old.clean, cloud.stop);
-    const w = await cloud.worker('my-site', await old.worker(), path.join(d.dir, 'assets'), [{ type: 'images', name: 'IMAGES' }]);
+    const w = await cloud.worker('my-site', await old.worker(), path.join(d.dir, 'assets'), [{ type: 'images', name: 'IMAGES' }, { type: 'send_email', name: 'EMAIL' }]);
     const code = { old: w.versions[0]!.code, new: await (await script('build-platform-worker.mjs')).bundlePlatformWorker() };
-    await thereAndBack(async (which) => { w.versions[0]!.code = code[which]; await cloud.show('my-site', w.versions[0]!.id); return w.url; });
-  });
-
-  it('goes up and back on Node', async () => {
-    const [old, d] = [await release(tag), simDir()];
+    return async (which: 'old' | 'new') => { w.versions[0]!.code = code[which]; await cloud.show('my-site', w.versions[0]!.id); return w.url; };
+  },
+  async Node(tag: string) {
+    const [old, d, port] = [await release(tag), simDir(), await freePort()]; // one address, which the access of an app is bound to
     let stop = async () => {};
     cleaners.push(d.clean, old.clean, () => stop());
-    await thereAndBack(async (which) => {
+    return async (which: 'old' | 'new') => {
       await stop();
-      const port = await freePort();
       const child = spawn(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'src/entry/cli.ts', 'serve', '--port', String(port)], {
         cwd: which === 'old' ? old.dir : root, env: { ...process.env, KEELZEN_DATA: path.join(d.dir, 'node'), KEELZEN_SETUP_KEY: SETUP_KEY }, stdio: ['ignore', 'ignore', 'inherit'],
       });
@@ -78,8 +137,13 @@ describe.each(tags)('data of %s', (tag) => {
         await new Promise((r) => setTimeout(r, 200));
       }
       throw new Error(`${which} did not start`);
-    });
-  });
+    };
+  },
+};
+
+describe.each(tags)('data of %s', (tag) => {
+  it.each(['Workers', 'Node'] as const)('goes up and back on %s', async (where) => thereAndBack(await RUN[where](tag)));
+  it.each(['Workers', 'Node'] as const)('and back with all that is new today, on %s', async (where) => newDataThereAndBack(await RUN[where](tag), where === 'Workers'));
 });
 
 describe('the steps of the database', () => {

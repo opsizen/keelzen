@@ -85,7 +85,7 @@ export function fallbackRecipient(site: Site, settings = site.settings()): strin
   return notifying(site.settings()) ? site.meta(APPROVED_EMAIL) ?? '' : businessEmail(settings);
 }
 
-/** Site meta, one row per form: the recipients that an admin approved for it, as a JSON list; [] = the default ones. No row: nobody decided yet. */
+/** Site meta, one row per form: the recipients that an admin approved for it, as a JSON list; [] or no row: the default ones. */
 const approvedKey = (form: string) => `notify.form:${form}`;
 
 /**
@@ -94,10 +94,13 @@ const approvedKey = (form: string) => `notify.form:${form}`;
  */
 export const approveFormRecipients = (site: Site, def: FormDef): void => site.setMeta(approvedKey(def.id), JSON.stringify(def.notify?.to ?? []));
 
-/** An admin turned notifications on: forms that nobody decided about yet keep the recipients they name now. */
-export function approveUndecidedForms(site: Site): void {
-  const forms = new Map([...(loadPublished(site)?.forms ?? []), ...site.forms()]);
-  for (const def of forms.values()) if (site.meta(approvedKey(def.id)) === undefined) approveFormRecipients(site, def);
+/** Whether two lists name the same recipients. */
+export const sameRecipients = (a: string[], b: string[]): boolean => [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
+
+/** The recipients that a form names and that do not get its leads, because no admin has approved them. */
+export function unapprovedRecipients(def: FormDef, site: Site): string[] {
+  const own = def.notify?.to ?? [];
+  return own.length && !sameRecipients(own, recipientsFor(def, site)) ? own : [];
 }
 
 const named = (list: string[]) => list.map((x) => `"${x}"`).join(', ');
@@ -109,7 +112,7 @@ export function formRecipientWarnings(site: Site, ids: string[]): string[] {
     const def = forms.get(id);
     if (!def) return [];
     const own = def.notify?.to ?? [], to = recipientsFor(def, site);
-    if ([...(own.length ? own : defaultRecipients(site))].sort().join() === [...to].sort().join()) return [];
+    if (sameRecipients(own.length ? own : defaultRecipients(site), to)) return [];
     const approve = JSON.stringify({ id, patch: { notify: own.length ? { to: own } : null } });
     return [`Form "${id}" names ${named(own) || 'no recipients of its own'} now, but its leads still go to ${named(to) || 'nobody'}: who gets them changes only with an admin token, forms.update ${approve}.`];
   });
@@ -133,13 +136,12 @@ export function defaultRecipients(site: Site, settings = site.settings()): strin
 
 /**
  * Where the leads of a form go; every notification and export asks here. The recipients that an admin approved for the form, else
- * the default ones. What the definition itself names counts only while notifications are off and nobody has decided.
+ * the default ones. What the definition itself names never counts by itself: whoever may write forms could have named it.
  * `settings`: those of the view the form is from, when it is not the draft.
  */
 export function recipientsFor(def: FormDef, site: Site, settings = site.settings()): string[] {
-  const approved = site.meta(approvedKey(def.id));
-  const own = approved !== undefined ? JSON.parse(approved) as string[] : notifying(site.settings()) ? [] : def.notify?.to ?? [];
-  return own.length ? own : defaultRecipients(site, settings);
+  const approved = JSON.parse(site.meta(approvedKey(def.id)) ?? '[]') as string[];
+  return approved.length ? approved : defaultRecipients(site, settings);
 }
 
 /** A form with optionsFrom and opening hours resolved and effective recipients filled in (static export, forms.json). */

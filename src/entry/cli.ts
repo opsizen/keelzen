@@ -139,7 +139,7 @@ async function main(argv: string[]): Promise<number> {
         fs.writeFileSync(f, body);
       }, { origin: v.origin });
       fs.writeFileSync(path.join(dir, '.keelzen-export'), `snapshot ${res.snapshot}\n`);
-      out({ out: dir, snapshot: res.snapshot, routes: res.routes, files: res.files.length, bytes: res.files.reduce((n, f) => n + f.bytes, 0), origin: res.origin });
+      out({ out: dir, snapshot: res.snapshot, routes: res.routes, files: res.files.length, bytes: res.files.reduce((n, f) => n + f.bytes, 0), origin: res.origin, ...(res.warnings.length ? { warnings: res.warnings } : {}) });
       platform.closeAll();
       return 0;
     }

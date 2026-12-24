@@ -88,10 +88,7 @@ function Editor({ page: p, setPage }: { page: PageFull; setPage: (p: PageFull) =
     moving.current = false;
   };
   const addSection = async () => {
-    let n = p.sections.length + 1;
-    while (p.sections.includes(`${id}-${n}`)) n++;
-    const sid = `${id}-${n}`.slice(0, 80);
-    const r = await run(() => site.call<{ id: string }>('sections.create', { id: sid, page: id, html: newSection(sid) }), t('sections.created'));
+    const r = await run(() => site.call<{ id: string }>('sections.create', { page: id, html: newSection }), t('sections.created'));
     if (!r) return;
     if (dirty) await refresh(); // the person may choose to stay
     go(siteHref(site.slug, 'pages', id, 'sections', r.id));

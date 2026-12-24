@@ -76,7 +76,22 @@ export function stableJson(v: unknown): string {
 }
 
 export const slugify = (t: string) =>
-  t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '');
+
+/**
+ * An id or slug that nobody has yet: the base, else with -2, -3 … behind it; with `from` always a number, beginning there. What is too long
+ * for a name is cut off the base, so the `suffix` (a language, "-draft") and the number are always whole: with the end cut off, each next
+ * name would be the last one again. After a thousand names it takes endings by chance.
+ */
+export function freeName(base: string, taken: (name: string) => boolean, { suffix = '', from }: { suffix?: string; from?: number } = {}): string {
+  for (let i = 0; i < 1010; i++) {
+    const n = (from ?? 1) + i;
+    const end = suffix + (i >= 1000 ? `-${randomHex(4)}` : from === undefined && n === 1 ? '' : `-${n}`);
+    const name = (base.length + end.length > 80 ? base.slice(0, 80 - end.length).replace(/-+$/, '') : base) + end;
+    if (!taken(name)) return name;
+  }
+  throw new Error(`Found no free name for "${base}".`);
+}
 
 /** Decode the percent codes of an address; undefined when one is broken ("%E0%A4%A"), where the built-in functions throw. */
 export function tryDecode(s: string, decode: (s: string) => string = decodeURIComponent): string | undefined {

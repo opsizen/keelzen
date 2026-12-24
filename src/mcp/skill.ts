@@ -63,6 +63,8 @@ ${topic.text(placeOf(origin, maxApiBody, slug))}`;
 /** The main guide. `version` only for who has a key: the address of this guide is open to everybody. */
 export function skillMd(origin: string, maxApiBody: number, site?: { slug: string; name?: string }, version?: string): string {
   const { slug, bodyMB, fileMB } = placeOf(origin, maxApiBody, site?.slug);
+  // Without the id, the preview shows the site of the address.
+  const [entry, page, visitor] = site ? [`&site=${slug}`, `?site=${slug}`, '&as=visitor'] : ['', '', '?as=visitor'];
   return `---
 name: keelzen-${slug}
 description: Build and run ${site?.name ? `the website "${site.name}"` : 'websites'} on Keelzen through MCP — pages, HTML sections, design tokens, menus, contact and booking forms, leads, email notifications, item types, a blog, media, SEO, publish and rollback. Use when asked to create or change the site.
@@ -169,8 +171,8 @@ ${BUILD.footer}
    \`seo_set\` for a page that deserves its own:
    \`${BUILD.share}\`
 10. **Check.** \`validate\`, then look at every page. With a browser, open
-    \`${origin}/_kz/preview-entry?token=<TOKEN>&site=${slug}&path=/\` once (it signs in for two hours and drops the token from the address),
-    then \`${origin}/_kz/preview/services?site=${slug}\` and so on (\`&as=visitor\` leaves out drafts), at 390 px (phone) and 1440 px (computer) width: nothing scrolls sideways or is cut
+    \`${origin}/_kz/preview-entry?token=<TOKEN>${entry}&path=/\` once (it signs in for two hours and drops the token from the address),
+    then \`${origin}/_kz/preview/services${page}\` and so on (\`${visitor}\` leaves out drafts), at 390 px (phone) and 1440 px (computer) width: nothing scrolls sideways or is cut
     off, the menu opens, pictures are sharp and show the right part, buttons lead somewhere. Without a browser, read
     \`preview_render {"path":"/"}\` and ask the owner to look: a page in the admin has a preview with both widths.
 11. **Publish** when rule 1 allows: \`publish {"message":"First version of the site"}\`. Then open the live address and send the owner

@@ -510,6 +510,8 @@ describe('api helpers', () => {
       return { path: input.path };
     };
     expect(await uploadNew(call, new File(['x'], 'My Photo.PNG'))).toEqual({ path: 'my-photo-3.png' });
+    // A long name keeps its ending, without which the server takes no picture.
+    expect(await uploadNew(call, new File(['x'], `${'a'.repeat(200)}.jpg`))).toEqual({ path: `${'a'.repeat(76)}.jpg` });
     await expect(uploadNew(async () => { throw new ApiError({ code: 'too_large', message: 'no' }, 413); }, new File(['x'], 'a.png'))).rejects.toThrow('no');
   });
   it('parses hash routes', () => {

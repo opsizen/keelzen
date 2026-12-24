@@ -2,7 +2,7 @@
 // `objects` (sha256 of stable JSON), and a snapshot row holds the manifest key → hash. Rows stay small (Durable Object
 // SQLite caps a value at 2 MB) and unchanged records are shared between snapshots. Rollback repoints `meta.published`.
 import { sha256Hex } from './sha256.js';
-import { stableJson } from './util.js';
+import { freeName, stableJson } from './util.js';
 import { fail } from './errors.js';
 import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect } from './schema.js';
 import { newStep, type ComponentRec, type Site, type SiteData } from './site.js';
@@ -10,6 +10,7 @@ import { refGroups } from './refs.js';
 import { different, settle, type Target } from './undo.js';
 import { autoRedirects, buildUrlTable, inLoop, routesOf, type Route } from './urls.js';
 import { normalizeFormDef } from './forms.js';
+import { readStored, storedForm, storedSettings } from './stored.js';
 
 export interface SnapshotInfo { id: number; createdAt: string; actor: string; message: string; records: number; published: boolean }
 
@@ -59,7 +60,11 @@ function recordsOf(d: SiteData): Map<string, unknown> {
 }
 
 /** Store the records of a view; returns their hashes. */
-const storeManifest = (site: Site, d: SiteData): Manifest => Object.fromEntries([...recordsOf(d)].map(([key, value]) => [key, putObject(site, value)]));
+function storeManifest(site: Site, d: SiteData): Manifest {
+  const m = recordsOf(d).set('settings', storedSettings(d.settings));
+  for (const [id, f] of d.forms) m.set('form:' + id, storedForm(f, d.settings.business));
+  return Object.fromEntries([...m].map(([key, value]) => [key, putObject(site, value)]));
+}
 
 const viewCache = new WeakMap<Site, { id: number; data: SiteData }>();
 
@@ -72,7 +77,7 @@ export function loadSnapshot(site: Site, id: number): SiteData {
   const m = JSON.parse(row!.manifest) as Manifest;
   const d: SiteData = {
     snapshotId: id, at: row!.created_at,
-    settings: SettingsSchema.parse(getObject(site, m.settings!)),
+    settings: SettingsSchema.parse(readStored('settings', getObject(site, m.settings!))),
     tokens: TokensSchema.parse(getObject(site, m.tokens!)),
     pages: [], sections: new Map(), components: new Map(), menus: new Map(), forms: new Map(), types: new Map(), entries: [],
     redirects: m.redirects ? getObject<Redirect[]>(site, m.redirects) : [],
@@ -87,7 +92,7 @@ export function loadSnapshot(site: Site, id: number): SiteData {
     else if (kind === 'section') d.sections.set(rest, getObject<string>(site, hash));
     else if (kind === 'component') d.components.set(rest, getObject<ComponentRec>(site, hash));
     else if (kind === 'menu') d.menus.set(rest, getObject<MenuItem[]>(site, hash));
-    else if (kind === 'form') d.forms.set(rest, normalizeFormDef(getObject<unknown>(site, hash), rest));
+    else if (kind === 'form') d.forms.set(rest, normalizeFormDef(readStored('form', getObject(site, hash)), rest));
     else if (kind === 'type') d.types.set(rest, getObject<ItemType>(site, hash));
   }
   d.pages.sort((a, b) => a.locale.localeCompare(b.locale) || a.order - b.order || a.slug.localeCompare(b.slug));
@@ -360,15 +365,14 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
     }
 
     // A section that a restored page shows too gets the text of the snapshot; the draft keeps its own text in a copy.
-    const draftName = (name: string, i: number) => `${name.slice(0, 70)}-draft${i > 1 ? `-${i}` : ''}`;
+    const draftName = (name: string, taken: (name: string) => boolean) => freeName(name, taken, { suffix: '-draft' });
     const copies = new Map<string, string>(), copyOf = new Map<string, string>();
     for (const s of new Set([...pages, ...entries].flatMap((x) => x.sections))) {
       const html = now.sections.get(s);
       if (html === undefined || !d.sections.has(s) || d.sections.get(s) === html) continue;
-      let i = 1;
-      while ([now.sections, d.sections, copies].some((m) => m.has(draftName(s, i)))) i++;
-      copyOf.set(s, draftName(s, i));
-      copies.set(draftName(s, i), html.replace(`data-kz-section="${s}"`, `data-kz-section="${draftName(s, i)}"`));
+      const copy = draftName(s, (x) => [now.sections, d.sections, copies].some((m) => m.has(x)));
+      copyOf.set(s, copy);
+      copies.set(copy, html.replace(`data-kz-section="${s}"`, `data-kz-section="${copy}"`));
     }
     const withCopies = <T extends Page | Entry>(x: T): T => ({ ...x, sections: x.sections.map((s) => copyOf.get(s) ?? s) });
 
@@ -378,8 +382,8 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
       const taken = new Set(theirs.map(at));
       const wanted = new Set(list.map(at));
       return list.map((x) => {
-        let y = x;
-        for (let i = 1; taken.has(at(y)) || (y !== x && wanted.has(at(y))); i++) y = { ...x, slug: draftName(x.slug || 'home', i) };
+        const used = (slug: string) => [taken, wanted].some((s) => s.has(at({ ...x, slug })));
+        const y = taken.has(at(x)) ? { ...x, slug: draftName(x.slug || 'home', used) } : x;
         if (y !== x) slugs.set(`${kind}:${x.id}`, { was: x.slug, now: y.slug });
         taken.add(at(y));
         return y;
@@ -423,13 +427,13 @@ export function restoreDraft(site: Site, by: string, id: number): Restored {
       if (entry && !types.get(entry.type)!.url!.includes('{slug}')) continue;
       const was = slugs.get(routeKey(r))?.was ?? (page ?? entry)!.slug;
       const used = new Set(page ? [...backPages, ...keptPages].map(pageAt) : [...d.entries, ...keptEntries].map(entryAt));
-      for (let i = 1; taken.has(pathNow()); i++) {
-        const next = draftName(was || 'home', i);
-        if (used.has(page ? pageAt({ ...page, slug: next }) : entryAt({ ...entry!, slug: next }))) continue;
-        if (page) keptPages = withSlug(keptPages, r.id, next); else keptEntries = withSlug(keptEntries, r.id, next);
-        slugs.set(routeKey(r), { was, now: next });
+      const next = draftName(was || 'home', (slug) => {
+        if (used.has(page ? pageAt({ ...page, slug }) : entryAt({ ...entry!, slug }))) return true;
+        if (page) keptPages = withSlug(keptPages, r.id, slug); else keptEntries = withSlug(keptEntries, r.id, slug);
         at = routes();
-      }
+        return taken.has(pathNow());
+      });
+      slugs.set(routeKey(r), { was, now: next });
     }
 
     const of = (entity: string, list: Iterable<[string, unknown]>): Target[] => [...list].map(([key, value]) => ({ entity, id: key, value }));

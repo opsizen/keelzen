@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { makeEnv, run } from './helpers.js';
-import { commands, fill, root, state, visit } from './releases.js';
+import { book, NEW, type On } from './new-data.js';
+import { commands, fill, release, releases, root, state, visit } from './releases.js';
 import { script, setUp, simDir } from './workers-sim.js';
 
 const d = simDir();
@@ -20,6 +21,7 @@ afterAll(async () => {
   d.clean();
 });
 
+const tags = await releases();
 const own = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version as string;
 /** The program of this source as if it were another version; `change` breaks something in it. */
 const program = (version: string, change = (text: string) => text) => change(code.replaceAll(`"${own}"`, `"${version}"`));
@@ -47,8 +49,8 @@ async function releaseFolder(version: string, worker = program(version)) {
 }
 const deploy = (dir: string, name: string, token: string, ...args: string[]) => run(process.execPath, ['scripts/deploy-workers.mjs', '--name', name, ...args], dir, { ...cloud.env, KEELZEN_TOKEN: token });
 /** An installation with content. `more`: bindings that its owner added. */
-async function site(name: string, version = own, more: any[] = []) {
-  const w = await cloud.worker(name, program(version), path.join(d.dir, 'assets'), more);
+async function site(name: string, version = own, more: any[] = [], worker = program(version)) {
+  const w = await cloud.worker(name, worker, path.join(d.dir, 'assets'), more);
   const token = await setUp(w.url);
   const { reader } = await fill(w.url, token);
   const runs = async () => (await (await fetch(`${w.url}/_kz/health`, { headers: { authorization: `Bearer ${reader}` } })).json()).version;
@@ -95,6 +97,26 @@ describe('npm run deploy:workers -- --upgrade', () => {
     const twice = await a.up(dir, '--rollback');
     expect([twice.status, await a.runs()], twice.out).toEqual([1, own]);
     expect(twice.stderr).toContain('hold no upgrade');
+  });
+
+  it.each(tags)('%s comes back with --rollback after everything that is new was used', async (tag) => {
+    const old = await release(tag);
+    try {
+      const version = tag.slice(1), name = `from-${version.replaceAll('.', '-')}`;
+      const s = await site(name, version, [{ type: 'images', name: 'IMAGES' }], await old.worker());
+      const up = await s.up(await releaseFolder(`9.6.${version.split('.').at(-1)}`), '--upgrade', '--email');
+      expect(up.status, up.out).toBe(0);
+      expect(up.stdout).toContain(`The way back to ${version} stays open`);
+      const on: On = { url: s.url, token: s.token, cmd: commands(s.url, s.token), workers: true, kept: {} };
+      for (const x of NEW) await x.make(on);
+      await on.cmd('publish', { message: 'All that is new' });
+      await book(on, 'Ann New');
+      const back = await s.up(path.join(d.dir, `keelzen-9.6.${version.split('.').at(-1)}`), '--rollback');
+      expect(back.status, back.out).toBe(0);
+      expect(back.stdout).toContain(`runs Keelzen ${version} again`);
+      await book(on, 'Bo Old');
+      expect((await s.state()).leads.map((l: any) => l.fields.name).sort()).toEqual(['Ann New', 'Bo Old', 'Sam Before']);
+    } finally { old.clean(); }
   });
 
   it('puts the version before back when a check fails, and says so', async () => {

@@ -24,6 +24,11 @@ Forms & leads.
 to set the recipient too (\`notifications_get\` shows it as \`fallback\`). While notifications are on, \`to\` counts only from an admin token:
 otherwise the leads stay where they went, and the answer has the call for the owner.
 
+**A form with recipients of its own** (\`notify.to\`) uses them only after an admin token has approved them by name, also when mail is turned on
+later: until then its leads go to the default recipients, and \`notifications_get\` shows the addresses as \`unapproved\`. Name form and address
+to the owner, and ask. The owner allows it on the screen **Forms & leads**, where email is set up, or an admin token calls
+\`notifications_set\` with \`approve: [{form, to}]\`, \`to\` with exactly the addresses that the form names.
+
 **Per form**, in \`forms_create\` or \`forms_update\`: \`notify: {to, subject, replyToField, autoReply:{field, subject, body}}\` (placeholders \`{site}\`,
 \`{form}\`, \`{<field>}\`).
 

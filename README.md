@@ -192,7 +192,8 @@ them: footer, contact page, booking forms made from the preset, and the data for
 
 A key with the scope `content` is enough, so you can give one to the person at the desk: of the settings it can save only these, in the admin,
 over HTTP and as an agent (`announcement` and, in `business`, `type`, `phone`, `phoneDisplay`, `email`, `address`, `geo`, `directionsUrl`,
-`mapEmbed`, `hours` and `hoursUnlisted` of `site.update`). Every other setting needs `design`. Who gets the leads by email changes with `email` only
+`mapEmbed`, `hours` and `hoursUnlisted` of `site.update`). `mapEmbed` is meant for a map, but every https page can be embedded with it, in a
+frame where the page has the slot `map`. Every other setting needs `design`. Who gets the leads by email changes with `email` only
 when an admin saves it.
 
 ### Menus
@@ -231,6 +232,8 @@ Agents send both with `site.update`; `"note": null` brings the standard line bac
 
 What visitors send with a form is stored and listed on the screen **Forms & leads**. The card **Email about new requests** there also sends it
 to you: with an admin token select **Set up email**, choose how it is sent, enter who gets it, save, and select **Send a test**.
+When a form names an address of its own that no admin chose, for example because an assistant made the form, the dialog names form and
+address and asks. Until you allow it, the requests go to the address that you entered.
 
 | Sent through | What it needs |
 |---|---|
@@ -277,8 +280,8 @@ live site.
   notification settings (who is told about new leads, and how) stay as they are now; an admin token changes them with
   `notifications.set`. That holds for the business email too: when it gets the leads because no other recipient is set, an older or
   newer address on the site does not move them until an admin token sets it. And it holds for a form with recipients of its own
-  (`notify.to`): an older or newer version of the form does not move its leads until an admin token sends `forms.update` with the new
-  recipients.
+  (`notify.to`): an older or newer version of the form, or a token without the scope `admin`, does not move its leads until an admin
+  allows the new recipients on the screen **Forms & leads** or sends `forms.update` with them.
 
 Agents have the same: `undo` for their own last changes, `revisions.revert`, `rollback` and `history.restore`.
 

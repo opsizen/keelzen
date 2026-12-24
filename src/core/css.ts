@@ -477,19 +477,27 @@ export function cssWarnings(css: string): string[] {
 const cssText = (s: string) => s.replace(/\\(?:([0-9a-f]{1,6})\s?|(\n)|([\s\S]))/gi, (_, hex?: string, line?: string, char?: string) =>
   (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : line ? '' : char!));
 
-/** The addresses that a stylesheet loads: those in url(), and the strings of image-set(), which need no url(). */
-function cssAddresses(source: string): string[] {
+/** Functions that load an address which they get as a string, without url(). */
+const LOADERS = /^(-webkit-)?(image-set|image|cross-fade|src)$/;
+/** Functions that stand for a value written somewhere else, which can be such a string. */
+const STAND_INS = /^(var|env|attr|if|inherit|--.*)$/;
+
+/** The addresses that a stylesheet loads: those in url() and the strings of LOADERS. `hidden`: what stands for one, so that nobody can tell. */
+function cssAddresses(source: string): { addresses: string[]; hidden?: string } {
   const css = source.replace(/\r\n?|\f/g, '\n');
   // Comments, strings, names (with the bracket of a function), other brackets and escapes.
   const token = /\/\*[\s\S]*?(?:\*\/|$)|"((?:[^"\\\n]|\\[\s\S])*)"?|'((?:[^'\\\n]|\\[\s\S])*)'?|((?:[\w-]|[^\0-\x7f]|\\[0-9a-f]{1,6}\s?|\\[^\n0-9a-f])+)(\(?)|[()]|\\[\s\S]/gi;
   const out: string[] = [];
+  let hidden: string | undefined;
   const open: string[] = []; // the functions around the current place
   for (let m = token.exec(css); m; m = token.exec(css)) {
     const text = m[1] ?? m[2];
     if (text !== undefined) {
-      if (open.at(-1) === 'url' || (open.at(-1) !== 'type' && open.some((f) => /^(-webkit-)?image-set$/.test(f)))) out.push(cssText(text).trim());
+      if (open.at(-1) === 'url' || (open.at(-1) !== 'type' && open.some((f) => LOADERS.test(f)))) out.push(cssText(text).trim());
     } else if (m[4] || m[0] === '(') {
-      open.push(cssText(m[3] ?? '').toLowerCase());
+      const name = cssText(m[3] ?? '').toLowerCase(), around = open.findLast((f) => f && !STAND_INS.test(f));
+      if (STAND_INS.test(name) && around && LOADERS.test(around)) hidden ??= `${name}() in ${around}()`;
+      open.push(name);
       if (open.at(-1) !== 'url') continue;
       const bare = /\s*(?!["'\s])([^)]*)/y; // url(/media/a.png)
       bare.lastIndex = token.lastIndex;
@@ -497,7 +505,7 @@ function cssAddresses(source: string): string[] {
       if (address) { out.push(cssText(address[1]!).trim()); token.lastIndex = bare.lastIndex; }
     } else if (m[0] === ')') open.pop();
   }
-  return out;
+  return { addresses: out, ...(hidden ? { hidden } : {}) };
 }
 
 /** Safety checks for the site stylesheet (agents write it). Returns a problem or undefined. */
@@ -505,6 +513,8 @@ export function cssProblem(css: string): string | undefined {
   if (/<\/?style|<\/?script|<!--/i.test(css)) return 'contains HTML tags';
   if (/expression\s*\(|javascript:|behavior\s*:|-moz-binding/i.test(css)) return 'contains script-like values';
   if (/@import/i.test(css)) return 'uses @import (load fonts through tokens instead)';
-  for (const address of cssAddresses(css)) if (!/^(\/media\/|data:image\/|#)/i.test(address)) return `loads "${address.slice(0, 100)}", which is not under /media/`;
+  const { addresses, hidden } = cssAddresses(css);
+  for (const address of addresses) if (!/^(\/media\/|data:image\/|#)/i.test(address)) return `loads "${address.slice(0, 100)}", which is not under /media/`;
+  if (hidden) return `uses ${hidden}, which hides the address that is loaded`;
   return undefined;
 }

@@ -296,8 +296,14 @@ export function useConfirm(): (text: string, o?: Question) => Promise<boolean> {
 }
 
 export function Field({ label, hint, error, children, wide }: { label: ReactNode; hint?: ReactNode; error?: string; children: ReactNode; wide?: boolean }) {
+  const box = useRef<HTMLLabelElement>(null);
+  // Said to screen readers at the control itself, whichever component draws it.
+  useLayoutEffect(() => {
+    const control = box.current?.querySelector('input,select,textarea');
+    if (error) control?.setAttribute('aria-invalid', 'true'); else control?.removeAttribute('aria-invalid');
+  }, [error]);
   return (
-    <label className={'field' + (wide ? ' wide' : '') + (error ? ' has-err' : '')}>
+    <label ref={box} className={'field' + (wide ? ' wide' : '') + (error ? ' has-err' : '')}>
       <span className="lbl">{label}</span>
       {children}
       {error ? <span className="err">{error}</span> : hint ? <span className="hint">{hint}</span> : null}

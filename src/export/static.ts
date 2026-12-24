@@ -19,7 +19,7 @@ import { llmsTxt, robotsTxt, sitemapXml } from '../render/seo.js';
 import { LEGACY_SITE_JS_PATH, SITE_JS, SITE_JS_PATH } from '../render/assets.js';
 import { canonicalOrigin } from '../core/origin.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
-import { exportForm } from '../core/form-data.js';
+import { exportForm, formRecipientWarnings } from '../core/form-data.js';
 import type { ResolvedForm } from '../core/forms.js';
 
 /** `_kz/forms.json`: what a Worker needs to validate and route submissions. No secrets (provider keys stay on the server). */
@@ -38,7 +38,7 @@ export function formsManifest(site: Site, d: SiteData): FormsManifest {
 }
 
 export type Writer = (path: string, body: string | Uint8Array) => Promise<void>;
-export interface ExportResult { files: { path: string; bytes: number }[]; routes: number; snapshot: number; origin: string }
+export interface ExportResult { files: { path: string; bytes: number }[]; routes: number; snapshot: number; origin: string; warnings: string[] }
 
 /** File for a route path: "/" → index.html, "/about" → about.html, "/vi" → vi.html. */
 export const fileForPath = (p: string) => (p === '/' ? 'index.html' : p.slice(1) + '.html');
@@ -124,5 +124,5 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
     await write(path, body);
     out.push({ path, bytes: typeof body === 'string' ? new TextEncoder().encode(body).length : body.length });
   }
-  return { files: out, routes: table.byPath.size, snapshot: d.snapshotId!, origin };
+  return { files: out, routes: table.byPath.size, snapshot: d.snapshotId!, origin, warnings: formRecipientWarnings(site, [...d.forms.keys()]) };
 }

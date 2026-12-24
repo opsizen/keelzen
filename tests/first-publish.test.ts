@@ -44,7 +44,10 @@ describe('a site that was never published', () => {
     const authorization = `Bearer ${/kz_[A-Za-z0-9_-]{20,}/.exec(done)![0]}`;
     for (const at of ['/', '/about', '/blog/feed.xml', '/favicon.ico']) await hidden(at);
     for (const at of ['/sitemap.xml', '/robots.txt', '/llms.txt']) expect((await env.get(at)).status, at).toBe(404);
-    expect(await text('/_kz/agent/SKILL.md')).not.toContain('Rose Studio');
+    // The guide says neither the name nor the id, but how to see the draft; with a key it has the id.
+    for (const at of ['SKILL.md', 'mail.md']) expect(await text(`/_kz/agent/${at}`)).not.toMatch(/Rose Studio|site=demo|keelzen-demo|http demo /);
+    expect(await text('/_kz/agent/SKILL.md')).toContain('/_kz/preview-entry?token=<TOKEN>&path=/');
+    expect(await (await env.get('/_kz/agent/SKILL.md', 'demo.test', { authorization })).text()).toContain('name: keelzen-demo');
 
     const preview = await env.get('/_kz/preview/', 'demo.test', { authorization });
     expect(preview.status).toBe(200);
@@ -83,7 +86,7 @@ describe('a site that was never published', () => {
 
 /** Makes the database what the version before left: USD in the settings of every site, in their revisions and in the snapshots. */
 function likeBefore(db: SiteDb) {
-  const usd = (json: string) => ({ currency: 'USD', ...(JSON.parse(json) as Record<string, unknown>) });
+  const usd = (json: string) => { const { noCurrency: _, ...s } = JSON.parse(json) as Record<string, unknown>; return { currency: 'USD', ...s }; };
   db.run("UPDATE meta SET value=? WHERE key='settings'", JSON.stringify(usd(db.get<{ value: string }>("SELECT value FROM meta WHERE key='settings'")!.value)));
   for (const r of db.all<{ id: number; before: string; after: string }>("SELECT id, before, after FROM revisions WHERE entity='settings'"))
     db.run('UPDATE revisions SET before=?, after=? WHERE id=?', JSON.stringify(usd(r.before)), JSON.stringify(usd(r.after)), r.id);
@@ -153,6 +156,10 @@ describe('an installation of the version before, after the upgrade', () => {
     await env.ok('rollback', { snapshot: 1 });
     expect(await text('/')).not.toContain('currenciesAccepted');
     await env.ok('history.restore', { snapshot: 1 });
+    expect((await env.ok('site.get')).settings).not.toHaveProperty('currency');
+    // Nor does the version before, when it runs again on this data and writes it with the next change.
+    const { value } = site().db.get<{ value: string }>("SELECT value FROM meta WHERE key='settings'")!;
+    site().db.run("UPDATE meta SET value=? WHERE key='settings'", JSON.stringify({ ...JSON.parse(value), currency: 'USD' }));
     expect((await env.ok('site.get')).settings).not.toHaveProperty('currency');
   });
 

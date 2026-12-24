@@ -123,6 +123,7 @@ describe('phone, email and address', () => {
     put(/^Phone(?! as)/, '+1 555 555 0199');
     save();
     expect(wrong(/^Phone as visitors/)).toContain('This is not the number that is called.');
+    expect([field(/^Phone as visitors/), field(/^Phone(?! as)/)].map((x) => x.getAttribute('aria-invalid'))).toEqual(['true', null]);
     for (const same of ['(555) 555-0199', '0555 555 0199 ext. 3', '1-555-555-0199']) { put(/^Phone as visitors/, same); expect(wrong(/^Phone as visitors/)).toBeUndefined(); }
     put(/^Phone as visitors/, '');
     save();

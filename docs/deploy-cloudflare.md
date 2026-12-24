@@ -72,7 +72,7 @@ npm run keelzen -- cmd deploy.cloudflare.set '{"domains":["example.com","www.exa
 | `d1Name` | `keelzen-<slug>` | D1 database; created on the first deploy. |
 | `email.provider` | `send_email` | `send_email` (Cloudflare Email Routing), `resend`, `webhook` or `none`. |
 | `email.from` | `booking@<first domain>` | Sender address on the site's own domain. |
-| `email.to` | none | Lead recipients. When set, they replace every form's `notify.to`. With `send_email`, use the owner's verified destination address. |
+| `email.to` | none | Lead recipients. When set, they replace the recipients of every form (`notify.to`, as far as an admin token set or approved it, else the default ones of the site). With `send_email`, use the owner's verified destination address. |
 | `analytics` | `cloudflare` | `cloudflare`: the page CSP in `_headers` allows Cloudflare Web Analytics. `none`: strict same-origin CSP. |
 
 ### Web Analytics and the page CSP

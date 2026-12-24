@@ -1,7 +1,7 @@
 // Validate, preview, publish, rollback, history. Drafts are the default; nothing goes live until publish.
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
-import { changeOf, decode, isUndone, laterThan, revertRevision, revision, sameStep, scopeFor, undo, type RevisionRow } from '../core/undo.js';
+import { bodyOf, changeOf, decode, isUndone, laterThan, revertRevision, revision, sameStep, scopeFor, undo, type RevisionRow } from '../core/undo.js';
 import { hasOriginal } from '../core/originals.js';
 import { fail } from '../core/errors.js';
 import { formRecipientWarnings, leadEmailWarnings } from '../core/form-data.js';
@@ -159,7 +159,7 @@ define({
   input: o({ id: z.number().int().positive() }),
   run(ctx, input) {
     const r = revision(ctx.site, input.id);
-    return { ...revisionView(r), before: r.before, after: r.after, undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(revisionView), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView) };
+    return { ...revisionView(r), before: bodyOf(r.entity, r.before), after: bodyOf(r.entity, r.after), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(revisionView), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView) };
   },
 });
 
@@ -171,6 +171,6 @@ define({
     const rows = ctx.site.db.all<RevisionRow>(
       'SELECT * FROM revisions WHERE (? IS NULL OR entity=?) AND (? IS NULL OR entity_id=?) ORDER BY id DESC LIMIT ?',
       input.entity ?? null, input.entity ?? null, input.id ?? null, input.id ?? null, input.limit);
-    return { revisions: rows.map((r) => ({ ...revisionView(r), ...(input.withBodies ? { before: r.before, after: r.after } : {}) })) };
+    return { revisions: rows.map((r) => ({ ...revisionView(r), ...(input.withBodies ? { before: bodyOf(r.entity, r.before), after: bodyOf(r.entity, r.after) } : {}) })) };
   },
 });

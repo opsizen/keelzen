@@ -129,6 +129,15 @@ describe('sanitizer: script vectors', () => {
       const r = await env.run('theme.setCss', { css: `.a{content:"https://example.com/"}.x{background-image:${set}}` });
       expect(r.error, set).toMatchObject({ code: 'unsafe_css', message: 'The stylesheet loads "https://example.com/a.jpg", which is not under /media/.', fix: expect.stringContaining('url("/media/a.jpg")') });
     }
+    // So do image(), cross-fade() and src(), and a variable can stand for a string that nobody checked.
+    for (const f of ['image("https://example.com/a.jpg")', 'cross-fade("https://example.com/a.jpg", url("/media/a.svg"))', 'src("https://example.com/a.jpg")', '-webkit-cross-fade("https://example.com/a.jpg", url(/media/a.svg), 50%)']) {
+      expect((await env.run('theme.setCss', { css: `.x{background:${f}}` })).error, f).toMatchObject({ code: 'unsafe_css', message: 'The stylesheet loads "https://example.com/a.jpg", which is not under /media/.' });
+    }
+    for (const [f, uses] of [['image-set(var(--u) 1x)', 'var() in image-set()'], ['image-set("/media/a.svg" 1x, (var( --u, "/media/a.svg" )) 2x)', 'var() in image-set()'], ['src(var(--u))', 'var() in src()'], ['image(VAR(--u))', 'var() in image()'],
+      ['cross-fade(v\\61r(--u), url("/media/a.svg"))', 'var() in cross-fade()'], ['image-set(--mine() 1x)', '--mine() in image-set()'], ['src(attr(data-u))', 'attr() in src()'], ['url(/media/a.svg), image-set(image(var(--u)) 1x)', 'var() in image()']] as const) {
+      expect((await env.run('theme.setCss', { css: `:root{--u:"https://example.com/a.jpg"}.x{background:${f}}` })).error, f).toMatchObject({ code: 'unsafe_css', message: `The stylesheet uses ${uses}, which hides the address that is loaded.` });
+    }
+    await env.ok('theme.setCss', { css: '.x{color:var(--kz-ink);background:image-set(linear-gradient(var(--kz-brand),#fff) 1x),url("/media/a.svg") var(--at)}@font-face{font-family:X;src:url("/media/x.woff2") format("woff2")}' });
     await env.ok('theme.setCss', { css: '.x{background:image-set("/media/a.svg" type("image/svg+xml") 1x,url("/media/a.svg") 2x)}.y::before{content:"image-set(\\"https://example.com/a.jpg\\" 1x)"}/* image-set("https://example.com/a.jpg" 1x) */' });
 
     await env.ok('theme.setCss', { css: '.x{background:url("/media/a.svg")}.y{background:url(\'/media/a.svg\')}' });

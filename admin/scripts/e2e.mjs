@@ -15,6 +15,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { chromium, webkit } from 'playwright-core';
 import { findChrome, testPng } from '../../scripts/smoke.mjs';
+import { tempFolder } from '../../tests/temp.mjs';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'keelzen-admin-e2e'));
@@ -23,7 +24,9 @@ const engine = { chromium, webkit }[process.argv[3] ?? 'chromium'];
 if (!engine) throw new Error(`There is no browser ${process.argv[3]}: chromium or webkit.`);
 // Before the data folder: without a browser there is nothing to clean up.
 const browser = await engine.launch({ executablePath: engine === chromium ? findChrome() : undefined, headless: true }).catch(() => engine.launch({ headless: true }));
-const data = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-e2e-data-'));
+const { dir: data, remove } = tempFolder('keelzen-e2e-data');
+process.on('exit', remove);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
 const port = Number(process.env.E2E_PORT ?? 8791);
 const base = `http://127.0.0.1:${port}`;
 // Prefer the compiled server (lighter on memory); fall back to running the sources through tsx.
@@ -60,7 +63,7 @@ let serverLog = '';
 server.stdout.on('data', (d) => (serverLog += d));
 server.stderr.on('data', (d) => (serverLog += d));
 const ended = new Promise((r) => { server.once('exit', r); });
-process.on('exit', () => server.kill());
+process.prependListener('exit', () => server.kill()); // before its data goes
 for (let i = 0; i < 100; i++) {
   try { if ((await fetch(base + '/healthz')).ok) break; } catch { /* not yet */ }
   await new Promise((r) => setTimeout(r, 150));
@@ -1109,7 +1112,6 @@ try {
   server.kill();
   await ended; // Windows removes no file that a program has open
   fs.writeFileSync(path.join(out, 'e2e-results.json'), JSON.stringify({ results, consoleErrors, serverLog: serverLog.slice(-4000) }, null, 2));
-  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 console.log(`${results.filter((r) => r.ok).length}/${results.length} steps passed · screenshots in ${out}`);
 process.exit(failed ? 1 : 0);

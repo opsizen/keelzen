@@ -7,7 +7,7 @@ import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, type Op
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
-import { mergePatch, slugify } from '../core/util.js';
+import { freeName, mergePatch, slugify } from '../core/util.js';
 import { buildUrlTable, inLoop, normPath, safePath, serverUse } from '../core/urls.js';
 import { EXAMPLES } from '../core/starter.js';
 
@@ -27,11 +27,7 @@ function mustPage(ctx: RunCtx, id: string): Page {
 }
 
 /** An id for a new page that nobody chose. A page that moved keeps its id, so the one made of a free slug can be taken. */
-function freeId(ctx: RunCtx, base: string): string {
-  let id = base.slice(0, 80);
-  for (let i = 2; ctx.site.page(id); i++) id = `${base.slice(0, 76)}-${i}`;
-  return id;
-}
+const freeId = (ctx: RunCtx, base: string, suffix = '') => freeName(base, (id) => !!ctx.site.page(id), { suffix });
 
 /** A page that is about to be written with a parent: the parent exists and is not below the page itself. */
 function checkParent(ctx: RunCtx, id: string, parent: string): void {
@@ -97,7 +93,7 @@ define({
     const L = siteLocale(ctx, input.locale);
     const def = ctx.site.settings().defaultLocale;
     if (input.id && ctx.site.page(input.id)) fail('page_exists', `Page "${input.id}" already exists.`, 'Use pages.update, or pass another id.', 'id');
-    const id = input.id ?? freeId(ctx, `${input.slug || 'home'}${L === def ? '' : '-' + L.toLowerCase()}`);
+    const id = input.id ?? freeId(ctx, input.slug || 'home', L === def ? '' : '-' + L.toLowerCase());
     if (input.parent) checkParent(ctx, id, input.parent);
     const group = input.translationOf ? mustPage(ctx, input.translationOf).group : id;
     for (const s of input.sections) if (ctx.site.section(s) === undefined) fail('section_not_found', `No section "${s}".`, 'Create sections first (sections.create) or leave sections empty.', 'sections');
@@ -164,13 +160,12 @@ define({
     if (ctx.site.pages().some((x) => x.group === src.group && x.locale === L)) fail('translation_exists', `Page group "${src.group}" already has a "${L}" version.`, 'Update that page instead.', 'locale');
     const suffix = '-' + L.toLowerCase();
     if (input.newId && ctx.site.page(input.newId)) fail('page_exists', `Page "${input.newId}" already exists.`, 'Pass another newId, or none.', 'newId');
-    const id = input.newId ?? freeId(ctx, `${src.id.replace(/-[a-z]{2,3}(-[a-z]{2})?$/, '')}${suffix}`);
+    const id = input.newId ?? freeId(ctx, src.id.replace(/-[a-z]{2,3}(-[a-z]{2})?$/, ''), suffix);
     const sections: string[] = [];
     for (const sid of src.sections) {
       const html = ctx.site.section(sid);
       if (html === undefined) continue;
-      let nid = `${sid}${suffix}`.slice(0, 80);
-      for (let i = 2; ctx.site.section(nid) !== undefined; i++) nid = `${sid}${suffix}-${i}`.slice(0, 80);
+      const nid = freeName(sid, (x) => ctx.site.section(x) !== undefined, { suffix });
       ctx.site.putSection(ctx.actor.name, nid, html.replace(`data-kz-section="${sid}"`, `data-kz-section="${nid}"`));
       sections.push(nid);
     }
@@ -222,17 +217,13 @@ define({
   example: { id: 'home-offer', page: 'home', position: 1, html: `<section data-kz-section="home-offer" class="kz-section alt"><div class="kz-container kz-stack"><span class="kz-eyebrow">${EXAMPLES.bakery.name}</span><h2>Bread baked this morning</h2><p>Sourdough, rye and rolls from our own oven.</p><div class="kz-cluster"><a class="kz-btn primary" href="/contact">Order for tomorrow</a></div></div></section>` },
   run(ctx, input) {
     const page = input.page ? mustPage(ctx, input.page) : undefined;
-    let id = input.id;
-    if (!id) {
-      const base = slugify(page ? page.id : 'section') || 'section';
-      for (let i = (page?.sections.length ?? 0) + 1; ; i++) if (ctx.site.section(`${base}-${i}`) === undefined) { id = `${base}-${i}`; break; }
-    }
-    if (ctx.site.section(id!) !== undefined) fail('section_exists', `Section "${id}" already exists.`, 'Use sections.update or sections.patch, or pass another id.', 'id');
-    const html = prepareSection(id!, input.html);
-    ctx.site.putSection(ctx.actor.name, id!, html);
+    const id = input.id ?? freeName(page?.id ?? 'section', (x) => ctx.site.section(x) !== undefined, { from: (page?.sections.length ?? 0) + 1 });
+    if (ctx.site.section(id) !== undefined) fail('section_exists', `Section "${id}" already exists.`, 'Use sections.update or sections.patch, or pass another id.', 'id');
+    const html = prepareSection(id, input.html);
+    ctx.site.putSection(ctx.actor.name, id, html);
     if (page) {
       const list = [...page.sections];
-      list.splice(input.position ?? list.length, 0, id!);
+      list.splice(input.position ?? list.length, 0, id);
       ctx.site.putPage(ctx.actor.name, { ...page, sections: list, updatedAt: ctx.site.iso() });
     }
     return { id, page: page?.id ?? null, outline: outline(html) };

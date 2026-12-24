@@ -1,6 +1,7 @@
 // Email about new requests, a card on the screen Forms & leads: is it on, who gets it, how the last one went, and which forms nobody hears
 // of. The settings, the addresses and the test are for admin tokens; others see the state and the warning. A stored key never comes back.
 import { useState, type ReactNode } from 'react';
+import { ApiError } from '../lib/api';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { useT } from '../i18n';
@@ -17,7 +18,8 @@ export interface Notifications {
   /** The email of the business, which gets the leads when `to` is empty. */
   fallback: string | null;
   secretSet: boolean;
-  recipients: { form: string; to: string[] }[];
+  /** `unapproved`: the addresses that the form names and no admin has allowed, so its requests do not go there. */
+  recipients: { form: string; to: string[]; unapproved?: string[] }[];
   deliveries: { sent: number; pending: number; failed: number };
   last: { at: string; kind: 'test' | 'lead'; ok: boolean; to: string[]; error: string | null; fix: string | null } | null;
   /** Why no email can go out now. */
@@ -29,6 +31,7 @@ export interface Notifications {
 
 const WARNING: Record<Unheard, string> = { off: 'mail.unheardOff', log: 'mail.unheardLog', cannot_send: 'mail.unheardCannot', no_recipients: 'mail.unheardNoAddress' };
 const unique = (list: string[]) => [...new Set(list)];
+const unapproved = (data: Notifications) => data.recipients.flatMap((r) => (r.unapproved ? [{ form: r.form, to: unique(r.unapproved) }] : []));
 
 /** `reload`: read the state again. `actions`: what else can be done about emails that failed. */
 export function LeadMail({ data, reload, actions }: { data: Notifications; reload: () => void; actions?: ReactNode }) {
@@ -75,7 +78,8 @@ export function LeadMail({ data, reload, actions }: { data: Notifications; reloa
             <dl className="meta">
               <dt>{t('mail.via')}</dt><dd>{t('mail.provider.' + data.provider)}</dd>
               {data.from && <><dt>{t('mail.from')}</dt><dd>{data.from}</dd></>}
-              {!logged && <><dt>{t('mail.to')}</dt><dd>{defaults.length ? defaults.join(', ') : <span className="sub">{t('mail.nobody')}</span>}{others.map((r) => <span key={r.form} className="block"><code>{r.form}</code> → {unique(r.to).join(', ')}</span>)}</dd></>}
+              {!logged && <><dt>{t('mail.to')}</dt><dd>{defaults.length ? defaults.join(', ') : <span className="sub">{t('mail.nobody')}</span>}{others.map((r) => <span key={r.form} className="block"><code>{r.form}</code> → {unique(r.to).join(', ')}</span>)}
+                {unapproved(data).map((r) => <span key={r.form} className="block warn-t">⚠ {t('mail.notAllowed', { form: r.form, to: r.to.join(', ') })}</span>)}</dd></>}
               {!logged && <><dt>{t('mail.last')}</dt><dd>{!last ? <span className="sub">{t('mail.lastNone')}</span> : <>
                 <span className={last.ok ? undefined : 'warn-t'}>{last.ok ? '▲' : '▼'} {t(`mail.last${last.kind === 'test' ? 'Test' : 'Lead'}${last.ok ? '' : 'Failed'}`)}</span> <span className="sub">· {fmt.date(last.at)}{last.ok && last.to.length > 0 && ` · ${last.to.join(', ')}`}</span>
               </>}</dd></>}
@@ -91,7 +95,7 @@ export function LeadMail({ data, reload, actions }: { data: Notifications; reloa
           </div>
         )}
       </div>
-      {open && <MailSettings data={data} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); reload(); }} />}
+      {open && <MailSettings data={data} reload={reload} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); reload(); }} />}
     </Card>
   );
 }
@@ -107,21 +111,23 @@ function domainOf(site: ReturnType<typeof useSite>): string | undefined {
   return own?.replace(/^www\./, '');
 }
 
-function MailSettings({ data, onClose, onSaved }: { data: Notifications; onClose: () => void; onSaved: () => void }) {
+function MailSettings({ data, reload, onClose, onSaved }: { data: Notifications; reload: () => void; onClose: () => void; onSaved: () => void }) {
   const t = useT();
   const site = useSite();
   const run = useAction();
   const toast = useToast();
   const domain = domainOf(site);
   const example = `${(site.info?.settings.name ?? '').replace(/[<>"\r\n]/g, '').trim()} <website@${domain ?? 'example.com'}>`;
-  const [start] = useState({ provider: (data.provider !== 'none' ? data.provider : data.cloudflare ? 'cloudflare' : 'resend') as Provider, from: data.from ?? (domain ? example : ''), to: data.to.join('\n'), secret: '' });
+  const [start] = useState({ provider: (data.provider !== 'none' ? data.provider : data.cloudflare ? 'cloudflare' : 'resend') as Provider, from: data.from ?? (domain ? example : ''), to: data.to.join('\n'), secret: '', allow: [] as string[] });
   const [f, setF] = useState(start);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<typeof f>) => { setF((x) => ({ ...x, ...patch })); setErrs({}); };
-  const dirty = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== start[k]);
+  const dirty = (Object.keys(f) as (keyof typeof f)[]).some((k) => String(f[k]) !== String(start[k]));
   const providers: Provider[] = ['none', ...(data.cloudflare || data.provider === 'cloudflare' ? ['cloudflare' as const] : []), 'resend', 'webhook', ...(data.provider === 'log' ? ['log' as const] : [])];
   const todo = f.provider === 'cloudflare' ? data.cloudflare?.todo : null;
+  const asks = unapproved(data);
+  const allowed = asks.filter((r) => f.allow.includes(r.form));
   const needsSecret = f.provider === 'resend' || f.provider === 'webhook';
   const kept = needsSecret && data.secretSet && data.provider === f.provider;
   const save = async () => {
@@ -130,10 +136,16 @@ function MailSettings({ data, onClose, onSaved }: { data: Notifications; onClose
       provider: f.provider, to: to.length ? to : null,
       ...(f.from.trim() || data.from ? { from: f.from.trim() || null } : {}),
       ...(needsSecret && f.secret.trim() ? { secret: f.secret.trim() } : {}),
+      ...(allowed.length ? { approve: allowed } : {}),
     };
     setBusy(true);
     const r = await run(async () => {
-      try { return await site.call<{ warnings?: string[] }>('notifications.set', input); } catch (e) { setErrs(fieldErrors(e)); throw e; }
+      try { return await site.call<{ warnings?: string[] }>('notifications.set', input); } catch (e) {
+        setErrs(fieldErrors(e));
+        // A form names another address by now: ask about that one, with nothing allowed yet.
+        if (e instanceof ApiError && e.code === 'recipients_changed') { set({ allow: [] }); reload(); }
+        throw e;
+      }
     });
     setBusy(false);
     if (!r) return;
@@ -150,6 +162,15 @@ function MailSettings({ data, onClose, onSaved }: { data: Notifications; onClose
         {f.provider !== 'none' && !todo && <>
           {f.provider !== 'log' && <Field label={t('mail.from')} error={errs.from} hint={t('mail.fromHint', { example })}><input className="inp" value={f.from} onChange={(e) => set({ from: e.target.value })} /></Field>}
           <Field label={t('mail.to')} error={errs.to ?? Object.entries(errs).find(([k]) => k.startsWith('to.'))?.[1]} hint={data.fallback ? t('mail.toFallback', { email: data.fallback }) : t('mail.toHint')}><textarea className="inp" rows={3} value={f.to} onChange={(e) => set({ to: e.target.value })} /></Field>
+          {asks.map((r) => (
+            <div key={r.form} className="alert warn">
+              <Icon name="warn" />
+              <div className="grow">
+                <p>{t('mail.asks', { form: r.form, to: r.to.join(', ') })}</p>
+                <label className="check"><input type="checkbox" checked={f.allow.includes(r.form)} onChange={(e) => set({ allow: e.target.checked ? [...f.allow, r.form] : f.allow.filter((x) => x !== r.form) })} />{t('mail.allow', { form: r.form, to: r.to.join(', ') })}</label>
+              </div>
+            </div>
+          ))}
           {needsSecret && <Field label={t(f.provider === 'resend' ? 'mail.apiKey' : 'mail.webhookUrl')} error={errs.secret} hint={t(kept ? 'mail.secretKept' : 'mail.secretNew')}><input className="inp mono" type="password" autoComplete="new-password" value={f.secret} onChange={(e) => set({ secret: e.target.value })} /></Field>}
         </>}
       </div>

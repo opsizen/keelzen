@@ -11,8 +11,8 @@ export const starterSection = (id: string, siteName: string) =>
   `<section data-kz-section="${id}" class="kz-section kz-hero">\n  <div class="kz-container kz-stack">\n    <h1>${siteName.replace(/[<&>]/g, '')}</h1>\n    <p class="kz-lead">${WELCOME}</p>\n  </div>\n</section>\n`;
 
 /** What the admin inserts for a new section. */
-export const newSection = (id: string) =>
-  `<section data-kz-section="${id}" class="kz-section">\n  <div class="kz-container kz-stack">\n    <h2>${NEW_TITLE}</h2>\n    <p>${NEW_TEXT}</p>\n  </div>\n</section>\n`;
+export const newSection =
+  `<section class="kz-section">\n  <div class="kz-container kz-stack">\n    <h2>${NEW_TITLE}</h2>\n    <p>${NEW_TEXT}</p>\n  </div>\n</section>\n`;
 
 /**
  * Invented businesses for examples in commands, the guide and the setup page. `word` is the made-up part of the name, which no

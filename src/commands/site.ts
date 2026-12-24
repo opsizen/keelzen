@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { define, o, widerScope, type Ctx } from './registry.js';
 import { SCOPES, hasScope, type Scope } from '../core/instance.js';
-import { SettingsSchema, localeStr, type Settings } from '../core/schema.js';
+import { NotFoundSchema, SettingsSchema, localeStr, type Settings } from '../core/schema.js';
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
@@ -11,6 +11,7 @@ import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
 import { VERSION, type Platform } from '../core/platform.js';
 import { newStep, type Site } from '../core/site.js';
+import { readStored } from '../core/stored.js';
 import type { ConnectedApp } from '../core/oauth.js';
 import { EXAMPLES, starterSection } from '../core/starter.js';
 
@@ -91,7 +92,7 @@ const versionOf = ({ css: _css, notifications: _notifications, ...rest }: Partia
 
 /** Who saved the settings last, and when. */
 function lastSaved(site: Site): { by: string; at: string } | undefined {
-  const version = (raw: string | null) => raw && versionOf(JSON.parse(raw));
+  const version = (raw: string | null) => raw && versionOf(readStored('settings', JSON.parse(raw)));
   const r = site.db.all<{ at: string; actor: string; before: string | null; after: string | null }>("SELECT at, actor, before, after FROM revisions WHERE entity='settings' ORDER BY id DESC LIMIT 50")
     .find((x) => version(x.before) !== version(x.after));
   return r && { by: r.actor, at: r.at };
@@ -115,6 +116,9 @@ define({
   example: { patch: { business: { type: 'AutoRepair', phone: '+15555550123', hours: [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr'], opens: '08:00', closes: '17:30' }] }, header: { cta: { label: 'Get a quote', href: '/contact' } } } },
   run(ctx, input) {
     if ('css' in input.patch) fail('use_theme_css', 'The site stylesheet is changed with theme.setCss.', 'Call theme.setCss {css}.', 'patch.css');
+    const texts = Object.keys(NotFoundSchema.shape);
+    const other = isPlainObject(input.patch.notFound) ? Object.entries(input.patch.notFound).find(([k, v]) => v !== null && !texts.includes(k))?.[0] : undefined;
+    if (other !== undefined) fail('unknown_setting', `The 404 page has no setting "${other}".`, `It has ${texts.join(', ')}; the button always leads to the home page.`, `patch.notFound.${other}`);
     const cur = ctx.site.settings();
     if (input.ifVersion !== undefined && input.ifVersion !== versionOf(cur)) {
       const last = lastSaved(ctx.site);

@@ -7,6 +7,7 @@ import { checkUnused } from './refs.js';
 import { SettingsSchema, TokensSchema, type Entry, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
 import { beyondContent } from './settings-scope.js';
 import type { ComponentRec, Site } from './site.js';
+import { readStored } from './stored.js';
 import { inLoop } from './urls.js';
 import { stableJson } from './util.js';
 
@@ -35,8 +36,10 @@ const KINDS: Record<string, { get(s: Site, id: string): unknown; put?(s: Site, b
   redirect: { get: (s, id) => s.redirects().find((r) => r.from === id), put: (s, by, _id, v: Redirect) => s.putRedirect(by, v), del: (s, by, id) => s.deleteRedirect(by, id) },
 };
 
-/** A record as a revision holds it: sections as plain text, everything else as JSON. */
-export const decode = (entity: string, text: string | null): unknown => (text === null ? undefined : entity === 'section' ? text : JSON.parse(text));
+/** The record of a revision, which holds sections as plain text and everything else as JSON. */
+export const decode = (entity: string, text: string | null): unknown => (text === null ? undefined : entity === 'section' ? text : readStored(entity, JSON.parse(text)));
+/** The same as text, for whoever reads a revision. */
+export const bodyOf = (entity: string, text: string | null): string | null => (text === null || entity === 'section' ? text : JSON.stringify(decode(entity, text)));
 
 /** The content of a record as text to compare: without the times of saving, with the defaults of today's schemas. */
 function contentOf(entity: string, id: string, v: any): string | undefined {

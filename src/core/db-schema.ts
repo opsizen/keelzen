@@ -169,20 +169,20 @@ INSERT OR IGNORE INTO meta(key, value) SELECT 'notify.form:' || id, COALESCE(jso
 /**
  * v7: settings.currency is there only when somebody set it. Until now every site started with USD, and stated it to search engines. Where
  * no revision shows that somebody changed the currency, that USD goes out of the draft, the revisions and the snapshots alike, so nothing
- * looks changed or waits for a publish. Prices are shown in USD as before.
+ * looks changed or waits for a publish. `noCurrency` says so when an older release has written it again (stored.ts). Prices are shown in USD as before.
  */
 function siteV7(db: SiteDb): void {
   if (!db.get("SELECT 1 FROM meta WHERE key='settings' AND json_extract(value, '$.currency')='USD'")) return;
   if (db.get("SELECT 1 FROM revisions WHERE entity='settings' AND json_extract(before, '$.currency') IS NOT json_extract(after, '$.currency')")) return;
-  db.run("UPDATE meta SET value=json_remove(value, '$.currency') WHERE key='settings'");
-  db.run("UPDATE revisions SET before=json_remove(before, '$.currency'), after=json_remove(after, '$.currency') WHERE entity='settings'");
+  db.run("UPDATE meta SET value=json_set(json_remove(value, '$.currency'), '$.noCurrency', json('true')) WHERE key='settings'");
+  db.run("UPDATE revisions SET before=json_set(json_remove(before, '$.currency'), '$.noCurrency', json('true')), after=json_set(json_remove(after, '$.currency'), '$.noCurrency', json('true')) WHERE entity='settings'");
   const without = new Map<string, string>();
   for (const { id, manifest } of db.all<{ id: number; manifest: string }>('SELECT id, manifest FROM snapshots')) {
     const keys = JSON.parse(manifest) as Record<string, string>;
     const old = keys.settings!;
     if (!without.has(old)) {
       const { currency: _, ...settings } = JSON.parse(db.get<{ body: string }>('SELECT body FROM objects WHERE hash=?', old)?.body ?? '{}') as Record<string, unknown>;
-      const body = stableJson(settings);
+      const body = stableJson({ ...settings, noCurrency: true });
       without.set(old, sha256Hex(body));
       db.run('INSERT OR IGNORE INTO objects(hash, body) VALUES(?, ?)', without.get(old)!, body);
     }

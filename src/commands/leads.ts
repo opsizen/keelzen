@@ -6,7 +6,7 @@ import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
 import { normalizeFormDef, resolveFormDef, validTimeZone, type FormDef, type FormField } from '../core/forms.js';
-import { approveBusinessEmail, approveFormRecipients, approveUndecidedForms, fallbackRecipient, formEntries, formRecipientWarnings, formsIn, recipientsFor } from '../core/form-data.js';
+import { approveBusinessEmail, approveFormRecipients, fallbackRecipient, formEntries, formRecipientWarnings, formsIn, recipientsFor, sameRecipients, unapprovedRecipients } from '../core/form-data.js';
 import { leadRows } from '../core/notify.js';
 import { bookingHours } from '../core/hours.js';
 import { leadFromRow, LEAD_STATUSES, type LeadRow } from '../core/leads.js';
@@ -378,7 +378,10 @@ function notificationsView(ctx: RunCtx) {
   const cfg = s.notifications ?? { provider: 'none' as const };
   const counts = ctx.site.db.get<{ pending: number; failed: number; sent: number }>(
     "SELECT SUM(CASE WHEN notified_at IS NULL AND notify_next_at IS NOT NULL THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN notified_at IS NULL AND notify_next_at IS NULL AND notify_error IS NOT NULL THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN notified_at IS NOT NULL THEN 1 ELSE 0 END) AS sent FROM leads")!;
-  const forms = [...ctx.site.forms()].map(([id, def]) => ({ form: id, to: recipientsFor(def, ctx.site) }));
+  const forms = [...ctx.site.forms()].map(([id, def]) => {
+    const unapproved = unapprovedRecipients(def, ctx.site);
+    return { form: id, to: recipientsFor(def, ctx.site), ...(unapproved.length ? { unapproved } : {}) };
+  });
   const { notifier, ports } = ctx.platform;
   const last = cfg.provider === 'none' ? null : notifier.lastMail(ctx.site);
   const obstacle = cfg.provider === 'none' ? undefined : notifier.obstacle(ctx.site);
@@ -393,20 +396,21 @@ function notificationsView(ctx: RunCtx) {
 
 define({
   name: 'notifications.get', title: 'Read lead notification settings', scope: 'content',
-  description: 'state (off: nobody gets an email, also with the provider log; on; failed: the last mail did not go out, or none can), provider (none|cloudflare|resend|webhook|log), sender, default recipients (to), the business email that gets the leads when there are none (fallback), recipients per form, whether a secret is stored (the secret itself is never returned), delivery counts, the last result (last: a test or a lead, with error and fix), obstacle (why nothing can be sent), unheard (forms on the site whose leads nobody hears of: off|log|cannot_send|no_recipients) and cloudflare (null where this installation does not run on Workers; ready, else todo says how to switch it on).',
+  description: 'state (off: nobody gets an email, also with the provider log; on; failed: the last mail did not go out, or none can), provider (none|cloudflare|resend|webhook|log), sender, default recipients (to), the business email that gets the leads when there are none (fallback), recipients per form (unapproved: addresses that the form names and no admin has approved, so its leads do not go there), whether a secret is stored (the secret itself is never returned), delivery counts, the last result (last: a test or a lead, with error and fix), obstacle (why nothing can be sent), unheard (forms on the site whose leads nobody hears of: off|log|cannot_send|no_recipients) and cloudflare (null where this installation does not run on Workers; ready, else todo says how to switch it on).',
   input: o({}),
   run: (ctx) => notificationsView(ctx),
 });
 
 define({
   name: 'notifications.set', title: 'Configure lead notifications', scope: 'admin', write: true, atomic: true,
-  description: 'Email each new lead to the business. provider "cloudflare" (only on Cloudflare Workers, no secret: from = sender on a domain set up in Cloudflare Email Service, to = addresses confirmed there; the Worker needs deploy:workers --email once, see notifications.get), "resend" (secret = Resend API key, from = sender on a verified domain), "webhook" (secret = https URL that receives the message as JSON, e.g. a Telegram bridge), "log" (writes the would-be message to the server log; needs no secret and no recipients — for testing) or "none". to = default recipients when a form has no notify.to; without them the business email gets the leads, as it is when this call turns notifications on or sends to:null. Turning notifications on also approves the notify.to that forms name then, where no admin has set it yet (see recipients in the answer). A later edit of business.email or of notify.to without an admin token does not move the leads. The secret is stored apart from settings: never returned, published, exported or journaled. Takes effect immediately (no publish). Then run notifications.test.',
+  description: 'Email each new lead to the business. provider "cloudflare" (only on Cloudflare Workers, no secret: from = sender on a domain set up in Cloudflare Email Service, to = addresses confirmed there; the Worker needs deploy:workers --email once, see notifications.get), "resend" (secret = Resend API key, from = sender on a verified domain), "webhook" (secret = https URL that receives the message as JSON, e.g. a Telegram bridge), "log" (writes the would-be message to the server log; needs no secret and no recipients — for testing) or "none". to = default recipients when a form has no notify.to; without them the business email gets the leads, as it is when this call turns notifications on or sends to:null. The notify.to of a form that came from a token without scope admin never counts by itself: the answer names it (recipients[].unapproved) and the leads of that form go to the default recipients. Show form and addresses to the owner, and only when they agree send approve [{form, to}] with exactly these addresses. A later edit of business.email or of notify.to without an admin token does not move the leads. The secret is stored apart from settings: never returned, published, exported or journaled. Takes effect immediately (no publish). Then run notifications.test.',
   input: o({
     // Without the default of the settings: a call that leaves the provider out must not turn notifications off.
     provider: NotificationsSchema.shape.provider.unwrap().optional(),
     from: z.string().min(3).max(200).nullable().optional(),
     to: z.array(emailStr).max(10).nullable().optional(),
     secret: z.string().min(8).max(2000).nullable().optional().describe('Resend API key or webhook URL; null removes it.'),
+    approve: z.array(o({ form: idStr, to: z.array(emailStr).min(1).max(10) })).max(100).optional().describe('Forms whose own recipients get their leads from now on: the addresses that the form names now.'),
   }),
   example: { provider: 'resend', from: `${EXAMPLES.bakery.name} <orders@example.com>`, to: ['owner@example.com'], secret: 're_…' },
   run(ctx, input) {
@@ -433,15 +437,20 @@ define({
       if (!secret) fail('secret_required', 'The webhook provider needs a URL.', 'Send secret: "https://…" (the URL is kept secret because it often carries a token).', 'secret');
       if (!/^https:\/\/[^\s]+$/.test(secret!)) fail('invalid_webhook', 'The webhook URL must start with https://.', 'Send an https URL as secret.', 'secret');
     }
+    for (const [i, { form, to }] of (input.approve ?? []).entries()) {
+      const def = ctx.site.forms().get(form) ?? fail('form_not_found', `Form "${form}" does not exist.`, 'List forms with forms.list.', `approve.${i}.form`);
+      if (!sameRecipients(def.notify?.to ?? [], to)) fail('recipients_changed', `Form "${form}" names ${def.notify?.to.join(', ') ?? 'no recipients of its own'} now, not ${to.join(', ')}. Nothing was changed.`, 'Read recipients of notifications.get, and ask the owner again.', `approve.${i}.to`);
+      approveFormRecipients(ctx.site, def);
+    }
     ctx.site.setSettings(ctx.actor.name, { ...s, notifications: cfg });
     if ((cur.provider === 'none' && cfg.provider !== 'none') || (input.to !== undefined && !input.to?.length)) approveBusinessEmail(ctx.site);
-    if (cur.provider === 'none' && cfg.provider !== 'none') approveUndecidedForms(ctx.site);
     if (input.secret !== undefined) ctx.site.setSecret(NOTIFY_SECRET, input.secret);
     ctx.platform.notifier.forgetLastMail(ctx.site);
     const view = notificationsView(ctx);
     const warnings: string[] = [];
     const missing = view.recipients.filter((r) => !r.to.length).map((r) => r.form);
     if (cfg.provider === 'cloudflare' && [...ctx.site.forms().values()].some((f) => f.notify?.autoReply)) warnings.push(AUTO_REPLY_PLAN);
+    if (cfg.provider !== 'none') warnings.push(...formRecipientWarnings(ctx.site, [...ctx.site.forms().keys()]));
     if (cfg.provider !== 'none' && cfg.provider !== 'log') {
       if (!cfg.to?.length && missing.length) warnings.push(`No recipients for form(s) ${missing.join(', ')}: their leads are stored but not sent. Set to, or notify.to on the form.`);
     }

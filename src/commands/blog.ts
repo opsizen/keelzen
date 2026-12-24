@@ -4,7 +4,7 @@ import { define, o, type RunCtx } from './registry.js';
 import { createEntry } from './items.js';
 import { ItemTypeSchema, localized, type Entry, type ItemType, type Page } from '../core/schema.js';
 import { fail } from '../core/errors.js';
-import { escHtml, slugify } from '../core/util.js';
+import { escHtml, freeName, slugify } from '../core/util.js';
 import { getAttr, parse, walk } from '../core/html/ops.js';
 import { blogRoute, buildUrlTable } from '../core/urls.js';
 import { t } from '../i18n/index.js';
@@ -162,23 +162,18 @@ define({
 
     const s = ctx.site.settings();
     const blogIn = (locale: string) => blogRoute(buildUrlTable(ctx.site.loadDraft(), { drafts: true }), TYPES.article, locale);
-    const free = (base: string, taken: (id: string) => boolean) => {
-      let id = base;
-      for (let i = 2; taken(id); i++) id = `${base}-${i}`;
-      return id;
-    };
     const pages: { locale: string; path: string }[] = [];
     const existing: string[] = [];
     for (const L of [s.defaultLocale, ...s.locales.filter((x) => x !== s.defaultLocale)]) {
       const old = blogIn(L);
       const suffix = L === s.defaultLocale ? '' : '-' + L.toLowerCase();
       const putList = (heading: string) => {
-        const id = free(`blog-list${suffix}`, (x) => ctx.site.section(x) !== undefined);
+        const id = freeName('blog-list', (x) => ctx.site.section(x) !== undefined, { suffix });
         ctx.site.putSection(by, id, `<section data-kz-section="${id}" class="kz-section tight">\n  <div class="kz-container kz-stack">\n    ${heading && `<h1>${escHtml(heading)}</h1>\n    `}${list('')}\n  </div>\n</section>\n`);
         return id;
       };
       if (!old) {
-        const id = free(`blog${suffix}`, (x) => !!ctx.site.page(x));
+        const id = freeName('blog', (x) => !!ctx.site.page(x), { suffix });
         const title = t(L, 'blog.title');
         const page: Page = { id, locale: L, slug: 'blog', title, group: blogIn(s.defaultLocale)?.group ?? id, status: 'published', sections: [putList(title)], seo: { description: t(L, 'blog.description', { name: s.name }) }, order: 0, updatedAt: ctx.site.iso() };
         ctx.site.putPage(by, page);

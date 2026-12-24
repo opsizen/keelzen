@@ -29,7 +29,7 @@ describe('sample_text', () => {
   it('is reported for the section the admin inserts, for both of its texts', async () => {
     env = await makeEnv();
     await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Shoes') });
-    await env.ok('sections.create', { id: 'home-2', page: 'home', html: newSection('home-2') });
+    await env.ok('sections.create', { id: 'home-2', page: 'home', html: newSection });
     expect((await found(env)).map((w) => [w.where, /"(.*)"/.exec(w.message)![1]])).toEqual([['section:home-2', 'New section'], ['section:home-2', 'Write the content here.']]);
     await env.ok('sections.patch', { id: 'home-2', ops: [{ op: 'setText', path: '0.0', text: 'Repairs' }, { op: 'setText', path: '0.1', text: 'We resole boots.' }] });
     expect(await found(env)).toEqual([]);

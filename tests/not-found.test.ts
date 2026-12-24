@@ -44,6 +44,7 @@ it('are those of the draft in the preview and in a static copy of the site', asy
   const files = new Map<string, string>();
   await exportSite(env.platform, 'demo', async (path, body) => { if (typeof body === 'string') files.set(path, body); });
   expect(texts(files.get('404.html')!).title).toBe('Lost?');
-  await env.ok('site.update', { patch: { notFound: { title: 'Lost again?' } } });
+  expect((await env.run('site.update', { patch: { notFound: { title: 'Lost?', href: '/shop' } } })).error).toMatchObject({ code: 'unknown_setting', field: 'patch.notFound.href', message: expect.stringContaining('"href"'), fix: expect.stringContaining('title, text, button') });
+  await env.ok('site.update', { patch: { notFound: { title: 'Lost again?', href: null } } });
   expect((await env.ok('preview.render', { path: '/no-such-page' })).html).toContain('<h1>Lost again?</h1>');
 });

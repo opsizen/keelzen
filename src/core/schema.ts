@@ -138,9 +138,15 @@ export const BusinessSchema = z.looseObject({
   hours: z.array(hoursRow).optional().describe('Opening hours; rendered by <kz-slot name="hours">, the footer and schema.org. Several rows may name the same day (split shifts). A row {days, closed:true} marks closed days.'),
   hoursUnlisted: z.enum(['closed', 'unknown']).optional().describe('Days that no hours row names: "closed" (default) shows them as Closed; "unknown" leaves them out everywhere (hours table, footer, schema.org, booking) so no closing day is invented.'),
   priceRange: z.string().optional(),
-  mapEmbed: z.string().regex(/^https:\/\//).optional().describe('https URL for an <iframe> map (Google Maps embed URL).'),
+  mapEmbed: z.string().regex(/^https:\/\//).optional().describe('https address shown in an <iframe> where the page has the slot "map": the embed address of Google Maps, or any other https page; which one is not checked.'),
   directionsUrl: safeHref.optional(),
   sameAs: z.array(z.string().url()).optional().describe('Addresses of social profiles: links in the footer with the icon and the name of the network (a globe and the host name when it is not known), and sameAs of schema.org.'),
+});
+
+export const NotFoundSchema = z.looseObject({
+  title: localized.optional().describe('Heading, for example {"en":"This page is gone"}.'),
+  text: localized.optional(),
+  button: localized.optional().describe('Label of the button, which leads to the home page.'),
 });
 
 const ctaRef = z.object({ label: localized, href: safeHref, icon: z.string().optional() });
@@ -171,11 +177,7 @@ export const SettingsSchema = z.looseObject({
     text: localized.optional(),
     note: localized.optional().describe('Closing line, printed instead of "© <year> <name>. All rights reserved.": {year} is the current year, "" prints no line.'),
   }).default({ menu: 'footer' }),
-  notFound: z.looseObject({
-    title: localized.optional().describe('Heading, for example {"en":"This page is gone"}.'),
-    text: localized.optional(),
-    button: localized.optional().describe('Label of the button, which leads to the home page.'),
-  }).optional().describe('Texts of the 404 page, for all locales or each its own. A text that is left out or empty is the standard one in the language of the page.'),
+  notFound: NotFoundSchema.optional().describe('Texts of the 404 page, for all locales or each its own. A text that is left out or empty is the standard one in the language of the page.'),
   dock: z.looseObject({
     enabled: z.boolean().default(false),
     call: z.boolean().default(true),

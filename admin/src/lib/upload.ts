@@ -2,7 +2,12 @@
 // because every server has a cap on the request body (a low one on Cloudflare Workers).
 
 export const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
-export const cleanName = (n: string) => n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 80) || 'file';
+/** The name of a file as the last part of a media path, at most 80 characters with its ending. */
+export const cleanName = (n: string) => {
+  const name = n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '');
+  const ending = /\.[a-z0-9]{1,5}$/.exec(name)?.[0] ?? '';
+  return name.slice(0, name.length - ending.length).slice(0, 80 - ending.length) + ending || 'file';
+};
 
 /** Most bytes sent in one request; also the largest part media.uploadChunk takes. */
 export const PART_BYTES = 4 * 1024 * 1024;

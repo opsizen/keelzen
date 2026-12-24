@@ -4,5 +4,5 @@ import { defineConfig } from 'vitest/config';
 // a worker for nearly every core, the default, they starve each other. The time limits are there to end a test that hangs, not to
 // measure speed: they leave room for a machine that is busy with other work.
 export default defineConfig({
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 180_000, hookTimeout: 180_000, pool: 'forks', minWorkers: 1, maxWorkers: 2 },
+  test: { include: ['tests/**/*.test.ts'], globalSetup: ['tests/temp.mjs'], testTimeout: 180_000, hookTimeout: 180_000, pool: 'forks', minWorkers: 1, maxWorkers: 2 },
 });

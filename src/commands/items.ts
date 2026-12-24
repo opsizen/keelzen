@@ -4,7 +4,7 @@ import { define, o, type RunCtx } from './registry.js';
 import { ItemTypeSchema, SeoSchema, idStr, localeStr, slugStr, type Entry, type ItemType } from '../core/schema.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
-import { mergePatch, slugify } from '../core/util.js';
+import { freeName, mergePatch, slugify } from '../core/util.js';
 import { buildUrlTable, type AddressHolder } from '../core/urls.js';
 import { isEntryDate, today } from '../core/dates.js';
 import { checkUnused, refGroups, resolveRef } from '../core/refs.js';
@@ -161,13 +161,11 @@ export function createEntry(ctx: RunCtx, input: z.infer<typeof createInput>) {
   const base = input.slug ?? slugify(input.title);
   if (!base && input.slug === undefined) fail('invalid_slug', 'Could not make a slug from the title.', 'Send slug explicitly.', 'slug');
   // Slugs only matter in URLs: suffix a derived slug (or any slug of a list-only type) instead of failing.
-  const taken = (x: string) => ctx.site.entries(input.type).find((e) => e.locale === L && e.slug === x);
-  let slug = base;
-  if (taken(slug) && (input.slug === undefined || !t.url)) for (let i = 2; taken(slug); i++) slug = `${base.slice(0, 76)}-${i}`;
-  const other = taken(slug);
+  const taken = new Map(ctx.site.entries(input.type).filter((e) => e.locale === L).map((e) => [e.slug, e]));
+  const slug = input.slug === undefined || !t.url ? freeName(base, (x) => taken.has(x)) : base;
+  const other = taken.get(slug);
   if (other) fail('slug_taken', `Slug "${slug}" is already used by the ${input.type} entry "${other.id}" ("${other.title}") in locale "${L}"; entries of this type have pages at ${t.url}, so the URL must be unique.`, 'Choose another slug, or leave slug out to get a free one.', 'slug', { holder: { kind: 'entry', id: other.id, title: other.title } satisfies AddressHolder });
-  let id = input.id ?? `${input.type}-${slug}${L === def ? '' : '-' + L.toLowerCase()}`.slice(0, 80);
-  if (!input.id) for (let i = 2; ctx.site.entry(id); i++) id = `${input.type}-${slug}-${i}`.slice(0, 80);
+  const id = input.id ?? freeName(`${input.type}-${slug}`, (x) => !!ctx.site.entry(x), { suffix: L === def ? '' : '-' + L.toLowerCase() });
   if (ctx.site.entry(id)) fail('entry_exists', `Entry "${id}" already exists.`, 'Use entries.update.', 'id');
   let group = id;
   if (input.translationOf) {
