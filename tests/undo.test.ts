@@ -598,7 +598,9 @@ describe('a page and its sections go back together', () => {
   };
   const putBack = ([id, ...more]: number[]) => env.run('revisions.revert', { id, with: more, keepSections: true });
 
-  it.each([['a page that was there', false], ['a new page', true]])('a new section on its page and on %s: both have it again, whichever line is put back first', async (_, isNew) => {
+  it.each([
+    ['a page that was there', false, true], ['a new page', true, true], ['a new page, when the section was undone before it', true, false],
+  ])('a new section on its page and on %s: both have it again, whichever line is put back first', async (_, isNew, undoPageFirst) => {
     for (const pageFirst of [true, false]) {
       await start();
       await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') });
@@ -606,9 +608,14 @@ describe('a page and its sections go back together', () => {
       if (isNew) await env.ok('pages.create', { id, slug: id, title: 'Shop' });
       await env.ok('pages.update', { id, sections: ['offer', ...site().page(id)!.sections] });
       const on = site().page(id)!.sections, line = (isNew ? (await revisionsOf('page', id)).at(-1) : (await revisionsOf('page', id))[0])!.id;
-      const lines = [await undoLine(line), await undoLine(await last('section', 'offer'))];
+      const offer = await last('section', 'offer'), before = undoPageFirst ? undefined : await undoLine(offer), pageLine = await undoLine(line);
+      const lines = [pageLine, before ?? await undoLine(offer)];
       expect([site().section('offer'), site().page('home')!.sections.includes('offer'), !!site().page(id)?.sections.includes('offer')]).toEqual([undefined, false, false]);
-      for (const by of pageFirst ? lines : lines.toReversed()) expect((await putBack(by)).data.reverted).toBe(by[0]);
+      for (const by of pageFirst ? lines : lines.toReversed()) {
+        expect((await putBack(by)).ok).toBe(true);
+        // Whatever is back is on its own page at once: the panel does not offer the line of the section any more.
+        if (site().section('offer')) expect(site().page('home')!.sections).toEqual(was);
+      }
       expect([site().page('home')!.sections, site().page(id)!.sections, site().section('offer')]).toEqual([was, on, text('offer')]);
       // Once more changes nothing, also when somebody took the section off again.
       await env.ok('pages.update', { id: 'home', sections: was.filter((x) => x !== 'offer') });
@@ -616,6 +623,18 @@ describe('a page and its sections go back together', () => {
       expect(site().page('home')!.sections).not.toContain('offer');
       env.close();
     }
+  });
+
+  it('an undo with force does not bring back a section that somebody deleted since', async () => {
+    await start();
+    await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') });
+    await env.ok('pages.update', { id: 'team', sections: ['a', 'b', 'c', 'offer'] });
+    await env.ok('publish');
+    await env.ok('pages.update', { id: 'team', sections: ['a', 'b', 'c'] });
+    const off = await last('page', 'team');
+    await env.ok('sections.delete', { id: 'offer' });
+    expect((await env.ok('revisions.revert', { id: off, force: true, keepSections: true })).reverted).toBeNull();
+    expect([page(), site().section('offer')]).toEqual([['a', 'b', 'c'], undefined]);
   });
 
   it('a section that is put back on a page does not lose what somebody else did to the page meanwhile', async () => {

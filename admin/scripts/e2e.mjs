@@ -1710,6 +1710,36 @@ try {
     for (const domain of ['old.example.com', 'www.example.com']) if (!had.includes(domain)) await apiCall('site.domains.remove', { domain });
     await page.reload();
   });
+  await inChromium('a section on two pages, both undone at once: each has it again, whichever line is put back first', async () => {
+    for (const id of ['tulips-here', 'tulips-there']) await apiCall('pages.create', { id, slug: id, title: id });
+    await apiCall('publish', { message: 'Two pages' });
+    await apiCall('sections.create', { id: 'tulip', page: 'tulips-here', html: '<section data-kz-section="tulip" class="kz-section"><h2>Tulips</h2></section>' });
+    await apiCall('pages.update', { id: 'tulips-there', sections: ['tulip'] });
+    const on = async () => (await Promise.all(['tulips-here', 'tulips-there'].map((id) => apiCall('pages.get', { id })))).map((p) => p.sections.map((s) => s.id ?? s).includes('tulip'));
+    const both = async (want) => { for (let i = 0, is; (is = await on()).some((x) => x !== want); i++) { check(i < 100, `on the two pages: ${is}`); await page.waitForTimeout(100); } };
+    const back = panel.getByRole('button', { name: /^Put it back/ });
+    for (const first of ['top', 'bottom']) {
+      await page.reload();
+      await openPanel();
+      check(await panel.locator('.ch').count() === 2, 'more or less than the two lines');
+      await button('Undo all', panel).click();
+      await back.nth(1).waitFor();
+      await both(false);
+      await shot(`44-both-undone-${first}-1440`);
+      await (first === 'top' ? back.first() : back.last()).click();
+      // The second line may be back with the first one: then there is nothing left to put back.
+      await panel.getByRole('button', { name: /^Undo:/ }).first().waitFor();
+      await page.waitForTimeout(500);
+      if (await back.count()) await back.first().click();
+      await both(true);
+      await back.waitFor({ state: 'detached' });
+      await shot(`44-both-back-${first}-1440`);
+      await closePanel();
+    }
+    for (const id of ['tulips-here', 'tulips-there']) await apiCall('pages.delete', { id });
+    await apiCall('publish', { message: 'Without them' });
+    await page.reload();
+  });
   // Last, because the steps before count on the only site there is.
   await inChromium('somebody who may work on every website starts on that of the address, or chooses from the list, and gets on everywhere', async () => {
     await apiCall('site.create', { slug: 'garden', name: 'Garden Club', domains: ['garden.localhost'] });

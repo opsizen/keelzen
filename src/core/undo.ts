@@ -183,6 +183,21 @@ const isAnother = (site: Site, id: string, gone: RevisionRow) => ![undefined, go
 const lists = (r: RevisionRow, text: string | null, id: string) => !!(decode(r.entity, text) as Listing | undefined)?.sections.includes(id);
 /** The revisions of pages and entries that lost a section with `gone`, which deleted it. */
 const takenOff = (site: Site, gone: RevisionRow) => sameStep(site, gone).filter((r) => listing(r.entity) && lists(r, r.before, gone.entity_id) && !lists(r, r.after, gone.entity_id));
+/**
+ * The sections that a page or an entry which is gone had lost with their deletion, each with the list it stood in, and that came back while it was
+ * away: they could not take their place then.
+ */
+function lostBefore(site: Site, { entity, id }: Named): [string, string[]][] {
+  const lost = new Map<string, string[]>();
+  for (const r of site.db.all<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity=? AND entity_id=? ORDER BY id`, entity, id)) {
+    const [was, is] = [r.before, r.after].map((x) => (decode(entity, x) as Listing | undefined)?.sections);
+    if (!is) continue;
+    for (const s of is) lost.delete(s);
+    const less = (was ?? []).filter((s) => !is.includes(s) && site.section(s) !== undefined);
+    if (less.length) for (const gone of sameStep(site, r)) if (gone.entity === 'section' && gone.after === null && less.includes(gone.entity_id) && !isAnother(site, gone.entity_id, gone)) lost.set(gone.entity_id, was!);
+  }
+  return [...lost];
+}
 /** The revision that made the section with this id: not one that only brought it back. */
 function making(site: Site, id: string): RevisionRow | undefined {
   let made: RevisionRow | undefined, gone: string | null = null;
@@ -215,8 +230,15 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Targe
   const read = <T>(entity: string, id: string) => { const t = all.get(`${entity}:${id}`); return (t ? t.value : KINDS[entity]!.get(site, id)) as T | undefined; };
   const rowOf = (t: Target) => rows.find((r) => r.entity === t.entity && r.entity_id === t.id)!;
   const wanted = new Set(targets.flatMap((t) => (listing(t.entity) && t.value !== undefined ? (t.value as Listing).sections : [])));
+  const takeItsPlace = (id: string, as: string, gone: RevisionRow) => {
+    // Not on a page from which somebody took it off again after it was back.
+    for (const r of takenOff(site, gone)) if (!putsOn(site, { entity: r.entity, id: r.entity_id }, id, gone).length) {
+      const now = read<Listing>(r.entity, r.entity_id);
+      if (now && !now.sections.includes(as)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, id, as) });
+    }
+  };
   /** The ids under which sections come back, by the revision that deleted them and by the target that asks for one. */
-  const names = new Map<number | Target, string>();
+  const names = new Map<number | Target, string>(), brought: [RevisionRow, string][] = [];
   const nameOf = (id: string, gone: RevisionRow): string => {
     let as = names.get(gone.id);
     if (as !== undefined) return as;
@@ -230,6 +252,7 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Targe
       if (read('section', id) === undefined) put('section', id, gone.before!);
     }
     names.set(gone.id, as);
+    brought.push([gone, as]);
     if (t) names.set(t, as);
     return as;
   };
@@ -238,26 +261,21 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Targe
     // A page that is there lists a section again as it is by now: only what comes back itself, the page or the section, needs a text of its own.
     const listed = (id: string) => now && (now.includes(id) || (site.section(id) !== undefined && !targets.some((x) => x.entity === 'section' && x.id === id)));
     const sections = value.sections.map((id) => { const gone = listed(id) ? undefined : goneSince(site, id, rowOf(t)); return gone ? nameOf(id, gone) : id; });
-    put(t.entity, t.id, { ...value, sections: sections.filter((id) => read('section', id) !== undefined) });
+    put(t.entity, t.id, { ...value, sections: (now ? [] : lostBefore(site, t)).reduce((list, [id, was]) => (list.includes(id) ? list : placed(list, was, id)), sections.filter((id) => read('section', id) !== undefined)) });
   }
   const away = new Set(targets.filter((t) => t.entity === 'section' && t.value === undefined).map((t) => t.id));
   if (away.size) for (const [entity, x] of [...site.pages().map((p) => ['page', p] as const), ...site.entries().map((e) => ['entry', e] as const)]) {
     const now = read<Listing>(entity, x.id);
     if (now?.sections.some((id) => away.has(id))) put(entity, x.id, { ...now, sections: now.sections.filter((id) => !away.has(id)) });
   }
-  const takeItsPlace = (id: string, as: string, on: RevisionRow[]) => {
-    for (const r of on) {
-      const now = read<Listing>(r.entity, r.entity_id);
-      if (now && !now.sections.includes(as)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, id, as) });
-    }
-  };
   for (const t of targets) if (t.entity === 'section' && t.value !== undefined) {
     const gone = goneSince(site, t.id, rowOf(t)), as = names.get(t) ?? t.id;
-    if (gone && site.section(as) === undefined) takeItsPlace(t.id, as, takenOff(site, gone));
+    if (gone && site.section(as) === undefined) takeItsPlace(t.id, as, gone);
   }
-  // A section that is back already, because another page brought it, is still missing where it was taken off; not where somebody took it off again.
+  // Also when a page brought it, now or before.
+  for (const [gone, as] of brought) takeItsPlace(gone.entity_id, as, gone);
   for (const gone of rows) if (gone.entity === 'section' && gone.after === null && !targets.some((t) => t.entity === 'section' && t.id === gone.entity_id) && site.section(gone.entity_id) === gone.before)
-    takeItsPlace(gone.entity_id, gone.entity_id, takenOff(site, gone).filter((r) => !putsOn(site, { entity: r.entity, id: r.entity_id }, gone.entity_id, gone).length));
+    takeItsPlace(gone.entity_id, gone.entity_id, gone);
   return different([...all.values()], (t) => KINDS[t.entity]!.get(site, t.id));
 }
 
@@ -278,8 +296,10 @@ function targetsOf(site: Site, rows: RevisionRow[], force: boolean, keep = false
     if (!keep || !listing(target.entity) || !now || !was) return target;
     const after = decode(last.entity, last.after) as Listing | undefined;
     const made = (id: string) => site.db.all<{ id: number; step: string | null }>(`SELECT id, step FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND (before IS NULL OR after IS NULL) AND (id>? OR step=?)`, id, first.id, first.step);
-    // A section that this change itself put on the page or took off, and that was there all the while, goes back with it, also when it was deleted and came back since.
-    const itsOwn = (id: string, all: ReturnType<typeof made>) => !!after && was.sections.includes(id) !== after.sections.includes(id) && all.every((x) => x.id > last.id && (!x.step || !steps.has(x.step)));
+    // A section that this change itself put on the page or took off, and that was there all the while, goes back with it, also when it was deleted since;
+    // but force does not bring back what somebody deleted.
+    const itsOwn = (id: string, all: ReturnType<typeof made>) => !!after && was.sections.includes(id) !== after.sections.includes(id) && all.every((x) => x.id > last.id && (!x.step || !steps.has(x.step)))
+      && (!force || site.section(id) !== undefined);
     const since = (id: string) => { const all = made(id); return all.length > 0 && !itsOwn(id, all); };
     const old = (v: unknown) => ((v as Listing | undefined)?.sections ?? []).filter((id) => !since(id));
     const moved = stableJson(old(was)) !== stableJson(old(after));

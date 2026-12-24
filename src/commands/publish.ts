@@ -181,7 +181,7 @@ define({
   input: o({
     id: z.number().int().positive(), force: z.boolean().default(false),
     with: z.array(z.number().int().positive()).max(500).optional().describe('More revisions to take back together with it'),
-    keepSections: z.boolean().default(false).describe('For a page or entry that is there: its other fields go back, while sections that were made or deleted since stay as they are, and so does the order of the others when this change did not touch it; with force that order goes back too'),
+    keepSections: z.boolean().default(false).describe('For a page or entry that is there: its other fields go back, while sections that were made or deleted since stay as they are, but for those that this change itself put there or took off, and so does the order of the others when this change did not touch it; with force that order goes back too'),
   }),
   example: { id: 42 },
   async run(ctx, input) {
