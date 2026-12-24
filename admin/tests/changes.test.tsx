@@ -28,7 +28,7 @@ describe('in words', () => {
     const revs = [rev({ before: entry('gel', 'Gel', 45), after: entry('gel', 'Gel', 46) }), rev({ before: entry('gel', 'Gel', 46), after: entry('gel', 'Gel', 48) })];
     const [c, ...more] = changesOf(pending({ changed: [{ kind: 'entry', id: 'gel', title: 'Gel', type: 'manicure' }] }), [...revs].reverse(), LIVE, [prices]);
     expect(more).toEqual([]);
-    expect(c).toMatchObject({ kind: 'item', title: 'Gel', undo: revs[0]!.id, details: [{ label: 'Price', as: 'money', before: 45, after: 48 }] });
+    expect(c).toMatchObject({ kind: 'item', title: 'Gel', undo: [revs[0]!.id], details: [{ label: 'Price', as: 'money', before: 45, after: 48 }] });
     expect(tell([c!])).toEqual([{ k: 'log.prices', v: { n: 1, type: 'Manicures' }, kind: 'item' }]);
   });
   it('the settings are several things, and each goes back alone, exactly', () => {
@@ -44,8 +44,8 @@ describe('in words', () => {
     const kim = { actor: 'Kim', who: { id: 'per_kim', name: 'Kim' } };
     const revs = [rev({ entity: 'page', entityId: 'team', change: 'create', after: page([]) }), rev({ entity: 'section', entityId: 'team-1', change: 'create', after: '<h1>Team</h1>' }),
       rev({ entity: 'page', entityId: 'team', after: page(['team-1']) }), rev({ entity: 'section', entityId: 'team-1', after: '<h1>Our team</h1>', ...kim }), rev({ entity: 'section', entityId: 'home-9', change: 'create', after: '<p>New</p>' })];
-    const list = changesOf(pending({ added: [{ kind: 'page', id: 'team', title: 'Team', locale: 'vi' }, { kind: 'section', id: 'team-1', title: 'Team' }, { kind: 'section', id: 'home-9', title: 'Home' }] }), [...revs].reverse(), LIVE);
-    expect(list.map((c) => [c.key, c.title, c.locale, c.who!.name, c.undo])).toEqual([['section:home-9', 'Home', undefined, 'Dana', revs[4]!.id], ['page:team', 'Team', 'vi', 'Kim', revs[0]!.id]]);
+    const list = changesOf(pending({ added: [{ kind: 'page', id: 'team', title: 'Team', locale: 'vi' }, { kind: 'section', id: 'team-1', title: 'Team', on: 'page:team' }, { kind: 'section', id: 'home-9', title: 'Home', on: 'page:home' }] }), [...revs].reverse(), LIVE);
+    expect(list.map((c) => [c.key, c.title, c.locale, c.who!.name, c.undo])).toEqual([['section:home-9', 'Home', undefined, 'Dana', [revs[4]!.id]], ['page:team', 'Team', 'vi', 'Kim', [revs[0]!.id, revs[1]!.id]]]);
   });
   it('a picture is a picture, a font has its name, and a colour is a colour: never a path or an id', () => {
     const look = (primary: string, family: string) => JSON.stringify({ colors: { primary, ink: '#111' }, fonts: { heading: { family }, body: { family: 'inter' } }, shape: { button: 'round' }, space: { section: '4rem' } });
@@ -57,7 +57,7 @@ describe('in words', () => {
     ].reverse(), LIVE);
     expect(Object.fromEntries(list.map((c) => [c.key, c.details]))).toEqual({
       'media:nails/a.jpg': [{ as: 'picture', after: '/media/nails/a.jpg' }],
-      'tokens:tokens': [{ label: 'primary', as: 'colour', before: '#aa0000', after: '#00aa00' }, { key: 'hist.font.heading', as: 'text', before: 'Inter', after: 'Playfair Display' }],
+      'tokens:tokens': [{ key: 'design.color.primary', as: 'colour', before: '#aa0000', after: '#00aa00' }, { key: 'hist.font.heading', as: 'text', before: 'Inter', after: 'Playfair Display' }],
       'section:home-1': [{ key: 'area.section', as: 'text', before: 'Hi', after: 'Hello' }, { as: 'picture', before: '/media/a.jpg', after: '/media/b.jpg' }],
     });
   });
@@ -149,15 +149,14 @@ describe('the panel', () => {
     const { sent } = open(null, { list: pending({ changed: [gel] }), revisions });
     await press('Publish');
     await press('Undo: Gel');
-    await waitFor(() => expect(sent('revisions.revert')).toEqual([{ id: revisions[0]!.id, force: true }]));
+    await waitFor(() => expect(sent('revisions.revert')).toEqual([{ id: revisions[0]!.id, force: true, keepSections: true }]));
   });
   it('what was taken back stays in its place and can be put back; the screen behind reads again, and a second tap takes nothing else', async () => {
     const dip = { ...gel, id: 'dip', title: 'Dip' };
     const both = [rev({ entityId: 'dip', before: entry('dip', 'Dip', 50), after: entry('dip', 'Dip', 55) }), ...revisions];
     const renew = vi.fn(async () => {});
     const { sent, now } = open(null, { list: pending({ changed: [gel, dip] }), revisions: both, renew, answer: (name, input) => {
-      if (name === 'revisions.revert') { now.list = pending({ changed: input.id > 900 ? [gel, dip] : [dip], review: `r${input.id}` }); return { revision: input.id > 900 ? 903 : 901 }; }
-      if (name === 'revisions.get') return { id: input.id, sameCommand: [{ id: 902 }] };
+      if (name === 'revisions.revert') { now.list = pending({ changed: input.id > 900 ? [gel, dip] : [dip], review: `r${input.id}` }); return { revision: input.id > 900 ? 903 : 901, with: [{ revision: 902 }] }; }
       return undefined;
     } });
     await press('Publish');
@@ -168,14 +167,14 @@ describe('the panel', () => {
     fireEvent.click(arrow);
     const again = await screen.findByRole('button', { name: 'Put it back: Gel' });
     await waitFor(() => expect(renew).toHaveBeenCalledOnce());
-    expect(sent('revisions.revert')).toEqual([{ id: revisions[0]!.id, force: true }]);
+    expect(sent('revisions.revert')).toEqual([{ id: revisions[0]!.id, force: true, keepSections: true }]);
     expect([order(), again.closest('li')!.textContent]).toEqual([before, expect.stringContaining('Undone.')]);
     expect(screen.queryByRole('button', { name: 'Undo: Gel' })).toBe(null);
     await screen.findByRole('button', { name: 'Publish 1 change' });
     await waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(again);
     await screen.findByRole('button', { name: 'Undo: Gel' });
-    expect(sent('revisions.revert').slice(1)).toEqual([{ id: 901 }, { id: 902 }]);
+    expect(sent('revisions.revert').slice(1)).toEqual([{ id: 901, with: [902], force: false, keepSections: true }]);
     await screen.findByRole('button', { name: 'Publish 2 changes' });
   });
   it('the last one taken back: everything is live, and it can still be put back', async () => {

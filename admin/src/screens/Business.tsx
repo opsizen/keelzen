@@ -13,7 +13,7 @@ import { replaceRoute, siteHref, useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { LANGS, loadDict, useI18n } from '../i18n';
 import { FormModal } from '../ui/FormModal';
-import { Btn, Card, Field, Icon, PageHead, Saver, Tag, useLoad, useToast } from '../ui/kit';
+import { Btn, Card, Field, Icon, PageHead, Refused, Saver, Tag, useLoad, useToast } from '../ui/kit';
 import { LinkPick, useTargets } from '../ui/LinkPick';
 import { LivePage, usePageHtml } from '../ui/LivePage';
 import { Drop } from '../ui/parts';
@@ -129,7 +129,7 @@ export default function Business() {
             </Card>
           </div>
         </fieldset>
-        {refusal.form && <p className="note bad" role="alert" tabIndex={-1}><Icon name="warn" /><span>{refusal.form}</span></p>}
+        <Refused errs={refusal} />
         {dirty && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={drop} onSave={() => void save()} />}
       </div>
       <Look f={f} stored={stored} version={site.info!.version ?? ''} />

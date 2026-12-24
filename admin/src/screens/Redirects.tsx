@@ -4,6 +4,7 @@ import { ApiError } from '../lib/api';
 import { useUnsaved } from '../lib/editing';
 import { useLiveMaybe } from '../lib/live';
 import { isOutside, pathOf, readLines, targetOf, type Address, type Redirect } from '../lib/redirects';
+import { detailsOf, told } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Btn, Empty, ErrorBox, Field, Icon, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
@@ -187,11 +188,11 @@ function Paste({ all, pages, onClose, onDone, onSome }: { all: Redirect[]; pages
   const have = new Set(all.map((r) => r.from));
   const save = async () => {
     const bad = await create(async () => {
-      const out: { line: string; error: string }[] = [];
+      const out: { line: string; error: ApiError }[] = [];
       for (let i = 0; i < good.length; i += 200) {
         const part = good.slice(i, i + 200);
         const { results } = await site.call<{ results: OpResult[] }>('batch', { stopOnError: false, ops: part.map(({ from, to, code }) => ({ cmd: 'redirects.set', input: { from, to, code } })) });
-        results.forEach((r, k) => { if (!r.ok) out.push({ line: part[k]!.text, error: r.error.message }); });
+        results.forEach((r, k) => { if (!r.ok) out.push({ line: part[k]!.text, error: new ApiError(r.error) }); });
       }
       return out;
     }, '');
@@ -200,7 +201,7 @@ function Paste({ all, pages, onClose, onDone, onSome }: { all: Redirect[]; pages
     if (!bad.length) return onDone();
     // What the server refused stays, to be repaired and sent again.
     setText(bad.map((b) => b.line).join('\n'));
-    refuse(t('redirects.refused', { what: [...new Set(bad.map((b) => b.error))].slice(0, 3).join(' ') }));
+    refuse(t('redirects.refused', { what: [...new Set(bad.map((b) => told(b.error, t)))].slice(0, 3).join(' ') }), bad.map((b) => detailsOf(b.error, t)).find(Boolean));
     onSome();
   };
   const note = (l: (typeof lines)[number]) => (l.problem ? <Tag kind="warn">{t('redirects.p.' + l.problem)}</Tag> : !isOutside(l.to) && pages.size && !pages.has(pathOf(l.to)) ? <Tag kind="warn">{t('redirects.missing')}</Tag> : have.has(l.from) ? <Tag>{t('redirects.replaces')}</Tag> : null);

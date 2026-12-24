@@ -54,7 +54,8 @@ same shape. It is 2.75rem high; the stylesheet of the site changes that with `.k
 
 - Only an element that a script of the site defines can be the logo, and it needs a picture from the media library.
 - It takes the scope `design` to choose it, like every change of the logo, and `admin` to set the script.
-- When the script is deleted the header shows the picture again, and `validate` says so. `"element":null` takes the element out.
+- When the script is deleted the header shows the picture again, and `validate` says so. You change the picture and its text as before;
+  `"element":null` takes the element out.
 
 ## Who may do what
 

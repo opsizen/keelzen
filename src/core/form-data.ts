@@ -108,8 +108,13 @@ export function unapprovedRecipients(def: FormDef, site: Site): string[] {
 
 const named = (list: string[]) => list.map((x) => `"${x}"`).join(', ');
 
+/** A remark on something that was done: `text` for agents, `note` for a screen, which says it in the words and the language of its reader. */
+export interface Remark { text: string; note: { code: string } & Record<string, string | string[]> }
+/** Remarks as they stand in the answer of a command. */
+export const remarks = (list: Remark[]) => (list.length ? { warnings: list.map((x) => x.text), notes: list.map((x) => x.note) } : {});
+
 /** What to say when these forms name other recipients than those who get their leads. */
-export function formRecipientWarnings(site: Site, ids: string[]): string[] {
+export function formRecipientRemarks(site: Site, ids: string[]): Remark[] {
   const forms = site.forms();
   return ids.flatMap((id) => {
     const def = forms.get(id);
@@ -117,16 +122,16 @@ export function formRecipientWarnings(site: Site, ids: string[]): string[] {
     const own = def.notify?.to ?? [], to = recipientsFor(def, site);
     if (sameRecipients(own.length ? own : defaultRecipients(site), to)) return [];
     const approve = JSON.stringify({ id, patch: { notify: own.length ? { to: own } : null } });
-    return [`Form "${id}" names ${named(own) || 'no recipients of its own'} now, but its leads still go to ${named(to) || 'nobody'}: who gets them changes only with an admin token, forms.update ${approve}.`];
+    return [{ note: { code: 'form_recipients', form: id, ...(def.kind ? { kind: def.kind } : {}) }, text: `Form "${id}" names ${named(own) || 'no recipients of its own'} now, but its leads still go to ${named(to) || 'nobody'}: who gets them changes only with an admin token, forms.update ${approve}.` }];
   });
 }
 
 /** What to say when the business email was changed and leads still go to the one before. */
-export function leadEmailWarnings(site: Site): string[] {
+export function leadEmailRemarks(site: Site): Remark[] {
   const s = site.settings();
   const now = businessEmail(s), to = fallbackRecipient(site);
   if (s.notifications?.to?.length || now === to) return [];
-  return [`business.email is ${now ? `"${now}"` : 'empty'} now, but leads still go to ${to ? `"${to}"` : 'nobody'}: who gets them changes only with an admin token, notifications.set {"to":${now ? 'null} (null = the business email as it is now)' : '["owner@example.com"]}'}.`];
+  return [{ note: { code: 'leads_elsewhere', now, to }, text: `business.email is ${now ? `"${now}"` : 'empty'} now, but leads still go to ${to ? `"${to}"` : 'nobody'}: who gets them changes only with an admin token, notifications.set {"to":${now ? 'null} (null = the business email as it is now)' : '["owner@example.com"]}'}.` }];
 }
 
 /** Who gets the leads of a form without recipients of its own: notifications.to as set now, else the business email (fallbackRecipient). */

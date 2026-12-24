@@ -3,7 +3,9 @@
 import { useState, type ReactNode } from 'react';
 import { hasScope } from '../lib/api';
 import { langName, upper } from '../lib/langs';
-import { blocks, type Change, type Detail } from '../lib/log';
+import { areaKey, saves, type Detail } from '../lib/details';
+import { blocks, type Change } from '../lib/log';
+import { shownMenus } from '../lib/menu';
 import { useSession, useSite } from '../lib/session';
 import type { Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
@@ -11,37 +13,45 @@ import { Icon, Tag } from './kit';
 import { Diff, Face, Tile, useWho } from './parts';
 import './Pieces.css';
 
-const KEYS = new Set(['log.title', 'log.shown', 'log.date', 'log.order', 'log.address']);
-/** These have no title, only a name of their own, which stands after what they are: "Component: hero". */
-const BY_NAME = new Set(['component', 'type', 'form', 'redirect', 'font', 'script']);
+/** Their names say little alone and stand after what they are: "Script: A bell", "Menu: At the top". */
+const BEHIND = new Set(['component', 'script', 'redirect', 'menu']);
 const FEW = 5;
 /** The colours that make a site look the way it does come first. */
-const FIRST = ['primary', 'accent', 'surface-dark', 'surface-alt', 'ink', 'border'];
-const rank = (d: Detail) => (FIRST.indexOf(d.label ?? '') + 1 || 99);
+const FIRST = ['primary', 'accent', 'surface-dark', 'surface-alt', 'ink', 'border'].map((role) => `design.color.${role}`);
+const rank = (d: Detail) => (FIRST.indexOf(d.key ?? '') + 1 || 99);
 
+/** What a change is about, in words; a record that has only an id is called by what it is. */
 export function usePieceName() {
   const t = useT();
-  return (p: Pick<Change, 'title' | 'area' | 'key'>) => {
-    const area = t('area.' + (p.area ?? 'settings'));
-    return p.title ?? (BY_NAME.has(p.area!) ? t('common.pair', { label: area, value: p.key.slice(p.key.indexOf(':') + 1) }) : area);
+  const { top, foot } = shownMenus(useSite().info!.settings);
+  return (p: Pick<Change, 'title' | 'called' | 'area' | 'key' | 'act' | 'section'>) => {
+    const area = t(areaKey(p.area));
+    if (p.area === 'section' && p.act !== 'changed' && p.title) return p.section ? t('log.sectionOf', { name: p.section, page: p.title }) : t('log.someSection', { page: p.title });
+    const menu = p.area === 'menu' && p.key.split(':')[1];
+    const own = menu ? (menu === top ? t('menus.top') : menu === foot ? t('menus.foot') : undefined) : p.called ? t(p.called) : p.title;
+    return !own ? area : BEHIND.has(p.area!) ? t('common.pair', { label: area, value: own }) : own;
   };
 }
 /** Whether this person may take the change back. */
 export function useMayUndo() {
   const s = useSession();
-  return (p: Change) => (p.patch ? s.can('site.update') : p.undo !== undefined && s.can('revisions.revert')) && hasScope(s.me.scopes, p.needs ?? 'content');
+  return (p: Change) => (p.patch ? s.can(saves(p.patch)[0]) : p.undo !== undefined && s.can('revisions.revert')) && hasScope(s.me.scopes, p.needs ?? 'content');
 }
 
 /** The old and the new values of one change. */
 export function Details({ of, name = '' }: { of: Detail[]; name?: string }) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const many = useSite().info!.settings.locales.length > 1;
   const colours = of.filter((d) => d.as === 'colour').sort((a, b) => rank(a) - rank(b)).slice(0, 6);
-  const label = (d: Detail) => (d.key ? t(d.key) : d.label && KEYS.has(d.label) ? t(d.label) : d.label);
+  const label = (d: Detail) => {
+    const own = d.key ? t(d.key) : d.label, language = many && d.locale && upper(langName(d.locale, lang), lang);
+    return own && language ? t('settings.inLanguage', { label: own, language }) : own || language;
+  };
   return (
     <>
       {of.filter((d) => d.as !== 'colour').map((d, i) => <div key={i} className="ch-d">{label(d) && label(d) !== name && <small>{label(d)}</small>}{(d.before ?? d.after) !== undefined && <Diff detail={d} />}</div>)}
       {colours.length > 0 && (
-        <div className="sw-row">{(['before', 'after'] as const).map((side) => <span key={side} role="img" aria-label={colours.map((d) => String(d[side] ?? '')).join(' ')}>{colours.map((d, i) => <i key={i} title={t('common.pair', { label: d.label ?? '', value: String(d[side] ?? '') })} style={{ background: String(d[side] ?? 'none') }} />)}</span>)}</div>
+        <div className="sw-row">{(['before', 'after'] as const).map((side) => <span key={side} role="img" aria-label={colours.map((d) => String(d[side] ?? '')).join(' ')}>{colours.map((d, i) => <i key={i} title={t('common.pair', { label: d.key ? t(d.key) : '', value: String(d[side] ?? '') })} style={{ background: String(d[side] ?? 'none') }} />)}</span>)}</div>
       )}
     </>
   );

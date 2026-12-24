@@ -76,7 +76,7 @@ function Edit({ form, onClose, onSaved }: { form: FormRow; onClose: () => void; 
   return (
     <FormModal wide dirty={!same(f, was)} errs={errs} title={form.kind === 'custom' ? form.id : t('forms.kind.' + form.kind)} onClose={onClose} footer={can && <Btn kind="pri" busy={busy} disabled={!f || same(f, was)} onClick={() => void save()}>{t('common.save')}</Btn>}>
       {load.error ? <ErrorBox error={load.error} onRetry={load.reload} /> : !f ? <Loading /> : <>
-        <table className="tbl fold">
+        <div className="tbl-w"><table className="tbl fold">
           <thead><tr><th>{t('forms.question')}</th><th>{t('forms.answer')}</th><th>{t('forms.must')}</th></tr></thead>
           <tbody>{f.fields.map((x, i) => x.type !== 'hidden' && (
             <tr key={x.name}>
@@ -85,7 +85,7 @@ function Edit({ form, onClose, onSaved }: { form: FormRow; onClose: () => void; 
               <td><Switch on={!!x.required} disabled={!can} label={t('forms.mustOf', { name: loc(x.label, locale) })} onChange={(on) => field(i, { required: on })} /> <span className="only-phone sub">{t('forms.must')}</span></td>
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
         <div className="grid g2">
           <Field label={t('forms.button')}><input className="inp" readOnly={!can} value={loc(f.submitLabel, locale)} onChange={(e) => setF({ ...f, submitLabel: put(f.submitLabel, e.target.value) })} /></Field>
           <Field label={t('forms.success')}><textarea className="inp grows" rows={2} readOnly={!can} value={loc(f.success, locale)} onChange={(e) => setF({ ...f, success: put(f.success, e.target.value) })} /></Field>

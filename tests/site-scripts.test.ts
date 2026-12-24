@@ -504,6 +504,12 @@ describe('an element as the logo of the header', () => {
     const html = await (await env!.get('/')).text();
     expect(brand(html)).toMatch(/^<a class="kzh-brand" href="\/"><img [^>]*><\/a>$/);
     expect((await env!.run('site.update', { patch: { tagline: 'Since noon' } }, actor('design'))).ok).toBe(true);
+    // The logo itself too, also when the element that is there already comes with it. Only another element needs a script, and the error names the way out.
+    await env!.ok('media.upload', { path: 'other.svg', data: svg(200, 100) });
+    for (const logo of [{ alt: 'Example Bakery' }, { src: '/media/other.svg' }, { src: '/media/logo.svg', alt: 'The bakery', element: 'my-logo' }]) expect((await setElement(logo)).data?.settings.logo, JSON.stringify(logo)).toMatchObject({ ...logo, element: 'my-logo' });
+    const refused = (await setElement({ alt: 'Not saved', element: 'my-mark' })).error;
+    expect([refused.code, refused.field, refused.fix.includes('"element":null')]).toEqual(['element_undefined', 'patch.logo.element', true]);
+    expect((await env!.ok('site.get')).settings.logo).toEqual({ src: '/media/logo.svg', alt: 'The bakery', element: 'my-logo' });
     expect((await setElement({ element: null })).ok).toBe(true);
     expect((await env!.ok('validate')).warnings.filter((w: any) => w.code === 'element_undefined')).toEqual([]);
   });

@@ -29,7 +29,7 @@ describe('MCP over HTTP', () => {
     const list = await call('tools/list');
     const names: string[] = list.result.tools.map((t: { name: string }) => t.name);
     for (const n of ['pages_create', 'sections_create', 'sections_patch', 'tokens_update', 'media_upload', 'publish', 'rollback', 'validate', 'site_guide']) expect(names).toContain(n);
-    expect(names).not.toContain('site_create'); // instance commands are hidden from site tokens
+    expect(names).not.toContain('site_create'); // it needs admin
     const tool = async (name: string, args: unknown) => {
       const r = await call('tools/call', { name, arguments: args });
       expect(r.result.isError, JSON.stringify(r.result.structuredContent)).toBe(false);

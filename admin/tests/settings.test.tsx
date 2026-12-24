@@ -45,11 +45,13 @@ describe('the logo', () => {
     await save(1, saved);
     expect(saved()[0].logo).toEqual({ src: null, alt: null, element: null });
   });
-  it('keeps that script when something else is saved', async () => {
+  it('keeps that script when something else is saved, and does not send it: it may be gone by then', async () => {
     const { saved } = open({ logo });
     write(field('Name of the website'), 'New name');
+    write(field('What the logo shows, in words'), 'A leaf');
     await save(1, saved);
-    expect(saved()[0]).toMatchObject({ name: 'New name', logo });
+    expect(saved()[0].name).toBe('New name');
+    expect(saved()[0].logo).toEqual({ src: '/media/logo.svg', alt: 'A leaf' });
   });
   it('another picture takes the place of the script', async () => {
     const { saved } = open({ logo }, { answers: { 'media.list': { media: [{ path: 'b.svg', src: '/media/b.svg', mime: 'image/svg+xml', size: 1, sha: 'x', alt: 'A leaf' }] } } });

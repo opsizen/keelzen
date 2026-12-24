@@ -6,7 +6,7 @@ import { whatOf, type Lead } from '../lib/request';
 import { go, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
-import { Btn, Empty, ErrorBox, Icon, Loading, PageHead, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, Empty, ErrorBox, Icon, Loading, PageHead, Support, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { Drawing, Drop, Face } from '../ui/parts';
 import './Requests.css';
 
@@ -123,7 +123,7 @@ function One({ id, known, set, del, spam }: { id: string; known?: Lead; set: (l:
         {phone && <a className="btn pri" href={`tel:${phone}`}><Icon name="call" size={17} />{w.phone}</a>}
         {w.email && <a className="btn" href={`mailto:${w.email}`}><Icon name="mail" size={17} />{t('req.write')}</a>}
       </div>
-      {failed && <div className="note warn"><Icon name="mail" /><div className="grow"><b>{t(failed)}</b><p>{l.notify!.error}</p></div>{s.can('leads.renotify') && <Btn small onClick={resend}>{t('leads.resend')}</Btn>}</div>}
+      {failed && <div className="note warn"><Icon name="mail" /><div className="grow"><b>{t(failed)}</b><Support text={l.notify!.error!} /></div>{s.can('leads.renotify') && <Btn small onClick={resend}>{t('leads.resend')}</Btn>}</div>}
       {(w.what || w.when) && <div className="grid g3 wish"><div><small>{t('req.wants')}</small><b>{w.what || '–'}</b></div>{w.when && <div><small>{t('req.when')}</small><b>{w.when}</b></div>}</div>}
       {w.text && <blockquote className="said">{w.text}</blockquote>}
       {more.length > 0 && <dl className="meta">{more.map((r) => <div key={r.name}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>}

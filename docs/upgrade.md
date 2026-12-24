@@ -13,11 +13,12 @@ When a site needs something that Keelzen cannot do with data and settings, that 
 ## On Cloudflare Workers
 
 You need a checkout of the release and a key of the website: in its admin open **Assistants & keys**, up to 1.0.3 **Agents & tokens**, and
-make one that may only read. Give it in the variable `KEELZEN_TOKEN`, not in the command, which the terminal remembers.
+make one that may only read. Give it in the variable `KEELZEN_TOKEN`, not in the command, which the terminal remembers. Write the number of the
+version you want for `X.Y.Z`; the [list of releases](https://github.com/opsizen/keelzen/releases) has it.
 
 ```sh
 git fetch --tags
-git checkout v1.0.3
+git checkout vX.Y.Z
 npm ci
 export KEELZEN_TOKEN=kz_...          # PowerShell: $env:KEELZEN_TOKEN = "kz_..."
 npm run deploy:workers -- --name my-site --upgrade
@@ -140,5 +141,5 @@ warns before it starts, and `--rollback` refuses with the reason. Then only a ba
 
 ## Which version runs
 
-`GET /_kz/health` with `Authorization: Bearer <key>` answers `{"ok":true,"version":"1.0.3","database":{"oldest":"1.0.0"},"adminToken":true}`, where `oldest` is the release up to which
+`GET /_kz/health` with `Authorization: Bearer <key>` answers `{"ok":true,"version":"X.Y.Z","database":{"oldest":"1.0.0"},"adminToken":true}`, where `oldest` is the release up to which
 the way back is open, and `adminToken` says whether there is a key with the right **admin**. MCP tells the version when an agent connects. Strangers are not told: `/healthz` only says that the server is up.

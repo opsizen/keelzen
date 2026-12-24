@@ -149,7 +149,7 @@ define({
     for (const [id, want] of Object.entries(TYPES)) {
       const have = types.get(id);
       const why = have && mismatch(have, want);
-      if (why) fail('type_exists', `The site has an item type "${id}" that is not the one of the blog: ${why}. Nothing was changed.`, `Give it this definition with types.set if its entries fit, or move its entries to a type with another id and delete it (types.delete); then run blog.setup again. Definition: ${JSON.stringify({ id, def: want })}`);
+      if (why) fail('type_exists', `The site has an item type "${id}" that is not the one of the blog: ${why}. Nothing was changed.`, `Give it this definition with types.set if its entries fit, or move its entries to a type with another id and delete it (types.delete); then run blog.setup again. Definition: ${JSON.stringify({ id, def: want })}`, undefined, { name: have!.name });
     }
     for (const [id, want] of Object.entries(TYPES)) {
       if (!types.has(id)) ctx.site.putType(by, id, want);

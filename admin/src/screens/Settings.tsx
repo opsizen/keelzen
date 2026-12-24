@@ -5,6 +5,7 @@ import { api, ApiError, hasScope } from '../lib/api';
 import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
 import { useLiveMaybe } from '../lib/live';
 import { currencies, currencyNames, hostOf, isLanguage, languageNames, LANGUAGES, timeIn, timeZones } from '../lib/places';
+import { Said } from '../lib/refused';
 import { goSaved, href, useRoute } from '../lib/router';
 import { cleanHref } from '../lib/sectionText';
 import { useSession, useSite } from '../lib/session';
@@ -66,7 +67,7 @@ export default function Settings() {
   };
   const profiles = () => f.profiles.split('\n').map((x) => x.trim()).filter(Boolean).map((address) => {
     const to = cleanHref(address);
-    if (!/^https?:\/\/./i.test(to)) throw new ApiError({ code: 'invalid_input', message: t('settings.profilesBad', { address }), field: 'business.sameAs' });
+    if (!/^https?:\/\/./i.test(to)) throw new Said(t('settings.profilesBad', { address }), 'business.sameAs');
     return to;
   });
   const save = async (e?: React.FormEvent) => {
@@ -78,8 +79,8 @@ export default function Settings() {
         const links = profiles();
         return await update({
           name: f.name.trim(), tagline: written(f.tagline), icon: f.icon || null,
-          // An element of a script that draws the logo needs the picture, so both go together.
-          logo: f.logo ? { src: f.logo, alt: f.logoAlt.trim() || null, element: f.logoElement || null } : { src: null, alt: null, element: null },
+          // An element of a script that draws the logo needs the picture, so it goes with it. Nobody chooses one here: one that stays is not sent.
+          logo: f.logo ? { src: f.logo, alt: f.logoAlt.trim() || null, ...(f.logoElement ? {} : { element: null }) } : { src: null, alt: null, element: null },
           locales: f.locales, defaultLocale: f.defaultLocale, timezone: f.timezone.trim(), currency: f.currency || null,
           footer: { note: f.note }, business: { sameAs: links.length ? links : null }, notFound: notFound(), pageTransitions: f.pageTransitions || null,
           ...(f.main !== stored.main || f.redirect !== stored.redirect ? { primaryDomain: f.main || null, redirectToPrimary: f.redirect || null } : {}),

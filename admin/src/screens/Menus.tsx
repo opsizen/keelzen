@@ -6,7 +6,8 @@ import { writeFooter, writeHeader } from '../lib/chrome';
 import { useClash } from '../lib/clash';
 import { useSaveKey, useUnsaved } from '../lib/editing';
 import { langName } from '../lib/langs';
-import { endOf, inLanguage, itemsOf, newRow, place, removeRow, rowsOf, step, type Row, type Way } from '../lib/menu';
+import { endOf, inLanguage, itemsOf, newRow, place, removeRow, rowsOf, shownMenus, step, type Row, type Way } from '../lib/menu';
+import { useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useSteps } from '../lib/steps';
 import { useI18n } from '../i18n';
@@ -37,18 +38,23 @@ export default function Menus() {
   const mayOverwrite = useClash();
   const targets = useTargets();
   const st = site.info?.settings;
-  const menuIn = (part: unknown, usual: string) => (part as { menu?: string } | undefined)?.menu ?? usual;
-  const top = menuIn(st?.header, 'main'), foot = menuIn(st?.footer, 'footer');
+  const { top, foot } = shownMenus(st);
   const main = st?.defaultLocale ?? site.locale;
   const canEdit = s.can('menus.set');
   const data = useLoad(() => site.call<{ menus: Menu[] }>('menus.list'), [site.slug]);
   const [name, setName] = useState(top);
+  // A link names the menu that somebody should look at, like the one from what stops a publish.
+  const { parts: [, , , asked, askedIn] } = useRoute();
+  useEffect(() => {
+    if (asked) setName(asked);
+    if (askedIn && askedIn !== site.locale) site.setLocale(askedIn);
+  }, [asked, askedIn]); // eslint-disable-line react-hooks/exhaustive-deps
   const again = () => { data.reload(); site.reload(); };
   const { offer, bar } = useUndoBar(again);
   /** Changed menus by name and language, so that another tab does not lose them. */
   const edits = useSteps<Edits>({});
   const [wrong, setWrong] = useState<Mistakes>({});
-  const [refusal, setRefusal] = useState('');
+  const [refusal, setRefusal] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const [naming, setNaming] = useState(false);
   /** The row that somebody works at: its item shows its sub-items in the picture of the header. */
@@ -78,7 +84,7 @@ export default function Menus() {
   const unsaved = (key: string) => !!edits.now[key] && !same(itemsOf(edits.now[key]), itemsOf(rowsAt(key)));
   const changed = Object.keys(edits.now).filter(unsaved);
   useUnsaved(changed.length > 0);
-  useEffect(() => { setWrong({}); setRefusal(''); setAtRow(undefined); }, [at]);
+  useEffect(() => { setWrong({}); setRefusal(undefined); setAtRow(undefined); }, [at]);
   // Going back in another menu than the one that shows: that one comes up.
   const before = useRef(edits.now);
   useEffect(() => {
@@ -90,7 +96,7 @@ export default function Menus() {
 
   const save = async () => {
     if (busy || !changed.length || !canEdit) return;
-    setRefusal('');
+    setRefusal(undefined);
     for (const key of [at, ...changed.filter((k) => k !== at)]) {
       const bad = edits.now[key] ? mistakesOf(edits.now[key], t) : {};
       if (!Object.keys(bad).length) continue;
@@ -122,10 +128,10 @@ export default function Menus() {
       setWrong({});
       toast(t('list.saved'));
       site.reload();
-    } catch (e) { setRefusal(Object.values(fieldErrors(e, t))[0] ?? (e as Error).message); } finally { setBusy(false); }
+    } catch (e) { setRefusal(e); } finally { setBusy(false); }
   };
   useSaveKey(() => void save());
-  const drop = () => { edits.start({}); setWrong({}); setRefusal(''); data.reload(); };
+  const drop = () => { edits.start({}); setWrong({}); setRefusal(undefined); data.reload(); };
 
   // ---- the pictures ----
   const page = usePageHtml(site.locale === main ? '/' : `/${site.locale}`);
@@ -165,7 +171,7 @@ export default function Menus() {
           {look && wide && name === top && <p className="menu-look note warn"><Icon name="warn" /><span>{t('menus.tooWide')}</span></p>}
           {!look && <p className="note"><Icon name="info" /><span>{t('menus.unused')}</span></p>}
           {other && <p className="note"><Icon name="globe" /><span>{t('menus.fromOther', { language: langName(main, lang) })}</span></p>}
-          {refusal && <p className="note bad" role="alert"><Icon name="warn" /><span>{refusal}</span></p>}
+          {refusal ? <ErrorBox error={refusal} /> : null}
           <Card title={t('menus.items')} pad={false} actions={<><Waiting of={[`menu:${at}`]} />{canEdit && (edits.canUndo || edits.canRedo) && <span className="row">
             <button type="button" className="icon-btn" disabled={!edits.canUndo} aria-label={t('body.undo')} title={t('body.undo')} onClick={edits.undo}><Icon name="undo" size={17} /></button>
             <button type="button" className="icon-btn" disabled={!edits.canRedo} aria-label={t('body.redo')} title={t('body.redo')} onClick={edits.redo}><Icon name="redo" size={17} /></button>

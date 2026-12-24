@@ -3,12 +3,14 @@
 import { useState } from 'react';
 import { ApiError } from '../lib/api';
 import { useSiteFmt } from '../lib/fmt';
+import { saves } from '../lib/details';
 import { useLive } from '../lib/live';
 import { stories, type Change } from '../lib/log';
 import { useSession, useSite } from '../lib/session';
 import { siteHref } from '../lib/router';
 import { useT } from '../i18n';
-import { Btn, ErrorBox, Icon, useAction } from '../ui/kit';
+import { Notes, useNotes } from '../ui/Issues';
+import { Btn, ErrorBox, Icon, useAction, useToast } from '../ui/kit';
 import { Drawing, SidePanel, useSaid } from '../ui/parts';
 import { Pieces, Story, useMayUndo } from '../ui/Pieces';
 import { liveUrl } from './Shell';
@@ -20,6 +22,8 @@ function holdPlace() {
   main.style.minHeight = `${main.offsetHeight}px`;
   setTimeout(() => { main.style.minHeight = ''; }, 3000);
 }
+/** The answer of revisions.revert: the revision that put the first record back, and those of the others that went with it. */
+interface Reverted { revision?: number; with?: { revision: number }[] }
 const byTime = (a: Change, b: Change) => (b.at ?? '').localeCompare(a.at ?? '');
 
 export function ChangesPanel({ onClose }: { onClose: () => void }) {
@@ -28,6 +32,7 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const site = useSite();
   const fmt = useSiteFmt();
   const run = useAction();
+  const toast = useToast();
   const said = useSaid();
   const may = useMayUndo();
   const live = useLive();
@@ -37,10 +42,11 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   /** What the list was when a publish was refused because of it: what came since is marked. */
   const [again, setAgain] = useState<Map<string, string | undefined>>();
   const [error, setError] = useState<unknown>();
-  /** What was taken back here, with the revisions that did it. */
+  /** What was taken back here, with the revisions that did it; none for a part of the settings, which goes back by its values. */
   const [gone, setGone] = useState<{ change: Change; by: number[] }[]>([]);
   const goneOf = (c: Change) => gone.find((x) => x.change.key === c.key && x.change.at === c.at);
   const { pending } = live;
+  const stops = useNotes(live.errors);
   const changes = live.changes.filter((c) => !goneOf(c));
   const n = changes.length;
   // What somebody just made ready to go live stands on top, with the others of the same person after it.
@@ -56,13 +62,13 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
       void live.reload();
     } finally { setBusy(false); }
   };
-  /** Takes one back and says which revisions did that; none: it was like that already. */
-  const back = async (c: Change): Promise<number[]> => {
-    const id = c.patch ? await site.call('site.update', { patch: c.patch }).then(() => site.call<{ revisions: { id: number }[] }>('revisions.list', { entity: 'settings', limit: 1 })).then((r) => r.revisions[0]?.id)
-      : (await site.call<{ revision?: number }>('revisions.revert', { id: c.undo, force: true })).revision;
-    if (!id) return [];
-    const { sameCommand = [] } = await site.call<{ sameCommand?: { id: number }[] }>('revisions.get', { id });
-    return [id, ...sameCommand.map((x) => x.id)];
+  /** Puts the records of these revisions back, all or none; a page leaves the sections alone that are changes of their own. */
+  const revert = ([id, ...more]: number[], force: boolean) => site.call<Reverted>('revisions.revert', { id, force, keepSections: true, ...(more.length ? { with: more } : {}) });
+  /** Takes one back and says which revisions did that; undefined: it was like that already. */
+  const back = async (c: Change): Promise<number[] | undefined> => {
+    if (c.patch) { await site.call(...saves(c.patch)); return []; }
+    const r = await revert(c.undo!, true);
+    return r.revision ? [r.revision, ...(r.with ?? []).map((x) => x.revision)] : undefined;
   };
   // A second tap waits for the first: the list under the finger is read again before anything can be taken back.
   const work = async (what: () => Promise<void>) => {
@@ -75,10 +81,10 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   };
   // One after the other, the newest first, so that nothing is taken away while another change still needs it.
   const undo = (...list: Change[]) => work(async () => {
-    for (const c of list) if (may(c) && !goneOf(c)) { const by = await back(c); if (by.length) setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]); }
+    for (const c of list) if (may(c) && !goneOf(c)) { const by = await back(c); if (by) setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]); else toast(t('undo.already'), 'info'); }
   });
   const putBack = (c: Change) => work(async () => {
-    for (const id of goneOf(c)?.by ?? []) await site.call('revisions.revert', { id });
+    if (c.again) await site.call(...saves(c.again)); else await revert(goneOf(c)!.by, false);
     setGone((x) => x.filter((y) => y.change.key !== c.key));
   });
   const undone = (c: Change) => (goneOf(c) ? () => void putBack(c) : undefined);
@@ -98,7 +104,7 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
         <Btn kind="live" busy={busy} disabled={live.errors.length > 0} onClick={publish}>{t('panel.publish', { n })}</Btn>
       </>
     ) : <p className="hint">{t('panel.ask')}</p>}>
-      {live.errors.length > 0 && <div className="note bad"><Icon name="warn" /><div><b>{t('panel.stops', { n: live.errors.length })}</b><ul>{live.errors.slice(0, 5).map((e, i) => <li key={i}>{e.message}</li>)}</ul></div></div>}
+      {stops.length > 0 && <div className="note bad"><Icon name="warn" /><div className="grow"><b>{t('panel.stops', { n: stops.length })}</b><Notes of={stops} onGo={onClose} /></div></div>}
       {again && <div className="note warn" role="alert"><Icon name="info" /><span>{t('publish.again')}</span></div>}
       {error ? <ErrorBox error={error} /> : null}
       {told.map((story) => (

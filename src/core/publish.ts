@@ -65,7 +65,7 @@ function recordsOf(d: SiteData): Map<string, unknown> {
   return m;
 }
 
-/** Store the records of a view; returns their hashes. */
+/** Store the records of the draft; returns their hashes. */
 function storeManifest(site: Site, d: SiteData): Manifest {
   const stored = (key: string, value: any): unknown => {
     switch (key.split(':')[0]) {
@@ -75,6 +75,7 @@ function storeManifest(site: Site, d: SiteData): Manifest {
       case 'section': return storedHtml(value);
       case 'component': return storedComponent(value);
       case 'entry': return storedEntry(value);
+      case 'type': return site.storedType(key.slice('type:'.length));
       default: return value;
     }
   };
@@ -183,6 +184,8 @@ export interface PendingRecord {
   locale?: string;
   /** Item type of an entry. */
   type?: string;
+  /** For a section: what shows it, like "page:home" or "entry:first-article". */
+  on?: string;
   /** Saved after the review that was sent (checkReview). */
   sinceReview?: true;
 }
@@ -211,7 +214,7 @@ function describeRecord(key: string, value: unknown, d: SiteData): PendingRecord
     case 'entry': { const e = value as Entry; return { kind, id, title: e.title, locale: e.locale, type: e.type }; }
     case 'section': {
       const on = [...d.pages, ...d.entries].find((x) => x.status === 'published' && x.sections.includes(id));
-      return { kind, id, ...(on ? { title: on.title, locale: on.locale } : {}) };
+      return { kind, id, ...(on ? { title: on.title, locale: on.locale, on: `${'type' in on ? 'entry' : 'page'}:${on.id}` } : {}) };
     }
     case 'type': case 'font': return { kind, id, title: (value as ItemType | SiteFont).name };
     case 'menu': { const [name, locale] = id.split(':'); return { kind, id: name!, locale }; }
@@ -219,8 +222,12 @@ function describeRecord(key: string, value: unknown, d: SiteData): PendingRecord
   }
 }
 
-/** Content to compare: a page or entry that was saved again with nothing changed is the same, and an item type at another place in the lists. */
+/**
+ * Content to compare: a page or entry that was saved again with nothing changed is the same, and an item type at another place in the lists. Who gets
+ * the email about requests acts at once (notifications.set), so it never waits for a publish.
+ */
 function contentOf(key: string, value: unknown): string {
+  if (key === 'settings') return bodyOf({ ...(value as SiteData['settings']), notifications: undefined });
   if (key.startsWith('type:')) return bodyOf({ ...(value as ItemType), order: undefined });
   if (!/^(page|entry):/.test(key)) return bodyOf(value);
   const { updatedAt: _at, ...rest } = value as Page | Entry;
@@ -368,7 +375,7 @@ export function snapshots(site: Site, limit: number, before = Number.MAX_SAFE_IN
  * A record that a restore kept or removed. `slug`: a kept draft that had to give its address to a page or entry of the snapshot.
  * `parent`: a kept draft that is a top-level page now, because its parent is gone or is below it in the snapshot.
  */
-export interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string } }
+export interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string; title?: string } }
 /** `locales`: languages that stay on for the kept drafts written in them, although the snapshot does not have them. */
 export interface Restored extends ScriptsAnswer { kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[] }
 
@@ -528,11 +535,11 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
     const current = new Map([...have, ...lasting(now)].map((t) => [keyOf(t), t.value]));
     // Not checked: the drafts have made room above, and a snapshot in which two share an address must still come back. validate names them.
     site.asOne(() => settle(site, by, [...gone.map((t) => ({ ...t, value: undefined })), ...different([...wanted, ...of('section', copies), ...lasting({ ...d, settings })], (t) => current.get(keyOf(t)))]), { check: false });
-    const topped = new Map(pages.filter(moved).map((p) => [p.id, p.parent!]));
+    const topped = new Map(pages.filter(moved).map((p) => [p.id, p.parent!])), titles = new Map([...now.pages, ...d.pages].map((p) => [p.id, p.title]));
     const describe = (t: Target): RestoredRecord => ({
       ...describeRecord(keyOf(t), t.value, now),
       ...(slugs.has(keyOf(t)) ? { slug: slugs.get(keyOf(t))! } : {}),
-      ...(topped.has(t.id) && t.entity === 'page' ? { parent: { was: topped.get(t.id)! } } : {}),
+      ...(topped.has(t.id) && t.entity === 'page' ? { parent: { was: topped.get(t.id)!, title: titles.get(topped.get(t.id)!) } } : {}),
     });
     return {
       kept: [...of('page', byId(keptPages)), ...of('entry', byId(keptEntries)), ...of('section', copies), ...extra.values()].map(describe), removed: gone.map(describe),

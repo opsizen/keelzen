@@ -19,7 +19,8 @@ export function checkUnused(target: Entry, entries: Entry[], types: Map<string, 
   const translated = entries.some((x) => x.type === type && x.group === group && x.id !== id);
   const users = entries.filter((x) => x.id !== id && (!translated || x.locale === locale)
     && types.get(x.type)?.fields.some((f) => f.type === 'ref' && f.to === type && refGroups(x.fields[f.name]).includes(group)));
-  if (users.length) fail('entry_in_use', `"${target.title}" is used by ${users.length === 1 ? '1 entry' : `${users.length} entries`}: ${users.slice(0, 20).map((x) => `"${x.title}" (${x.id})`).join(', ')}${users.length > 20 ? ', …' : ''}.`, 'Take it out of their fields first (entries.update {id, fields}), or delete them.', 'id');
+  if (users.length) fail('entry_in_use', `"${target.title}" is used by ${users.length === 1 ? '1 entry' : `${users.length} entries`}: ${users.slice(0, 20).map((x) => `"${x.title}" (${x.id})`).join(', ')}${users.length > 20 ? ', …' : ''}.`, 'Take it out of their fields first (entries.update {id, fields}), or delete them.', 'id',
+    { title: target.title, total: users.length, users: users.slice(0, 20).map(({ id, title, type }) => ({ id, title, type })) });
 }
 
 /** Ref fields that point to an item type which is not there. */
@@ -33,7 +34,7 @@ export function checkRefTypes(before: Map<string, ItemType>, after: Map<string, 
   const { to, type } = lost[0]!;
   const users = lost.filter((x) => x.to === to);
   fail('type_in_use', `Item type "${to}" is needed by ${users.length === 1 ? 'a ref field' : `${users.length} ref fields`}: ${users.map((x) => `"${x.field}" of type "${x.type}"`).join(', ')}.`,
-    `First take the field out of "${type}", or let it point to another type ("to"): types.set with the whole definition.`);
+    `First take the field out of "${type}", or let it point to another type ("to"): types.set with the whole definition.`, undefined, { name: before.get(to)?.name ?? to });
 }
 
 /** Translation group of the entry that a group, id or slug names; a slug of `locale` goes before one of another locale. */

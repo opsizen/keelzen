@@ -1,6 +1,6 @@
 // Section and page editor against a server where somebody else saves in the same moment.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { applyOps } from '../../src/core/html/ops';
 import { ApiError } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
@@ -63,6 +63,15 @@ describe('section editor', () => {
     await type('By Kim', 'Agreed');
     await press(/^Save/);
     await waitFor(() => expect(db.html).toBe(section('Agreed', 'Text')));
+  });
+
+  it('shows after Discard what is stored now, also when it was taken back meanwhile', async () => {
+    const db = open(editor, () => {});
+    await type('Title', 'Mine');
+    db.html = section('Before', 'Text');
+    await press('Discard');
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }));
+    await screen.findByDisplayValue('Before');
   });
 
   it('puts an edit into the version of somebody who changed another text, each time one arrives', async () => {

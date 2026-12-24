@@ -1,6 +1,7 @@
 // The app: who is in (sign in, or open an invitation), and which screen the address shows. The frame around it is in shell/.
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, forgetMe, people, setUnauthorizedHandler, signedInAs, tokenStore, type Me } from './lib/api';
+import { Said } from './lib/refused';
 import { makeSession, SessionCtx, SiteProvider, useSession, useSite, type Session } from './lib/session';
 import { hasUnsaved, href, mayLeave, replaceRoute, siteHref, useRoute } from './lib/router';
 import { I18nCtx, initialLang, loadDict, makeFmt, saveLang, tagOf, translate, useT, type I18n } from './i18n';
@@ -79,7 +80,7 @@ function Gate() {
     // Whoever was in and is refused now: the session or token ended, or somebody signed in as another person in this browser.
     setUnauthorizedHandler(() => {
       if (hasUnsaved()) { setEnded(signedInAs()); return forgetMe(); }
-      setError(new ApiError({ code: 'unauthorized', message: t('auth.ended') }, 401));
+      setError(new Said(t('auth.ended')));
       leave();
     });
   }, [leave, t]);
@@ -102,7 +103,7 @@ function Gate() {
     const { site } = await api.whoami(token);
     if (!site || site === route.parts[1]) return;
     if (!token) await people.signOut();
-    throw new ApiError({ code: 'other_site', message: t('auth.otherSite', { site }) });
+    throw new Said(t('auth.otherSite', { site }));
   };
   if (state === 'checking') return <Loading />;
   if (state === 'login' || !session) return <Login initialError={error} onToken={start} onPassword={async (...typed) => { await people.signIn(...typed); await start(); }} />;
@@ -111,7 +112,7 @@ function Gate() {
       <Screens />
       {ended && (
         <Over onClose={async () => { if (await mayLeave()) leave(); }}>
-          <Login initialError={new Error(t('auth.again'))} keyFirst={ended === 'token'}
+          <Login initialError={new Said(t('auth.again'))} keyFirst={ended === 'token'}
             onToken={async (token, remember) => { await sameSite(token); await start(token, remember); }}
             onPassword={async (...typed) => { await people.signIn(...typed); await sameSite(); await start(); }} />
         </Over>
@@ -186,7 +187,7 @@ function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams 
     case 'people': el = <People site={site.slug} />; break;
     case 'agents': el = <Agents />; break;
     case 'settings': el = <Settings />; break;
-    default: el = <ErrorBox error={new Error(t('common.notFound'))} />;
+    default: el = <ErrorBox error={new Said(t('common.notFound'))} />;
   }
   // The menu leaves out what somebody may not change; an address of it, from a link or a bookmark, still shows it, and says who can.
   const need = needFor(screen);

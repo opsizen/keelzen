@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../src/lib/api';
 import { mayLeave } from '../src/lib/router';
-import { cut, headOf, lacksOf, placeOf, plainTitle, roomFor, seoOps, type SeoRow } from '../src/lib/seo';
+import { cut, headOf, lacksOf, plainTitle, roomFor, seoOps, type SeoRow } from '../src/lib/seo';
 import Seo from '../src/screens/Seo';
 import { press, stage, write } from './stage';
 
@@ -31,10 +31,9 @@ describe('what a page lacks', () => {
       { cmd: 'pages.update', input: { id: 'a', ifUpdatedAt: 'v1', seo: { title: null, noindex: null } } }, { cmd: 'entries.update', input: { id: 'b', ifUpdatedAt: 'v1', seo: { description: 'Text' } } },
     ]);
   });
-  it('reads the head of a page, and knows where a note leads', () => {
+  it('reads the head of a page', () => {
     expect(headOf('<title>A</title><meta name="description" content="B"><meta property="og:image" content="/c.png">')).toEqual({ title: 'A', text: 'B', image: '/c.png' });
     expect(headOf('<head><style>p{color:red}</style><title>A</title></head><body><title>B</title><p style="color:red">').title).toBe('A');
-    expect([placeOf('page:a', () => undefined), placeOf('section:s', () => 'a'), placeOf('redirect:/x', () => undefined), placeOf('other', () => undefined)]).toEqual([['pages', 'a'], ['pages', 'a', 'sections', 's'], ['redirects'], undefined]);
   });
 });
 

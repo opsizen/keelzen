@@ -6,6 +6,7 @@ import { fail } from '../core/errors.js';
 import { base64Decode, fileNameFor, randomHex, tryDecode } from '../core/util.js';
 import { sha256HexNative } from '../core/sha256.js';
 import { MAX_MEDIA_BYTES, MAX_PART_BYTES, MIME, extOf, isRaster, mediaKey, probeHeader, sniff, uploadLimits, validMediaPath, variantWidths } from '../core/media.js';
+import { isFilm } from '../core/video.js';
 import { vectorsInDocument } from '../core/html/safe.js';
 import { localeStr, type MediaItem, type Settings } from '../core/schema.js';
 import type { Platform } from '../core/platform.js';
@@ -42,10 +43,10 @@ export function withAlt(item: MediaItem, alt: AltInput, s: Settings, locale?: st
 /** Store bytes as a media item after type sniffing, SVG safety check and dimension probing. A file they replace is kept by its hash. */
 export async function storeMedia(platform: Platform, site: Site, body: Uint8Array, o2: { path: string; overwrite?: boolean; existing?: MediaItem; createdAt: string }): Promise<MediaItem> {
   if (body.length === 0) fail('empty_file', 'The file is empty.', 'Send a non-empty file.', 'data');
-  if (body.length > MAX_MEDIA_BYTES) fail('too_large', `The file is ${body.length} bytes; the limit is ${MAX_MEDIA_BYTES} bytes (15 MB).`, sniff(body)?.startsWith('video/') ? `Make it shorter or smaller: ${MAKE_MP4}` : 'Resize or compress it first.', 'data');
+  if (body.length > MAX_MEDIA_BYTES) fail('too_large', `The file is ${body.length} bytes; the limit is ${MAX_MEDIA_BYTES} bytes (15 MB).`, sniff(body)?.startsWith('video/') ? `Make it shorter or smaller: ${MAKE_MP4}` : 'Resize or compress it first.', 'data', { max: MAX_MEDIA_BYTES });
   const mime = sniff(body);
-  if (!mime) fail('unsupported_type', 'Only PNG, JPEG, GIF, WebP, AVIF, SVG, ICO, PDF, MP4 and WebM files are accepted.', `Convert the file to one of those types. A film (.mov, .mkv, .avi): ${MAKE_MP4} (leave out -an to keep the sound).`, 'data');
-  if (MIME[extOf(o2.path)] !== mime && !(mime === 'image/jpeg' && /^jpe?g$/.test(extOf(o2.path)))) fail('extension_mismatch', `The file is ${mime} but the path ends in .${extOf(o2.path)}.`, `Use the .${EXT_FOR[mime!]} extension.`, 'path');
+  if (!mime) fail('unsupported_type', 'Only PNG, JPEG, GIF, WebP, AVIF, SVG, ICO, PDF, MP4 and WebM files are accepted.', `Convert the file to one of those types. A film (.mov, .mkv, .avi): ${MAKE_MP4} (leave out -an to keep the sound).`, 'data', { film: isFilm(body) });
+  if (MIME[extOf(o2.path)] !== mime && !(mime === 'image/jpeg' && /^jpe?g$/.test(extOf(o2.path)))) fail('extension_mismatch', `The file is ${mime} but the path ends in .${extOf(o2.path)}.`, `Use the .${EXT_FOR[mime!]} extension.`, 'path', { is: EXT_FOR[mime!], ends: extOf(o2.path) });
   if (mime === 'image/svg+xml') {
     const v = vectorsInDocument(new TextDecoder().decode(body));
     if (v.length) fail('unsafe_svg', `The SVG contains active content (${v[0]!.code}).`, 'Export the SVG without scripts, event handlers or external links.', 'data');
@@ -145,7 +146,7 @@ define({
       const key = uploadPrefix(slug, upload) + String(i).padStart(4, '0');
       if (keys[i] !== key) fail('part_missing', `Part ${i} of upload "${upload}" is missing.`, `Send the part with index ${i}, then the last part again with done:true.`, 'index');
       const bytes = (await platform.ports.blob.get(key))!.body;
-      if (size + bytes.length > MAX_MEDIA_BYTES) fail('too_large', `The file is larger than ${MAX_MEDIA_BYTES} bytes (15 MB).`, 'Resize or compress it first.', 'data');
+      if (size + bytes.length > MAX_MEDIA_BYTES) fail('too_large', `The file is larger than ${MAX_MEDIA_BYTES} bytes (15 MB).`, 'Resize or compress it first.', 'data', { max: MAX_MEDIA_BYTES });
       whole.set(bytes, size);
       size += bytes.length;
     }

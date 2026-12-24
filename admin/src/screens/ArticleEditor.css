@@ -1,4 +1,4 @@
-/* Writing: a head that stays, a sheet of paper, and at the side what belongs to the article. Without room for the words how it stands only its dot shows. */
+/* Writing: a head that stays, a sheet of paper, and at the side what belongs to the article. How it stands has a line of its own on a phone; without room beside the buttons elsewhere only its dot shows. */
 .write{grid-template-columns:minmax(0,1fr) 340px}
 @container deck (min-width:1440px){.write{grid-template-columns:minmax(0,1fr) 400px}.write:has(.write-p){grid-template-columns:minmax(0,1fr) minmax(0,.8fr) 360px}}
 @container deck (max-width:900px){.write{grid-template-columns:minmax(0,1fr)}}
@@ -10,4 +10,4 @@
 .write-b .field:has(.rich-box)>.lbl{display:none}.write-b .rich-box>.seg{align-self:flex-end;border:0}.write-b .rich-box>.seg button{min-height:28px;padding:3px 10px;border:0;border-radius:var(--r-s)}.write-b .rich-box>.seg .on{background:var(--surface-2);color:var(--ink)}
 .side-w .box{padding:18px}.side-w .field:has(.cover) :is(.pic-thumb,.mono){display:none}.cover{width:100%;aspect-ratio:3/2;border-radius:var(--r);background:var(--surface-2)}
 @media (max-width:1180px){.write-h{margin-inline:-24px;padding-inline:24px}}
-@media (max-width:760px){.write-h{top:58px;gap:8px;margin:-18px -14px 0;padding:10px 14px}.write-h .back{min-width:32px;min-height:44px}.write-b{margin-inline:-2px;padding:22px 16px 40px}.title{font-size:27px}}
+@media (max-width:760px){.write-h{top:58px;flex-wrap:wrap;gap:4px 8px;margin:-18px -14px 0;padding:10px 14px}.write-h .back{min-width:32px;min-height:44px}.write-s.row{order:1;flex-basis:100%}.write-b{margin-inline:-2px;padding:22px 16px 40px}.title{font-size:27px}}

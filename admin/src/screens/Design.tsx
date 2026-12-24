@@ -6,10 +6,11 @@ import { useClash } from '../lib/clash';
 import { useSaveKey, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { AIR, facesOf, faultsOf, FONT_ROLES, isColour, lookCss, meet, near, PAIRS, patchOfLook, repaired, SHAPES, spaceOf, type Font, type FontRole, type Shape, type Tokens } from '../lib/look';
+import { remarksOf } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
 import { useSteps } from '../lib/steps';
 import { useT } from '../i18n';
-import { Btn, Card, ErrorBox, Field, fieldErrors, Icon, Loading, PageHead, Saver, Tag, useLoad, useToast } from '../ui/kit';
+import { Btn, Card, ErrorBox, Field, fieldErrors, Icon, Loading, PageHead, Saver, Support, Tag, useLoad, useToast } from '../ui/kit';
 import { useTargets } from '../ui/LinkPick';
 import { LivePage, usePageHtml } from '../ui/LivePage';
 import { Tabs } from '../ui/Tabs';
@@ -66,7 +67,7 @@ function Editor() {
   useUnsaved(dirty);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<'colors' | 'fonts' | 'shape'>('colors');
-  const [errs, setErrs] = useState<Record<string, string>>({});
+  const [errs, setErrs] = useState<Record<string, string>>({}), [error, setError] = useState<unknown>();
   const [warnings, setWarnings] = useState<string[]>([]);
   const [version, setVersion] = useState(0);
   const { offer, bar } = useUndoBar(() => { data.reload(); setVersion((n) => n + 1); });
@@ -77,6 +78,7 @@ function Editor() {
     const bad = Object.keys(now.tokens.colors).find((k) => !isColour(now.tokens.colors[k]));
     if (bad) { setTab('colors'); setErrs({ [bad]: t('design.errColor') }); return; }
     setErrs({});
+    setError(undefined);
     setBusy(true);
     try {
       // Neither command knows of a version, so what is stored now is compared with what this screen read.
@@ -96,8 +98,8 @@ function Editor() {
       toast(t('list.saved'));
       site.reload();
     } catch (e) {
-      const all = fieldErrors(e, t);
-      setErrs(Object.keys(all).length ? Object.fromEntries(Object.entries(all).map(([k, v]) => [k.replace(/^patch\.(colors\.)?/, ''), v])) : { form: (e as Error).message });
+      setErrs(Object.fromEntries(Object.entries(fieldErrors(e, t)).map(([k, v]) => [k.replace(/^patch\.(colors\.)?/, ''), v])));
+      setError(e);
     } finally { setBusy(false); }
   };
   useSaveKey(() => void save());
@@ -105,7 +107,7 @@ function Editor() {
   if (data.error || !stored || !now) return <><PageHead title={t('nav.design')} sub={t('design.sub')} />{data.error ? <ErrorBox error={data.error} onRetry={data.reload} /> : <Loading />}</>;
   const set: Set = (next, name) => steps.set((x) => x && { ...x, tokens: next(x.tokens) }, name);
   const faults = faultsOf(now.tokens.colors);
-  const other = Object.entries(errs).filter(([k]) => k !== 'css' && !(k in now.tokens.colors)).map(([, v]) => v)[0];
+  const placed = Object.keys(errs).some((k) => k === 'css' || k in now.tokens.colors);
   return (
     <>
       <PageHead title={t('nav.design')} sub={<>{t('design.sub')} <Waiting of={['tokens']} /></>} actions={canEdit && (steps.canUndo || steps.canRedo) && <>
@@ -120,7 +122,7 @@ function Editor() {
             {tab === 'fonts' && <Fonts tokens={now.tokens} set={set} fonts={stored.fonts} />}
             {tab === 'shape' && <Shapes tokens={now.tokens} set={set} />}
           </fieldset>
-          {other && <p className="note bad" role="alert"><Icon name="warn" /><span>{other}</span></p>}
+          {error && !placed ? <ErrorBox error={error} /> : null}
         </div>
         <Page look={now} stored={stored} fonts={stored.fonts} version={version} />
       </div>
@@ -131,13 +133,13 @@ function Editor() {
       <Fold title={t('design.expert')}>
         <div className="box-b stack">
           <Field label={t('design.css')} hint={t('design.cssHint')} error={errs.css}><textarea className="inp mono grows" rows={10} spellCheck={false} readOnly={!s.can('theme.setCss')} value={now.css} onChange={(e) => steps.set((x) => x && { ...x, css: e.target.value }, 'css')} /></Field>
-          {warnings.length > 0 && <div className="note warn"><Icon name="warn" /><ul>{warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
+          {remarksOf({ warnings }, t).map((x) => <div key={x.text} className="note warn"><Icon name="warn" /><div>{x.text}{x.details && <Support text={x.details} />}</div></div>)}
           <h3>{t('design.components')}</h3>
           {stored.components.length === 0 ? <p className="hint">{t('design.noComponentsHint')}</p> : <ul className="rows flush">{stored.components.map((c) => <li key={c.name}><code>{c.name}</code><span className="sub grow">{c.description}</span><span className="sub nowrap">{fmt.bytes(c.bytes)}</span></li>)}</ul>}
         </div>
       </Fold>
       {!dirty && bar}
-      {dirty && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={() => { setErrs({}); start({ tokens: stored.tokens, css: stored.css }); data.reload(); }} onSave={() => void save()} />}
+      {dirty && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={() => { setErrs({}); setError(undefined); start({ tokens: stored.tokens, css: stored.css }); data.reload(); }} onSave={() => void save()} />}
     </>
   );
 }
@@ -174,7 +176,8 @@ function Page({ look, stored, fonts, version }: { look: Look; stored: Look; font
 function Colours({ tokens, set, presets, errs }: { tokens: Tokens; set: Set; presets: Preset[]; errs: Record<string, string> }) {
   const t = useT();
   const c = tokens.colors;
-  const name = (role: string) => { const k = 'design.color.' + role, text = t(k); return text === k ? role : text; };
+  const known = (key: string, own: string) => { const text = t(key); return text === key ? own : text; };
+  const name = (role: string) => known('design.color.' + role, role);
   const put = (role: string, v: string) => set((x) => ({ ...x, colors: { ...x.colors, [role]: v } }), 'color:' + role);
   const faults = faultsOf(c);
   const row = (role: string) => (
@@ -190,7 +193,7 @@ function Colours({ tokens, set, presets, errs }: { tokens: Tokens; set: Set; pre
     <>
       {presets.length > 0 && <div className="presets" role="group" aria-label={t('design.presets')}>{presets.map((p) => {
         const on = same(p.colors, Object.fromEntries(Object.keys(p.colors).map((k) => [k, c[k]])));
-        return <button key={p.id} type="button" className={'choice' + (on ? ' on' : '')} aria-pressed={on} title={p.note} onClick={() => set((x) => ({ ...x, preset: p.id, colors: { ...p.colors }, ...(p.fonts ? { fonts: { ...p.fonts } } : {}) }))}><span className="swatches" aria-hidden="true">{['primary', 'accent', 'ink', 'surface-alt', 'surface-dark'].map((r) => <i key={r} style={{ background: p.colors[r] }} />)}</span><span>{p.name}</span></button>;
+        return <button key={p.id} type="button" className={'choice' + (on ? ' on' : '')} aria-pressed={on} onClick={() => set((x) => ({ ...x, preset: p.id, colors: { ...p.colors }, ...(p.fonts ? { fonts: { ...p.fonts } } : {}) }))}><span className="swatches" aria-hidden="true">{['primary', 'accent', 'ink', 'surface-alt', 'surface-dark'].map((r) => <i key={r} style={{ background: p.colors[r] }} />)}</span><span>{known('design.preset.' + p.id, p.name)}</span></button>;
       })}</div>}
       {faults.length === 0 ? <p className="row sub"><span className="ok-dot"><Icon name="check" size={13} /></span>{t('design.readable')}</p> : (
         <div className="note warn faults">

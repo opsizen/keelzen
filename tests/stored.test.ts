@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from '../src/core/html/ops.js';
 import { readStored, storedHtml } from '../src/core/stored.js';
+import { stableJson } from '../src/core/util.js';
 import { fontFile } from './font-file.js';
 import { makeEnv, UNDO_V9, type Env } from './helpers.js';
 
@@ -241,6 +242,31 @@ describe('the order of an item type', () => {
     // An undo there writes a definition with the order that it had.
     olderSaves('team', { name: 'team', order: -1 });
     expect((await order())[0]).toEqual(['team', 'team', -1]);
+  });
+
+  it('is named only where somebody set one, and an older release finds every type as it was published', async () => {
+    env = await makeEnv();
+    const named = () => db().all<{ id: string; def: string }>('SELECT id, def FROM item_types ORDER BY id').map((r) => ({ id: r.id, def: JSON.parse(r.def) })).filter(({ id, def }) => {
+      expect(stableJson(live(`type:${id}`)), id).toBe(stableJson(def)); // what an older release compares, word by word
+      return 'order' in def;
+    }).map(({ id }) => id);
+    olderSaves('service', { name: 'Services' });
+    await env.ok('blog.setup');
+    await type('car', {});
+    await env.ok('publish');
+    expect(named()).toEqual([]);
+
+    await type('service', { name: 'Our services' }); // saved again without a word about the order
+    await type('team', { order: 2 });
+    await type('car', { order: 1 });
+    olderSaves('team', { name: 'Our team' });
+    await env.ok('publish');
+    expect(named()).toEqual(['car']);
+    expect((await order()).slice(-2)).toEqual([['car', 'car', 1], ['team', 'Our team', 2]]);
+
+    // A type that comes back stands where it stood.
+    for (const id of ['team', 'service']) { await env.ok('types.delete', { id }); await env.ok('undo'); }
+    expect((await order()).slice(-3)).toEqual([['service', 'Our services', 0], ['car', 'car', 1], ['team', 'Our team', 2]]);
   });
 
   it('can be taken back, here and in an older release', async () => {

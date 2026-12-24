@@ -43,7 +43,7 @@ export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Re
     if (!f && k === 'url') fail('field_unknown', `"url" is no field of type "${t.name}": the address of an entry is made of the url of its type and its slug.`, 'Leave it out. For another address send "slug" next to "title".', 'fields.url');
     if (!f) fail('field_unknown', `Type "${t.name}" has no field "${k}".`, `Fields: ${t.fields.map((x) => x.name).join(', ') || '(none)'}. Add it with types.set.`, `fields.${k}`);
     if (v === null || v === '') continue;
-    const bad = (why: string): never => fail('field_invalid', `Field "${k}" ${why}.`, `Send a valid ${f!.type} value.`, `fields.${k}`);
+    const bad = (why: string): never => fail('field_invalid', `Field "${k}" ${why}.`, `Send a valid ${f!.type} value.`, `fields.${k}`, { type: f!.type });
     switch (f!.type) {
       case 'number': case 'money': if (typeof v !== 'number' || !Number.isFinite(v)) bad('must be a number'); break;
       case 'bool': if (typeof v !== 'boolean') bad('must be true or false'); break;

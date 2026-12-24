@@ -1,15 +1,24 @@
 // The copy of the website at Cloudflare, a part of the settings (shown only when deploy.cloudflare.* commands exist and the token is admin).
 // Settings, preflight checks, dry run and deploy all run on the server; credentials stay in the server env, never here.
 import { useState } from 'react';
-import { ApiError } from '../lib/api';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { rowOf } from '../lib/langs';
 import { useI18n } from '../i18n';
-import { Btn, ErrorBox, Icon, Loading, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, ErrorBox, Icon, Loading, Support, Tag, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 
 interface CfSettings { accountId?: string; workerName: string; domains: string[]; d1Name: string; email?: { provider: string; from?: string; to: string[] }; lastVersion?: string; lastDeployedAt?: string; lastSnapshot?: number; lastUrls?: string[]; prerequisites: string[] }
 interface Check { check: string; ok: boolean; detail?: string; fix?: string }
+/** What the checks of the server are about, each named once; `name`: the domain. It is fine when all of its checks are. */
+function subjects(checks: Check[]): { what: 'access' | 'data' | 'domain' | 'email'; name?: string; ok: boolean }[] {
+  const out = new Map<string, { what: 'access' | 'data' | 'domain' | 'email'; name?: string; ok: boolean }>();
+  for (const { check, ok } of checks) {
+    const [kind = '', name] = check.split(' ');
+    const what = /^(credentials|token|account)$/.test(kind) ? 'access' : kind === 'd1' ? 'data' : /^(domain|dns)$/.test(kind) ? 'domain' : 'email', key = what === 'domain' ? `${what} ${name}` : what;
+    out.set(key, { what, ...(what === 'domain' ? { name } : {}), ok: ok && out.get(key)?.ok !== false });
+  }
+  return [...out.values()];
+}
 interface DryRun { dryRun: true; worker: string; files: number; bytes: number; bundleBytes: number; unchanged: boolean; snapshot: number; wranglerCheck?: { ok: boolean; output?: string } }
 interface Deployed { deployed: true; worker: string; versionId: string | null; urls: string[]; snapshot: number }
 
@@ -20,6 +29,7 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
   const fmt = useSiteFmt();
   const run = useAction();
   const toast = useToast();
+  const refusal = useRefusal();
   const confirm = useConfirm();
   const cfg = useLoad(() => site.call<CfSettings>('deploy.cloudflare.get'), [site.slug]);
   const [checks, setChecks] = useState<{ ok: boolean; checks: Check[] } | null>(null);
@@ -29,7 +39,7 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
   const go = async <T,>(kind: 'preflight' | 'dry' | 'deploy', fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(kind);
     setError(undefined);
-    try { return await fn(); } catch (e) { setError(e); toast(e instanceof ApiError ? e.message : String(e), 'bad'); return undefined; } finally { setBusy(''); }
+    try { return await fn(); } catch (e) { setError(e); refusal(e); return undefined; } finally { setBusy(''); }
   };
   const preflight = async () => { const r = await go('preflight', () => site.call<{ ok: boolean; checks: Check[] }>('deploy.cloudflare.preflight')); if (r) setChecks(r); };
   const dryRun = async () => { const r = await go('dry', () => site.call<DryRun>('deploy.cloudflare.publish', { dryRun: true })); if (r) setDry(r); };
@@ -62,10 +72,11 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
           </dl>
           {checks && (
             <div>
-              <h3>{t('cf.checks')} {checks.ok ? <Tag kind="ok">{t('cf.allGood')}</Tag> : <Tag kind="bad">{t('cf.problems', { n: checks.checks.filter((x) => !x.ok).length })}</Tag>}</h3>
+              <h3>{t('cf.checks')} {checks.ok ? <Tag kind="ok">{t('cf.allGood')}</Tag> : <Tag kind="bad">{t('cf.problems', { n: subjects(checks.checks).filter((x) => !x.ok).length })}</Tag>}</h3>
               <ul className="rows flush">
-                {checks.checks.map((x, i) => <li key={i}><span className={x.ok ? 'sub' : 'err'}><Icon name={x.ok ? 'check' : 'warn'} size={15} /></span><span className="grow"><b>{x.check}</b>{x.detail && <span className="sub block wrap-any">{x.detail}</span>}{x.fix && <span className="block wrap-any">{x.fix}</span>}</span></li>)}
+                {subjects(checks.checks).map((x) => <li key={x.what + x.name}><span className={x.ok ? 'sub' : 'err'}><Icon name={x.ok ? 'check' : 'warn'} size={15} /></span><b className="grow">{x.name ? t('cf.about.domain', { name: x.name }) : t('cf.about.' + x.what)}</b></li>)}
               </ul>
+              <Support text={checks.checks.map((x) => `${x.ok ? '✓' : '✗'} ${[x.check, x.detail, x.fix].filter(Boolean).join(' ')}`).join('\n')} />
             </div>
           )}
           {dry && (
@@ -76,7 +87,7 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
           )}
           {error ? <ErrorBox error={error} /> : null}
           {!checks && c.prerequisites.length > 0 && (
-            <details><summary className="sub">{t('cf.prereq')}</summary><ul>{c.prerequisites.map((p) => <li key={p}>{p}</li>)}</ul></details>
+            <details><summary className="sub">{t('cf.prereq')}</summary><ul lang="en">{c.prerequisites.map((p) => <li key={p}>{p}</li>)}</ul></details>
           )}
           <div className="row wrap">
             <span className="hint grow">{t('cf.hint')}</span>

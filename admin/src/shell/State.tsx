@@ -3,12 +3,14 @@
 import { useLive } from '../lib/live';
 import { useSession } from '../lib/session';
 import { useT } from '../i18n';
+import { useNotes } from '../ui/Issues';
 import { Icon } from '../ui/kit';
 
 export function StateControl({ dock }: { dock?: boolean }) {
   const t = useT();
   const s = useSession();
   const { pending, changes, live, errors, openPanel } = useLive();
+  const stops = useNotes(errors).length;
   if (!pending) return null;
   const n = changes.length;
   const open = () => openPanel(true);
@@ -16,7 +18,7 @@ export function StateControl({ dock }: { dock?: boolean }) {
   const text = live ? t('state.changes', { n }) : t('state.never');
   return (
     <div className={'state wait' + (dock ? ' in-dock' : '')} role="status">
-      <button type="button" className="btn state-n" onClick={open}><Hull /><span className="long">{text}</span><span className="short">{live ? t('state.short', { n }) : text}</span>{errors.length > 0 && <span className="count bad">{errors.length}</span>}</button>
+      <button type="button" className="btn state-n" onClick={open}><Hull /><span className="long">{text}</span><span className="short">{t(live ? 'state.short' : 'state.notLive', { n })}</span>{stops > 0 && <span className="count bad">{stops}</span>}</button>
       {s.can('publish') && <button type="button" className="btn live state-go" onClick={open}>{t('publish.publish')}</button>}
     </div>
   );

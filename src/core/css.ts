@@ -191,6 +191,7 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-hours{width:100%;border-collapse:collapse}
 .kz-hours th,.kz-hours td{padding:.45rem 0;border-bottom:1px solid var(--kz-line);text-align:left;font-weight:400}
 .kz-hours td{text-align:right;font-weight:600}
+.kz-hours td>span{display:inline-block}
 .kz-prose{font-size:var(--kz-fs-l);line-height:1.75;max-width:46rem}
 .kz-prose>*+*{margin-top:1.1rem}
 .kz-prose h2{margin-top:2.4rem}
@@ -255,7 +256,8 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzf-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:var(--kz-sp-l)}
 .kzf-cols{grid-auto-flow:column;grid-template-columns:2fr;grid-auto-columns:1fr}
 .kzf-many{grid-auto-flow:row;grid-template-columns:repeat(3,1fr)}
-.kzf .kz-hours th,.kzf .kz-hours td{white-space:nowrap}
+.kzf .kz-hours :is(th,td,td>span){white-space:nowrap}
+.kzf .kz-hours td:has(>span){white-space:normal}
 .kzf .kz-hours th{padding-right:.75rem}
 .kzf-cols ul ul{padding:.45rem 0 0 1rem}
 .kzf h2{font-size:var(--kz-fs-l);color:#fff;margin-bottom:.75rem}

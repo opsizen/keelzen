@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NodeFetcher } from '../src/adapters/node/fetch.js';
-import '../src/commands/index.js';
+import { listCommands, toolName } from '../src/commands/index.js';
 import { createSite } from '../src/commands/site.js';
-import { Instance, type Actor } from '../src/core/instance.js';
+import { hasScope, Instance, SCOPES, type Actor } from '../src/core/instance.js';
 import { MAX_CLIENTS } from '../src/core/oauth.js';
 import { ClientDocuments, isDocumentUrl, isLoopback, readClient, sameRedirect, validRedirect } from '../src/core/oauth-clients.js';
 import type { SafeFetchOptions } from '../src/core/ports.js';
@@ -628,6 +628,37 @@ describe('what an assistant reads about the tools', () => {
     for (const n of ['batch', 'sections_update', 'sections_patch', 'pages_update', 'site_update', 'theme_setCss', 'media_upload', 'leads_update', 'leads_delete', 'publish', 'rollback', 'undo', 'auth_tokens_revoke', 'auth_apps_revoke', 'redirects_delete', 'notifications_test']) expect(rest).toContain(n);
     expect(names((a) => a.readOnlyHint && a.destructiveHint)).toEqual([]);
     expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'fonts_upload', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'people_invite', 'publish', 'rollback']);
+  });
+
+  it('offers every key what it may call: of the whole installation only its own websites and who it is', async () => {
+    env = await makeEnv();
+    serveDocument(env);
+    await env.ok('site.create', { slug: 'zinnia', name: 'Zinnia Club', domains: ['zinnia.test'] });
+    const whole = listCommands().filter((c) => c.instance).map((c) => toolName(c.name)).sort();
+    const offered = async (key: string, host = HOST) => (await mcp(env!, key, 'tools/list', {}, { host })).body.result.tools.map((t: any) => t.name) as string[];
+    const sites = async (key: string) => (await call(env!, key, 'site_list')).data.sites.map((s: any) => s.slug);
+    for (const scope of SCOPES.filter((s) => s !== 'admin')) {
+      const [one, all] = [env.token([scope]), env.token([scope], null)];
+      const mine = listCommands().filter((c) => hasScope([scope], c.scope)).map((c) => toolName(c.name));
+      for (const key of [one, all]) {
+        const names = await offered(key);
+        expect(names, scope).toEqual(mine);
+        expect(names.filter((n) => whole.includes(n)).sort(), scope).toEqual(['auth_whoami', 'site_list']);
+      }
+      expect([await sites(one), await sites(all)], scope).toEqual([['demo'], ['demo', 'zinnia']]);
+      // At no address does the key of one site learn of the other.
+      for (const host of [HOST, 'zinnia.test', 'server.test']) {
+        const told = [await mcp(env, one, 'tools/list', {}, { host }), await mcp(env, one, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, { host })];
+        for (const name of ['site_list', 'auth_whoami']) told.push(await mcp(env, one, 'tools/call', { name, arguments: {} }, { host }));
+        expect(JSON.stringify(told.map((r) => r.body)), host).not.toMatch(/zinnia/i);
+      }
+    }
+    const root = env.token(['admin'], null);
+    expect((await offered(root)).filter((n) => whole.includes(n)).sort()).toEqual(whole);
+    // An app has the site of its address, whoever connected it.
+    const app = (await connect(env, root)).access_token;
+    expect((await offered(app)).filter((n) => whole.includes(n)).sort()).toEqual(['auth_whoami', 'site_list']);
+    expect(await sites(app)).toEqual(['demo']);
   });
 
   it('gets instructions that are complete within 512 characters', () => {

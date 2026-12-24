@@ -56,7 +56,8 @@ export interface SiteState {
   error: unknown;
   reload(): void;
   /** After something was taken back beside the open screen: reads the site again, and the screen starts anew with it (`epoch` counts that). A screen with
-   *  unsaved text stays as it is; it asks when somebody saves over what is stored now. */
+   *  unsaved text stays: a list reads its entries again around the typed cells, the others show after Discard what is stored now, and ask when
+   *  somebody saves over it. */
   renew(): Promise<void>;
   epoch: number;
   /** Content language picked in the header (one of the site's locales). */

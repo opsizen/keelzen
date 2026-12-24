@@ -1,14 +1,19 @@
 // Parts that show who and what: people and assistants, kinds of content, the picture of the site, old and new values, a panel at the side.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { DayCode, HoursSource } from '../../../src/core/hours';
 import { siteMedia } from '../../../src/core/media';
 import { previewUrl } from '../lib/api';
+import { KINDS, lastDayOf, zoneOf } from '../lib/business';
+import { plain, type Detail } from '../lib/details';
 import { dayName, hoursByDay, useSiteFmt } from '../lib/fmt';
-import { upper } from '../lib/langs';
+import { rowOf, upper } from '../lib/langs';
 import { useLiveMaybe } from '../lib/live';
-import type { Detail, Kind } from '../lib/log';
+import type { Kind } from '../lib/log';
+import { currencyNames, languageNames } from '../lib/places';
 import { useSession, useSite } from '../lib/session';
 import { isProgram, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
+import { dayIn } from '../screens/shared';
 import { Icon, useOpenDialog } from './kit';
 
 const KIND_ICON: Record<Kind, string> = { page: 'page', article: 'news', item: 'tag', media: 'image', site: 'store', design: 'palette' };
@@ -80,12 +85,26 @@ export function SideLook({ of }: { of: { id: string; title: string; path: string
 export function Diff({ detail: d }: { detail: Detail }) {
   const { t, lang } = useI18n();
   const fmt = useSiteFmt();
-  const { slug } = useSite();
+  const { slug, info } = useSite();
   if (d.as === 'hours') {
-    const [a, b] = [hoursByDay(d.before, lang, t('hours.closed')), hoursByDay(d.after, lang, t('hours.closed'))];
+    const [a, b] = [d.before, d.after].map((x) => hoursByDay(x as HoursSource, lang, { closed: t('hours.closed'), unknown: t('business.day.unknown') })) as [Map<DayCode, string>, Map<DayCode, string>];
     return <>{[...a.keys()].filter((x) => a.get(x) !== b.get(x)).map((x) => <span key={x} className="diff"><span className="diff-l">{upper(dayName(lang, x), lang)}</span><del>{a.get(x)}</del><ins>{b.get(x)}</ins></span>)}</>;
   }
-  const text = (v: unknown) => (v === undefined || v === null || v === '' ? null : d.as === 'money' ? fmt.money(Number(v)) : d.as === 'number' ? fmt.number(Number(v)) : d.as === 'yes' ? t(v ? 'log.yes' : 'log.no') : String(v));
+  const text = (v: unknown): string | null => {
+    if (d.as === 'currency') { const code = String(v || ''), name = code && currencyNames(lang)(code); return !code ? t('settings.noCurrency') : name === code ? code : `${name} (${code})`; }
+    if (v === undefined || v === null || v === '') return null;
+    switch (d.as) {
+      case 'money': return fmt.money(Number(v));
+      case 'number': return fmt.number(Number(v));
+      case 'yes': return t(v ? 'log.yes' : 'log.no');
+      case 'languages': return rowOf([v].flat().map((x) => languageNames(lang)(String(x))), lang);
+      case 'business': return KINDS.includes(String(v)) ? t('business.type.' + String(v)) : String(v);
+      case 'mail': return t('mail.provider.' + String(v));
+      case 'day': return fmt.day(dayIn(String(v), zoneOf(info!.settings)));
+      case 'lastDay': return fmt.day(lastDayOf(String(v), zoneOf(info!.settings))) || String(v);
+      default: return String(plain(v) ?? '') || null;
+    }
+  };
   const show = (v: unknown) => (d.as === 'picture' && typeof v === 'string' && /^(\/|https?:)/.test(v) ? <img src={siteMedia(v, slug)} alt={v.split('/').at(-1)} title={v.split('/').at(-1)} /> : text(v));
   const [a, b] = [show(d.before), show(d.after)];
   return <span className={'diff' + (d.as === 'text' ? ' long' : '')}>{a !== null && <del>{a}</del>}{b !== null ? <ins>{b}</ins> : <ins className="none">{t('log.emptied')}</ins>}</span>;

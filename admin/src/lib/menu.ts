@@ -57,3 +57,9 @@ export function inLanguage(items: MenuItem[], pages: Pick<PageSummary, 'path' | 
     return { label: to ? to.title.slice(0, 80) : it.label, ...(it.href ? { href: to ? to.path! : it.href } : {}), ...(it.children ? { children: inLanguage(it.children, pages, locale) } : {}) };
   });
 }
+
+/** The menus that the site shows at the top and at the foot of every page. */
+export function shownMenus(settings: object | undefined): { top: string; foot: string } {
+  const s = settings as { header?: { menu?: string }; footer?: { menu?: string } } | undefined;
+  return { top: s?.header?.menu ?? 'main', foot: s?.footer?.menu ?? 'footer' };
+}

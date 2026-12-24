@@ -23,8 +23,8 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
     const src = get(name);
     const item = src ? mediaItem(d, src) : undefined;
     if (!src) continue;
-    if (!item) ctx.warnings.push({ code: 'video_missing', message: `<kz-video ${name}="${src}">: there is no such file in the media library.` });
-    else if (item.mime !== VIDEO_TYPES[type]) ctx.warnings.push({ code: 'video_missing', message: `<kz-video ${name}="${src}">: the file is ${item.mime}, not ${VIDEO_TYPES[type]}.` });
+    if (!item) ctx.warnings.push({ code: 'video_missing', message: `<kz-video ${name}="${src}">: there is no such file in the media library.`, data: { file: src } });
+    else if (item.mime !== VIDEO_TYPES[type]) ctx.warnings.push({ code: 'video_missing', message: `<kz-video ${name}="${src}">: the file is ${item.mime}, not ${VIDEO_TYPES[type]}.`, data: { file: src } });
     else files.push({ item, src: mediaSrc(d, src), phone });
   }
   const named = get('mp4') ?? get('webm') ?? get('mobile-mp4') ?? get('mobile-webm');
@@ -32,7 +32,7 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
   const poster = get('poster'), phonePoster = get('mobile-poster');
   if (!poster) ctx.warnings.push({ code: 'video_no_poster', message: `The video ${named ?? ''} has no poster: its place is empty until it plays, and stays empty with reduced motion, Save-Data and without JavaScript.` });
   const player = a.has('controls');
-  if (!player && !ctx.below) for (const { item } of files) if (item.size > HEAVY_VIDEO) ctx.warnings.push({ code: 'video_heavy', message: `The video ${item.path} in the first view has ${MB(item.size)} MB.` });
+  if (!player && !ctx.below) for (const { item } of files) if (item.size > HEAVY_VIDEO) ctx.warnings.push({ code: 'video_heavy', message: `The video ${item.path} in the first view has ${MB(item.size)} MB.`, data: { file: `/media/${item.path}`, mb: Number(MB(item.size)) } });
 
   // The place of the video: as written, else the size of the poster, else that of the film.
   const sizeOf = (phone: boolean) => {

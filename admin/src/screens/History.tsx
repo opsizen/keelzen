@@ -1,16 +1,18 @@
 // The history of the site: every version that went live, with who put it there and what it changed, and the way back to it; and every single change,
 // by person, to take one back. What is not live yet stands in the panel of the bar (shell/Changes.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { nameIn } from '../lib/details';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
 import { useLive } from '../lib/live';
-import { sayTold, stories, tell, type PendingRecord, type Revision } from '../lib/log';
+import { placesOf, sayTold, stories, tell, type PendingRecord, type Revision } from '../lib/log';
 import { go, replaceRoute, siteHref, useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
-import { baseOf, piecesOf, placesOf, stepsOf, timeline, type Back, type Piece, type Span, type Version } from '../lib/versions';
+import { baseOf, piecesOf, stepsOf, timeline, type Back, type Piece, type Span, type Version } from '../lib/versions';
 import { directory, isProgram, sameWho, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
-import { Btn, Empty, ErrorBox, FieldGroup, Icon, Loading, Modal, PageHead, Tag, useAction, useLoad, useToast } from '../ui/kit';
+import { Notes, useNotes } from '../ui/Issues';
+import { Btn, Empty, ErrorBox, FieldGroup, Icon, Loading, Modal, PageHead, Tag, useAction, useLoad, useRemarks, useToast } from '../ui/kit';
 import { Drawing, Drop, Face, SitePicture, useSaid, useWho } from '../ui/parts';
 import { Pieces, Story } from '../ui/Pieces';
 import { UndoDialog } from '../ui/UndoDialog';
@@ -18,7 +20,7 @@ import { liveUrl } from '../shell/Shell';
 import type { JournalEntry, PageSummary } from './shared';
 import './History.css';
 
-interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string } }
+interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string; title?: string } }
 interface Restored { restoredFrom: number; kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[]; scriptsKept?: string[]; warnings?: string[] }
 /** `next`: there are versions before the last one in the list. */
 interface Loaded { versions: Version[]; next: boolean; backs: (Omit<Back, 'who'> & { actor: string })[]; pages: PageSummary[]; journal: JournalEntry[] }
@@ -108,7 +110,7 @@ export default function History() {
       {h.error ? <ErrorBox error={h.error} onRetry={h.reload} /> : !h.data ? <Loading /> : saves ? <Saves all={h.data} h={h} person={query.get('who') ?? ''} undo={setUndoing} /> : !h.data.versions.length ? (
         <div className="box nothing"><Drawing of="ship" /><b>{t('state.never')}</b><p>{t('hist.none')}</p></div>
       ) : <Versions all={h.data} h={h} asked={Number(arg) || undefined} undo={setUndoing} />}
-      {undoing && <UndoDialog piece={undoing} onClose={() => setUndoing(null)} onDone={() => setUndoing(null)} />}
+      {undoing && h.data && <UndoDialog piece={undoing} revisions={h.data.revisions} places={h.data.places} onClose={() => setUndoing(null)} onDone={() => setUndoing(null)} />}
     </>
   );
 }
@@ -119,9 +121,8 @@ function Stops() {
   const { errors, reload } = useLive();
   const [busy, setBusy] = useState(false);
   const again = async () => { setBusy(true); await reload(); setBusy(false); };
-  // The fix for an address that something else has is a call for assistants; a person changes the address on its screen.
-  const fix = (x: { code: string; fix: string }) => (/^(duplicate_path|address_reserved)$/.test(x.code) ? t('hist.fixAddress') : x.fix);
-  return <div className="note bad" role="alert"><Icon name="warn" /><div className="grow"><b>{t('panel.stops', { n: errors.length })}</b><ul>{errors.map((x, i) => <li key={i}>{x.message} <span>{fix(x)}</span></li>)}</ul></div><Btn small busy={busy} onClick={again}>{t('hist.check')}</Btn></div>;
+  const notes = useNotes(errors);
+  return <div className="note bad" role="alert"><Icon name="warn" /><div className="grow"><b>{t('panel.stops', { n: notes.length })}</b><Notes of={notes} /></div><Btn small busy={busy} onClick={again}>{t('hist.check')}</Btn></div>;
 }
 
 /** Whoever serves the website from Cloudflare updates the copy there after a publish. */
@@ -200,6 +201,7 @@ function One({ v, title, all, pieces, h, undo }: { v: Version; title: string; al
   const said = useSaid();
   const run = useAction();
   const toast = useToast();
+  const remarks = useRemarks();
   const [asking, setAsking] = useState<'back' | 'draft'>();
   const [restored, setRestored] = useState<Restored>();
   // Changes from further back are read when somebody opens a version of that time.
@@ -207,10 +209,11 @@ function One({ v, title, all, pieces, h, undo }: { v: Version; title: string; al
   const more = useRef(h.more);
   more.current = h.more;
   useEffect(() => { if (wait && !h.busy) void more.current(); }, [wait, h.busy]);
-  const toDraft = async () => {
-    const r = await run(() => site.call<Restored>('history.restore', { snapshot: v.id }), t('hist.draftIsBack'));
+  /** `said`: another message says it already. */
+  const toDraft = async (said = false) => {
+    const r = await run(() => site.call<Restored>('history.restore', { snapshot: v.id }), said ? '' : t('hist.draftIsBack'));
     if (!r) return;
-    for (const w of r.warnings ?? []) toast(w, 'bad');
+    remarks(r);
     if (r.kept.length || r.removed.length || r.scriptsKept || r.locales) setRestored(r);
     site.reload();
   };
@@ -218,7 +221,7 @@ function One({ v, title, all, pieces, h, undo }: { v: Version; title: string; al
     const r = await run(() => site.call<{ scriptsKept?: string[] }>('rollback', { snapshot: v.id }), t(v.id === all.versions[0]?.id ? 'hist.newestBack' : 'hist.isBack'));
     if (!r) return;
     if (r.scriptsKept) toast(t('hist.scriptsKept', { names: r.scriptsKept }), 'info');
-    if (draftToo) await toDraft();
+    if (draftToo) await toDraft(true);
     h.reload();
   };
   const told = pieces && stories(pieces);
@@ -275,6 +278,7 @@ function GoBack({ v, only, onClose, onGo }: { v: Version; only: boolean; onClose
 /** What did not come back the way it was. */
 function After({ r, onClose }: { r: Restored; onClose: () => void }) {
   const { t, lang } = useI18n();
+  const nameOf = (x: PendingRecord) => { const kind = t('kind.' + x.kind), title = x.title ?? nameIn(x.kind, x.id, null); return title ? t('common.pair', { label: kind, value: title }) : kind; };
   return (
     <Modal title={t('hist.draftIsBack')} onClose={onClose} footer={<Btn kind="pri" onClick={onClose}>{t('common.ok')}</Btn>}>
       <div className="stack">
@@ -282,7 +286,7 @@ function After({ r, onClose }: { r: Restored; onClose: () => void }) {
         {r.scriptsKept && <p className="note warn">{t('hist.scriptsKept', { names: r.scriptsKept })}</p>}
         {(['kept', 'removed'] as const).map((what) => r[what].length > 0 && (
           <section key={what}><h3 className="lbl">{t('hist.' + what)}</h3>
-            <ul className="rows flush">{r[what].map((x) => <li key={`${x.kind}:${x.id}:${x.locale ?? ''}`}><span className="grow">{t('common.pair', { label: t('kind.' + x.kind), value: x.title ?? x.id })}{x.slug && <span className="block warn-t">{t('hist.newSlug', { was: x.slug.was || '/', now: x.slug.now })}</span>}{x.parent && <span className="block warn-t">{t('hist.newParent', { was: x.parent.was })}</span>}</span></li>)}</ul>
+            <ul className="rows flush">{r[what].map((x) => <li key={`${x.kind}:${x.id}:${x.locale ?? ''}`}><span className="grow">{nameOf(x)}{x.slug && <span className="block warn-t">{t('hist.newSlug', { was: x.slug.was || '/', now: x.slug.now })}</span>}{x.parent && <span className="block warn-t">{t('hist.newParent', { was: x.parent.title ?? x.parent.was })}</span>}</span></li>)}</ul>
           </section>
         ))}
       </div>
@@ -298,11 +302,13 @@ function Saves({ all, h, person, undo }: { all: All; h: Read; person: string; un
   const fmt = useSiteFmt();
   const who = useWho();
   const told = useTold();
-  const { live } = useLive();
+  const { live, changes } = useLive();
+  /** The changes that wait for a publish. One that was taken back, or replaced by what visitors see, does not. */
+  const waits = useMemo(() => new Set(live && changes.flatMap((c) => c.made)), [live, changes]);
   const [size, setSize] = useState(STEP);
   const people = useMemo(() => all.revisions.reduce<Who[]>((out, r) => (out.some((x) => sameWho(x, r.who)) ? out : [...out, r.who]), []).sort((a, b) => Number(isProgram(a)) - Number(isProgram(b))), [all]);
   const steps = useMemo(() => stepsOf(all.revisions).filter((x) => !person || keyOf(x[0]!.who!) === person), [all, person]);
-  const rows = useMemo(() => steps.slice(0, size).map((revs) => ({ r: revs[0]!, pieces: piecesOf(revs, site.types ?? [], all.places, false) })).filter((x) => x.pieces.length), [steps, size, site.types, all.places]);
+  const rows = useMemo(() => steps.slice(0, size).map((revs) => ({ r: revs[0]!, waits: revs.some((r) => waits.has(r.id)), pieces: piecesOf(revs, site.types ?? [], all.places, false) })).filter((x) => x.pieces.length), [steps, size, waits, site.types, all.places]);
   const choose = (w?: Who) => { setSize(STEP); replaceRoute(siteHref(site.slug, 'history', 'changes') + (w ? `?who=${encodeURIComponent(keyOf(w))}` : '')); };
   const days = rows.reduce<{ day: string; rows: typeof rows }[]>((out, x) => { const day = fmt.dayHead(x.r.at); if (out.at(-1)?.day === day) out.at(-1)!.rows.push(x); else out.push({ day, rows: [x] }); return out; }, []);
   return (
@@ -313,9 +319,9 @@ function Saves({ all, h, person, undo }: { all: All; h: Read; person: string; un
       {!rows.length && (h.busy ? <Loading /> : <div className="box"><Empty icon="history" title={t('hist.noChanges')} /></div>)}
       {days.map(({ day, rows: list }) => (
         <section key={day}><h2 className="sub day-h">{day}</h2>
-          <ul className="box rows">{list.map(({ r, pieces }) => (
+          <ul className="box rows">{list.map(({ r, waits: waiting, pieces }) => (
             <li key={r.id}><Face who={r.who} size={34} />
-              <div className="grow"><p className="row between hl-t"><b>{who(r.who)}</b><span className="row">{live && r.at > live.createdAt && <span className="not-live">{t('state.notLive')}</span>}<time>{fmt.time(r.at)}</time></span></p>
+              <div className="grow"><p className="row between hl-t"><b>{who(r.who)}</b><span className="row">{waiting && <span className="not-live">{t('state.notLive')}</span>}<time>{fmt.time(r.at)}</time></span></p>
                 {pieces.length > 4 ? <details><summary>{told(pieces).join(' · ')}</summary><Pieces of={pieces} undo={undo} /></details> : <Pieces of={pieces} undo={undo} />}</div>
             </li>
           ))}</ul>

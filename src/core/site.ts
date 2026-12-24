@@ -349,26 +349,40 @@ export class Site {
   }
 
   // ---- item types & entries ----
-  /** Every type names its order since 1.0.4. A text without one is of an older release and says nothing about it: the column does. */
-  types(): Map<string, ItemType> {
+  /**
+   * `def` is the definition word by word, which an older release compares with the published one and with the revisions. It names an order only
+   * after somebody set one, and what an older release stored names none: then the column says it.
+   */
+  private typeRows(): Map<string, { def: ItemType; order: number }> {
     return new Map(this.db.all<{ id: string; def: string; ord: number | null }>('SELECT id, def, ord FROM item_types ORDER BY id')
-      .map((r) => { const def = j(r.def, {} as ItemType); return [r.id, { ...def, order: def.order ?? r.ord ?? 0 }]; }));
+      .map((r) => { const def = j(r.def, {} as ItemType); return [r.id, { def, order: def.order ?? r.ord ?? 0 }]; }));
+  }
+  /** Every type with its order. */
+  types(): Map<string, ItemType> {
+    return new Map([...this.typeRows()].map(([id, { def, order }]) => [id, { ...def, order }]));
+  }
+  /** The definition of a type as a version keeps it. */
+  storedType(id: string): ItemType | undefined {
+    return this.typeRows().get(id)?.def;
   }
   /** Without an order, like in what an older release stored, the type stays where it is. */
-  putType(by: string, id: string, type: ItemType): void {
-    const before = this.types().get(id);
-    const def = { ...type, order: type.order ?? before?.order ?? 0 };
+  putType(by: string, id: string, { order: wanted, ...type }: ItemType): void {
+    const was = this.typeRows().get(id);
+    const order = wanted ?? was?.order ?? 0;
+    const moved = order !== (was?.order ?? 0);
+    const def: ItemType = moved || was?.def.order !== undefined ? { ...type, order } : type;
     this.asOne(() => {
-      this.db.run('INSERT INTO item_types(id, def, ord, updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, ord=excluded.ord, updated_at=excluded.updated_at', id, JSON.stringify(def), def.order, this.iso());
-      this.revise(by, 'type', id, before, def);
+      this.db.run('INSERT INTO item_types(id, def, ord, updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def, ord=excluded.ord, updated_at=excluded.updated_at', id, JSON.stringify(def), order, this.iso());
+      // Where the order changes, the revision names the one before too, so that taking it back brings that one back.
+      this.revise(by, 'type', id, was && moved ? { ...was.def, order: was.order } : was?.def, def);
     });
   }
   deleteType(by: string, id: string): void {
-    const before = this.types().get(id);
-    if (!before) return;
+    const was = this.typeRows().get(id);
+    if (!was) return;
     this.asOne(() => {
       this.db.run('DELETE FROM item_types WHERE id=?', id);
-      this.revise(by, 'type', id, before, undefined);
+      this.revise(by, 'type', id, was.order ? { ...was.def, order: was.order } : was.def, undefined);
     });
   }
   entries(type?: string): Entry[] {

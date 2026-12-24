@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isRaster, siteMedia, variantUrl } from '../../../src/core/media';
 import { isVideo } from '../../../src/core/video';
-import { MAX_MEDIA_BYTES, uploadNew } from '../lib/upload';
+import { fitting } from '../lib/refused';
+import { uploadNew } from '../lib/upload';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { draftSrc, type MediaItem } from '../screens/shared';
@@ -96,8 +97,7 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale, url }: { o
     setAlt(altOf(m));
   };
   const upload = async (file: File) => {
-    if (file.size > MAX_MEDIA_BYTES) return refuse(t('media.tooLarge', { name: file.name }));
-    const m = await create(() => uploadNew<MediaItem>(site.call, file), t('media.uploaded', { n: 1 }));
+    const m = await create(async () => uploadNew<MediaItem>(site.call, fitting(file, t)), t('media.uploaded', { n: 1 }));
     if (!m) return;
     list.reload();
     if (fits(m)) pick(m); else refuse(t('pic.wrongType'));

@@ -2,12 +2,12 @@
 // publish, and how many requests are new. It is read again after every write of this page, when the window gets the focus, when somebody
 // opens what shows it, and every minute.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Issue } from './issues';
 import { changesOf, type Change, type Pending, type Revision } from './log';
 import { onWrite, useSession, useSite } from './session';
 import { directory, type Who } from './who';
 
 export interface Snapshot { id: number; createdAt: string; actor: string; who?: Who; message: string; published: boolean }
-export interface Issue { code: string; message: string; fix: string; where: string }
 export interface Live {
   pending?: Pending; changes: Change[]; revisions: Revision[]; snapshots: Snapshot[]; live?: Snapshot;
   errors: Issue[]; warnings: Issue[]; newRequests: number;
@@ -37,7 +37,7 @@ export function useViewed(key: string, path: string | null | undefined, shown: b
   const live = useLiveMaybe();
   const change = live?.changes.find((c) => c.key === key);
   // A new page is not there yet, and one with a new address still has the old one there.
-  const to = path && shown && live?.live && change?.act !== 'added' && !change?.details.some((d) => d.label === 'log.address') ? path : '/';
+  const to = path && shown && live?.live && change?.act !== 'added' && !change?.details.some((d) => d.key === 'log.address') ? path : '/';
   const set = live?.setViewed;
   useEffect(() => { set?.(to); return () => set?.('/'); }, [set, to]);
 }

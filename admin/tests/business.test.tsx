@@ -205,7 +205,7 @@ describe('phone, email and address', () => {
     open({}, { answer: () => { throw new ApiError({ code: 'invalid_input', message: 'x', data: [{ field: 'business.directionsUrl', message: 'Not like this.' }] }); } });
     put(/^Map link/, 'https://maps.example.com/3');
     save();
-    await waitFor(() => expect(wrong(/^Map link/)).toBe('Not like this.'));
+    await waitFor(() => expect(wrong(/^Map link/)).toBe('This does not fit here. Please check it.'));
   });
 });
 

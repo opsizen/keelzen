@@ -2,16 +2,16 @@
 // visitor, so only an admin reads, sets or deletes one; everybody else sees which there are and who set them.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { slugify } from '../../../src/core/util';
-import { ApiError, errText } from '../lib/api';
 import { useClash } from '../lib/clash';
 import { useSiteFmt } from '../lib/fmt';
 import { useLiveMaybe } from '../lib/live';
 import { facesOf, near, type Font } from '../lib/look';
+import { refused, type Remarked } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
 import { toBase64 } from '../lib/upload';
 import { directory, type MadeBy, type Who } from '../lib/who';
 import { useT } from '../i18n';
-import { Btn, Card, Empty, ErrorBox, Field, fieldErrors, Icon, Loading, Modal, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, Refused, Tag, useAction, useConfirm, useLoad, useRemarks, useToast } from '../ui/kit';
 import { loadFaces } from '../lib/still';
 import { Face, NotLive, useWho } from '../ui/parts';
 import { actorName } from './shared';
@@ -97,20 +97,21 @@ function AddFont({ onClose, onDone }: { onClose: () => void; onDone: () => Promi
   const t = useT();
   const site = useSite();
   const toast = useToast();
+  const remarks = useRemarks();
   const [files, setFiles] = useState<File[]>([]);
   const [family, setFamily] = useState('');
   const [license, setLicense] = useState('');
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
-  const errors = fieldErrors(error, t);
+  const errors = error === undefined ? {} : refused(error, t, ['data', 'family', 'license']);
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(undefined);
     try {
-      let warnings: string[] = [];
-      for (const f of files) warnings = (await site.call<{ warnings?: string[] }>('fonts.upload', { family, data: await toBase64(f), ...(license.trim() ? { license: license.trim() } : {}) })).warnings ?? [];
-      for (const w of warnings) toast(w, 'info');
+      let last: Remarked = {};
+      for (const f of files) last = await site.call<Remarked>('fonts.upload', { family, data: await toBase64(f), ...(license.trim() ? { license: license.trim() } : {}) });
+      remarks(last);
       toast(t('fonts.added'), 'ok');
       await onDone();
     } catch (x) { setError(x); } finally { setBusy(false); }
@@ -127,7 +128,7 @@ function AddFont({ onClose, onDone }: { onClose: () => void; onDone: () => Promi
         </Field>
         <Field label={t('fonts.family')} hint={t('fonts.familyHint')} error={errors.family}><input className="inp" required pattern="[a-z0-9][a-z0-9\-]*" value={family} onChange={(e) => setFamily(e.target.value)} /></Field>
         <Field label={t('fonts.license')} hint={t('fonts.licenseHint')} error={errors.license}><input className="inp" maxLength={300} value={license} onChange={(e) => setLicense(e.target.value)} /></Field>
-        {error !== undefined && !Object.keys(errors).length && <ErrorBox error={error} />}
+        <Refused errs={errors} />
       </form>
     </Modal>
   );
@@ -184,6 +185,7 @@ function ScriptDialog({ script, onClose, onDone }: { script?: Script; onClose: (
   const mayOverwrite = useClash();
   const site = useSite();
   const toast = useToast();
+  const remarks = useRemarks();
   const confirm = useConfirm();
   const [id, setId] = useState(script?.id ?? '');
   const [description, setDescription] = useState(script?.description ?? '');
@@ -195,7 +197,7 @@ function ScriptDialog({ script, onClose, onDone }: { script?: Script; onClose: (
   const was = useLoad(async () => (script ? (await site.call<{ code: string }>('scripts.get', { id: script.id })).code : ''), [script?.id]);
   const [code, setCode] = useState<string>();
   const text = code ?? was.data ?? '';
-  const errors = fieldErrors(error, t);
+  const errors = error === undefined ? {} : refused(error, t, ['id', 'description', 'code', 'elements']);
   const close = async () => { if (code === undefined || code === was.data || (await confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') }))) onClose(); };
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,14 +207,11 @@ function ScriptDialog({ script, onClose, onDone }: { script?: Script; onClose: (
     try {
       // Somebody stored other code since this dialog read it.
       if (script && (await site.call<{ code: string }>('scripts.get', { id: script.id })).code !== was.data && !(await mayOverwrite('script', script.id))) return;
-      const r = await site.call<{ warnings?: string[] }>('scripts.set', { id, code: text, everywhere, ...(names.length ? { elements: names } : {}), ...(description.trim() ? { description: description.trim() } : {}) });
-      for (const w of r.warnings ?? []) toast(w, 'bad');
+      const r = await site.call<Remarked>('scripts.set', { id, code: text, everywhere, ...(names.length ? { elements: names } : {}), ...(description.trim() ? { description: description.trim() } : {}) });
+      remarks(r);
       toast(t('scripts.saved'), 'ok');
       onDone();
-    } catch (x) {
-      setError(x);
-      if (!(x instanceof ApiError)) toast(errText(x), 'bad');
-    } finally { setBusy(false); }
+    } catch (x) { setError(x); } finally { setBusy(false); }
   };
   return (
     <Modal wide title={script ? script.id : t('scripts.new')} onClose={() => void close()} footer={<><Btn onClick={() => void close()}>{t('common.cancel')}</Btn><Btn kind="pri" type="submit" form="set-script" busy={busy} disabled={!id || !text}>{t('common.save')}</Btn></>}>
@@ -233,7 +232,7 @@ function ScriptDialog({ script, onClose, onDone }: { script?: Script; onClose: (
         </Field>
         <Field label={t('scripts.elements')} hint={t('scripts.elementsHint')} error={errors.elements}><input className="inp mono" value={elements} placeholder="my-logo" onChange={(e) => setElements(e.target.value)} /></Field>
         <label className="check"><input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} />{t('scripts.onEveryPage')}</label>
-        {error !== undefined && !Object.keys(errors).length && <ErrorBox error={error} />}
+        <Refused errs={errors} />
       </form>
     </Modal>
   );

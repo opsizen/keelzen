@@ -198,12 +198,12 @@ You can use [Resend](https://resend.com/) with an API key, or a webhook, instead
 
 ## Upgrade
 
-In the folder you downloaded, with the number of the [newest release](https://github.com/opsizen/keelzen/releases) and a key of your website in
-`KEELZEN_TOKEN`:
+In the folder you downloaded, with a key of your website in `KEELZEN_TOKEN`. Write the number of the version you want for `X.Y.Z`; the
+[list of releases](https://github.com/opsizen/keelzen/releases) has the newest one at the top.
 
 ```sh
 git fetch --tags
-git checkout v1.0.3
+git checkout vX.Y.Z
 npm ci
 npm run deploy:workers -- --name my-site --upgrade
 ```

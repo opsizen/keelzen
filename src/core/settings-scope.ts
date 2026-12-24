@@ -7,10 +7,13 @@ const FACTS = ['type', 'phone', 'phoneDisplay', 'email', 'address', 'geo', 'dire
 /** The same in words, for descriptions and errors. */
 export const CONTENT_SETTINGS = `announcement and, in business, ${FACTS.join(', ')}`;
 
+/** Whether the scope "content" is enough for the setting at this path, like "business.hours". */
+export const isContent = (path: string): boolean => path === 'announcement' || FACTS.some((k) => path === `business.${k}`);
+
 /** The first setting with a change that needs more than the scope "content", as a path; undefined: there is none. */
 export function beyondContent(before: Settings, after: Settings): string | undefined {
-  const rest = ({ announcement: _, business, ...others }: Settings): Map<string, unknown> =>
-    new Map([...Object.entries(others), ...Object.entries(business).filter(([k]) => !FACTS.includes(k)).map(([k, v]) => [`business.${k}`, v] as const)]);
+  const rest = ({ business, ...others }: Settings): Map<string, unknown> =>
+    new Map([...Object.entries(others), ...Object.entries(business).map(([k, v]) => [`business.${k}`, v] as const)].filter(([path]) => !isContent(path)));
   const a = rest(before), b = rest(after);
   return [...a.keys(), ...b.keys()].find((k) => stableJson(a.get(k)) !== stableJson(b.get(k)));
 }

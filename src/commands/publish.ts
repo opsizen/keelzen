@@ -1,13 +1,13 @@
 // Validate, preview, publish, rollback, history. Drafts are the default; nothing goes live until publish.
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
-import { bodyOf, changeOf, decode, isUndone, laterThan, revertRevision, revision, sameStep, scopeFor, undo, type RevisionRow } from '../core/undo.js';
+import { bodyOf, changeOf, decode, isUndone, laterThan, revertRevisions, revision, sameStep, scopeFor, undo, type Reverted, type RevisionRow } from '../core/undo.js';
 import { hasOriginal } from '../core/originals.js';
 import { REVISIONS } from '../core/db-schema.js';
 import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { scriptBytes, scriptHash, type SiteScript } from '../core/scripts.js';
-import { formRecipientWarnings, leadEmailWarnings } from '../core/form-data.js';
+import { formRecipientRemarks, leadEmailRemarks, remarks } from '../core/form-data.js';
 import { PREVIEWS, checkReview, loadPublished, madeAt, pending, previewData, publish, publishedId, restoreDraft, rollback, snapshots } from '../core/publish.js';
 import { validate } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
@@ -121,17 +121,17 @@ define({
 });
 
 /** What a change of the draft tables does not reach: the name of the site in the instance, who gets the leads, and the files behind media records. */
-async function afterReverting(ctx: RunCtx): Promise<{ warnings?: string[] }> {
+async function afterReverting(ctx: RunCtx): Promise<ReturnType<typeof remarks>> {
   const name = ctx.site.settings().name;
   if (ctx.platform.instance.sites().find((s) => s.slug === ctx.site.slug)?.name !== name) ctx.platform.instance.renameSite(ctx.site.slug, name);
   const settings = ctx.site.db.get("SELECT id FROM revisions WHERE entity='settings' AND step=? LIMIT 1", ctx.site.step!.id);
   const forms = ctx.site.db.all<{ entity_id: string }>("SELECT DISTINCT entity_id FROM revisions WHERE entity='form' AND step=?", ctx.site.step!.id);
-  const warnings = [...(settings ? leadEmailWarnings(ctx.site) : []), ...formRecipientWarnings(ctx.site, forms.map((r) => r.entity_id))];
+  const said = [...(settings ? leadEmailRemarks(ctx.site) : []), ...formRecipientRemarks(ctx.site, forms.map((r) => r.entity_id))];
   for (const r of ctx.site.db.all<{ entity_id: string }>("SELECT DISTINCT entity_id FROM revisions WHERE entity='media' AND step=?", ctx.site.step!.id)) {
     const m = ctx.site.media(r.entity_id);
-    if (m && !(await hasOriginal(ctx.platform, ctx.site.slug, m))) warnings.push(`The file of "${m.path}" from that time is gone: it was replaced before Keelzen kept replaced files. The newer picture still shows; upload the old one again with overwrite:true.`);
+    if (m && !(await hasOriginal(ctx.platform, ctx.site.slug, m))) said.push({ note: { code: 'original_gone', file: m.path }, text: `The file of "${m.path}" from that time is gone: it was replaced before Keelzen kept replaced files. The newer picture still shows; upload the old one again with overwrite:true.` });
   }
-  return warnings.length ? { warnings } : {};
+  return remarks(said);
 }
 
 define({
@@ -175,16 +175,24 @@ const revisionView = (ctx: RunCtx) => {
 };
 
 define({
-  name: 'revisions.revert', title: 'Take back one revision', scope: 'content', write: true,
-  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry has the address of the record now (address_taken): give that one another slug first. Other records of the same command are named in the answer and stay as they are. The live site changes at the next publish.',
-  input: o({ id: z.number().int().positive(), force: z.boolean().default(false) }),
+  name: 'revisions.revert', title: 'Take back a revision', scope: 'content', write: true,
+  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry has the address of the record now (address_taken): give that one another slug first. with: more revisions to take back in the same go, all or none, like those of the sections of a page. A page and its sections hold together: a page that comes back brings the sections that are gone, a section that goes away leaves the pages that list it, and one that comes back takes its place there again; along names what changed that way. Other records of the same command are named in the answer (sameCommand) and stay as they are. The live site changes at the next publish.',
+  input: o({
+    id: z.number().int().positive(), force: z.boolean().default(false),
+    with: z.array(z.number().int().positive()).max(500).optional().describe('More revisions to take back together with it'),
+    keepSections: z.boolean().default(false).describe('For a page or entry that is there: sections that were made or deleted since stay as they are; its other fields and the order of its sections go back'),
+  }),
   example: { id: 42 },
   async run(ctx, input) {
-    const [done] = revertRevision(ctx.site, ctx.actor, input.id, input.force);
-    const r = revision(ctx.site, input.id);
-    const also = sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(revisionView(ctx));
-    if (!done) return { reverted: null, note: `${r.entity} "${r.entity_id}" is already as it was before revision ${r.id}.` };
-    return { reverted: input.id, ...done, ...(also.length ? { sameCommand: also } : {}), ...(await afterReverting(ctx)) };
+    const rows = [input.id, ...(input.with ?? [])].map((id) => revision(ctx.site, id));
+    const done = revertRevisions(ctx.site, ctx.actor, rows.map((r) => r.id), input.force, input.keepSections);
+    const r = rows[0]!;
+    if (!done.length) return { reverted: null, note: `${r.entity} "${r.entity_id}" is already as it was before revision ${r.id}.` };
+    const is = (a: RevisionRow) => (b: Reverted) => a.entity === b.entity && a.entity_id === b.entityId;
+    const asked = rows.flatMap((x) => done.find(is(x)) ?? []), [first = done[0]!, ...others] = new Set(asked);
+    const along = done.filter((x) => x !== first && !asked.includes(x));
+    const also = sameStep(ctx.site, r).filter((x) => x.id !== r.id && !done.some(is(x))).map(revisionView(ctx));
+    return { reverted: input.id, ...first, ...(others.length ? { with: others } : {}), ...(along.length ? { along } : {}), ...(also.length ? { sameCommand: also } : {}), ...(await afterReverting(ctx)) };
   },
 });
 

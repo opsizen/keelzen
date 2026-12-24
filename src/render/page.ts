@@ -146,10 +146,12 @@ function sectionsHtml(ctx: RenderCtx, ids: string[]): string {
   for (const id of ids) {
     const src = ctx.data.sections.get(id);
     if (src === undefined) {
-      ctx.warnings.push({ code: 'section_missing', message: `No section "${id}"` });
+      ctx.warnings.push({ code: 'section_missing', message: `No section "${id}"`, section: id });
       continue;
     }
+    const before = ctx.warnings.length;
     parts.push(expandHtml(src, ctx));
+    for (const w of ctx.warnings.slice(before)) w.section = id;
     ctx.below = true;
   }
   return parts.join('\n');

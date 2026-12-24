@@ -42,11 +42,7 @@ export const clashes = <T extends object>(now: T, was: T, stored: T): boolean =>
 
 /** The source of a revision, cut down to the lines that differ with two lines around them; null: the record was not there. */
 export function changedText(before: string | null, after: string | null): { before: string | null; after: string | null } {
-  const lines = (s: string | null): string[] => {
-    try { const v: unknown = JSON.parse(s ?? ''); if (v && typeof v === 'object') return JSON.stringify(v, null, 2).split('\n'); } catch { /* HTML */ }
-    return (s ?? '').split('\n');
-  };
-  const a = lines(before), b = lines(after);
+  const [a, b] = [before, after].map((s) => (s ?? '').split('\n')) as [string[], string[]];
   if (before === null || after === null) return { before: before && a.join('\n'), after: after && b.join('\n') };
   let top = 0, end = 0;
   while (top < a.length && top < b.length && a[top] === b[top]) top++;

@@ -44,9 +44,10 @@ const KINDS: Record<string, { get(s: Site, id: string): unknown; put?(s: Site, b
 
 /** The record of a revision, which holds sections as plain text and everything else as JSON. */
 export const decode = (entity: string, text: string | null): unknown => (text === null ? undefined : readStored(entity, entity === 'section' ? text : JSON.parse(text)));
-/** The same as text, for whoever reads a revision. */
+/** The same as text, for whoever reads a revision. Settings have the defaults of today, so that one that came with an update is no change of anybody. */
 export function bodyOf(entity: string, text: string | null): string | null {
-  const value = decode(entity, text);
+  const stored = decode(entity, text);
+  const value = entity === 'settings' ? SettingsSchema.safeParse(stored).data ?? stored : stored;
   return value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value);
 }
 
@@ -88,17 +89,18 @@ export function settle(site: Site, by: Actor, targets: Target[]): void {
   const loops = new Set(looped(site));
   const dated = <T extends Page | Entry>(entity: string) => targets.filter((t) => t.entity === entity && t.value !== undefined)
     .map((t) => ({ ...(t.value as T), updatedAt: (t.value as T).updatedAt ?? site.iso() }));
+  const names = new Map([...site.types()].map(([id, x]) => [id, x.name]));
   // Removed records first: they may hold the slug of one that comes back.
   for (const t of targets) if (t.value === undefined) KINDS[t.entity]!.del?.(site, by, t.id);
   site.putPages(by.name, dated<Page>('page'));
   site.putEntries(by.name, dated<Entry>('entry'));
   for (const t of targets) if (t.value !== undefined) KINDS[t.entity]!.put?.(site, by, t.id, t.value);
   for (const t of targets) if (t.entity === 'type' && t.value === undefined && site.entries(t.id).length)
-    fail('type_in_use', `Item type "${t.id}" cannot go away: it still has entries.`, 'Delete its entries first (entries.delete).');
+    fail('type_in_use', `Item type "${t.id}" cannot go away: it still has entries.`, 'Delete its entries first (entries.delete).', undefined, { name: names.get(t.id) ?? t.id });
   if (targets.some((t) => t.entity === 'font' || t.entity === 'tokens')) checkFonts(site.tokens(), site.fonts());
   const left = site.settings().locales;
   const stray = [...site.pages(), ...site.entries()].find((x) => x.status === 'draft' && locales.includes(x.locale) && !left.includes(x.locale));
-  if (stray) fail('locale_in_use', `Locale "${stray.locale}" cannot go away: the draft "${stray.id}" is written in it and would have no address.`, 'Delete the drafts in that locale first, or choose the locales yourself with site.update {locales}.');
+  if (stray) fail('locale_in_use', `Locale "${stray.locale}" cannot go away: the draft "${stray.id}" is written in it and would have no address.`, 'Delete the drafts in that locale first, or choose the locales yourself with site.update {locales}.', undefined, { title: stray.title, locale: stray.locale });
   const loop = looped(site).find((x) => !loops.has(x));
   if (loop) fail('invalid_parent', `Page "${loop}" would be above its own parent.`, `Give it another parent first, or none: pages.update {"id":"${loop}","parent":null}.`);
 }
@@ -131,11 +133,66 @@ export function revision(site: Site, id: number): RevisionRow {
   return site.db.get<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE id=?`, id) ?? fail('revision_not_found', `There is no revision ${id}.`, 'List them with revisions.list.', 'id');
 }
 
+type Listing = Page | Entry;
+const listing = (entity: string) => entity === 'page' || entity === 'entry';
+/** `list` with `id` behind the section that it follows in `was`; at the start when none of those is there. */
+function placed(list: string[], was: string[], id: string): string[] {
+  const before = was.slice(0, was.indexOf(id)).findLast((x) => list.includes(x));
+  return list.toSpliced(before === undefined ? 0 : list.indexOf(before) + 1, 0, id);
+}
+/** The revisions that took the section off its pages and entries the last time: those of one command. */
+function takenOff(site: Site, id: string): RevisionRow[] {
+  const name = JSON.stringify(id);
+  const last = site.db.get<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity IN ('page', 'entry') AND instr(before, ?)>0 AND (after IS NULL OR instr(after, ?)=0) ORDER BY id DESC LIMIT 1`, name, name);
+  const lists = (r: RevisionRow, text: string | null) => (decode(r.entity, text) as Listing | undefined)?.sections.includes(id);
+  return last ? sameStep(site, last).filter((r) => listing(r.entity) && lists(r, r.before) && !lists(r, r.after)) : [];
+}
+
+/**
+ * A page or an entry and its sections hold together: none is left with a section that is not there. A section that goes away leaves the lists it
+ * is in, one that comes back takes its place in those it was in, and a record that comes back brings the sections that are gone. With `keep`
+ * a record that is there leaves alone which sections were made and deleted since: only their order goes back, and what else was listed.
+ */
+function withSections(site: Site, targets: Target[], rows: RevisionRow[], keep: boolean): Target[] {
+  const all = new Map(targets.map((t) => [`${t.entity}:${t.id}`, t]));
+  const put = (entity: string, id: string, value: unknown) => all.set(`${entity}:${id}`, { entity, id, value });
+  const read = <T>(entity: string, id: string) => { const t = all.get(`${entity}:${id}`); return (t ? t.value : KINDS[entity]!.get(site, id)) as T | undefined; };
+  const since = (id: string, r: RevisionRow) => !!site.db.get(`SELECT id FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND before IS NULL AND (id>? OR step=?)`, id, r.id, r.step);
+  for (const t of targets) if (listing(t.entity) && t.value !== undefined) {
+    const value = t.value as Listing, now = (KINDS[t.entity]!.get(site, t.id) as Listing | undefined)?.sections;
+    if (keep && now) {
+      const r = rows.find((x) => x.entity === t.entity && x.entity_id === t.id)!;
+      const back = value.sections.filter((id) => read('section', id) !== undefined);
+      put(t.entity, t.id, { ...value, sections: now.filter((id) => !back.includes(id) && read('section', id) !== undefined && since(id, r)).reduce((list, id) => placed(list, now, id), back) });
+      continue;
+    }
+    for (const id of value.sections) if (read('section', id) === undefined) {
+      const gone = site.db.get<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND after IS NULL ORDER BY id DESC LIMIT 1`, id);
+      if (gone) put('section', id, decode('section', gone.before));
+    }
+    put(t.entity, t.id, { ...value, sections: value.sections.filter((id) => read('section', id) !== undefined) });
+  }
+  for (const t of targets) if (t.entity === 'section') {
+    if (t.value === undefined) {
+      for (const [entity, x] of [...site.pages().map((p) => ['page', p] as const), ...site.entries().map((e) => ['entry', e] as const)]) {
+        const now = read<Listing>(entity, x.id);
+        if (now?.sections.includes(t.id)) put(entity, x.id, { ...now, sections: now.sections.filter((id) => id !== t.id) });
+      }
+    } else if (site.section(t.id) === undefined) {
+      for (const r of takenOff(site, t.id)) {
+        const now = read<Listing>(r.entity, r.entity_id);
+        if (now && !now.sections.includes(t.id)) put(r.entity, r.entity_id, { ...now, sections: placed(now.sections, (decode(r.entity, r.before) as Listing).sections, t.id) });
+      }
+    }
+  }
+  return different([...all.values()], (t) => KINDS[t.entity]!.get(site, t.id));
+}
+
 /**
  * What taking revisions back asks of the draft, one target per record. `rows`: oldest first. Fails when a record was changed
- * again by something else, unless `force`. Records that are back already are left out.
+ * again by something else, unless `force`; `keep`: other sections on a page are no such change. Records that are back already are left out.
  */
-function targetsOf(site: Site, actor: Actor, rows: RevisionRow[], force: boolean): Target[] {
+function targetsOf(site: Site, actor: Actor, rows: RevisionRow[], force: boolean, keep = false): Target[] {
   const records = new Map<string, { first: RevisionRow; last: RevisionRow }>();
   for (const r of rows) records.set(`${r.entity}:${r.entity_id}`, { first: records.get(`${r.entity}:${r.entity_id}`)?.first ?? r, last: r });
   const read = (t: Target) => KINDS[t.entity]!.get(site, t.id);
@@ -146,7 +203,8 @@ function targetsOf(site: Site, actor: Actor, rows: RevisionRow[], force: boolean
     const now = read(t);
     for (const need of [scopeFor(t.entity, t.value, after), ...(t.entity === 'settings' ? [scopeFor(t.entity, t.value, now)] : [])])
       if (!hasScope(actor.scopes, need)) fail('forbidden', `Taking back revision ${first.id} (${t.entity} "${t.id}") needs scope "${need}", like the change itself.`, `Use a token with scope "${need}".`);
-    const newer = force ? [] : laterThan(site, last);
+    const bare = (v: unknown) => (keep && listing(t.entity) && v ? { ...(v as Listing), sections: [] } : v);
+    const newer = force || same(t.entity, t.id, bare(now), bare(after)) ? [] : laterThan(site, last);
     if (newer.length) {
       fail('changed_later', `${t.entity} "${t.id}" was changed again after revision ${last.id}: ${newer.slice(-10).map((r) => `revision ${r.id} (${changeOf(r)} by ${r.actor}, ${r.at})`).join(', ')}.`,
         `Read them with revisions.get. To put the record back anyway and lose these later changes: revisions.revert {"id":${first.id},"force":true}.`, undefined,
@@ -173,9 +231,12 @@ function apply(site: Site, by: Actor, targets: Target[]): Reverted[] {
   });
 }
 
-/** Put the record of one revision back to what it was before it. Empty: it is like that already. */
-export function revertRevision(site: Site, actor: Actor, id: number, force: boolean): Reverted[] {
-  return site.db.transaction(() => apply(site, actor, targetsOf(site, actor, [revision(site, id)], force)));
+/** Put the records of some revisions back to what they were before them, all or none, with the sections of pages (withSections). Empty: they are like that already. */
+export function revertRevisions(site: Site, actor: Actor, ids: number[], force: boolean, keepSections: boolean): Reverted[] {
+  return site.db.transaction(() => {
+    const rows = [...new Set(ids)].sort((a, b) => a - b).map((id) => revision(site, id));
+    return apply(site, actor, withSections(site, targetsOf(site, actor, rows, force, keepSections), rows, keepSections));
+  });
 }
 
 const stepOf = (r: RevisionRow) => r.step ?? `#${r.id}`;

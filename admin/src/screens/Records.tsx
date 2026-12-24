@@ -9,12 +9,13 @@ import { useSiteFmt } from '../lib/fmt';
 import { useLiveMaybe } from '../lib/live';
 import { listIcon } from '../lib/nav';
 import { allEntries, inOrder, place, sortOf } from '../lib/records';
+import { told } from '../lib/refused';
 import { useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useI18n, useT } from '../i18n';
 import { BlogTabs } from '../ui/BlogTabs';
 import { PriceInput } from '../ui/FieldInput';
-import { Btn, ErrorBox, Icon, Loading, PageHead, Saver, Switch, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, ErrorBox, Icon, Loading, PageHead, Saver, Switch, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { Drawing, Drop, NotLive, SitePicture, Tile } from '../ui/parts';
 import RecordForm from './RecordForm';
 import { coerceField, loc, type Entry, type ItemType, type TypeField } from './shared';
@@ -26,12 +27,16 @@ const IN_SHEET = new Set(['money', 'number', 'text', 'select', 'date', 'url']);
 const STEP = 50;
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' '); // from a paste; Enter goes to the next line of the sheet
 
-/** The fields that have a column: the price, and the first of the others while they fit. */
-export const columns = (type: ItemType): TypeField[] => {
+/** The fields that have a column: the price, and the first of the others. `rank`: 0 always stays, the highest gives way first where there is no room. */
+export const columns = (type: ItemType): (TypeField & { rank: number })[] => {
   const all = type.fields.filter((f) => IN_SHEET.has(f.type));
-  const first = new Set([...all].sort((a, b) => Number(b.type === 'money') - Number(a.type === 'money')).slice(0, 4));
-  return all.filter((f) => first.has(f));
+  const first = [...all].sort((a, b) => Number(b.type === 'money') - Number(a.type === 'money')).slice(0, 4);
+  return all.filter((f) => first.includes(f)).map((f) => ({ ...f, rank: first.indexOf(f) }));
 };
+const columnOf = (f: { type: string; rank: number }) => `c-${f.type} r${f.rank}`;
+
+/** What the server has in a cell, as text. */
+const stored = (e: Entry, k: string) => (k === 'title' ? e.title : k === 'status' ? e.status : k === 'order' ? String(e.order) : e.fields[k] === undefined ? '' : String(e.fields[k]));
 
 export default function Records({ type }: { type: ItemType }) {
   const t = useT();
@@ -41,16 +46,29 @@ export default function Records({ type }: { type: ItemType }) {
   const fmt = useSiteFmt();
   const run = useAction();
   const toast = useToast();
+  const refusal = useRefusal();
   const confirm = useConfirm();
-  const load = useLoad(() => allEntries(site.call, type.id), [site.slug, type.id]);
+  // `type`, not its id: it comes anew with each reading of the site. After an undo beside typed cells the other cells then show what is stored now.
+  const load = useLoad(() => allEntries(site.call, type.id), [site.slug, type]);
   const { query } = useRoute();
   const [q, setQ] = useState(query.get('find') ?? '');
   useEffect(() => { const x = query.get('find'); if (x) setQ(x); }, [query]); // from the search over everything
-  const [edits, setEdits] = useState<Edits>({});
+  const [typed, setTyped] = useState<Edits>({});
+  /** What of it is not stored, in the entries that are there. When an undo took one away, its text is there again once somebody puts it back. */
+  const edits = useMemo(() => {
+    const here = new Map(load.data?.map((e) => [e.id, e])), out: Edits = {};
+    for (const [id, cells] of Object.entries(typed)) {
+      const row = Object.entries(cells).filter(([k, v]) => here.has(id) && v !== stored(here.get(id)!, k));
+      if (row.length) out[id] = Object.fromEntries(row);
+    }
+    return out;
+  }, [load.data, typed]);
   const [open, setOpen] = useState<string>(); // the id of an entry, or "" for a new one
   const [max, setMax] = useState(STEP);
   const [busy, setBusy] = useState(false);
-  const [version, setVersion] = useState(0);
+  /** Counts what was read, for the picture of the page. */
+  const read = useRef({ data: load.data, nr: 0 });
+  if (read.current.data !== load.data) read.current = { data: load.data, nr: read.current.nr + 1 };
   const box = useRef<HTMLDivElement>(null);
   const live = useLiveMaybe();
   const waits = live?.pending?.live ? live.changes : []; // before the first publish everything waits, and no row says so
@@ -61,10 +79,9 @@ export default function Records({ type }: { type: ItemType }) {
   const image = type.fields.find((f) => f.type === 'image');
   const money = cols.find((f) => f.type === 'money');
   const byHand = sortOf(type) === 'order';
-  const stored = (e: Entry, k: string) => (k === 'title' ? e.title : k === 'status' ? e.status : k === 'order' ? String(e.order) : e.fields[k] === undefined ? '' : String(e.fields[k]));
   const value = (e: Entry, k: string) => edits[e.id]?.[k] ?? stored(e, k);
   /** Several cells at once: [entry, cell, text]. A cell that is as it was is no change. */
-  const put = (...cells: [Entry, string, string][]) => setEdits((all) => {
+  const put = (...cells: [Entry, string, string][]) => setTyped((all) => {
     const next = { ...all };
     for (const [e, k, v] of cells) {
       const { [k]: _, ...row } = next[e.id] ?? {};
@@ -104,7 +121,7 @@ export default function Records({ type }: { type: ItemType }) {
         id, ifUpdatedAt: load.data!.find((x) => x.id === id)!.updatedAt, ...(title !== undefined ? { title } : {}), ...(status !== undefined ? { status } : {}), ...(order !== undefined ? { order: Number(order) } : {}),
         ...(Object.keys(cells).length ? { fields: Object.fromEntries(Object.entries(cells).map(([k, v]) => [k, coerceField(type.fields.find((f) => f.name === k)!, v)])) } : {}) } })));
       // What was typed while it was saved stays, and so does what the server refused.
-      setEdits((now) => {
+      setTyped((now) => {
         const next = { ...now };
         sent.forEach(([id, row], i) => {
           if (!results[i]?.ok) return;
@@ -114,20 +131,19 @@ export default function Records({ type }: { type: ItemType }) {
         return next;
       });
       load.reload();
-      setVersion((x) => x + 1);
       const at = results.findIndex((r) => !r.ok), bad = results[at];
       if (!bad || bad.ok) return toast(t('list.saved'));
       const name = load.data!.find((x) => x.id === sent[at]![0])!.title;
-      throw bad.error.code === 'entry_changed' ? new Error(t('list.meanwhile', { name })) : new ApiError(bad.error);
+      const e = new ApiError(bad.error);
+      refusal(e, e.code === 'entry_changed' ? t('list.meanwhile', { name }) : t('common.pair', { label: name, value: told(e, t, Object.fromEntries(type.fields.map((f) => [`fields.${f.name}`, f.label]))) }));
     }, '');
     setBusy(false);
   };
   useSaveKey(() => void save());
-  const reload = () => { load.reload(); setVersion((x) => x + 1); };
-  const forget = (id: string) => setEdits(({ [id]: _, ...rest }) => rest);
+  const forget = (id: string) => setTyped(({ [id]: _, ...rest }) => rest);
   const del = async (e: Entry) => {
     if (!(await confirm(t('items.confirmDelete', { title: e.title }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('entries.delete', { id: e.id }), t('items.deleted'))) { setOpen(undefined); forget(e.id); reload(); }
+    if (await run(() => site.call('entries.delete', { id: e.id }), t('items.deleted'))) { setOpen(undefined); forget(e.id); load.reload(); }
   };
   const step = (e: Entry, by: -1 | 1) => {
     const list = entries.map((x) => ({ id: x.id, order: Number(value(x, 'order')) }));
@@ -140,7 +156,7 @@ export default function Records({ type }: { type: ItemType }) {
     setBusy(true);
     await run(async () => {
       const results = await batch(missing.map((e) => ({ cmd: 'entries.create', input: { type: type.id, locale: site.locale, title: e.title, status: 'draft', fields: e.fields, order: e.order, translationOf: e.id, ...(e.date ? { date: e.date } : {}) } })));
-      reload();
+      load.reload();
       const bad = results.find((r) => !r.ok);
       if (bad && !bad.ok) throw new ApiError(bad.error);
       toast(t('list.copied'));
@@ -167,12 +183,12 @@ export default function Records({ type }: { type: ItemType }) {
   const sign = useMemo(() => new Intl.NumberFormat(lang, { style: 'currency', currency: (site.info?.settings.currency as string) || 'USD', currencyDisplay: 'narrowSymbol' }).formatToParts(1), [lang, site.info]);
   const before = sign.findIndex((x) => x.type === 'currency') < sign.findIndex((x) => x.type === 'integer');
   const cur = sign.find((x) => x.type === 'currency')?.value;
-  const cell = (e: Entry, f: TypeField) => {
+  const cell = (e: Entry, f: (typeof cols)[number]) => {
     const v = value(e, f.name), moved = v !== stored(e, f.name);
     const was = f.type === 'money' ? String(liveOf(e, f.name) ?? (moved ? stored(e, f.name) : '')) : '';
     const common = { 'aria-invalid': wrong(f, v) || undefined, 'data-col': f.name, 'aria-label': t('common.pair', { label: f.label, value: e.title }), readOnly: !can, value: v, onKeyDown: move, onChange: (x: { target: { value: string } }) => put([e, f.name, x.target.value]) };
     return (
-      <td key={f.name} className={`c-${f.type}` + (moved ? ' moved' : '')}>
+      <td key={f.name} className={columnOf(f) + (moved ? ' moved' : '')}>
         {f.type === 'select' ? <select className="cell" aria-label={common['aria-label']} disabled={!can} value={v} onChange={common.onChange}><option value="">–</option>{f.options?.map((o) => <option key={o.slug} value={o.slug}>{loc(o.name, site.locale)}</option>)}</select>
           : f.type === 'money' ? <span className="priced"><small className="was">{was && was !== v ? <><span className="vh">{t('list.was', { value: '' })}</span><del title={t('list.visitors')}>{fmt.money(Number(was))}</del></> : null}</small><label className={'cell money' + (before ? '' : ' after')}><i>{cur}</i><PriceInput className="bare" {...common} onChange={(x) => put([e, f.name, x])} onFocus={(x) => x.target.select()} /></label></span>
           : f.type === 'text' ? <textarea className="cell" rows={1} {...common} onChange={(x) => put([e, f.name, oneLine(x.target.value)])} />
@@ -197,7 +213,7 @@ export default function Records({ type }: { type: ItemType }) {
         {!entries.length ? <div className="box nothing"><Drawing of="harbour" /><p>{t('list.empty')}</p>{add}</div> : !shown.length ? <p className="box nothing">{t('palette.none')}</p> : (
           <div ref={box} className="box">
             <table className="tbl sheet-t">
-              <thead><tr>{image && <th className="c-pic"><span className="vh">{image.label}</span></th>}<th>{t('list.name')}</th>{cols.map((f) => <th key={f.name} className={`c-${f.type}`}>{f.label}</th>)}<th className="c-on">{t('list.shown')}</th><th className="c-more"><span className="vh">{t('req.more')}</span></th></tr></thead>
+              <thead><tr>{image && <th className="c-pic"><span className="vh">{image.label}</span></th>}<th>{t('list.name')}</th>{cols.map((f) => <th key={f.name} className={columnOf(f)}>{f.label}</th>)}<th className="c-on">{t('list.shown')}</th><th className="c-more"><span className="vh">{t('req.more')}</span></th></tr></thead>
               <tbody>{shown.slice(0, max).map((e) => {
                 const on = value(e, 'status') === 'published';
                 const pic = image && e.fields[image.name];
@@ -223,11 +239,11 @@ export default function Records({ type }: { type: ItemType }) {
             {shown.length > max && <button type="button" className="more-rows" onClick={() => setMax((x) => x + STEP)}>{t('list.showMore', { n: Math.min(STEP, shown.length - max) })}</button>}
           </div>
         )}
-        {dirty && <Saver text={changed ? t('list.changed', { n: changed }) : t('list.moved')} busy={busy} onDrop={() => setEdits({})} onSave={save} />}
+        {dirty && <Saver text={changed ? t('list.changed', { n: changed }) : t('list.moved')} busy={busy} onDrop={() => setTyped({})} onSave={save} />}
       </div>
-      {page?.path && entries.length > 0 && <aside className="side-c"><div className="look"><p className="look-h"><b>{t('list.onPage', { page: page.title })}</b><span>{t(dirty ? 'list.after' : 'list.draft')}</span></p><SitePicture path={page.path} width={390} ratio={0.56} version={version} /></div></aside>}
+      {page?.path && entries.length > 0 && <aside className="side-c"><div className="look"><p className="look-h"><b>{t('list.onPage', { page: page.title })}</b><span>{t(dirty ? 'list.after' : 'list.draft')}</span></p><SitePicture path={page.path} width={390} ratio={0.56} version={read.current.nr} /></div></aside>}
       {open !== undefined && (row || !open) && <RecordForm type={type} entry={row} all={entries} typed={row && edits[row.id] && { ...row, title: value(row, 'title'), status: value(row, 'status') as Entry['status'], fields: { ...row.fields, ...Object.fromEntries(cols.map((f) => [f.name, value(row, f.name)])) } }}
-        onClose={() => setOpen(undefined)} onDone={() => { if (row) forget(row.id); setOpen(undefined); reload(); }} onDelete={row && s.can('entries.delete') ? () => void del(row) : undefined} />}
+        onClose={() => setOpen(undefined)} onDone={() => { if (row) forget(row.id); setOpen(undefined); load.reload(); }} onDelete={row && s.can('entries.delete') ? () => void del(row) : undefined} />}
     </div>
   );
 }

@@ -119,7 +119,7 @@ describe('publish.pending', () => {
     await env.ok('media.upload', { path: 'dot.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64') });
     const p = await env.ok('publish.pending', {});
     expect(short(p.changed)).toEqual(['page:services', 'section:home-hero']);
-    expect(p.changed).toContainEqual({ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en' });
+    expect(p.changed).toContainEqual({ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en', on: 'page:home' });
     expect(p.changed).toContainEqual({ kind: 'page', id: 'services', title: 'Services', locale: 'en' });
     expect(p.removed).toEqual([{ kind: 'page', id: 'old', title: 'Old page', locale: 'en' }]);
     expect(p.added).toContainEqual({ kind: 'entry', id: 'article-hello', title: 'Hello', locale: 'en', type: 'article' });
@@ -145,6 +145,15 @@ describe('publish.pending', () => {
     expect(writes()).toBe(n);
     expect(dump()).toBe(before);
   });
+});
+
+it('who gets the email about requests acts at once, so it does not wait for a publish', async () => {
+  env = await makeEnv();
+  await env.ok('publish');
+  await env.ok('notifications.set', { provider: 'log' });
+  expect((await env.ok('publish.pending')).changed).toEqual([]);
+  await env.ok('site.update', { patch: { currency: 'EUR' } });
+  expect((await env.ok('publish.pending')).changed).toEqual([{ kind: 'settings', id: 'site' }]);
 });
 
 describe('publish with the review of publish.pending', () => {
@@ -175,7 +184,7 @@ describe('publish with the review of publish.pending', () => {
     const { added, changed } = r.error.data;
     expect(changed).toContainEqual({ kind: 'page', id: 'about', title: 'About, edited later', locale: 'en', sinceReview: true });
     expect([...added, ...changed]).toContainEqual({ kind: 'menu', id: 'main', locale: 'en', sinceReview: true });
-    expect(changed).toContainEqual({ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en' });
+    expect(changed).toContainEqual({ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en', on: 'page:home' });
     expect((await e.run('publish.pending', { review })).error.code).toBe('draft_changed');
     expect((await e.ok('publish', { review: r.error.data.review })).snapshot).toBe(2);
     expect(await text(e, '/about')).toContain('About, edited later');
@@ -185,7 +194,7 @@ describe('publish with the review of publish.pending', () => {
     const e = await start();
     const { review } = await e.ok('publish.pending', {});
     await e.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Unseen headline') });
-    expect((await e.run('publish', { review })).error.data.changed).toEqual([{ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en', sinceReview: true }]);
+    expect((await e.run('publish', { review })).error.data.changed).toEqual([{ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en', on: 'page:home', sinceReview: true }]);
   });
 
   it('is refused when another version went live meanwhile', async () => {
@@ -309,7 +318,7 @@ describe('a second process on the same database', () => {
       expect(last).toMatchObject({ cmd: 'publish', ok: !saved });
       expect(await text(e, '/')).not.toContain('Unseen headline');
       if (!saved) return expect(await text(e, '/')).toContain('Seen headline');
-      expect(last.error).toMatchObject({ code: 'draft_changed', data: { live: 1, changed: expect.arrayContaining([{ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en', sinceReview: true }]) } });
+      expect(last.error).toMatchObject({ code: 'draft_changed', data: { live: 1, changed: expect.arrayContaining([{ kind: 'section', id: 'home-hero', title: 'Demo Salon', locale: 'en', on: 'page:home', sinceReview: true }]) } });
       expect((await e.ok('history.list', {})).snapshots).toHaveLength(1);
       expect((await e.get('/blog/hello')).status).toBe(404);
       // What the batch saved itself is not marked.

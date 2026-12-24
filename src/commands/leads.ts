@@ -6,7 +6,7 @@ import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
 import { normalizeFormDef, resolveFormDef, validTimeZone, type FormDef, type FormField } from '../core/forms.js';
-import { approveBusinessEmail, approveFormRecipients, businessEmail, fallbackRecipient, formEntries, formRecipientWarnings, formsIn, recipientsFor, sameRecipients, unapprovedRecipients } from '../core/form-data.js';
+import { approveBusinessEmail, approveFormRecipients, businessEmail, fallbackRecipient, formEntries, formRecipientRemarks, formsIn, recipientsFor, remarks, type Remark, sameRecipients, unapprovedRecipients } from '../core/form-data.js';
 import { leadRows } from '../core/notify.js';
 import { bookingHours } from '../core/hours.js';
 import { leadFromRow, LEAD_STATUSES, type LeadRow } from '../core/leads.js';
@@ -129,7 +129,7 @@ function saveForm(ctx: RunCtx, raw: unknown, decides: boolean): { def: FormDef; 
   if (provider === 'none') warnings.push('Notifications are off: leads are stored (leads.list) but nobody is emailed. Turn them on with notifications.set (admin).');
   else if (provider !== 'log' && !recipientsFor(def, ctx.site).length) warnings.push('No recipients: ask an admin to call notifications.set {to}, or to set notify.to on the form.');
   if (provider === 'cloudflare' && def.notify?.autoReply) warnings.push(AUTO_REPLY_PLAN);
-  warnings.push(...formRecipientWarnings(ctx.site, [def.id]));
+  warnings.push(...formRecipientRemarks(ctx.site, [def.id]).map((x) => x.text));
   return { def, warnings };
 }
 
@@ -450,14 +450,14 @@ define({
     if (input.secret !== undefined) ctx.site.setSecret(NOTIFY_SECRET, input.secret);
     ctx.platform.notifier.forgetLastMail(ctx.site);
     const view = notificationsView(ctx);
-    const warnings: string[] = [];
+    const said: Remark[] = [];
     const missing = view.recipients.filter((r) => !r.to.length).map((r) => r.form);
-    if (cfg.provider === 'cloudflare' && [...ctx.site.forms().values()].some((f) => f.notify?.autoReply)) warnings.push(AUTO_REPLY_PLAN);
-    if (cfg.provider !== 'none') warnings.push(...formRecipientWarnings(ctx.site, [...ctx.site.forms().keys()]));
+    if (cfg.provider === 'cloudflare' && [...ctx.site.forms().values()].some((f) => f.notify?.autoReply)) said.push({ note: { code: 'auto_reply' }, text: AUTO_REPLY_PLAN });
+    if (cfg.provider !== 'none') said.push(...formRecipientRemarks(ctx.site, [...ctx.site.forms().keys()]));
     if (cfg.provider !== 'none' && cfg.provider !== 'log') {
-      if (!cfg.to?.length && missing.length) warnings.push(`No recipients for form(s) ${missing.join(', ')}: their leads are stored but not sent. Set to, or notify.to on the form.`);
+      if (!cfg.to?.length && missing.length) said.push({ note: { code: 'no_recipients', forms: missing }, text: `No recipients for form(s) ${missing.join(', ')}: their leads are stored but not sent. Set to, or notify.to on the form.` });
     }
-    return { ...view, warnings };
+    return { ...view, warnings: [], ...remarks(said) };
   },
 });
 

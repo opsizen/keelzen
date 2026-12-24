@@ -73,7 +73,8 @@ function inputError(e: z.ZodError, cmd: Command): KzError {
   const unknown = i.code === 'unrecognized_keys' ? ` Unknown keys: ${(i as { keys?: string[] }).keys?.join(', ')}.` : '';
   return new KzError('invalid_input', `Invalid input for ${cmd.name}${field ? ` at "${field}"` : ''}: ${i.message}.${unknown}`,
     `Send input matching the command schema${cmd.example ? '. Example: ' + JSON.stringify(cmd.example) : ''}.`, field || undefined,
-    e.issues.slice(0, 8).map((x) => ({ field: x.path.join('.'), message: x.message })));
+    // The rule that was broken, for a form that says it in its own words.
+    e.issues.slice(0, 8).map((x) => { const { code, maximum: max, minimum: min, format } = x as { code: string; maximum?: number; minimum?: number; format?: string }; return { field: x.path.join('.'), message: x.message, code, ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}), ...(format ? { format } : {}) }; }));
 }
 
 /** Short summary of command input for the journal, which every key may read: without secrets and without the code of a script. */

@@ -21,7 +21,7 @@ import { llmsTxt, robotsTxt, sitemapXml } from '../render/seo.js';
 import { LEGACY_SITE_JS_PATH, SITE_JS, SITE_JS_PATH } from '../render/assets.js';
 import { canonicalOrigin } from '../core/origin.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
-import { exportForm, formRecipientWarnings } from '../core/form-data.js';
+import { exportForm, formRecipientRemarks } from '../core/form-data.js';
 import type { ResolvedForm } from '../core/forms.js';
 
 /** `_kz/forms.json`: what a Worker needs to validate and route submissions. No secrets (provider keys stay on the server). */
@@ -135,5 +135,5 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
     await write(path, body);
     out.push({ path, bytes: typeof body === 'string' ? new TextEncoder().encode(body).length : body.length });
   }
-  return { files: out, routes: table.byPath.size, snapshot: d.snapshotId!, origin, warnings: formRecipientWarnings(site, [...d.forms.keys()]) };
+  return { files: out, routes: table.byPath.size, snapshot: d.snapshotId!, origin, warnings: formRecipientRemarks(site, [...d.forms.keys()]).map((x) => x.text) };
 }

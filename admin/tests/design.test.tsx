@@ -138,10 +138,10 @@ describe('safety', () => {
     fireEvent.change(css, { target: { value: '.b{color:blue}' } });
     server.refuse = new ApiError({ code: 'unsafe_css', message: 'The stylesheet has an @import.', field: 'css' });
     press('Save');
-    await waitFor(() => expect(css.closest('.field')!.querySelector('.err')?.textContent).toMatch(/@import/));
+    await waitFor(() => expect(css.closest('.field')!.querySelector('.err')?.textContent).toMatch(/^The stylesheet loads something from outside/));
     server.refuse = undefined;
     press('Save');
-    expect(await screen.findByText('.b is not used.')).toBeTruthy();
+    expect((await screen.findByText('.b is not used.')).closest('details')!.open).toBe(false);
     expect(sent.at(-1)).toEqual(['theme.setCss', { css: '.b{color:blue}' }]);
   });
 

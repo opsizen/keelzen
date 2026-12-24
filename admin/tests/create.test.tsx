@@ -120,7 +120,7 @@ describe('a refusal that belongs to no field is said at the top of the dialog', 
     await fill();
     send();
     const alert = await dialog().findByRole('alert');
-    expect(alert.textContent).toContain('Could not reach the server. Check the connection and try again.');
+    expect(alert.textContent).toBe('Your website does not answer. Check your internet connection, then try again.');
     expect(document.activeElement).toBe(alert);
     expect(document.querySelector('.toast')).toBe(null);
   });
@@ -130,7 +130,7 @@ describe('a refusal that belongs to no field is said at the top of the dialog', 
     const { allow } = open(<MediaPicker onPick={() => {}} onClose={() => {}} types={['image/jpeg']} />, 'media.upload', { code: 'invalid_media', message: 'The file is damaged.' });
     const choose = async (f: File) => { await screen.findByText(/^Choose a picture/); fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [f] } }); };
     await choose(file('big.png', 1e9));
-    expect((await dialog().findByRole('alert')).textContent).toContain('big.png');
+    expect((await dialog().findByRole('alert')).textContent).toContain('15 MB at most');
     await choose(file('a.png'));
     await waitFor(() => expect(dialog().getByRole('alert').textContent).toContain('The file is damaged.'));
     expect(document.querySelector('.toast.bad')).toBe(null);

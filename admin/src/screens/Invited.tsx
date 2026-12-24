@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ApiError, people, signedInAs } from '../lib/api';
 import { refused } from '../lib/refused';
 import { useI18n } from '../i18n';
-import { Btn, ErrorBox, Field, Icon, Loading, PasswordField, useLoad } from '../ui/kit';
+import { Btn, ErrorBox, Field, Icon, Loading, PasswordField, Refused, useLoad } from '../ui/kit';
 import { Door, HttpsNeeded, needsHttps } from './Login';
 
 export function Invited({ secret, onAccept, onSignIn }: { secret: string; onAccept: (password: string, remember: boolean) => Promise<void>; onSignIn: () => void }) {
@@ -29,7 +29,7 @@ export function Invited({ secret, onAccept, onSignIn }: { secret: string; onAcce
       </Door>
     );
   }
-  if (link.error) return <Door title={t('invite.title')}><ErrorBox error={new Error(refused(link.error, t, []).form)} onRetry={link.reload} /></Door>;
+  if (link.error) return <Door title={t('invite.title')}><ErrorBox error={link.error} onRetry={link.reload} /></Door>;
   if (!link.data) return <Loading />;
   const { name, email, site, again } = link.data;
   return (
@@ -40,7 +40,7 @@ export function Invited({ secret, onAccept, onSignIn }: { secret: string; onAcce
       <Field label={t('auth.email')}><input className="inp" type="email" name="email" autoComplete="username" readOnly value={email} /></Field>
       <PasswordField label={t('invite.new')} hint={t('invite.hint')} error={errs.password} autoFocus autoComplete="new-password" value={password} onChange={setPassword} />
       <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{t('auth.remember')}</label>
-      {errs.form && <p className="note bad" role="alert"><Icon name="warn" /><span>{errs.form}</span></p>}
+      <Refused errs={errs} />
       <Btn kind="pri" type="submit" busy={busy} disabled={needsHttps() || !password}>{t('invite.save')}</Btn>
     </Door>
   );

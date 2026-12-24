@@ -44,7 +44,7 @@ define({
   run(ctx, input) {
     const { site, actor } = ctx;
     const bytes = scriptBytes(input.code);
-    if (bytes > MAX_SCRIPT_BYTES) fail('too_large', `The script is ${bytes} bytes; the limit is ${MAX_SCRIPT_BYTES} bytes.`, 'Make it smaller: minify it, and leave out libraries that it does not need.', 'code');
+    if (bytes > MAX_SCRIPT_BYTES) fail('too_large', `The script is ${bytes} bytes; the limit is ${MAX_SCRIPT_BYTES} bytes.`, 'Make it smaller: minify it, and leave out libraries that it does not need.', 'code', { max: MAX_SCRIPT_BYTES });
     const others = site.scripts();
     const isNew = !others.delete(input.id);
     if (isNew && others.size >= MAX_SCRIPTS) fail('too_many_scripts', `A site can have up to ${MAX_SCRIPTS} scripts.`, 'Delete one that is not used (scripts.delete), or put two into one file.', 'id');
@@ -54,7 +54,7 @@ define({
     for (const name of elements) {
       if (!elementName(name)) fail('bad_element_name', `"${name}" cannot be the name of a custom element of a site.`, 'Use lowercase letters, digits and hyphens with at least one hyphen, like "my-logo"; kz-… belongs to Keelzen.', 'elements');
       const owner = [...others].find(([, s]) => s.elements.includes(name))?.[0];
-      if (owner) fail('element_taken', `The script "${owner}" defines <${name}> already, and a page can define an element once.`, `Use another name, or delete that script first: scripts.delete {"id":"${owner}"}.`, 'elements');
+      if (owner) fail('element_taken', `The script "${owner}" defines <${name}> already, and a page can define an element once.`, `Use another name, or delete that script first: scripts.delete {"id":"${owner}"}.`, 'elements', { script: owner, element: name });
     }
     const def: SiteScript = { code: input.code, elements, ...(input.everywhere ? { everywhere: true } : {}), ...(input.description ? { description: input.description } : {}) };
     site.putScript(actor, input.id, def);

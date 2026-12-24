@@ -211,6 +211,71 @@ describe('revisions.revert', () => {
   });
 });
 
+describe('a page and its sections go back together', () => {
+  const page = () => site().page('team')?.sections;
+  const waits = async () => { const { added, changed, removed } = await env.ok('publish.pending'); return [...added, ...changed, ...removed].map((x: any) => `${x.kind}:${x.id}`); };
+  const text = (id: string, words = id) => `<section data-kz-section="${id}" class="kz-section"><h2>${words}</h2></section>`;
+  /** The page Team with the sections a, b and c, live. */
+  const start = async () => {
+    env = await makeEnv();
+    await env.ok('pages.create', { id: 'team', slug: 'team', title: 'Team' });
+    for (const id of ['a', 'b', 'c']) await env.ok('sections.create', { id, page: 'team', html: text(id) });
+    await env.ok('publish');
+  };
+  const last = async (entity: string, id: string) => (await revisionsOf(entity, id))[0]!.id;
+
+  it('a deleted page comes back with its sections, and what waited before it was deleted waits again', async () => {
+    await start();
+    await env.ok('sections.update', { id: 'a', html: text('a', 'New words') });
+    await env.ok('pages.delete', { id: 'team' });
+    const gone = await env.ok('publish.pending');
+    expect(gone.removed).toEqual([{ kind: 'page', id: 'team', title: 'Team', locale: 'en' }, ...['a', 'b', 'c'].map((id) => ({ kind: 'section', id, title: 'Team', locale: 'en', on: 'page:team' }))]);
+    const r = await env.ok('revisions.revert', { id: await last('page', 'team') });
+    expect(r).toMatchObject({ entity: 'page', entityId: 'team', change: 'create', along: ['a', 'b', 'c'].map((entityId) => ({ entity: 'section', entityId })) });
+    expect(r.sameCommand).toBeUndefined();
+    expect([page(), site().section('a')]).toEqual([['a', 'b', 'c'], expect.stringContaining('New words')]);
+    expect(await waits()).toEqual(['section:a']);
+    // The page goes again, and comes back with what the revisions say, all in one go.
+    await env.ok('revisions.revert', { id: r.revision, with: r.along.map((x: any) => x.revision) });
+    expect([page(), site().section('b')]).toEqual([undefined, undefined]);
+    const first = (await revisionsOf('section', 'a')).at(-2)!.id; // New words
+    const all = [await last('page', 'team'), first, await last('section', 'b'), await last('section', 'c')];
+    expect((await env.ok('revisions.revert', { id: all[0], with: all.slice(1), force: true })).with).toHaveLength(3);
+    expect(await waits()).toEqual([]);
+  });
+
+  it('a deleted section takes its place again, whatever else was changed since, and leaves it again', async () => {
+    await start();
+    await env.ok('sections.delete', { id: 'b' });
+    await env.ok('sections.delete', { id: 'a' });
+    await env.ok('pages.update', { id: 'team', title: 'Our team' });
+    const b = await env.ok('revisions.revert', { id: await last('section', 'b') });
+    expect([page(), b.along]).toEqual([['b', 'c'], [expect.objectContaining({ entity: 'page', entityId: 'team' })]]);
+    await env.ok('revisions.revert', { id: await last('section', 'a') });
+    expect([page(), site().page('team')!.title]).toEqual([['a', 'b', 'c'], 'Our team']);
+    await env.ok('revisions.revert', { id: b.revision });
+    expect(page()).toEqual(['a', 'c']);
+    expect((await env.ok('validate')).errors).toEqual([]);
+  });
+
+  it('keepSections: the page gets its title and the order back, and keeps what was made and deleted since', async () => {
+    await start();
+    await env.ok('sections.create', { id: 'new', page: 'team', position: 1, html: text('new') });
+    const first = await last('page', 'team');
+    await env.ok('sections.delete', { id: 'b' });
+    await env.ok('pages.update', { id: 'team', title: 'Our team', sections: ['c', 'a', 'new'] });
+    const r = await env.ok('revisions.revert', { id: first, force: true, keepSections: true });
+    expect(site().page('team')).toMatchObject({ title: 'Team', sections: ['a', 'new', 'c'] });
+    expect((await waits()).sort()).toEqual(['page:team', 'section:b', 'section:new']);
+    // Another section on the page is no change that putting it back would lose; another title is.
+    await env.ok('sections.delete', { id: 'new' });
+    await env.ok('revisions.revert', { id: r.revision, keepSections: true });
+    expect(site().page('team')).toMatchObject({ title: 'Our team', sections: ['c', 'a'] });
+    await env.ok('pages.update', { id: 'team', title: 'Crew' });
+    expect((await env.run('revisions.revert', { id: (await revisionsOf('page', 'team'))[1]!.id, keepSections: true })).error.code).toBe('changed_later');
+  });
+});
+
 describe('history.restore', () => {
   it('keeps pages and entries of status draft with what they show, and tells what it kept and removed', async () => {
     env = await makeEnv();
@@ -449,7 +514,7 @@ describe('history.restore', () => {
 
     const r = await env.ok('history.restore', { snapshot: 1 });
     expect(parents()).toEqual(['a<', 'b<a', 'c<b', 'x<b']);
-    expect(r.kept).toEqual([{ kind: 'page', id: 'a', title: 'a', locale: 'en', parent: { was: 'c' } }, { kind: 'page', id: 'x', title: 'x', locale: 'en' }]);
+    expect(r.kept).toEqual([{ kind: 'page', id: 'a', title: 'a', locale: 'en', parent: { was: 'c', title: 'c' } }, { kind: 'page', id: 'x', title: 'x', locale: 'en' }]);
     for (const path of ['/a', '/a/b', '/a/b/c', '/a/b/x']) expect((await env.ok('preview.render', { path })).status, path).toBe(200);
     await env.ok('undo');
     expect(parents()).toEqual(since);
@@ -464,7 +529,7 @@ describe('history.restore', () => {
     await env.ok('pages.update', { id: 'b', parent: null });
     await env.ok('pages.update', { id: 'a', slug: 'team', parent: 'b', status: 'draft' });
     const r = await env.ok('history.restore', { snapshot: 1 });
-    expect(r.kept).toEqual([{ kind: 'page', id: 'a', title: 'A', locale: 'en', slug: { was: 'team', now: 'team-draft' }, parent: { was: 'b' } }]);
+    expect(r.kept).toEqual([{ kind: 'page', id: 'a', title: 'A', locale: 'en', slug: { was: 'team', now: 'team-draft' }, parent: { was: 'b', title: 'B' } }]);
     expect(parents()).toEqual(['a<', 'b<a', 'team<']);
     for (const path of ['/team', '/team-draft', '/team-draft/b']) expect((await env.ok('preview.render', { path })).status, path).toBe(200);
   });

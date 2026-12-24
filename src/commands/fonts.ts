@@ -54,8 +54,8 @@ define({
     } else {
       try { body = base64Decode(input.data!); } catch { fail('invalid_base64', 'data is not valid base64.', 'Send the file bytes as base64 (a data: URL prefix is fine).', 'data'); }
     }
-    if (body!.length > MAX_FONT_BYTES) fail('too_large', `The font is ${body!.length} bytes; the limit is ${MAX_FONT_BYTES} bytes.`, 'Split it into parts of the alphabet (subsets), each a file of its own.', 'data');
-    if (!isWoff2(body!)) fail('unsupported_type', 'The file is not a WOFF2 font.', 'Convert the font to WOFF2 (from TTF, OTF or WOFF).', 'data');
+    if (body!.length > MAX_FONT_BYTES) fail('too_large', `The font is ${body!.length} bytes; the limit is ${MAX_FONT_BYTES} bytes.`, 'Split it into parts of the alphabet (subsets), each a file of its own.', 'data', { max: MAX_FONT_BYTES });
+    if (!isWoff2(body!)) fail('unsupported_type', 'The file is not a WOFF2 font.', 'Convert the font to WOFF2 (from TTF, OTF or WOFF).', 'data', { font: true });
     const facts = await readWoff2(body!, platform.ports.brotli);
     const range = input.unicodeRange ? parseRange(input.unicodeRange) : undefined;
     if (input.unicodeRange && !range) fail('invalid_input', 'unicodeRange is not a CSS unicode-range.', 'Example: "U+0000-00FF,U+0131,U+0152-0153".', 'unicodeRange');

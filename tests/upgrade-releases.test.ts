@@ -18,6 +18,8 @@ afterEach(async () => { for (const c of cleaners.splice(0).reverse()) await c();
 
 const tags = await releases();
 const sent = (s: any) => s.leads.map((l: any) => l.fields.name).sort();
+/** What a publish would change, as "kind:id". */
+const waiting = async (cmd: On['cmd']) => { const { added, changed, removed } = await cmd('publish.pending'); return [...added, ...changed, ...removed].map((r: any) => `${r.kind}:${r.id}`); };
 
 /** The way of every site: filled by the old release, taken up, used, taken back, used, taken up again. `run` starts a program on the same data and returns its address. */
 async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
@@ -36,6 +38,7 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   await commands(url, token)('publish', { message: 'By the new version' });
 
   url = await run('old');
+  expect(await waiting(commands(url, token))).toEqual([]); // the older release reads all that this one published as its own draft
   const back = await state(url, token, reader);
   expect(sent(back)).toEqual(['Kim New', 'Sam Before']);
   expect(back.pages.map((p: any) => p.path)).toContain('/later');
@@ -96,6 +99,7 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
   const was = await seen();
 
   on = await at('old', o);
+  expect(await waiting(on.cmd)).toEqual([]);
   await allOf(on);
   expect(await seen()).toEqual(was);
   await book(on, 'Bo Old');
@@ -116,6 +120,14 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
   const { added, changed, removed } = await on.cmd('publish.pending');
   expect([added, changed, removed]).toEqual([[], [], []]);
   expect(sent(await seen())).toEqual(['Ann New', 'Bo Old', 'Cy Old', 'Sam Before']);
+
+  // Also what the older release saved and this one published.
+  on = await at('old', o);
+  await on.cmd('types.set', { id: 'team', def: { name: 'The team', fields: [] } });
+  on = await at('new', o);
+  await on.cmd('publish', { message: 'Saved by the older release' });
+  on = await at('old', o);
+  expect(await waiting(on.cmd)).toEqual([]);
 }
 
 it('knows the earlier releases on the git host, where nobody would see that none was tested', () => {

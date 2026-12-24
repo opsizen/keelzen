@@ -1,10 +1,12 @@
 // The lists of a site: their order, the sheet with its cells, and the articles of a blog.
-import { afterEach, describe, expect, it } from 'vitest';
+import { Fragment } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { api } from '../src/lib/api';
 import { LiveProvider } from '../src/lib/live';
 import { navAt, navGroups } from '../src/lib/nav';
 import { inOrder, place } from '../src/lib/records';
-import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
+import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
 import Blog from '../src/screens/Blog';
 import Records, { columns } from '../src/screens/Records';
 import type { Entry, ItemType, TypeField } from '../src/screens/shared';
@@ -39,7 +41,7 @@ describe('the order of a list', () => {
   });
   it('the price always has a column', () => {
     const f = (name: string, type: TypeField['type']) => ({ name, label: name, type });
-    expect(columns({ ...prices, fields: [f('a', 'text'), f('b', 'text'), f('photo', 'image'), f('c', 'number'), f('d', 'text'), f('e', 'text'), f('price', 'money')] }).map((x) => x.name)).toEqual(['a', 'b', 'c', 'price']);
+    expect(columns({ ...prices, fields: [f('a', 'text'), f('b', 'text'), f('photo', 'image'), f('c', 'number'), f('d', 'text'), f('e', 'text'), f('price', 'money')] }).map((x) => [x.name, x.rank])).toEqual([['a', 1], ['b', 2], ['c', 3], ['price', 0]]);
   });
 });
 
@@ -139,6 +141,28 @@ describe('the sheet', () => {
     await press('Save');
     await waitFor(() => expect(now().map((e) => e.fields.price)).toEqual([48, 50]));
     expect(batches[1]).toEqual([{ cmd: 'entries.update', input: { id: 'gel', ifUpdatedAt: 'v2', fields: { price: 48 } } }]);
+  });
+  it('shows what is stored now when something was taken back beside typed cells, which stay', async () => {
+    let list = [entry('Gel', 1, { fields: { price: 17 } }), entry('Dip', 2), entry('Spa', 3)];
+    vi.spyOn(api, 'call').mockImplementation(async (cmd: string) => (({
+      'site.get': { slug: 'demo', settings: { name: 'Demo', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' }, domains: [], published: 1 }, 'types.list': { types: [structuredClone(prices)] }, 'entries.list': { entries: structuredClone(list), next: null },
+    } as Record<string, unknown>)[cmd] ?? {}) as any);
+    const Open = () => { const site = useSite(), type = site.types?.[0]; return type ? <><button onClick={() => void site.renew()}>Taken back</button><Fragment key={site.epoch}><Records key={type.id} type={type} /></Fragment></> : null; };
+    render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, [{ name: 'entries.update', title: '', scope: 'content', write: true }], () => {})}><SiteProvider slug="demo"><Open /></SiteProvider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
+    await type('Note: Gel', 'with massage');
+    await type('Note: Spa', 'by Kim');
+    const all = list;
+    list = [entry('Gel', 1, { fields: { price: 15 } }), entry('Dip', 2)];
+    await press('Taken back');
+    await waitFor(async () => expect((await cell('Price: Gel')).value).toBe('15'));
+    expect((await cell('Note: Gel')).value).toBe('with massage');
+    screen.getByText('Unsaved changes in 1 entry'); // not in the one that is gone
+    list = [list[0]!, ...all.slice(1)];
+    await press('Taken back');
+    expect((await cell('Note: Spa')).value).toBe('by Kim');
+    await press('Discard');
+    expect([(await cell('Price: Gel')).value, (await cell('Note: Gel')).value, (await cell('Note: Spa')).value]).toEqual(['15', '', '']);
+    vi.restoreAllMocks();
   });
   it('changes many prices at once, in cells that are not saved yet', async () => {
     const { batches } = open(sheet, { entries: [entry('Gel', 1), entry('Dip', 10), entry('Free', 3, { fields: {} })] });

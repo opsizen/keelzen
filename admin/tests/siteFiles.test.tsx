@@ -34,14 +34,14 @@ it('an admin changes the code, and an error of the server stands beside its fiel
   let refused = true, stored = 'old()';
   const sent = open(<Scripts onGone={() => {}} />, 'admin', (name) => {
     if (name === 'scripts.get') return { code: stored };
-    if (name === 'scripts.set' && refused) { refused = false; throw new ApiError({ code: 'element_taken', message: 'Taken.', field: 'elements' }); }
+    if (name === 'scripts.set' && refused) { refused = false; throw new ApiError({ code: 'element_taken', message: 'Words for agents', field: 'elements', data: { script: 'logo', element: 'my-logo' } }); }
     return name === 'scripts.list' ? { scripts: [logo] } : {};
   });
   fireEvent.click(await screen.findByRole('button', { name: 'Edit my-logo' }));
   fireEvent.change(await screen.findByDisplayValue('old()'), { target: { value: 'next()' } });
   const save = screen.getByRole('button', { name: 'Save' });
   fireEvent.submit(document.querySelector('#set-script')!);
-  await screen.findByText('Taken.');
+  expect((await screen.findByText(/^The script “logo” already has the element my-logo/)).closest('.field')).not.toBe(null);
   expect(save.closest('dialog')).not.toBe(null);
   // Somebody took a change back meanwhile: the code from before does not come back unasked.
   stored = 'older()';

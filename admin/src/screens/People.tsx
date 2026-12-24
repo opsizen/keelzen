@@ -5,7 +5,7 @@ import { useTyped } from '../lib/editing';
 import { useSession } from '../lib/session';
 import { useI18n, useT } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
-import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, Support, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
 import { Face } from '../ui/parts';
 
 type Role = Exclude<Scope, 'read'>;
@@ -73,7 +73,7 @@ function TheLink({ invite: { person, link, expiresAt, mail }, onClose }: { invit
     <Modal title={t('people.link', { name: person.name })} onClose={onClose} footer={<Btn kind="pri" onClick={onClose}>{t('common.done')}</Btn>}>
       <div className="stack">
         {mail?.sent ? <p className="note info"><Icon name="check" /><span>{t('people.mailSent', { email: mail.to })}</span></p>
-          : mail && <p className="note warn"><Icon name="warn" /><span>{t(mail.why === 'failed' ? 'people.mailFailed' : 'people.mailOff')}{mail.error && <><br /><span className="wrap-any">{mail.error}</span></>}</span></p>}
+          : mail && <div className="note warn"><Icon name="warn" /><div>{t(mail.why === 'failed' ? 'people.mailFailed' : 'people.mailOff')}{mail.error && <Support text={mail.error} />}</div></div>}
         <div className="row"><code className="grow">{link}</code><CopyBtn text={link} /></div>
         <p className="hint">{t('people.linkUntil', { date: fmt.date(expiresAt), name: person.name })}</p>
       </div>

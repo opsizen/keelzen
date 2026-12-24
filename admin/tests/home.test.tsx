@@ -117,7 +117,7 @@ describe('requests', () => {
     open(<Requests id="a" />, { leads: [lead('a', 'Priya Nair')], answer: (name) => { if (name === 'leads.update') throw new ApiError({ code: 'network', message: 'Could not reach the server.' }); } });
     const at = within(await screen.findByRole('article')).getByRole('group', { name: 'Status' });
     fireEvent.click(within(at).getByRole('button', { name: 'Booked' }));
-    await screen.findByText(/Could not reach the server/);
+    await screen.findByText(/^Your website does not answer/);
     await waitFor(() => expect(within(at).getByRole('button', { name: 'New' }).getAttribute('aria-pressed')).toBe('true'));
   });
   it('200 come in parts', async () => {

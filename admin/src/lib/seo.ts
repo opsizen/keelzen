@@ -61,16 +61,3 @@ export function headOf(html: string): { title: string; text: string; image: stri
   const meta = (q: string) => doc.querySelector(`meta[${q}]`)?.getAttribute('content') ?? '';
   return { title: doc.title, text: meta('name="description"'), image: meta('property="og:image"') };
 }
-
-/** The place in the admin that a note of the check is about. */
-export function placeOf(where: string, pageOf: (section: string) => string | undefined): string[] | undefined {
-  const [kind, ...rest] = where.split(':'), id = rest.join(':');
-  if (kind === 'page') return ['pages', id];
-  if (kind === 'section') { const page = pageOf(id); return page ? ['pages', page, 'sections', id] : ['pages']; }
-  if (kind === 'redirect') return ['redirects'];
-  if (kind === 'menu') return ['menus'];
-  if (kind === 'form') return ['forms'];
-  if (kind?.startsWith('settings')) return ['settings'];
-  if (kind === 'tokens' || kind === 'component') return ['design'];
-  return kind === 'pages' ? ['pages'] : undefined;
-}

@@ -61,7 +61,7 @@ describe('the key runs out', () => {
     keys.new = 'demo';
     await save();
     await signIn('wrong');
-    await within(over()!).findByText(/invalid bearer token/);
+    await within(over()!).findByText(/This key does not work/);
     expect((await title()).value).toBe('About our shop');
     await signIn('new');
     await waitFor(() => expect(over()).toBe(null));

@@ -30,9 +30,13 @@ export function inputJsonSchema(name: string): any {
   return schemaCache.get(name);
 }
 
+/**
+ * The tools that the caller may call. Those for the whole installation need "admin", but for site.list and auth.whoami, which tell a caller
+ * only what is their own.
+ */
 export function toolList(ctx: Ctx) {
   return listCommands()
-    .filter((c) => hasScope(ctx.actor.scopes, c.scope) && (!c.instance || ctx.actor.scopes.includes('admin')))
+    .filter((c) => hasScope(ctx.actor.scopes, c.scope))
     .map((c) => ({
       name: toolName(c.name),
       title: c.title,

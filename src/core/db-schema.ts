@@ -299,8 +299,8 @@ export function addRevision(db: SiteDb, r: Revision): void {
 /**
  * v9 (additive): `revisions.step_app` says for a connected app what it is called and whom it acted for, as JSON {name, for: {id, name}}: its grant
  * is gone when the access ends. `snapshots.revision` is the last revision that a publish took live. NULL in rows of older releases.
- * `item_types.ord` holds the order of a type once more: the releases before 1.0.4 take it out of the definition when they save one, and leave a
- * column alone that they do not know (Site.types). `later_revisions` is here again for the databases of a trial build of 1.0.3, whose step 8 did not have it.
+ * `item_types.ord` holds the order of a type, also where the definition names none: the releases before 1.0.4 take it out when they save one, and
+ * leave a column alone that they do not know (Site.typeRows). `later_revisions` is here again for the databases of a trial build of 1.0.3, whose step 8 did not have it.
  */
 const SITE_V9 = `${LATER_REVISIONS}
 ALTER TABLE revisions ADD COLUMN step_app TEXT;

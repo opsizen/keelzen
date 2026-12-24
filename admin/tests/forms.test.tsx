@@ -361,7 +361,7 @@ describe('the date', () => {
     const { sent } = open(<ArticleEditor id="cut" />, (_name, db) => { db.entry.type = 'article'; });
     fireEvent.change(await screen.findByLabelText('Date'), { target: { value: '2027-03-04' } });
     await press('Save');
-    await screen.findByText('Saved', { selector: '.toast span' });
+    await screen.findByText('Saved', { selector: '.toast .grow' });
     expect(sent('entries.update')).toEqual([{ id: 'cut', ifUpdatedAt: 'v1', date: '2027-03-04' }]);
   });
   it('of any other entry is set in its form; a stored time stays when the day does', async () => {
@@ -384,10 +384,9 @@ describe('the date', () => {
 });
 
 describe('the lines of a change', () => {
-  const lines = (list: Line[] | null) => list?.map((l) => [l.kind ?? l.field ?? '', l.text]);
-  const of = (before: unknown, after: unknown) => {
-    const text = (v: unknown) => (typeof v === 'string' || v === null ? v : JSON.stringify(v));
-    const r = changedLines(text(before), text(after));
+  const lines = (list: Line[] | null) => list?.map((l) => [l.kind, l.text]);
+  const of = (before: string | null, after: string | null) => {
+    const r = changedLines(before, after);
     return [lines(r.before), lines(r.after)];
   };
   const html = (heading: string, link = '/book') => `<section data-kz-section="a" class="kz-section">\n  <h2>${heading}</h2>\n  <p>Open <strong>every</strong> day.</p>\n  <a class="kz-btn" href="${link}">Book</a>\n  <img src="/media/a.jpg" alt="A room">\n</section>`;
@@ -398,15 +397,10 @@ describe('the lines of a change', () => {
     expect(of(html('A'), html('A').replace('kz-section"', 'kz-section kz-wide"'))).toEqual([[], []]);
     expect(of(null, '<section><h2>New</h2></section>')).toEqual([undefined, [['heading', 'New']]]);
   });
-  it('of any other record are its changed fields; HTML in them is read too', () => {
-    const e = { title: 'A', fields: { summary: 'S', body: '<p>One</p><h2>Two</h2><p>Three</p>' }, updatedAt: '1' };
-    expect(of(e, { ...e, title: 'B', updatedAt: '2' })).toEqual([[['title', 'A']], [['title', 'B']]]);
-    expect(of(e, { ...e, fields: { ...e.fields, body: '<p>One</p><h2>Zwei</h2><p>Three</p>' } })).toEqual([[['heading', 'Two']], [['heading', 'Zwei']]]);
-    expect(of([{ label: 'Home', href: '/' }, { label: 'Us', href: '/us' }], [{ label: 'New', href: '/new' }, { label: 'Home', href: '/' }, { label: 'Us', href: '/about' }]))
-      .toEqual([[['', 'label: Us · href: /us']], [['', 'label: New · href: /new'], ['', 'label: Us · href: /about']]]);
+  it('of a rich text are those of all its parts', () => {
+    expect(of('<p>One</p><h2>Two</h2><p>Three</p>', '<p>One</p><h2>Zwei</h2><p>Three</p>')).toEqual([[['heading', 'Two']], [['heading', 'Zwei']]]);
   });
   it('show both orders when only the order changed', () => {
-    expect(of({ sections: ['a', 'b'] }, { sections: ['b', 'a'] })).toEqual([[['sections', 'a · b']], [['sections', 'b · a']]]);
     expect(of('<section><p>1</p><p>2</p><p>3</p></section>', '<section><p>2</p><p>1</p><p>3</p></section>')).toEqual([[['paragraph', '1'], ['paragraph', '2']], [['paragraph', '2'], ['paragraph', '1']]]);
   });
 });

@@ -423,7 +423,6 @@ describe('shared helpers', () => {
   });
   it('cuts the source of a revision down to what differs', () => {
     expect(changedText('a\nb\nc\nold\nd\ne\nf', 'a\nb\nc\nnew\nd\ne\nf')).toEqual({ before: '…\nb\nc\nold\nd\ne\n…', after: '…\nb\nc\nnew\nd\ne\n…' });
-    expect(changedText('{"title":"A","slug":"x"}', '{"title":"B","slug":"x"}')).toEqual({ before: '{\n  "title": "A",\n  "slug": "x"\n}', after: '{\n  "title": "B",\n  "slug": "x"\n}' });
     expect(changedText(null, '<p>New</p>')).toEqual({ before: null, after: '<p>New</p>' });
   });
   it('computes WCAG contrast', () => {
@@ -452,11 +451,12 @@ describe('shared helpers', () => {
 });
 
 describe('components', () => {
-  it('ErrorBox shows the message, the fix and detail issues', () => {
+  it('ErrorBox says a refusal in its own words, with those of the server behind a toggle', () => {
     render(<ErrorBox error={new ApiError({ code: 'unsafe_html', message: 'Section HTML is not allowed', fix: 'Remove the script', data: [{ message: 'Unsafe <script>.', fix: 'Delete it' }] })} />);
-    expect(screen.getByRole('alert').textContent).toContain('Section HTML is not allowed');
-    expect(screen.getByText(/Remove the script/)).toBeTruthy();
-    expect(screen.getByText(/Unsafe <script>/)).toBeTruthy();
+    expect(screen.getByRole('alert').querySelector('b')!.textContent).toBe(translate('en', 'refused.unsafe'));
+    const more = screen.getByText('Details for support').closest('details')!;
+    expect(more.open).toBe(false);
+    for (const x of ['Section HTML is not allowed', 'Remove the script', 'Unsafe <script>.', 'unsafe_html']) expect(more.textContent).toContain(x);
   });
   it.each([
     ['a dialog', <Modal title="Confirm" onClose={() => {}}>Sure?</Modal>],

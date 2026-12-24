@@ -1,8 +1,8 @@
 // The history of the site: what each version brought, in words; going back to one; and taking one change back.
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { Revision } from '../src/lib/log';
-import { atPatch, baseOf, piecesOf, placesOf, stepsOf, timeline, type Version } from '../src/lib/versions';
+import { placesOf, type Revision } from '../src/lib/log';
+import { atPatch, baseOf, piecesOf, stepsOf, timeline, type Version } from '../src/lib/versions';
 import History from '../src/screens/History';
 import type { ItemType } from '../src/screens/shared';
 import { press, stage } from './stage';
@@ -43,14 +43,14 @@ describe('changes in words', () => {
   });
   it('a text is named by the page it stands on, a redirect by its old address, a menu by its entries', () => {
     expect(of([rev({ entity: 'section', entityId: 'hero', before: '<h1>Old</h1><p>Same</p>', after: '<h1>New</h1><p>Same</p>' })])).toEqual([['Start', 'changed', [['area.section', 'Old', 'New']]]]);
-    expect(of([rev({ entity: 'redirect', entityId: '/old', before: null, after: JSON.stringify({ from: '/old', to: '/new', code: 301 }) })])).toEqual([['/old', 'added', [[undefined, undefined, '/new']]]]);
+    expect(of([rev({ entity: 'redirect', entityId: '/old', before: null, after: JSON.stringify({ from: '/old', to: '/new', code: 301 }) })])).toEqual([['/old', 'added', [['redirects.to', undefined, '/new']]]]);
     expect(of([rev({ entity: 'menu', entityId: 'main:en', before: JSON.stringify([{ label: 'A', href: '/a' }]), after: JSON.stringify([{ label: 'A', href: '/a' }, { label: 'B', href: '/b' }]) })])[0]![2]).toEqual([[undefined, 'A', 'A · B']]);
   });
-  it('the rest of the settings is one thing, and goes back alone', () => {
+  it('each part of the settings is one thing, and goes back alone', () => {
     const was = { name: 'Demo', currency: 'USD', seo: { titleTemplate: '%s' } }, is = { name: 'New', currency: 'EUR', seo: { titleTemplate: '%s', image: '/media/a.jpg' } };
     const list = piecesOf([rev({ entity: 'settings', entityId: 'site', before: JSON.stringify(was), after: JSON.stringify(is) })], [], new Map());
-    expect(list.map((p) => [p.key, p.patch])).toEqual([['settings:name', { name: 'Demo' }], ['settings', { currency: 'USD', seo: { image: null } }]]);
-    expect(atPatch(list[1]!.patch!, is)).toEqual(['EUR', '/media/a.jpg']);
+    expect(list.map((p) => [p.key, p.patch])).toEqual([['settings:name', { name: 'Demo' }], ['settings:currency', { currency: 'USD' }], ['settings:seo', { seo: { image: null } }]]);
+    expect(atPatch(list[2]!.patch!, is)).toEqual(['/media/a.jpg']);
   });
   it('one command is one step', () => {
     expect(stepsOf([rev({ step: 'x' }), rev({ step: 'x' }), rev({}), rev({})]).map((x) => x.length)).toEqual([2, 1, 1]);
@@ -79,12 +79,13 @@ describe('the list of versions', () => {
   });
   it('without any it says so, and what stops a publish stands on top with its fix', async () => {
     let asked = 0;
-    open({ answers: { 'history.list': { live: null, snapshots: [] }, validate: () => { asked++; return { errors: [{ code: 'duplicate_path', message: 'Two pages have /about.', fix: 'Call pages.update {json}.', where: 'page:a' }, { code: 'x', message: 'No alt.', fix: 'Add alt.', where: 'page:b' }], warnings: [] }; } } });
+    open({ answers: { 'history.list': { live: null, snapshots: [] }, validate: () => { asked++; return { errors: [{ code: 'duplicate_path', message: 'Two pages have /about.', fix: 'Call pages.update {json}.', where: 'page:a', data: { at: { kind: 'page', id: 'a', title: 'About' }, by: { kind: 'page', id: 'b', title: 'Team' }, path: '/about' } }, { code: 'x', message: 'No x.', fix: 'Call x.', where: 'page:b' }], warnings: [] }; } } });
     await screen.findByText(/When you publish for the first time/);
-    const text = screen.getByRole('alert').textContent!;
-    expect(text).toContain('Open that page or article and give it another address, then try again.');
-    expect(text).toContain('No alt. Add alt.');
-    expect(text).not.toContain('pages.update');
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('“About” and “Team” have the same address: /about.');
+    expect(alert.textContent).not.toContain('pages.update');
+    expect(within(alert).getByRole('link', { name: 'About' }).getAttribute('href')).toBe('#/s/demo/pages/a');
+    expect(within(alert).getByText('No x. Call x. (x, page:b)').closest('details')!.open).toBe(false);
     const before = asked;
     await press('Check again');
     await waitFor(() => expect(asked).toBe(before + 1));
@@ -176,12 +177,12 @@ describe('all changes', () => {
     const dialog = within((await screen.findByText('Undo: Gel')).closest('dialog')!);
     expect((await dialog.findByRole('alert')).textContent).toBe('Kim changed this once more after that. That change goes away too.');
     expect([dialog.getByText('$45').tagName, dialog.getByText('$40').tagName]).toEqual(['DEL', 'INS']);
-    fireEvent.click(dialog.getByRole('button', { name: 'Show it as code' }));
-    expect(dialog.getAllByText(/"price": 40/)).toHaveLength(1);
+    dialog.getByText('“Gel” will be as it was before this change.');
+    expect(dialog.queryByRole('button', { name: 'Show it as code' })).toBe(null); // nobody wrote it as code
     expect(sent('revisions.revert')).toEqual([]);
     fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
     await screen.findByText(/^Undone/);
-    expect(sent('revisions.revert')).toEqual([{ id: 2, force: true }]);
+    expect(sent('revisions.revert')).toEqual([{ id: 2, force: true, keepSections: true }]);
   });
   it('is offered only for what the key may change', async () => {
     open({ route: 'history/changes', scopes: ['content'], answers: { 'revisions.list': { revisions: [rev({ entity: 'tokens', entityId: 'site', needs: 'design', before: '{"colors":{"ink":"#000000"}}', after: '{"colors":{"ink":"#111111"}}' }), rev({ before: gel(1), after: gel(2) })], next: null } } });

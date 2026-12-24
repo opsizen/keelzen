@@ -4,7 +4,8 @@
 import { fileQuery } from '../../../src/core/media';
 
 export interface ErrorBody { code: string; message: string; fix?: string; field?: string; data?: unknown }
-export interface Issue { field?: string; message: string; fix?: string; code?: string; where?: string }
+/** `max`, `min`, `format`: of the rule that an input broke. */
+export interface Issue { field?: string; message: string; fix?: string; code?: string; where?: string; max?: number; min?: number; format?: string }
 
 export class ApiError extends Error {
   code: string;
@@ -30,11 +31,6 @@ export class ApiError extends Error {
 
 /** The key does not work any more; the app asks for another one. */
 export const isSignedOut = (e: unknown) => e instanceof ApiError && e.status === 401;
-
-export function errText(e: unknown): string {
-  if (e instanceof ApiError) return e.fix ? `${e.message} ${e.fix}` : e.message;
-  return e instanceof Error ? e.message : String(e);
-}
 
 const KEY = 'kz.token';
 export const tokenStore = {

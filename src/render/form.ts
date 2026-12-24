@@ -45,7 +45,7 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
   const name = getAttr(el, 'name') ?? '';
   const stored = ctx.data.forms.get(name);
   if (!stored) {
-    ctx.warnings.push({ code: 'form_missing', message: `No form "${name}" (forms.create)` });
+    ctx.warnings.push({ code: 'form_missing', message: `No form "${name}" (forms.create)`, data: { form: name } });
     return '';
   }
   const optionWarnings: string[] = [];

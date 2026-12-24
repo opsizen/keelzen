@@ -17,8 +17,8 @@ export const dayName = (lang: string, day: DayCode, short = false) => new Intl.D
 export const clock = (lang: string, hhmm: string) => new Intl.DateTimeFormat(tagOf(lang), { timeStyle: 'short', timeZone: 'UTC' }).format(new Date(`2024-01-01T${hhmm}:00Z`)).replace(/\s/g, '\u00a0');
 
 /** Opening hours by day, as a text for each. */
-export const hoursByDay = (rows: unknown, lang: string, closed: string): Map<DayCode, string> =>
-  new Map(weekHours({ hours: rows as HoursSource['hours'] }).map((d) => [d.day, d.state === 'open' ? rowOf(d.ranges.map((r) => span(lang, r.opens, r.closes)), lang) : closed]));
+export const hoursByDay = (hours: HoursSource, lang: string, words: { closed: string; unknown: string }): Map<DayCode, string> =>
+  new Map(weekHours(hours).map((d) => [d.day, d.state === 'open' ? rowOf(d.ranges.map((r) => span(lang, r.opens, r.closes)), lang) : words[d.state]]));
 
 /** From one hour to another, like "10 AM – 7 PM": minutes only when there are some. */
 export function span(lang: string, from: string, to: string): string {

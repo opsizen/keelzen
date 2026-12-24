@@ -1,17 +1,17 @@
 // Pictures & files: the newest first, uploaded by a button or by dropping them anywhere on the screen. Pictures without a description are a
 // to-do that is done one after the other. The dialog of a file says where it is used, takes another file in its place, and deletes it.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { uploadFile, uploadNew, MAX_MEDIA_BYTES } from '../lib/upload';
+import { uploadFile, uploadNew } from '../lib/upload';
 import { useTyped } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
-import { told } from '../lib/refused';
+import { fitting, Said, told } from '../lib/refused';
 import { siteHref } from '../lib/router';
 import { onWrite, useSession, useSite } from '../lib/session';
 import { readUsage, type Usage } from '../lib/usage';
 import { useI18n, useT } from '../i18n';
-import { FormModal } from '../ui/FormModal';
-import { Btn, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { FormModal, useCreate } from '../ui/FormModal';
+import { Btn, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { Drawing, NotLive } from '../ui/parts';
 import { fileName, findFiles, MediaGrid, Thumb, useDrop } from '../ui/Pictures';
 import { useUndoBar } from '../ui/UndoBar';
@@ -33,6 +33,7 @@ export default function Media() {
   const site = useSite();
   const fmt = useSiteFmt();
   const toast = useToast();
+  const refusal = useRefusal();
   const confirm = useConfirm();
   const run = useAction();
   const [q, setQ] = useState('');
@@ -55,8 +56,7 @@ export default function Media() {
     let ok = 0;
     for (const [i, f] of files.entries()) {
       setGoing({ at: i + 1, of: files.length });
-      if (f.size > MAX_MEDIA_BYTES) { toast(t('media.tooLarge', { name: f.name }), 'bad'); continue; }
-      try { await uploadNew(site.call, f); ok++; } catch (e) { toast(t('media.failed', { name: f.name, why: told(e, t) }), 'bad'); }
+      try { await uploadNew(site.call, fitting(f, t)); ok++; } catch (e) { refusal(e, t('media.failed', { name: f.name, why: told(e, t) })); }
     }
     setGoing(undefined);
     if (!ok) return;
@@ -177,23 +177,22 @@ function EditMedia({ item, all, usage, onClose, onSaved, onReplaced, onDelete }:
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
-  const run = useAction();
+  const { errs, create } = useCreate();
   const alt = useAlt(item);
   const uses = useLoad(() => usage.read(), [item.path]);
-  const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'save' | 'replace' | 'delete'>();
   const file = useRef<HTMLInputElement>(null);
   const during = (what: typeof busy, fn: () => Promise<unknown>) => async () => { setBusy(what); await fn(); setBusy(undefined); };
   const name = fileName(item.path);
   const replace = async (f: File) => {
-    setErrs({});
-    if (f.size > MAX_MEDIA_BYTES) return setErrs({ form: t('media.tooLarge', { name: f.name }) });
-    const data = await sameType(f, item.mime);
-    if (!data) return setErrs({ form: t('media.otherType', { type: extOf(item.path).toUpperCase() }) });
-    const r = await run(() => uploadFile<MediaItem>(site.call, data, item.path, { overwrite: true, alt: Object.fromEntries(Object.entries(alt.form).filter(([, v]) => v.trim())) }), t('media.replaced'));
+    const r = await create(async () => {
+      const data = await sameType(fitting(f, t), item.mime);
+      if (!data) throw new Said(t('media.otherType', { type: extOf(item.path).toUpperCase() }));
+      return uploadFile<MediaItem>(site.call, data, item.path, { overwrite: true, alt: Object.fromEntries(Object.entries(alt.form).filter(([, v]) => v.trim())) });
+    }, t('media.replaced'));
     if (r) onReplaced({ ...r, src: item.src });
   };
-  const save = async () => { if (await run(() => site.call('media.update', alt.patch))) onSaved(); };
+  const save = async () => { if (await create(() => site.call('media.update', alt.patch), t('common.saved'))) onSaved(); };
   const altAttr = (alt.form[alt.def] ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const snippet = isVideo(item.mime) ? videoTag(item, all, altAttr) : isPicture(item) ? `<img src="${item.src}" alt="${altAttr}">` : `<a href="${item.src}">${name}</a>`;
   const src = draftSrc(item, site.slug);

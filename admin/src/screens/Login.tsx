@@ -1,9 +1,9 @@
 // Sign in: with email and password, or with an access token. Until somebody has a password there is only the token, so that comes first.
 import { useState } from 'react';
-import { errText, onlyTokens } from '../lib/api';
-import { refused } from '../lib/refused';
+import { isSignedOut, onlyTokens } from '../lib/api';
+import { Said } from '../lib/refused';
 import { useI18n } from '../i18n';
-import { Btn, Field, Foot, Icon, LangSelect, Logo, PasswordField } from '../ui/kit';
+import { Btn, ErrorBox, Field, Foot, Icon, LangSelect, Logo, PasswordField } from '../ui/kit';
 import { Drawing } from '../ui/parts';
 
 /** Passwords go only over https. On one's own computer nothing is on the way, so http does. */
@@ -41,23 +41,23 @@ export function Login({ onToken, onPassword, initialError, keyFirst = onlyTokens
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(initialError ? errText(initialError) : '');
+  const [err, setErr] = useState(initialError);
   const [wrong, setWrong] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (byKey && !token.trim()) return;
     setBusy(true);
-    setErr('');
+    setErr(undefined);
     setWrong(false);
     try {
       await (byKey ? onToken(token.trim(), remember) : onPassword(email.trim(), password, remember));
     } catch (x) {
-      setErr(byKey ? errText(x) : Object.values(refused(x, t, []))[0]!);
+      setErr(byKey && isSignedOut(x) ? new Said(t('auth.err.key')) : x);
       setWrong(true);
     } finally { setBusy(false); }
   };
-  const other = (key: boolean) => { setByKey(key); setErr(''); setWrong(false); };
-  const alert = err && <p className="note bad" role="alert"><Icon name="warn" /><span>{err}</span></p>;
+  const other = (key: boolean) => { setByKey(key); setErr(undefined); setWrong(false); };
+  const alert = err ? <ErrorBox error={err} /> : null;
   const rememberMe = <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{t('auth.remember')}</label>;
   // Each way has its own fields and key, so a browser never offers the password for the token or the other way round.
   return byKey ? (

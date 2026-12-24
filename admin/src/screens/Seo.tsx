@@ -4,11 +4,13 @@ import { siteMedia, SHARE_TYPES } from '../../../src/core/media';
 import { ApiError, hasScope } from '../lib/api';
 import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
 import { langName } from '../lib/langs';
-import { useLiveMaybe, type Issue } from '../lib/live';
+import type { Issue } from '../lib/issues';
+import { useLiveMaybe } from '../lib/live';
 import { siteHref, useRoute } from '../lib/router';
-import { headOf, isHome, lacksOf, placeOf, plainText, plainTitle, roomFor, seoOps, TEXT_MAX, TEXT_MIN, TITLE_MAX, titleBy, widthOf, withEdits, type Seo, type SeoEdits, type SeoField, type SeoLack, type SeoRow } from '../lib/seo';
+import { headOf, isHome, lacksOf, plainText, plainTitle, roomFor, seoOps, TEXT_MAX, TEXT_MIN, TITLE_MAX, titleBy, widthOf, withEdits, type Seo, type SeoEdits, type SeoField, type SeoLack, type SeoRow } from '../lib/seo';
 import { useSession, useSite } from '../lib/session';
 import { useI18n, useT } from '../i18n';
+import { Notes, useNotes } from '../ui/Issues';
 import { Btn, Empty, ErrorBox, Field, FieldGroup, Icon, Loading, PageHead, Saver, Switch, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { FormModal } from '../ui/FormModal';
 import { NotLive, SidePanel, Tile } from '../ui/parts';
@@ -26,7 +28,7 @@ const PICKS = ['', 'noText', 'long', 'hidden'] as const;
 /** Every page of the open language with its search texts. */
 function useRows(max: number) {
   const site = useSite();
-  return useLoad(async (): Promise<{ rows: SeoRow[]; total: number; sections: Map<string, string> }> => {
+  return useLoad(async (): Promise<{ rows: SeoRow[]; total: number }> => {
     const [pages, ...lists] = await Promise.all([
       site.call<{ pages: PageSummary[] }>('pages.list', { locale: site.locale }).then((r) => r.pages),
       ...(site.types ?? []).filter((x) => x.url).map((x) => site.call<{ entries: Entry[] }>('entries.list', { type: x.id, locale: site.locale, limit: 1000 }).then((r) => r.entries)),
@@ -41,7 +43,7 @@ function useRows(max: number) {
         rows[i] = { key: `${kind}:${x.id}`, kind, id: x.id, title: r.title, path: x.path!, draft: r.status === 'draft', home: isHome(x.path!, site.locale), seo: (r.seo ?? {}) as Seo, updatedAt: r.updatedAt, ...(kind === 'entry' ? { type: r.type, summary: String(r.fields?.summary ?? ''), cover: String(r.fields?.cover ?? '') } : {}) };
       }
     }));
-    return { rows, total: all.length, sections: new Map(pages.flatMap((p) => p.sections.map((id) => [id, p.id] as const))) };
+    return { rows, total: all.length };
   }, [site.slug, site.locale, site.types, max]);
 }
 
@@ -145,7 +147,7 @@ export default function SeoScreen() {
       {load.error ? <ErrorBox error={load.error} onRetry={load.reload} /> : !load.data ? <Loading /> : (
         <div className="with-side">
           <div className="main-c">
-            <Todo count={count} show={show} picture={!siteSeo.image && !!s.can('site.update') && hasScope(s.me.scopes, 'design') ? () => setDefaults(true) : undefined} warnings={live?.warnings ?? []} pageOf={(id) => load.data!.sections.get(id)} />
+            <Todo count={count} show={show} picture={!siteSeo.image && !!s.can('site.update') && hasScope(s.me.scopes, 'design') ? () => setDefaults(true) : undefined} warnings={live?.warnings ?? []} />
             <section className="box" ref={table}>
               <div className="box-h sift">
                 <div className="picks" role="group" aria-label={t('common.status')}>{PICKS.filter((x) => !x || count(x) > 0 || only === x).map((x) => <button key={x} type="button" className={only === x ? 'on' : ''} aria-pressed={only === x} onClick={() => pick(x)}>{t('seo.only.' + (x || 'all'))}<span>{x ? count(x) : load.data!.total}</span></button>)}</div>
@@ -182,15 +184,13 @@ export default function SeoScreen() {
 }
 
 /** What is missing, each line with the way to where it is filled in. */
-function Todo({ count, show, picture, warnings, pageOf }: { count: (x: SeoLack) => number; show: (x: SeoLack) => void; picture?: () => void; warnings: Issue[]; pageOf: (section: string) => string | undefined }) {
+function Todo({ count, show, picture, warnings }: { count: (x: SeoLack) => number; show: (x: SeoLack) => void; picture?: () => void; warnings: Issue[] }) {
   const t = useT();
-  const site = useSite();
   const [noText, long] = [count('noText'), count('long')];
   const pictures = warnings.filter((w) => w.code === 'share_image_missing').length;
-  const alt = warnings.filter((w) => w.code === 'img_no_alt');
-  const rest = warnings.filter((w) => !/^(share_image_missing|description_missing|title_long|img_no_alt)$/.test(w.code));
-  const groups = [...new Set(rest.map((w) => w.code))].map((code) => rest.filter((w) => w.code === code));
-  const at = (w: Issue) => { const place = placeOf(w.where, pageOf); return place && siteHref(site.slug, ...place); };
+  const alt = warnings.filter((w) => w.code === 'img_no_alt').length;
+  const notes = useNotes(warnings), first = notes.find((x) => x.code === 'img_no_alt')?.places[0];
+  const rest = notes.filter((x) => !/^(share_image_missing|description_missing|title_long|img_no_alt)$/.test(x.code));
   const line = (icon: string, text: string, why: string, act?: React.ReactNode) => <li><Tile kind="page" icon={icon} size={34} /><div className="grow"><b>{text}</b><span className="sub block">{why}</span></div>{act}</li>;
   if (!noText && !long && !pictures && !warnings.length) return null;
   return (
@@ -200,11 +200,9 @@ function Todo({ count, show, picture, warnings, pageOf }: { count: (x: SeoLack) 
         {noText > 0 && line('edit', t('seo.noTextN', { n: noText }), t('seo.noTextWhy'), <Btn small onClick={() => show('noText')}>{t('seo.write')}</Btn>)}
         {long > 0 && line('search', t('seo.longN', { n: long }), t('seo.longWhy'), <Btn small onClick={() => show('long')}>{t('seo.look')}</Btn>)}
         {pictures > 0 && line('image', t('better.share_image_missing', { n: pictures }), t('better.share_image_missing.why'), picture && <Btn small onClick={picture}>{t('seo.onePicture')}</Btn>)}
-        {alt.length > 0 && line('eye', t('better.img_no_alt', { n: alt.length }), t('better.img_no_alt.why'), at(alt[0]!) && <a className="btn sm" href={at(alt[0]!)}>{t('seo.look')}</a>)}
+        {alt > 0 && line('eye', t('better.img_no_alt', { n: alt }), t('better.img_no_alt.why'), first && <a className="btn sm" href={first.to}>{t('seo.look')}</a>)}
         {rest.length > 0 && (
-          <li><details><summary>{t('better.other', { n: rest.length })}</summary>
-            <ul className="seo-o">{groups.map((list) => <li key={list[0]!.code}><b>{list[0]!.message}</b>{list.length > 1 && <span className="sub">{t('seo.andMore', { n: list.length - 1 })}</span>}<span className="sub block">{list[0]!.fix}</span><span className="row wrap">{list.slice(0, 12).map((w, i) => (at(w) ? <a key={i} className="more" href={at(w)}>{w.where.replace(/^\w+:/, '')}</a> : null))}</span></li>)}</ul>
-          </details></li>
+          <li><details><summary>{t('better.other', { n: rest.length })}</summary><Notes of={rest} /></details></li>
         )}
       </ul>
     </section>

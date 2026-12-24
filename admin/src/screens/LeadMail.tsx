@@ -5,9 +5,10 @@ import { ApiError } from '../lib/api';
 import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { rowOf, typedList } from '../lib/langs';
+import type { Remarked } from '../lib/refused';
 import { useI18n, useT } from '../i18n';
 import { FormModal } from '../ui/FormModal';
-import { Btn, Card, Field, Icon, Tag, fieldErrors, useAction, useToast } from '../ui/kit';
+import { Btn, Card, Field, Icon, Support, Tag, fieldErrors, useAction, useRemarks, useToast } from '../ui/kit';
 
 type Provider = 'none' | 'cloudflare' | 'resend' | 'webhook' | 'log';
 type Why = 'setup' | 'refused' | 'unreachable' | 'partly' | 'no_recipients' | 'unknown';
@@ -52,10 +53,12 @@ export function LeadMail({ data, reload, actions, nameOf = (form) => form }: { d
   const admin = s.can('notifications.set');
   const off = data.provider === 'none', logged = data.provider === 'log';
   const { last, deliveries } = data;
+  /** What the server and the email service said; only an admin gets it. */
+  const said = admin ? [...new Set([data.obstacle, last?.error, last?.fix])].filter(Boolean) : [];
   const test = async () => {
     setTesting(true);
     const r = await run(() => site.call<{ to: string[]; missed?: string }>('notifications.test'), '');
-    if (r) toast(r.missed ?? (logged ? t('mail.testLogged') : t('mail.testSent', { to: r.to })), r.missed ? 'bad' : 'ok');
+    if (r?.missed) toast(t('mail.why.partly'), 'bad', r.missed); else if (r) toast(logged ? t('mail.testLogged') : t('mail.testSent', { to: r.to }));
     setTesting(false);
     reload();
   };
@@ -77,11 +80,17 @@ export function LeadMail({ data, reload, actions, nameOf = (form) => form }: { d
             </div>
           );
         })}
-        {!admin && data.problem && data.unheard.length === 0 && <div className="note bad" role="alert"><Icon name="warn" /><div className="grow"><b>{t('mail.why.' + data.problem.why)}</b><p>{t('mail.askRepair')}</p></div></div>}
+        {data.problem && (admin || !data.unheard.length) && (
+          <div className="note bad" role="alert"><Icon name="warn" /><div className="grow">
+            <b>{t('mail.why.' + data.problem.why)}</b>
+            {!admin && <p>{t('mail.askRepair')}</p>}
+            {admin && last?.kind === 'lead' && !last.ok && <p>{t('mail.kept')}{deliveries.pending > 0 && ` ${t('mail.retrying')}`}</p>}
+            {said.length > 0 && <Support text={said.join(' ')} />}
+          </div></div>
+        )}
         {off && data.unheard.length === 0 && <p className="hint">{t('mail.offHint')}</p>}
         {admin && !off && (
           <>
-            {data.obstacle && <Problem text={data.obstacle} />}
             <dl className="meta">
               <dt>{t('mail.via')}</dt><dd>{t('mail.provider.' + data.provider)}</dd>
               {data.from && <><dt>{t('mail.from')}</dt><dd>{data.from}</dd></>}
@@ -91,7 +100,6 @@ export function LeadMail({ data, reload, actions, nameOf = (form) => form }: { d
                 <Tag kind={last.ok ? 'ok' : 'bad'}>{t(`mail.last${last.kind === 'test' ? 'Test' : 'Lead'}${last.ok ? '' : 'Failed'}`)}</Tag> <span className="sub">{[fmt.date(last.at), ...(last.ok ? last.to : [])].join(' · ')}</span>
               </>}</dd></>}
             </dl>
-            {last?.error && last.error !== data.obstacle && <Problem text={last.error} fix={last.fix === data.obstacle ? null : last.fix}>{last.kind === 'lead' && <p>{t('mail.kept')}{deliveries.pending > 0 && ` ${t('mail.retrying')}`}</p>}</Problem>}
           </>
         )}
         {(off ? 0 : deliveries.sent) + deliveries.pending + deliveries.failed > 0 && (
@@ -107,11 +115,6 @@ export function LeadMail({ data, reload, actions, nameOf = (form) => form }: { d
   );
 }
 
-function Problem({ text, fix, children }: { text: string; fix?: string | null; children?: ReactNode }) {
-  const t = useT();
-  return <div className="note bad" role="alert"><Icon name="warn" /><div className="grow wrap-any"><b>{text}</b>{fix && <p>{t('common.fixIs', { fix })}</p>}{children}</div></div>;
-}
-
 /** The domain that the website is on, for a sender; addresses on workers.dev cannot send. */
 function domainOf(site: ReturnType<typeof useSite>): string | undefined {
   const own = [site.info?.settings.primaryDomain as string | undefined, ...(site.info?.domains ?? [])].find((d) => d && d.includes('.') && !d.endsWith('.workers.dev'));
@@ -122,7 +125,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
   const t = useT();
   const site = useSite();
   const run = useAction();
-  const toast = useToast();
+  const remarks = useRemarks();
   const domain = domainOf(site);
   const example = `${(site.info?.settings.name ?? '').replace(/[<>"\r\n]/g, '').trim()} <website@${domain ?? 'example.com'}>`;
   const [start] = useState({ provider: (data.provider !== 'none' ? data.provider : data.cloudflare ? 'cloudflare' : 'resend') as Provider, from: data.from ?? (domain ? example : ''), to: data.to.join('\n'), secret: '', allow: [] as string[], useNow: false });
@@ -158,7 +161,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
     };
     setBusy(true);
     const r = await run(async () => {
-      try { return await site.call<{ warnings?: string[] }>('notifications.set', input); } catch (e) {
+      try { return await site.call<Remarked>('notifications.set', input); } catch (e) {
         setErrs(fieldErrors(e, t));
         // A form or the business names another address by now: ask about that one, with nothing allowed yet.
         if (e instanceof ApiError && e.code === 'recipients_changed') { set({ allow: [], useNow: false }); reload(); }
@@ -167,7 +170,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
     });
     setBusy(false);
     if (!r) return;
-    if (r.warnings?.length) toast(r.warnings.join(' '), 'info');
+    remarks(r);
     onSaved();
   };
   return (
@@ -176,7 +179,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
         <Field label={t('mail.via')} error={errs.provider} hint={f.provider === 'none' ? t('mail.offHint') : t(`mail.${f.provider}Hint`)}>
           <select className="inp" value={f.provider} onChange={(e) => set({ provider: e.target.value as Provider, secret: '' })}>{providers.map((p) => <option key={p} value={p}>{t('mail.provider.' + p)}</option>)}</select>
         </Field>
-        {todo && <div className="note warn" role="alert"><Icon name="warn" /><div className="grow wrap-any">{todo}</div></div>}
+        {todo && <div className="note warn" role="alert"><Icon name="warn" /><div className="grow">{t('refused.mailHost')}<Support text={todo} /></div></div>}
         {f.provider !== 'none' && !todo && <>
           {f.provider !== 'log' && <Field label={t('mail.from')} error={errs.from} hint={t('mail.fromHint', { example })}><input className="inp" value={f.from} onChange={(e) => set({ from: e.target.value })} /></Field>}
           <Field label={t('mail.to')} error={errs.to ?? Object.entries(errs).find(([k]) => k.startsWith('to.'))?.[1]} hint={!empty ? t('mail.toHint') : t(empty === now ? 'mail.toFallback' : 'mail.toEmpty', { email: empty })}><textarea className="inp" rows={3} value={f.to} onChange={(e) => set({ to: e.target.value })} /></Field>

@@ -4,15 +4,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ApiError } from '../lib/api';
 import { saveOver, useSaveKey, useTyped, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
+import type { Issue } from '../lib/issues';
 import { langName } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
-import { told } from '../lib/refused';
 import { go, siteHref } from '../lib/router';
 import { copyOf, isHidden, layout, nameOf, sourcesOf, type Stored } from '../lib/sections';
 import { editsFit, textPatch } from '../lib/sectionText';
 import { useSession, useSite } from '../lib/session';
 import { useI18n, useT } from '../i18n';
-import { Btn, Empty, ErrorBox, Icon, Loading, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, Empty, ErrorBox, Icon, Loading, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { useTargets } from '../ui/LinkPick';
 import { MediaPicker } from '../ui/Pictures';
 import { Face, NotLive, useWho } from '../ui/parts';
@@ -71,6 +71,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   const site = useSite();
   const run = useAction();
   const toast = useToast();
+  const refusal = useRefusal();
   const confirm = useConfirm();
   const fmt = useSiteFmt();
   const who = useWho();
@@ -220,11 +221,11 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     for (const [sid, w] of Object.entries(work)) {
       if (!changesIn(w)) continue;
       all++;
-      try { if (await saveSection(sid, w)) ok++; } catch (x) { setErrors((was) => ({ ...was, [sid]: x })); toast(told(x, t), 'bad'); }
+      try { if (await saveSection(sid, w)) ok++; } catch (x) { setErrors((was) => ({ ...was, [sid]: x })); refusal(x); }
     }
     if (typedDetails) {
       all++;
-      try { if (await saveDetails()) ok++; } catch (x) { setErrs(fieldErrors(x, t)); toast(told(x, t), 'bad'); }
+      try { if (await saveDetails()) ok++; } catch (x) { setErrs(fieldErrors(x, t)); refusal(x); }
     }
     if (ok === all) toast(t('list.saved'));
     await refresh();
@@ -232,7 +233,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   };
   useSaveKey(() => void save());
   const drop = (sid: string) => setWork(({ [sid]: _, ...rest }) => rest);
-  const discard = async () => { if (await confirm(t('sections.confirmRevert'), { danger: true, ok: t('list.drop') })) { setWork({}); setErrors({}); setErrs({}); reset(); } };
+  const discard = async () => { if (await confirm(t('sections.confirmRevert'), { danger: true, ok: t('list.drop') })) { setWork({}); setErrors({}); setErrs({}); reset(); void refresh(); } };
   const view = async (sid: string, to: 'text' | 'html') => {
     if (changesIn(work[sid]) > 0 && !(await confirm(t('sections.confirmView'), { danger: true, ok: t('list.drop') }))) return;
     if (to === 'text') return drop(sid);
@@ -296,8 +297,9 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     setTimeout(() => go(siteHref(site.slug, 'pages'))); // after the form has let go of what was typed
   };
 
-  const change = changes.find((c) => c.key === `page:${id}`) ?? rows.find((r) => r.change)?.change;
-  const issues = [...(live?.errors ?? []).map((x) => ({ ...x, code: 'E:' + x.code })), ...(live?.warnings ?? [])].filter((x) => x.where === 'section:' + open);
+  const change = changes.find((c) => c.key === `page:${id}`) ?? rows.find((r) => r.change)?.change ?? changes.find((c) => c.on === `page:${id}`);
+  const inThis = (list: Issue[] = []) => list.filter((x) => x.data?.at?.section === open);
+  const stops = inThis(live?.errors), issues = [...stops, ...inThis(live?.warnings)];
   const now: Tab = room && tab === 'look' ? 'list' : tab;
   const lookAt = room || (now === 'look' && !row) || !!row;
   const head = row && (
@@ -322,7 +324,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
       <div className="stack pe-b">
         {row ? (
           row.missing || !sections[row.id] ? <section className="box stack sec">{head}<Empty icon="layers" title={t('sections.missing')}>{t('sections.missingHint')}</Empty></section>
-            : <SectionPanel key={row.id} id={row.id} head={head} stored={sections[row.id]!} work={work[row.id]} readOnly={!canText} targets={targets} error={errors[row.id]} issues={issues} also={titlesOf(sections[row.id])} goTo={goTo}
+            : <SectionPanel key={row.id} id={row.id} head={head} stored={sections[row.id]!} work={work[row.id]} readOnly={!canText} targets={targets} error={errors[row.id]} issues={issues} stops={stops.length > 0} also={titlesOf(sections[row.id])} goTo={goTo}
               onEdit={(k, v) => put(row.id, (w) => ({ ...w, edits: { ...w.edits, [k]: v } }))} onCode={(code) => put(row.id, (w) => ({ ...w, code }))} onView={(to) => void view(row.id, to)} onField={(k) => setField(k ? { id: row.id, key: k } : undefined)} />
         ) : (
           <>

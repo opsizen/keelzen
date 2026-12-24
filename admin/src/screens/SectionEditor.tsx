@@ -1,11 +1,12 @@
 // One section of a page as plain fields: its texts, links and pictures in the order of the page. Its HTML is the second view.
 import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import type { Issue } from '../lib/live';
+import type { Issue } from '../lib/issues';
 import { siteHref } from '../lib/router';
 import { sectionTexts, textPatch, type TextField, type TextGroup } from '../lib/sectionText';
 import { sourcesOf, type Source, type Stored } from '../lib/sections';
 import { useSite } from '../lib/session';
 import { useT } from '../i18n';
+import { Notes, useNotes } from '../ui/Issues';
 import { Empty, ErrorBox, Icon, Loading } from '../ui/kit';
 import { LinkPick, type Target } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
@@ -27,7 +28,7 @@ export function groupsOf(html: string): TextGroup[] {
 export const changesIn = (w: Work | undefined): number => (!w ? 0 : w.code !== undefined ? Number(w.code !== w.base.html) : textPatch(groupsOf(w.base.html), w.edits).length);
 
 interface Props {
-  id: string; head: ReactNode; stored: Stored; work?: Work; readOnly: boolean; targets?: Target[]; error?: unknown; issues: Issue[];
+  id: string; head: ReactNode; stored: Stored; work?: Work; readOnly: boolean; targets?: Target[]; error?: unknown; issues: Issue[]; stops: boolean;
   /** The titles of the other pages that show this section. */
   also: string[];
   onEdit: (key: string, v: string) => void; onCode: (v: string) => void;
@@ -37,12 +38,13 @@ interface Props {
   goTo?: { key: string; n: number };
 }
 
-export function SectionPanel({ id, head, stored, work, readOnly, targets, error, issues, also, onEdit, onCode, onView, onField, goTo }: Props) {
+export function SectionPanel({ id, head, stored, work, readOnly, targets, error, issues, stops, also, onEdit, onCode, onView, onField, goTo }: Props) {
   const t = useT();
   const html = work?.base.html ?? stored.html;
   const groups = groupsOf(html);
   const sources = useMemo(() => sourcesOf(html), [html]);
   const code = work?.code;
+  const notes = useNotes(issues);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!goTo) return;
@@ -60,7 +62,7 @@ export function SectionPanel({ id, head, stored, work, readOnly, targets, error,
       </div>
       {error ? <ErrorBox error={error} /> : null}
       {also.length > 0 && <p className="note"><Icon name="layers" /><span>{t('sections.also', { pages: also })}</span></p>}
-      {issues.length > 0 && <div className={'note ' + (issues.some((x) => x.code.startsWith('E:')) ? 'bad' : 'warn')}><Icon name="warn" /><ul>{issues.map((x, i) => <li key={i}>{x.message} <span>{x.fix}</span></li>)}</ul></div>}
+      {notes.length > 0 && <div className={'note ' + (stops ? 'bad' : 'warn')}><Icon name="warn" /><Notes of={notes} here /></div>}
       {code !== undefined
         ? <><Suspense fallback={<Loading />}><CodeEditor value={code} onChange={onCode} label={t('sections.htmlLabel')} readOnly={readOnly} /></Suspense><p className="hint"><code>{id}</code> {t('sections.help')}</p></>
         : (

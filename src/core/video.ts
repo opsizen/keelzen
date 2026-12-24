@@ -28,6 +28,10 @@ export function sniffVideo(b: Uint8Array): string | undefined {
   return undefined;
 }
 
+/** A film that browsers do not play, like .mov, .mkv and .avi, by its first bytes. */
+export const isFilm = (b: Uint8Array): boolean => !sniffVideo(b) && ((text(b, 4, 4) === 'ftyp' && !/^(?:M4[AB] |hei|hev|mif|msf|avi)/.test(text(b, 8, 4)))
+  || /^(?:moov|mdat|wide)$/.test(text(b, 4, 4)) || text(b, 0, 4) === '\x1aE\xdf\xa3' || (text(b, 0, 4) === 'RIFF' && text(b, 8, 4) === 'AVI '));
+
 /** Width and height of the picture as it is shown; null when the headers do not say. */
 export function probeVideo(b: Uint8Array, mime: string): { width: number; height: number } | null {
   try {

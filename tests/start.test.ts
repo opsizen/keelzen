@@ -9,9 +9,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NodeFetcher } from '../src/adapters/node/fetch.js';
 import { WorkersFetcher } from '../src/adapters/workers/fetch.js';
 import { createSite } from '../src/commands/site.js';
+import { OLDEST_RELEASE } from '../src/core/db-schema.js';
 import { VERSION } from '../src/core/platform.js';
 import { sha256Hex } from '../src/core/sha256.js';
 import { reachedAt, startServer } from '../src/entry/node.js';
+import { TOPICS } from '../src/mcp/skill.js';
 import { freePort, makeEnv, run } from './helpers.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -242,9 +244,22 @@ describe('one version number', () => {
   it('is written by hand nowhere else', () => {
     const files = ['README.md', 'Dockerfile', 'wrangler.jsonc'];
     for (const dir of ['src', 'scripts', 'docs', 'admin/src']) for (const f of fs.readdirSync(path.join(root, dir), { recursive: true, encoding: 'utf8' })) if (/\.(ts|tsx|mjs|json|md)$/.test(f) && !f.startsWith('generated')) files.push(`${dir}/${f}`);
-    const named = /[Kk]eelzen[\s:/@-]+v?\d+\.\d+|\bVERSION\s*=\s*['"]|^Status: \d/m;
+    const named = /[Kk]eelzen[\s:/@-]+v?\d+\.\d+|\bcheckout v?\d|\bVERSION\s*=\s*['"]|^Status: \d/m;
     expect(files.filter((f) => named.test(read(f)))).toEqual([]);
     expect(Object.values(pkg.scripts).filter((s) => /\d+\.\d+/.test(s))).toEqual([]);
+  });
+
+  it('is in no command that people and agents copy from the README, the docs and the guide: X.Y.Z stands for the one they want', async () => {
+    const env = await makeEnv();
+    cleaners.push(env.close);
+    const texts = new Map(['README.md', ...fs.readdirSync(path.join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)].map((f) => [f, read(f)]));
+    for (const topic of [undefined, ...TOPICS.map((t) => t.id)]) texts.set(`guide ${topic ?? ''}`, (await env.ok('site.guide', topic ? { topic } : {})).skill);
+    // Prose may say what an older release does; an address like 127.0.0.1 is no version, and how far the way back goes is a fact of this one.
+    const release = /(?<![\d.])v?[1-9]\d*\.\d+\.\d+(?![\d.])|\bv\d+\.\d+/g;
+    const inCode = (text: string) => [...text.matchAll(/```[\s\S]*?```|`[^`\n]+`/g)].flatMap(([code]) => code.replaceAll(`"oldest":"${OLDEST_RELEASE}"`, '').match(release) ?? []);
+    expect(inCode('```sh\ngit checkout v1.0.3\ncurl http://127.0.0.1:8080\n```\nSince 1.0.3 `{"version":"1.0.4","oldest":"' + OLDEST_RELEASE + '"}`')).toEqual(['v1.0.3', '1.0.4']);
+    expect([...texts].flatMap(([at, text]) => inCode(text).map((v) => [at, v]))).toEqual([]);
+    expect(texts.size).toBeGreaterThan(20);
   });
 });
 

@@ -3,11 +3,11 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useUnsaved } from '../lib/editing';
 import { refused } from '../lib/refused';
 import { useT } from '../i18n';
-import { Btn, Icon, Modal, useToast } from './kit';
+import { Btn, Modal, Refused, useToast } from './kit';
 
 /**
- * For a dialog that creates something: what the server refuses goes to the `fields` of the form (`errs`), because a toast would lie
- * behind the dialog. `form` in `errs` is what belongs to no field; FormModal shows it.
+ * For a dialog that creates something: what the server refuses goes to the `fields` of the form (`errs`), where it stays until it is
+ * put right. `form` in `errs` is what belongs to no field; FormModal shows it, and `details` with it.
  */
 export function useCreate(fields: string[] = []) {
   const t = useT();
@@ -26,7 +26,7 @@ export function useCreate(fields: string[] = []) {
       return undefined;
     } finally { setBusy(false); }
   };
-  return { errs, busy, create, refuse: (text: string) => setErrs({ form: text }) };
+  return { errs, busy, create, refuse: (text: string, details?: string) => setErrs({ form: text, ...(details ? { details } : {}) }) };
 }
 
 /** `dirty`: something in the form is not saved. `errs`: from useCreate. `footer`: the buttons after Cancel; `start`: those at the other end. */
@@ -40,7 +40,7 @@ export function FormModal({ dirty, title, onClose, errs, start, footer, wide, ch
   return (
     <Modal wide={wide} title={title} onClose={close} footer={<>{start && <>{start}<span className="grow" /></>}<Btn onClick={close}>{t('common.cancel')}</Btn>{footer}</>}>
       <div ref={body} className="stack">
-        {errs?.form && <p className="note bad" role="alert" tabIndex={-1}><Icon name="warn" /><span>{errs.form}</span></p>}
+        <Refused errs={errs} />
         {children}
       </div>
     </Modal>

@@ -6,7 +6,7 @@ import { NotFoundSchema, SettingsSchema, localeStr, type Settings } from '../cor
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
-import { approveBusinessEmail, leadEmailWarnings } from '../core/form-data.js';
+import { approveBusinessEmail, leadEmailRemarks, remarks } from '../core/form-data.js';
 import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { mediaItem } from '../core/media.js';
 import { logoElement } from '../core/scripts.js';
@@ -101,14 +101,18 @@ function lastSaved(site: Site): { by: string; at: string } | undefined {
   return r && { by: r.actor, at: r.at };
 }
 
-/** A custom element as the logo has to be one of the site's scripts, and needs a picture: what people see without it, and what keeps its room. */
-function checkLogo(site: Site, next: Settings): void {
+/**
+ * A custom element as the logo has to be one of the site's scripts, and needs a picture: what people see without it, and what keeps its room.
+ * One that was there before and has lost its script since is no reason to refuse the rest: the header shows the picture alone, as without it.
+ */
+function checkLogo(site: Site, cur: Settings, next: Settings): void {
   const { element, src } = next.logo;
   if (!element) return;
   const draft = site.loadDraft();
   if (!logoElement({ ...draft, settings: next })) {
+    if (element === cur.logo.element) return;
     const there = [...draft.scripts.values()].flatMap((s) => s.elements).map((x) => `"${x}"`);
-    fail('element_undefined', `No script of the site defines <${element}>.`, `${there.length ? `Use one of ${there.join(', ')}, or have` : 'Have'} an admin add the script that defines it first (scripts.set).`, 'patch.logo.element');
+    fail('element_undefined', `No script of the site defines <${element}>.`, `${there.length ? `Use one of ${there.join(', ')}, or have` : 'Have'} an admin add the script that defines it first (scripts.set). With "element":null the logo is the picture alone.`, 'patch.logo.element');
   }
   const picture = src ? mediaItem(draft, src) : undefined;
   if (!picture?.width || !picture.height) fail('logo_needs_picture', `The logo <${element}> needs a picture of the media library with a known size: people without JavaScript see it, and its shape keeps the room in the header.`, 'Upload it with media.upload and send logo.src with its /media/… path, or take the element out with "element": null.', 'patch.logo.src');
@@ -149,14 +153,14 @@ define({
     }
     const beyond = beyondContent(cur, next);
     if (beyond && !hasScope(ctx.actor.scopes, 'design')) fail('forbidden', `Changing ${beyond} needs scope "design"; scope "content" changes only ${CONTENT_SETTINGS}.`, widerScope(ctx.actor, 'design'), `patch.${beyond}`);
-    if (stableJson(next.logo) !== stableJson(cur.logo)) checkLogo(ctx.site, next);
+    if (stableJson(next.logo) !== stableJson(cur.logo)) checkLogo(ctx.site, cur, next);
     ctx.site.setSettings(ctx.actor.name, next);
     const sent = isPlainObject(input.patch.business) && 'email' in input.patch.business;
     if (admin && (sent || next.business?.email !== cur.business?.email)) approveBusinessEmail(ctx.site);
-    const warnings = sent || next.business?.email !== cur.business?.email ? leadEmailWarnings(ctx.site) : [];
+    const said = sent || next.business?.email !== cur.business?.email ? leadEmailRemarks(ctx.site) : [];
     if (next.name !== cur.name) ctx.platform.instance.renameSite(ctx.site.slug, next.name);
     const { css: _css, ...rest } = next;
-    return { settings: rest, version: versionOf(next), ...(warnings.length ? { warnings } : {}) };
+    return { settings: rest, version: versionOf(next), ...remarks(said) };
   },
 });
 

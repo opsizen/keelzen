@@ -16,13 +16,15 @@ import { formHtml } from './form.js';
 import { carryMotion } from './motion.js';
 import { videoHtml, type VideoRecord } from './video.js';
 import type { SiteData } from '../core/site.js';
+import type { IssueData } from './validate.js';
 import { pagedPath, type Route, type UrlTable } from '../core/urls.js';
 import { dateValue, entryDay } from '../core/dates.js';
 import { refGroups, refTargets, resolveRef } from '../core/refs.js';
 
 type Node = any;
 export interface Crumb { name: string; path: string }
-export interface Warning { code: string; message: string }
+/** `section`: the one of the page that it came from. `data`: names in the message, for validate. */
+export interface Warning { code: string; message: string; section?: string; data?: IssueData }
 interface Tag { name: string; classes: string[] }
 
 export interface RenderCtx {
@@ -142,7 +144,7 @@ function sourcesOf(ctx: RenderCtx, item: MediaItem, o: { first: boolean; said?: 
 function phoneSources(ctx: RenderCtx, src: string, o: { first: boolean; said?: string; width?: number; auto: boolean }): string {
   const item = mediaItem(ctx.data, src);
   if (!item && !/^https?:\/\//i.test(src)) {
-    ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}` });
+    ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}`, data: { file: src } });
     return '';
   }
   const width = o.width ?? item?.width ?? 0;
@@ -160,7 +162,7 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
   const src = a.get('src') ?? '';
   const path = /^\/media\/(?!_v\/)([^?#]+)(?:\?v=[0-9a-f]+)?$/.exec(src)?.[1];
   const meta = path ? ctx.data.media.get(tryDecode(path) ?? '') : undefined;
-  if (path && !meta) ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}` });
+  if (path && !meta) ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}`, data: { file: src } });
   if (meta && (meta.replaced || ctx.data.snapshotId === null)) a.set('src', mediaUrl(meta, ctx.data.snapshotId === null));
   const prio = a.get('data-kz-priority');
   a.delete('data-kz-priority');
@@ -216,10 +218,13 @@ export function hoursHtml(ctx: RenderCtx): string {
   const L = ctx.locale;
   const rows = weekHours(b).filter((d) => d.state !== 'unknown');
   if (!rows.length) return '';
-  const to = rangeSign(L);
+  const to = rangeSign(L), sign = listSign(L);
   return `<table class="kz-hours"><tbody>${rows.map((d) => {
-    const val = d.state === 'open' ? d.ranges.map((r) => formatTime(r.opens, L) + to + formatTime(r.closes, L)) : [t(L, 'closed')];
-    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${val.map(escHtml).join(`${listSign(L)}<wbr>`)}</td></tr>`;
+    const val = d.state === 'open' ? d.ranges.map((r) => escHtml(formatTime(r.opens, L) + to + formatTime(r.closes, L))) : [escHtml(t(L, 'closed'))];
+    // Of several periods each is a box (.kz-hours td>span): it stays whole, and the next one can go below it. A <wbr> between them does nothing in
+    // WebKit where the text around it must not wrap.
+    const boxes = val.map((x, i) => `<span>${x}${i < val.length - 1 ? sign.trimEnd() : ''}</span>`).join(sign.slice(sign.trimEnd().length));
+    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${val.length > 1 ? boxes : val[0]}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 

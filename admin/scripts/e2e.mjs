@@ -3,7 +3,8 @@
 // else changed, publishes, checks the live page, sets up the blog, types on right after dialogs while the page is busy, marks words of a
 // long article with the mouse, writes an article without HTML, undoes a change, rolls back and restores the draft, changes the opening
 // hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, signs in
-// as a person for every website at two addresses, and takes screenshots at 1440 and 390 px (failed.png: the moment when a step failed).
+// as a person for every website at two addresses, and takes screenshots at 1440 and 390 px, of the tables also at the widths of a tablet (failed.png:
+// the moment when a step failed).
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
 // npx playwright-core install webkit. Exits non-zero on the first failed step.
@@ -108,6 +109,7 @@ try {
     await panel.locator('.ch').first().waitFor({ timeout: 15000 });
   };
   const button = (name, root = page) => root.getByRole('button', { name, exact: true });
+  const closePanel = () => button('Close', panel.locator('header').first()).click(); // a message in the panel has a Close of its own
   const live = async (at) => {
     const r = await fetch(base + at);
     check(r.status === 200, `GET ${at} -> ${r.status}`);
@@ -184,14 +186,15 @@ try {
     const [top, below] = await page.evaluate(() => { scrollTo(0, 1e6); const r = document.querySelector('.menu').getBoundingClientRect(); scrollTo(0, 0); return [r.top, r.bottom - innerHeight]; });
     check(Math.abs(top) <= 1 && Math.abs(below) <= 1, `the menu is ${top} px from the top and ${below} px from the end of the window`);
   });
-  await inChromium('unsafe HTML is rejected with its fix shown inline', async () => {
+  await inChromium('unsafe HTML is rejected in the words of the reader, with the particulars behind a button', async () => {
     await page.locator('.cm-content').click();
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText('<script>alert(1)</script>');
     await page.keyboard.press('Control+S');
     await page.locator('.note.bad').waitFor();
-    const txt = await page.locator('.note.bad').innerText();
-    if (!/How to fix/.test(txt)) throw new Error('no fix shown: ' + txt);
+    await page.locator('.note.bad', { hasText: 'Take it out and save again.' }).waitFor();
+    await page.locator('.note.bad summary', { hasText: 'Details for support' }).click();
+    await page.locator('.note.bad', { hasText: '<script>' }).waitFor();
     await button('Discard').click();
     await button('Discard', dialog).click();
     await saved();
@@ -477,7 +480,7 @@ try {
     await goLive.click();
     await panel.getByText('Your changes are live').waitFor();
     await shot('05-publish-1440');
-    await button('Close', panel).click();
+    await closePanel();
     const { snapshots } = await apiCall('history.list', {});
     check(snapshots.length === 1 && snapshots[0].message === 'Add services page', JSON.stringify(snapshots));
   });
@@ -485,7 +488,7 @@ try {
     await page.goto(`${base}/admin/#/s/demo/settings/cloudflare`);
     await button('Check account').click();
     await page.getByText('Account checks').waitFor({ timeout: 15000 });
-    await page.locator('main li', { hasText: 'credentials' }).first().waitFor();
+    await page.locator('main li', { hasText: 'Access to the account' }).first().waitFor();
     await shot('05c-cloudflare-1440');
   });
   await inChromium('live site serves the new page', async () => {
@@ -825,7 +828,7 @@ try {
       await press('a drag', 'Save, with a word marked', save, { marked: true });
       for (const [way, leave] of [
         ['Save', save],
-        ['the panel of changes', async () => { await openPanel(); await button('Close', panel).click(); await panel.waitFor({ state: 'detached' }); }],
+        ['the panel of changes', async () => { await openPanel(); await closePanel(); await panel.waitFor({ state: 'detached' }); }],
         ['a category', () => page.getByRole('checkbox', { name: 'Stories' }).click()],
         ['the switch for visitors', () => page.getByRole('switch', { name: 'On the website' }).click()],
         ['a field at the side', async () => { await page.getByLabel('Title for search engines').click(); await page.keyboard.type('S'); }],
@@ -932,7 +935,7 @@ try {
     const list = await panel.innerText();
     for (const x of ['Blog', 'News', 'cover.png', 'cover-2.png']) check(list.includes(x), `the list has no ${x}: ${list}`);
     await shot('18-goes-live-1440');
-    await button('Close', panel).click();
+    await closePanel();
     check((await snapshots()) === n, 'it was published without asking');
     await publish.click();
     await panel.locator('.ch').first().waitFor();
@@ -945,7 +948,7 @@ try {
     await goLive.click();
     await panel.getByText('Your changes are live').waitFor();
     check((await snapshots()) === n + 1, 'nothing was published');
-    await button('Close', panel).click();
+    await closePanel();
   });
   await step('the article is on /blog, in the feed, and whole on its own page', async () => {
     for (const at of ['/blog', '/blog/feed.xml', '/blog/category/news']) check((await live(at)).includes('Colors of the season'), `${at} does not show the article`);
@@ -1046,16 +1049,16 @@ try {
     await page.locator('.bar .state-n').waitFor();
     check((await inBar()) === before + 2, `the bar says ${await inBar()}, before it was ${before}`);
     await openPanel();
-    for (const name of ['Brand Sans', 'door-bell']) await panel.locator('.ch', { hasText: name }).waitFor();
+    for (const name of ['Brand Sans', 'A bell']) await panel.locator('.ch', { hasText: name }).waitFor();
     await shot('25c-files-wait-1440');
-    for (const name of ['Brand Sans', 'door-bell']) {
+    for (const name of ['Brand Sans', 'A bell']) {
       await panel.locator('.ch', { hasText: name }).getByRole('button', { name: /^Undo/ }).click();
       await panel.locator('.ch.gone', { hasText: name }).getByRole('button', { name: /^Put it back/ }).waitFor();
     }
     check((await waiting()) === n - 2, 'more or less than the two went back');
     check((await apiCall('scripts.list')).scripts.length === 0 && !(await apiCall('fonts.list')).fonts.some((f) => f.site), 'the font or the script is still there');
     check((await inBar()) === before, `the bar still says ${await inBar()}`);
-    await button('Close', panel).click();
+    await closePanel();
   });
   await inChromium('going back to an older version says what happens to the newer changes, and takes them back when asked; drafts survive', async () => {
     await apiCall('publish', { message: 'With a team page' });
@@ -1220,7 +1223,7 @@ try {
     const files = (await panel.locator('.ch-t span').allInnerTexts()).filter((x) => x.startsWith('flyer')).sort();
     check(files.join('|') === 'flyer.svg|flyer.svg.png', `the list says ${files}`);
     await shot('29-similar-file-1440');
-    await button('Close', panel).click();
+    await closePanel();
     check((await fetch(base + '/media/flyer.svg')).status === 404, 'the file is public without a yes');
   });
   await inChromium('a restored page and a draft article that took its address can both be opened', async () => {
@@ -1313,7 +1316,7 @@ try {
     await row.getByRole('button', { name: /^Undo/ }).waitFor();
     await shown(true);
     check((await stored()) === 'Closed on Monday', 'the line is not back');
-    await button('Close', panel).click();
+    await closePanel();
   });
   await inChromium('"View site" opens the page that is open here, and the search finds a screen by the words of an owner', async () => {
     const view = async () => new URL(await page.locator('.bar a.view').getAttribute('href')).pathname;
@@ -1329,6 +1332,26 @@ try {
     await shot('36-day-1440');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
+  });
+  await inChromium('on a tablet a price list and the people keep every button in their card, and the page does not scroll sideways', async () => {
+    const text = (name, label) => ({ name, label, type: 'text' });
+    await apiCall('types.set', { id: 'extra', def: { name: 'Extras', fields: [{ name: 'photo', label: 'Photo', type: 'image' }, text('for', 'What it is for'), text('know', 'Good to know'), text('not', 'Not together with'), { name: 'price', label: 'Price', type: 'money' }] } });
+    await apiCall('entries.create', { type: 'extra', title: 'Dip powder with long almond tips', status: 'published', fields: { price: 45 } });
+    await apiCall('people.invite', { name: 'Maximiliane Hohenstein', email: 'maximiliane.hohenstein@example.com', role: 'publish', send: false });
+    for (const width of [768, 820, 900, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      for (const [screen, seen] of [['items/extra', page.getByRole('switch', { name: /^Shown/ })], ['people', button('Edit Maximiliane Hohenstein')]]) {
+        await page.goto(`${base}/admin/#/s/demo/${screen}`);
+        await seen.waitFor();
+        const out = await page.evaluate(() => {
+          const card = document.querySelector('.tbl').closest('.box').getBoundingClientRect();
+          return [...document.querySelectorAll('.tbl :is(button, input, textarea)')].filter((el) => el.getBoundingClientRect().right > card.right).map((el) => el.getAttribute('aria-label') ?? el.textContent);
+        });
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(!out.length && wide <= 0, `${screen} at ${width} px: ${out.join(', ')} outside of the card, the page ${wide} px too wide`);
+        await shot(`38-${screen.replace('items/', '')}-${width}`);
+      }
+    }
   });
   await inChromium('on a phone the menu is closed after Cancel in the question about unsaved text, and an address with a broken % keeps the menu', async () => {
     await page.setViewportSize({ width: 390, height: 844 });

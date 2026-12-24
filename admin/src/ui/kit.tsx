@@ -1,9 +1,12 @@
 // Shared UI: icons, buttons, cards, toasts, confirm and modal dialogs, empty/loading states, data loading hook.
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ApiError, errText, isSignedOut } from '../lib/api';
+import { createPortal } from 'react-dom';
+import { isSignedOut } from '../lib/api';
 import { focused, inPlace } from '../lib/focus';
-import { formOf, told, wordsFor } from '../lib/refused';
+import { detailsOf, remarksOf, told, type Remarked } from '../lib/refused';
 import { LANGS, useI18n, useT } from '../i18n';
+
+export { fieldErrors } from '../lib/refused';
 
 const P: Record<string, string> = {
   home: 'M3 11l9-7 9 7M5 9.5V20h14V9.5',
@@ -160,27 +163,27 @@ export function Loading() {
   return <div className="loading" role="status" aria-live="polite"><span className="spin" />{t('common.loading')}</div>;
 }
 
+/** What the server said itself, in its English for agents: for whoever helps, out of the way of everybody else. */
+export function Support({ text, onOpen }: { text: string; onOpen?: () => void }) {
+  const t = useT();
+  return <details className="support" onToggle={(e) => e.currentTarget.open && onOpen?.()}><summary>{t('refused.details')}</summary><p lang="en">{text}</p></details>;
+}
+
 /** `labels`: what the screen calls the fields that the server names. */
 export function ErrorBox({ error, onRetry, labels }: { error: unknown; onRetry?: () => void; labels?: Record<string, string> }) {
   const t = useT();
-  const words = error instanceof ApiError && wordsFor(error, t) ? told(error, t, labels) : undefined;
-  const issues = error instanceof ApiError ? error.issues : [];
+  const details = detailsOf(error, t);
   return (
     <div className="note bad" role="alert">
       <Icon name="warn" />
-      <div className="grow">
-        <b>{words ?? (error instanceof ApiError ? error.message : errText(error))}</b>
-        {!words && error instanceof ApiError && error.fix && <p>{t('common.fixIs', { fix: error.fix })}</p>}
-        {issues.length > 0 && (
-          <ul>
-            {issues.slice(0, 12).map((x, i) => <li key={i}>{x.field || x.where ? <code>{x.field || x.where}</code> : null} {x.message}{x.fix ? <p>{x.fix}</p> : null}</li>)}
-          </ul>
-        )}
-      </div>
+      <div className="grow"><b>{told(error, t, labels)}</b>{details && <Support text={details} />}</div>
       {onRetry && <Btn small onClick={onRetry}>{t('common.retry')}</Btn>}
     </div>
   );
 }
+
+/** What `refused` found that belongs to no field of the form. */
+export const Refused = ({ errs }: { errs?: Record<string, string> }) => (errs?.form ? <div className="note bad" role="alert" tabIndex={-1}><Icon name="warn" /><div>{errs.form}{errs.details && <Support text={errs.details} />}</div></div> : null);
 
 /** Load data with an async function; re-runs when deps change. */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | undefined; error: unknown; loading: boolean; reload: () => void; set: (v: T) => void } {
@@ -200,39 +203,63 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | u
 }
 
 // ---- toasts ----
-interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info' }
-const ToastCtx = createContext<(text: string, kind?: Toast['kind']) => void>(() => {});
+interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info'; details?: string }
+const ToastCtx = createContext<(text: string, kind?: Toast['kind'], details?: string) => void>(() => {});
+/** The open dialogs, each over the one before. What stands outside the last one lies behind it, so the toasts go into it. */
+const DialogsCtx = createContext<(change: (open: HTMLElement[]) => HTMLElement[]) => void>(() => {});
 export function ToastProvider({ children }: { children: ReactNode }) {
   const t = useT();
   const [list, setList] = useState<Toast[]>([]);
-  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const [dialogs, setDialogs] = useState<HTMLElement[]>([]);
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   useEffect(() => { const all = timers.current; return () => all.forEach(clearTimeout); }, []);
-  const push = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
+  /** Whoever opened the details reads as long as they like. */
+  const hold = useCallback((id: number) => { clearTimeout(timers.current.get(id)); timers.current.delete(id); }, []);
+  const push = useCallback((text: string, kind: Toast['kind'] = 'ok', details?: string) => {
     const id = Date.now() + Math.random();
-    setList((l) => [...l.slice(-3), { id, text, kind }]);
-    const timer = setTimeout(() => { timers.current.delete(timer); setList((l) => l.filter((x) => x.id !== id)); }, kind === 'bad' ? 9000 : 4000);
-    timers.current.add(timer);
-  }, []);
+    // Said twice, like by two parts of one save, it stands there once.
+    setList((l) => [...l.filter((x) => x.text !== text).slice(-3), { id, text, kind, details }]);
+    timers.current.set(id, setTimeout(() => { hold(id); setList((l) => l.filter((x) => x.id !== id)); }, kind === 'bad' ? 9000 : 4000));
+  }, [hold]);
+  const toasts = (
+    <div className="toasts" role="status" aria-live="polite">
+      {list.map((x) => (
+        <div key={x.id} className={'toast ' + x.kind}>
+          <Icon name={x.kind === 'bad' ? 'warn' : x.kind === 'info' ? 'info' : 'check'} />
+          <div className="grow">{x.text}{x.details && <Support text={x.details} onOpen={() => hold(x.id)} />}</div>
+          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={() => { hold(x.id); setList((l) => l.filter((y) => y.id !== x.id)); }}><Icon name="x" size={14} /></button>
+        </div>
+      ))}
+    </div>
+  );
+  const top = dialogs.at(-1);
   return (
     <ToastCtx.Provider value={push}>
-      {children}
-      <div className="toasts" role="status" aria-live="polite">
-        {list.map((x) => (
-          <div key={x.id} className={'toast ' + x.kind}>
-            <Icon name={x.kind === 'bad' ? 'warn' : x.kind === 'info' ? 'info' : 'check'} />
-            <span className="grow">{x.text}</span>
-            <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={() => setList((l) => l.filter((y) => y.id !== x.id))}><Icon name="x" size={14} /></button>
-          </div>
-        ))}
-      </div>
+      <DialogsCtx.Provider value={setDialogs}>{children}</DialogsCtx.Provider>
+      {top ? createPortal(toasts, top) : toasts}
     </ToastCtx.Provider>
   );
 }
 export const useToast = () => useContext(ToastCtx);
 
+/** Tells of a refusal in a toast. `text`: when the screen has words of its own for it. */
+export function useRefusal() {
+  const toast = useToast();
+  const t = useT();
+  return useCallback((e: unknown, text = told(e, t)) => toast(text, 'bad', detailsOf(e, t)), [toast, t]);
+}
+
+/** Tells what a command wants to be known besides that it is done. */
+export function useRemarks() {
+  const toast = useToast();
+  const t = useT();
+  return useCallback((r: Remarked) => { for (const x of remarksOf(r, t)) toast(x.text, 'info', x.details); }, [toast, t]);
+}
+
 /** Run an action with a toast on success and on failure. Returns the result or undefined. */
 export function useAction() {
   const toast = useToast();
+  const refusal = useRefusal();
   const t = useT();
   return useCallback(async <T,>(fn: () => Promise<T>, okText?: string): Promise<T | undefined> => {
     try {
@@ -240,10 +267,10 @@ export function useAction() {
       if (okText !== '') toast(okText ?? t('common.saved'), 'ok');
       return r;
     } catch (e) {
-      toast(told(e, t), 'bad');
+      refusal(e);
       return undefined;
     }
-  }, [toast, t]);
+  }, [toast, refusal, t]);
 }
 
 // ---- dialogs ----
@@ -254,6 +281,7 @@ export function useAction() {
  */
 export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose: () => void): boolean {
   const [open, setOpen] = useState(false);
+  const setDialogs = useContext(DialogsCtx);
   const close = useRef(onClose);
   close.current = onClose;
   useLayoutEffect(() => {
@@ -266,11 +294,13 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
     const before = focused();
     show();
     setOpen(true);
+    setDialogs((all) => [...all, d]);
     d.addEventListener('cancel', cancel);
     d.addEventListener('close', closed);
     return () => {
       d.removeEventListener('cancel', cancel);
       d.removeEventListener('close', closed);
+      setDialogs((all) => all.filter((x) => x !== d));
       inPlace(before, () => {
         d.close(); // gives the focus back to where it was before
         // But not the cursor: that stays in the dialog and is gone with it, and with it all that somebody types next. A text field
@@ -279,7 +309,7 @@ export function useOpenDialog(ref: RefObject<HTMLDialogElement | null>, onClose:
         if (at instanceof HTMLElement && at !== document.body) { at.blur(); at.focus({ preventScroll: true }); }
       });
     };
-  }, [ref]);
+  }, [ref, setDialogs]);
   return open;
 }
 
@@ -390,14 +420,4 @@ export function CopyBtn({ text, label }: { text: string; label?: string }) {
   const t = useT();
   const toast = useToast();
   return <Btn small icon="copy" onClick={() => navigator.clipboard?.writeText(text).then(() => toast(t('common.copied')), () => toast(t('common.copyFailed'), 'bad'))}>{label ?? t('common.copy')}</Btn>;
-}
-
-/** Field-level errors from an ApiError, by the name that the server gives the field: words for a person, else its message and fix. */
-export function fieldErrors(e: unknown, t: ReturnType<typeof useT>): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!(e instanceof ApiError)) return out;
-  for (const x of e.issues) if (x.field && !out[x.field]) out[x.field] = formOf(x.field, t) ?? x.message;
-  const words = wordsFor(e, t);
-  if (e.field && (words || !out[e.field])) out[e.field] = words ?? errText(e);
-  return out;
 }

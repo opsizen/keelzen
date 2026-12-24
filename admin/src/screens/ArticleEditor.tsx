@@ -13,7 +13,7 @@ import { useSession, useSite } from '../lib/session';
 import { useSiteFmt } from '../lib/fmt';
 import { useI18n, useT } from '../i18n';
 import { FieldInput } from '../ui/FieldInput';
-import { Btn, Empty, ErrorBox, Field, Icon, Loading, Switch, fieldErrors, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, Empty, ErrorBox, Field, Icon, Loading, Switch, fieldErrors, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
 import { Preview } from '../ui/Preview';
 import { roomFor, TEXT_MAX } from '../lib/seo';
@@ -50,6 +50,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   const site = useSite();
   const fmt = useSiteFmt();
   const toast = useToast();
+  const refusal = useRefusal();
   const confirm = useConfirm();
   const tz = site.info!.settings.timezone;
   const [entry, setEntry] = useState(loaded);
@@ -103,7 +104,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
     try { await fn(); } catch (e) {
       setErrs(fieldErrors(e, t));
       setError(e);
-      toast(told(e, t, names), 'bad');
+      refusal(e, told(e, t, names));
     } finally { setBusy(null); }
   };
   const save = () => work('save', async () => { if (await store(form)) toast(t('common.saved')); });

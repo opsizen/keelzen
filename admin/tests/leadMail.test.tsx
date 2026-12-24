@@ -17,7 +17,7 @@ const ON: Notifications = {
   last: { at: '2027-01-06T15:00:00Z', kind: 'lead', ok: true, to: ['owner@example.com'], error: null, fix: null },
 };
 const FAILED: Notifications = {
-  ...ON, state: 'failed', deliveries: { sent: 3, pending: 1, failed: 0 },
+  ...ON, state: 'failed', problem: { why: 'refused', text: 'The email service said no.' }, deliveries: { sent: 3, pending: 1, failed: 0 },
   last: { at: '2027-01-06T15:00:00Z', kind: 'lead', ok: false, to: ['owner@example.com'], error: 'Cloudflare refused (E_RECIPIENT_NOT_ALLOWED)', fix: 'Confirm the address.' },
 };
 
@@ -72,11 +72,12 @@ describe('email about new requests', () => {
     open(FAILED);
     expect(screen.getByText('Failed')).toBeTruthy();
     const alert = screen.getByRole('alert').textContent;
-    for (const text of ['E_RECIPIENT_NOT_ALLOWED', 'Confirm the address.', 'The request itself is safe', 'sent again automatically']) expect(alert).toContain(text);
+    for (const text of ['The email service did not accept the last email.', 'The request itself is safe', 'sent again automatically', 'Details for support']) expect(alert).toContain(text);
+    expect(screen.getByText('Cloudflare refused (E_RECIPIENT_NOT_ALLOWED) Confirm the address.').closest('details')!.open).toBe(false);
   });
 
   it('says only once what to do when no email can go out', () => {
-    open({ ...FAILED, obstacle: 'Deploy with --email.', last: { ...FAILED.last!, fix: 'Deploy with --email.' } });
+    open({ ...FAILED, problem: { why: 'setup', text: 'Email is not set up.' }, obstacle: 'Deploy with --email.', last: { ...FAILED.last!, fix: 'Deploy with --email.' } });
     expect(screen.getAllByText(/Deploy with --email\./)).toHaveLength(1);
   });
 
@@ -89,7 +90,8 @@ describe('email about new requests', () => {
     cleanup();
     open(ON, { answer: () => ({ to: ['owner@example.com'], missed: 'Not sent to new@example.com' }) });
     fireEvent.click(button('Send a test')!);
-    expect(await screen.findByText('Not sent to new@example.com')).toBeTruthy();
+    expect(await screen.findByText('The last email did not reach everybody it was for.')).toBeTruthy();
+    expect(screen.getByText('Not sent to new@example.com').closest('details')).not.toBe(null);
   });
 
   it('the server log is not email: off, and a test says where it went', async () => {
@@ -216,6 +218,18 @@ describe('email about new requests', () => {
     // Later the card still says it, and the dialog behind it asks.
     open({ ...ON, recipients: asks.recipients });
     expect(screen.getByText(/The form “contact” names app@example\.net and two@example\.net, which no admin has allowed/)).toBeTruthy();
+  });
+
+  it('a refusal while the dialog is open is said in the dialog, and stays when that is closed', async () => {
+    open(ON, { answer: () => { throw new ApiError({ code: 'network', message: 'Cannot reach the server' }, 0); } });
+    fireEvent.click(button('Change')!);
+    write(field(/^Sender/), 'Salon <mail@example.com>');
+    fireEvent.click(button('Save')!);
+    await waitFor(() => expect(document.querySelector('dialog .toast.bad')?.textContent).toContain('Your website does not answer'));
+    write(field(/^Sender/), 'Salon <website@example.com>');
+    fireEvent.click(button('Cancel')!);
+    await waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(document.querySelector('.toast.bad')).toBeTruthy();
   });
 
   it('without admin rights shows the state and the warning, but no address, no settings and no test', () => {

@@ -1,122 +1,75 @@
 // What people and assistants changed, in plain words: one Change for each thing that is not live yet, with who, when, and the old and new value,
 // made from publish.pending and the revisions with their bodies. Pure functions; the words come from the i18n tables (keys log.*).
-import { changedLines, type Line } from './changes';
-import { postalAddress } from '../../../src/core/address';
-import { rowOf } from './langs';
-import type { ItemType, TypeField } from '../screens/shared';
+import type { ItemType } from '../screens/shared';
+import { areaKey, detailsOf, json, nameIn, partsOf, partText, same, sectionName, type Detail, type Rec } from './details';
 import type { MadeBy, Who } from './who';
 
-/** `sinceReview`: somebody saved it after the list that was shown before. */
-export interface PendingRecord { kind: string; id: string; title?: string; locale?: string; type?: string; sinceReview?: boolean }
-/** `review` stands for exactly this list: a publish that sends it is refused when something was saved since (error draft_changed with the fresh list). */
+/** `sinceReview`: somebody saved it after the list that was shown before. `on`: what shows a section, like "page:home". */
+export interface PendingRecord { kind: string; id: string; title?: string; locale?: string; type?: string; on?: string; sinceReview?: boolean }
+/**
+ * `review` stands for exactly this list: a publish that sends it is refused when something was saved since (error draft_changed with the fresh list).
+ * '' for a list that was made from revisions.
+ */
 export interface Pending { live: number | null; added: PendingRecord[]; changed: PendingRecord[]; removed: PendingRecord[]; review: string }
 
 export interface Revision { id: number; at: string; actor: string; by?: MadeBy; who?: Who; entity: string; entityId: string; change: 'create' | 'update' | 'delete'; step?: string; needs: 'content' | 'design' | 'publish' | 'admin'; before?: string | null; after?: string | null }
 export type Kind = 'page' | 'article' | 'item' | 'media' | 'site' | 'design';
-/** How a value is written: as money, as a number, as opening hours of days, as a picture, or as text. */
-export type Shown = 'money' | 'number' | 'text' | 'hours' | 'picture' | 'colour' | 'yes';
-/** `key`: its name in the i18n tables. `label`: the same when it starts with "log.", else the name that the site gave the field. `field`: of an entry. */
-export interface Detail { key?: string; label?: string; field?: string; as: Shown; before?: unknown; after?: unknown }
 export interface Change {
   key: string; kind: Kind; act: 'added' | 'changed' | 'removed';
   /** Whoever saved it last; undefined: from before the revisions that are kept. */
   who?: Who; at?: string;
   /** What it is called: the title of a page or record; undefined for the parts of the settings, which `area` names. */
   title?: string; area?: string; type?: ItemType; locale?: string;
+  /** The key of its name, for a form that is one of the usual kinds. */
+  called?: string;
+  /** For a section: what shows it, like "page:home", which `title` names. `section`: its own name, when it is new or gone. */
+  on?: string; section?: string;
   details: Detail[];
   /** It is as it was before an earlier change: somebody took that one back. */
   undid?: boolean;
-  /** The first revision after the last publish. Taking it back puts the record as it is on the live site. */
-  undo?: number; needs?: Revision['needs'];
-  /** For a part of the settings: the merge patch for site.update that brings the live value back. */
-  patch?: Record<string, unknown>;
+  /** The revisions that make it what it is, without those that were taken back or replaced by what is live. */
+  made: number[];
+  /** The first revision of each of its records after the last publish. Taking them back puts it as it is on the live site. */
+  undo?: number[]; needs?: Revision['needs'];
+  /** For a part of the settings: the merge patches that bring the live value back, and the new one again (saves in lib/details). */
+  patch?: Rec; again?: Rec;
 }
 
-const json = (s: string | null | undefined): Record<string, any> => { try { const v = JSON.parse(s ?? ''); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
 const whoOf = (r: Revision): Who => r.who ?? { name: r.actor };
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-
-/** The merge patch that makes `is` like `was` again; null takes a value away. Values that are the same stay out of it. */
-function back(was: unknown, is: unknown): unknown {
-  const parts = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-  if (!parts(was) || !parts(is)) return was ?? null;
-  return Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(is)])].filter((k) => !same(was[k], is[k])).map((k) => [k, back(was[k], is[k])]));
-}
-/** The parts of the settings that a person knows by name: how the value reads, and the settings that hold it. */
-const AREAS: [string, (s: Record<string, any>) => unknown, Shown, ...string[]][] = [
-  ['hours', (s) => s.business?.hours, 'hours', 'business.hours'],
-  ['line', (s) => s.announcement?.text, 'text', 'announcement'],
-  ['phone', (s) => s.business?.phoneDisplay ?? s.business?.phone, 'text', 'business.phone', 'business.phoneDisplay'],
-  ['email', (s) => s.business?.email, 'text', 'business.email'],
-  ['address', (s) => s.business?.address && rowOf([postalAddress(s.business.address, s.defaultLocale), s.business.address.country].filter(Boolean), 'en'), 'text', 'business.address'],
-  ['name', (s) => s.name, 'text', 'name'],
-  ['logo', (s) => s.logo?.element ?? s.logo?.src ?? s.logo?.text, 'picture', 'logo'],
-  ['button', (s) => s.header?.cta?.label, 'text', 'header.cta'],
-];
-const at = (s: Record<string, any>, path: string) => path.split('.').reduce<any>((v, k) => v?.[k], s);
-const backAt = (was: Record<string, any>, is: Record<string, any>, paths: string[]) => {
-  const patch: Record<string, any> = {};
-  for (const path of paths) if (!same(at(was, path), at(is, path))) {
-    const keys = path.split('.'), last = keys.pop()!;
-    keys.reduce((v, k) => (v[k] ??= {}), patch)[last] = back(at(was, path), at(is, path));
-  }
-  return patch;
-};
-
-const shownAs = (f: TypeField): Shown => (f.type === 'money' ? 'money' : f.type === 'number' ? 'number' : f.type === 'image' ? 'picture' : f.type === 'bool' ? 'yes' : 'text');
-
-function entryDetails(before: Record<string, any>, after: Record<string, any>, type: ItemType | undefined): Detail[] {
-  const out: Detail[] = [];
-  if (!same(before.title, after.title)) out.push({ label: 'log.title', as: 'text', before: before.title, after: after.title });
-  if (!same(before.status, after.status)) out.push({ label: 'log.shown', as: 'yes', before: before.status === 'published', after: after.status === 'published' });
-  if (!same(before.slug, after.slug)) out.push({ label: 'log.address', as: 'text', before: before.slug, after: after.slug });
-  for (const f of type?.fields ?? []) {
-    const [a, b] = [before.fields?.[f.name], after.fields?.[f.name]];
-    if (!same(a, b)) out.push(...(f.type === 'richtext' ? textDetails(String(a ?? ''), String(b ?? ''), { label: f.label }) : [{ label: f.label, field: f.name, as: shownAs(f), before: a, after: b }]));
-  }
-  if (!same(before.date, after.date)) out.push({ label: 'log.date', as: 'text', before: before.date, after: after.date });
-  if (!same(before.order, after.order) && !out.length) out.push({ label: 'log.order', as: 'number', before: before.order, after: after.order });
+const keyOf = (r: PendingRecord) => `${r.kind}:${r.id}${r.kind === 'menu' && r.locale ? `:${r.locale}` : ''}`;
+/** The revisions of each record, in the order in which they come. */
+export function byRecord(revisions: Revision[]): Map<string, Revision[]> {
+  const out = new Map<string, Revision[]>();
+  for (const r of revisions) { const k = `${r.entity}:${r.entityId}`, have = out.get(k); if (have) have.push(r); else out.set(k, [r]); }
   return out;
 }
 
-/** The texts that differ, each beside the one it replaces, and the pictures as pictures; addresses and descriptions only when nothing else changed. */
-function textDetails(before: string, after: string, name: Pick<Detail, 'key' | 'label'>): Detail[] {
-  const lines = changedLines(before, after);
-  const pairs = (want: (l: Line) => boolean, as: 'text' | 'picture', max: number): Detail[] => {
-    const [a, b] = [lines.before, lines.after].map((l) => (l ?? []).filter(want).map((x) => x.text)) as [string[], string[]];
-    const list = as === 'picture' || a.length === b.length ? Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]) : [[a.join(' · '), b.join(' · ')]];
-    return list.filter(([x, y]) => x !== y).slice(0, max).map(([x, y]) => ({ as, before: x || undefined, after: y || undefined }));
-  };
-  const beside = (l: Line) => l.kind === 'href' || l.kind === 'alt';
-  const out = [...pairs((l) => !beside(l) && l.kind !== 'picture', 'text', 4), ...pairs((l) => l.kind === 'picture', 'picture', 3)];
-  return (out.length ? out : pairs(beside, 'text', 4)).map((d, i) => ({ ...(i ? {} : name), ...d }));
-}
-
-/** An id like "playfair-display" as the name of the font. */
-const fontName = (id: unknown) => (typeof id === 'string' ? id.split('-').map((w) => w.slice(0, 1).toUpperCase() + w.slice(1)).join(' ') : undefined);
-/** The colours, the names of the fonts, and of the rest only what it is about. */
-function lookDetails(a: Record<string, any>, b: Record<string, any>): Detail[] {
-  const differ = (part: string) => [...new Set([...Object.keys(a[part] ?? {}), ...Object.keys(b[part] ?? {})])].filter((k) => !same(a[part]?.[k], b[part]?.[k]));
-  return [
-    ...differ('colors').map((label): Detail => ({ label, as: 'colour', before: a.colors?.[label], after: b.colors?.[label] })),
-    ...['heading', 'body'].filter((f) => !same(a.fonts?.[f]?.family, b.fonts?.[f]?.family)).map((f): Detail => ({ key: `hist.font.${f}`, as: 'text', before: fontName(a.fonts?.[f]?.family), after: fontName(b.fonts?.[f]?.family) })),
-    ...['button', 'card', 'input'].filter((x) => differ('shape').includes(x)).map((x): Detail => ({ key: `design.shape.${x}`, as: 'text' })),
-    ...(differ('space').length ? [{ key: 'design.air', as: 'text' } as const] : []),
-  ];
+/** Which page or entry a section stands on, as far as the pages of today and the revisions tell. */
+export type Places = Map<string, { on: string; title: string }>;
+export function placesOf(revisions: Revision[], pages: { id: string; title: string; sections: string[] }[] = []): Places {
+  const out: Places = new Map();
+  const note = (kind: string, p: Rec) => { if (Array.isArray(p.sections)) for (const s of p.sections) out.set(String(s), { on: `${kind}:${p.id}`, title: String(p.title) }); };
+  for (const r of revisions) if (r.entity === 'page' || r.entity === 'entry') for (const text of [r.after, r.before]) note(r.entity, json(text));
+  for (const p of pages) note('page', p);
+  return out;
 }
 
 /** The record without the times of saving, to compare its content. */
-const content = (body: string | null | undefined) => (body?.startsWith('{') ? JSON.stringify({ ...json(body), updatedAt: undefined, createdAt: undefined }) : body);
-/** What revisions made of their records, in the form of publish.pending; a record that ended as it began is left out. `revisions`: newest first. */
-export function madeBy(revisions: Revision[]): Pending {
+const content = (body: string | null | undefined) => (body?.startsWith('{') ? JSON.stringify({ ...json(body), updatedAt: undefined, createdAt: undefined }) : body ?? null);
+/**
+ * What revisions made of their records, in the form of publish.pending; a record that ended as it began is left out. `onSite`: only what visitors
+ * could see, so a page that was a draft before and after is no change. `revisions`: newest first.
+ */
+export function madeBy(revisions: Revision[], places: Places = new Map(), onSite = false): Pending {
   const out: Pending = { live: null, review: '', added: [], changed: [], removed: [] };
-  const records = new Map<string, Revision[]>();
-  for (const r of revisions) { const k = `${r.entity}:${r.entityId}`; records.set(k, [...(records.get(k) ?? []), r]); }
-  for (const list of records.values()) {
-    const [last, before] = [list[0]!, list.at(-1)!.before ?? null];
-    if (content(before) === content(last.after ?? null)) continue;
-    const v = json(last.after ?? before);
-    out[before === null ? 'added' : last.after == null ? 'removed' : 'changed'].push({ kind: last.entity, id: last.entityId, title: v.title, type: last.entity === 'entry' ? v.type : undefined });
+  const near = placesOf(revisions);
+  for (const list of byRecord(revisions).values()) {
+    const [last, first] = [list[0]!, list.at(-1)!], { entity: kind, entityId: id } = last;
+    const seen = (body: string | null | undefined) => (onSite && (kind === 'page' || kind === 'entry') && json(body).status === 'draft' ? null : body ?? null);
+    const [before, after] = [seen(first.before), seen(last.after)];
+    if (content(before) === content(after)) continue;
+    const place = kind === 'section' ? places.get(id) ?? near.get(id) : undefined;
+    out[before === null ? 'added' : after === null ? 'removed' : 'changed'].push({ kind, id, title: place?.title ?? nameIn(kind, id, after ?? before), type: kind === 'entry' ? json(after ?? before).type : undefined, on: place?.on });
   }
   return out;
 }
@@ -131,50 +84,72 @@ function tookBack(steps: { before?: string | null; after?: string | null }[]): b
 }
 
 const DESIGN = new Set(['tokens', 'component', 'type', 'font', 'script', 'theme']);
+/** The parts of the settings and the kinds of records that have a sentence of their own (log.area.*). */
+const SAID = new Set(['hours', 'line', 'phone', 'email', 'address', 'name', 'logo', 'button', 'menu', 'form', 'redirect']);
 const kindOf = (r: PendingRecord, type?: ItemType): Kind => (r.kind === 'page' || r.kind === 'section' ? 'page' : r.kind === 'entry' ? (type?.kind === 'article' ? 'article' : 'item') : r.kind === 'media' ? 'media' : DESIGN.has(r.kind) ? 'design' : 'site');
+
+/** The revisions after the record was the last time as it is live: what came before was taken back. Oldest first. */
+const standing = (revs: Revision[], text: (body: string | null | undefined) => unknown): Revision[] => revs.slice(revs.findLastIndex((r) => text(r.after) === text(revs[0]!.before)) + 1);
 
 /**
  * `revisions`: newest first, with their bodies. `liveAt`: when the live version was published. `known`: more revisions, where `revisions` are only
  * some of them, to tell what took an earlier change back.
  */
 export function changesOf(pending: Pending, revisions: Revision[], liveAt: string | undefined, types: ItemType[] = [], known = revisions): Change[] {
-  const since = revisions.filter((r) => !liveAt || r.at > liveAt).reverse();
-  // A new page and the sections that were made for it are one thing.
-  const own = new Map(pending.added.filter((r) => r.kind === 'page').map((r) => [r.id, (json(since.filter((x) => x.entity === 'page' && x.entityId === r.id).at(-1)?.after).sections ?? []) as string[]]));
-  const part = new Set([...own.values()].flat());
+  const since = byRecord(revisions.filter((r) => !liveAt || r.at > liveAt).reverse()), before = byRecord([...known].reverse());
+  const of = (key: string) => since.get(key) ?? [];
+  const acts = new Map((['added', 'changed', 'removed'] as const).flatMap((act) => pending[act].map((r) => [keyOf(r), act] as const)));
+  /** Sections that came or went with their page are one thing with it, and so are those that the page only lists or lists no more. */
+  const parts = new Map<string, Revision[][]>(), inside = new Set<PendingRecord>();
+  /** Sections that somebody made on a page that is there, or deleted from it: each is a change of its own, and the list of the page is part of it. */
+  const alone = new Map<string, Set<string>>();
+  for (const act of ['added', 'removed'] as const) for (const r of pending[act]) {
+    const on = r.kind === 'section' ? r.on : undefined, there = on && acts.get(on);
+    if (!on || (there !== act && !(there === 'changed' && of(on).length))) continue;
+    const revs = of(keyOf(r)), own = act === 'added' ? revs.some((x) => x.before == null) : !!revs.length && revs.at(-1)!.after == null;
+    if (there === act || !own) { parts.set(on, [...(parts.get(on) ?? []), own ? revs : []]); inside.add(r); }
+    else alone.set(on, (alone.get(on) ?? new Set()).add(r.id));
+  }
   const out: Change[] = [];
   for (const act of ['added', 'changed', 'removed'] as const) for (const r of pending[act]) {
-    if (act === 'added' && r.kind === 'section' && part.has(r.id)) continue;
-    const id = r.kind === 'menu' && r.locale ? `${r.id}:${r.locale}` : r.id;
-    const revs = since.filter((x) => x.entity === r.kind && x.entityId === id);
-    const first = revs[0], last = (act === 'added' && r.kind === 'page' ? since.filter((x) => x.entityId === id || own.get(id)!.includes(x.entityId)) : revs).at(-1);
+    const key = keyOf(r), revs = of(key), first = revs[0], last = revs.at(-1);
+    if (inside.has(r)) continue;
     const type = r.type ? types.find((x) => x.id === r.type) : undefined;
     // What the record went through before these changes, also before the last publish: they may only bring back what was there then.
-    const older = first && act === 'changed' ? known.filter((x) => x.id < first.id && x.entity === r.kind && x.entityId === id).reverse() : [];
-    const steps = first ? [...older, { before: first.before, after: last!.after }] : [];
-    const base = { act, type, kind: kindOf(r, type), locale: r.locale, who: last && whoOf(last), at: last?.at, undo: first?.id, needs: first?.needs };
-    if (r.kind !== 'settings') {
-      const file = r.kind === 'media' && act !== 'removed' ? json(last?.after) : {};
-      const details = file.path && /^image/.test(file.mime) ? [{ as: 'picture' as const, after: `/media/${file.path}` }]
-        : !first || act !== 'changed' ? [] : r.kind === 'entry' ? entryDetails(json(first.before), json(last!.after), type)
-        : r.kind === 'section' ? textDetails(first.before ?? '', last!.after ?? '', { key: 'area.section' })
-        : r.kind === 'tokens' ? lookDetails(json(first.before), json(last!.after))
-        : r.kind === 'page' ? ([['log.title', 'title'], ['log.address', 'slug']] as const).flatMap(([label, k]): Detail[] => { const [a, b] = [json(first.before)[k], json(last!.after)[k]]; return same(a, b) ? [] : [{ label, as: 'text', before: a, after: b }]; }) : [];
-      out.push({ ...base, key: `${r.kind}:${id}`, title: r.title ?? (r.kind === 'media' ? r.id.split('/').at(-1) : undefined), area: r.kind === 'entry' || r.kind === 'media' ? undefined : r.kind, details, undid: tookBack(steps.map((x) => ({ before: content(x.before), after: content(x.after) }))) });
+    const steps = first ? [...(act === 'changed' ? (before.get(key) ?? []).filter((x) => x.id < first.id) : []), { before: first.before, after: last!.after }] : [];
+    const base = { act, type, kind: kindOf(r, type), locale: r.locale, who: last && whoOf(last), at: last?.at, made: [], needs: first?.needs };
+    if (r.kind === 'settings') {
+      // The settings are one record for the server, and several things for a person: each part has whoever changed it last.
+      // Who gets the email about requests is decided at once, and waits for no publish.
+      const settings = first ? partsOf(json(first.before), json(last!.after)).filter((x) => x.area !== 'mail' || !pending.review) : [];
+      for (const { area, ...part } of settings) {
+        const text = (body: string | null | undefined) => partText(json(body), area);
+        const mine = standing(revs.filter((x) => text(x.before) !== text(x.after)), text), by = mine.at(-1);
+        out.push({
+          ...base, ...part, kind: area === 'theme' ? 'design' : 'site', key: area === 'settings' ? area : `settings:${area}`, area, who: by && whoOf(by), at: by?.at, made: mine.map((x) => x.id),
+          undid: tookBack(steps.map((x) => ({ before: text(x.before), after: text(x.after) })).filter((x) => x.before !== x.after)),
+        });
+      }
+      if (!settings.length) out.push({ ...base, key: 'settings', area: 'settings', details: [] });
       continue;
     }
-    // The settings are one record for the server, and several things for a person: each part has whoever changed it last.
-    const [was, is] = [json(first?.before), json(last?.after)];
-    const parts = first ? AREAS.filter(([, read]) => !same(read(was), read(is))) : [];
-    for (const [area, read, as, ...paths] of parts) {
-      const by = revs.filter((x) => !same(read(json(x.before)), read(json(x.after)))).at(-1);
-      const now = read(is);
-      out.push({
-        ...base, key: `settings:${area}`, area, who: by && whoOf(by), at: by?.at, undo: undefined, patch: backAt(was, is, paths), details: [{ as, before: read(was), after: now }],
-        undid: tookBack(steps.map((x) => ({ before: JSON.stringify(read(json(x.before))), after: JSON.stringify(read(json(x.after))) })).filter((x) => x.before !== x.after)),
-      });
+    const details = act === 'changed' || r.kind === 'media' || r.kind === 'redirect' ? first ? detailsOf(r.kind, first.before, last!.after, type) : [] : [];
+    if (act === 'changed' && first && (r.kind === 'page' || r.kind === 'entry')) {
+      const [a, b] = [json(first.before), json(last!.after)], mine = alone.get(key);
+      const list = (x: Rec) => ((x.sections ?? []) as string[]).filter((id) => !mine?.has(id)), rest = (x: Rec) => content(JSON.stringify({ ...x, sections: undefined }));
+      if (!same(list(a), list(b))) details.push({ key: 'log.sections', as: 'text' });
+      else if (mine && rest(a) === rest(b)) continue;
     }
-    if (!parts.length) out.push({ ...base, key: 'settings', area: 'settings', details: [] });
+    const with_ = parts.get(key) ?? [], latest = [...revs, ...with_.flat()].reduce<Revision | undefined>((x, y) => (x && x.id > y.id ? x : y), undefined);
+    // Sections of a page that was there as a draft stay: only what came with it goes with it.
+    const together = act === 'added' && first?.before != null ? [] : with_.flatMap((x) => x[0]?.id ?? []);
+    const body = last?.after ?? first?.before, form = r.kind === 'form' ? json(body).kind : undefined;
+    out.push({
+      ...base, key, title: r.title ?? nameIn(r.kind, r.id, body), called: form && form !== 'custom' ? `forms.kind.${form}` : undefined, area: r.kind === 'entry' || r.kind === 'media' ? undefined : r.kind, on: r.on, details,
+      section: r.kind === 'section' && act !== 'changed' ? sectionName(act === 'added' ? last?.after : first?.before) : undefined, who: latest && whoOf(latest), at: latest?.at,
+      made: [...(first ? standing(revs, content) : []), ...with_.flat()].map((x) => x.id), undo: first && [first.id, ...together],
+      undid: tookBack(steps.map((x) => ({ before: content(x.before), after: content(x.after) }))),
+    });
   }
   return out.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 }
@@ -192,7 +167,7 @@ export function tell(changes: Change[]): Told[] {
   const undid = changes.filter((c) => c.undid);
   for (const c of changes) {
     if (c.undid) continue;
-    const g = c.type ? `type:${c.type.id}:${c.act}` : c.area === 'page' || c.area === 'section' ? `page:${c.act}` : c.area ? `area:${c.area}` : `${c.kind}:${c.act}`;
+    const g = c.type ? `type:${c.type.id}:${c.act}` : c.area === 'page' || c.area === 'section' ? `page:${c.act}` : c.kind === 'design' || !c.area ? `${c.kind}:${c.act}` : `area:${SAID.has(c.area) ? c.area : 'settings'}`;
     groups.set(g, [...(groups.get(g) ?? []), c]);
   }
   for (const list of [...groups.values()].sort((a, b) => b.length - a.length)) {
@@ -202,12 +177,13 @@ export function tell(changes: Change[]): Told[] {
       const prices = c.act === 'changed' && list.every((x) => x.details.length && x.details.every((d) => d.as === 'money'));
       out.push(n === 1 && !prices ? { k: `log.one.${c.act}`, v: { title: c.title ?? '' }, kind: c.kind } : { k: prices ? 'log.prices' : `log.items.${c.act}`, v: { n, type: c.type.name }, kind: c.kind });
     } else if (c.kind === 'media') out.push({ k: `log.pictures.${c.act}`, v: { n }, kind: 'media' });
-    else if (c.area === 'page' || c.area === 'section') out.push(n === 1 && c.title ? { k: `log.one.${c.act}`, v: { title: c.title }, kind: 'page' } : { k: 'log.pages', v: { n }, kind: 'page' });
+    else if (c.area === 'page' || c.area === 'section') { const title = c.area === 'section' && c.act !== 'changed' ? c.section : c.title; out.push(n === 1 && title ? { k: `log.one.${c.act}`, v: { title }, kind: 'page' } : { k: 'log.pages', v: { n }, kind: 'page' }); }
     else if (c.kind === 'design') { if (!out.some((x) => x.k === 'log.area.design')) out.push({ k: 'log.area.design', v: {}, kind: 'design' }); }
-    else out.push({ k: `log.area.${c.area ?? 'settings'}`, v: {}, kind: 'site' });
+    else if (n === 1 && c.area && c.area !== 'settings' && !SAID.has(c.area)) out.push({ k: 'log.one.changed', v: { title: '' }, kind: 'site', what: areaKey(c.area) });
+    else out.push({ k: `log.area.${SAID.has(c.area!) ? c.area : 'settings'}`, v: {}, kind: 'site' });
   }
   const [c] = undid;
-  if (c) out.push(undid.length > 1 ? { k: 'log.undidMany', v: { n: undid.length }, kind: c.kind } : { k: 'log.undidOne', v: { title: c.title ?? '' }, kind: c.kind, ...(c.title ? {} : { what: `area.${c.area ?? 'settings'}` }) });
+  if (c) out.push(undid.length > 1 ? { k: 'log.undidMany', v: { n: undid.length }, kind: c.kind } : { k: 'log.undidOne', v: { title: c.section ?? c.title ?? '' }, kind: c.kind, ...(c.title ? {} : { what: areaKey(c.area) }) });
   return out;
 }
 
