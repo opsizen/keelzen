@@ -3,32 +3,32 @@
 import { resolveFormDef, type EntryCtx, type FormDef, type ResolvedForm } from './forms.js';
 import { bookingHours } from './hours.js';
 import { loadPublished } from './publish.js';
+import { pick } from '../i18n/index.js';
 import type { Site, SiteData } from './site.js';
-import type { Localized } from './schema.js';
 
 /**
  * Entries of a site view as records for resolveFormDef. Entry meta lives under reserved keys (_id, _slug, _title, _locale,
  * _group = translation group, _order) so it never collides with a field of the same name; the plain keys id, slug and title
  * (reserved field names) are kept for valueField/labelField, and group/order/locale are filled from meta only when the type
  * has no field with that name. Select fields are replaced by their option name in the entry's locale. Published entries only
- * (drafts too in a draft view), ordered by order/title with the default-locale record first in each translation group.
+ * (drafts too in a draft view) in the languages that are on, ordered by order/title with the default-locale record first in each translation group.
  * With them the opening hours of that view, which a form with openHours "business" follows.
  */
 export function formEntries(d: SiteData): EntryCtx {
-  const def = d.settings.defaultLocale;
+  const { defaultLocale: def, locales } = d.settings;
   return {
     hours: bookingHours(d.settings.business),
     entries(type: string) {
       const t = d.types.get(type);
       const list = d.entries
-        .filter((e) => e.type === type && (d.snapshotId === null || e.status === 'published'))
+        .filter((e) => e.type === type && locales.includes(e.locale) && (d.snapshotId === null || e.status === 'published'))
         .sort((a, b) => (a.locale === def ? 0 : 1) - (b.locale === def ? 0 : 1) || a.order - b.order || a.title.localeCompare(b.title));
       return list.map((e) => {
         const fields: Record<string, unknown> = { ...e.fields };
         for (const f of t?.fields ?? []) {
           if (f.type !== 'select' || typeof fields[f.name] !== 'string') continue;
           const opt = f.options?.find((o) => o.slug === fields[f.name]);
-          if (opt) fields[f.name] = pickName(opt.name, e.locale, def);
+          if (opt) fields[f.name] = pick(opt.name, e.locale, d.settings) || opt.slug;
         }
         return {
           locale: e.locale, group: e.group, order: e.order, ...fields,
@@ -38,11 +38,6 @@ export function formEntries(d: SiteData): EntryCtx {
       });
     },
   };
-}
-
-function pickName(v: Localized, locale: string, def: string): string {
-  if (typeof v === 'string') return v;
-  return v[locale] ?? v[def] ?? Object.values(v)[0] ?? '';
 }
 
 /**

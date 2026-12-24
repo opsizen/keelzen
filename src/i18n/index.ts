@@ -14,15 +14,27 @@ export function translate(dicts: Dicts, locale: string, key: string, vars: Recor
   return raw.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
 }
 
-/** Pick the text for `locale` from a localized value (string = same for all locales). */
-export function pick(v: Localized | undefined, locale: string, fallback: string): string {
+/** The languages of a site, as its settings have them. */
+export interface Languages { defaultLocale: string; locales: readonly string[] }
+
+/** Without a text for this very tag one of the same language is as good, like "en-GB" for "en". */
+function inLanguage(v: Record<string, string>, locale: string): string | undefined {
+  const lang = (l: string) => l.split('-')[0]!;
+  return v[locale] ?? v[lang(locale)] ?? Object.entries(v).find(([l, text]) => text && lang(l) === lang(locale))?.[1];
+}
+
+/**
+ * The text of a localized value for `locale` (string = same for all locales): without its own the one of the main language, then of another that the
+ * site has. A text in a language that is off stays stored and is for nobody.
+ */
+export function pick(v: Localized | undefined, locale: string, site: Languages): string {
   if (v === undefined) return '';
   if (typeof v === 'string') return v;
-  return v[locale] ?? v[locale.split('-')[0]!] ?? v[fallback] ?? Object.values(v)[0] ?? '';
+  return inLanguage(v, locale) ?? inLanguage(v, site.defaultLocale) ?? site.locales.map((l) => inLanguage(v, l)).find(Boolean) ?? '';
 }
 
 /** The text written for `locale`; '' when a localized value has none, where `pick` takes that of another language. */
-export const textFor = (v: Localized | undefined, locale: string): string => (typeof v === 'string' ? v : v?.[locale] ?? v?.[locale.split('-')[0]!] ?? '');
+export const textFor = (v: Localized | undefined, locale: string): string => (typeof v === 'string' ? v : (v && inLanguage(v, locale)) ?? '');
 
 /** Money in the site currency, formatted for the page locale. */
 export function formatMoney(amount: number, currency: string, locale: string): string {

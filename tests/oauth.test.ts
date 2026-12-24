@@ -262,7 +262,7 @@ describe('the approval page', () => {
     const url = ask(pkce().challenge, { state: 'a b+c&d' });
     const vi = await (await browser(env, { 'accept-language': 'pt-BR, vi-VN;q=0.8, en;q=0.5' })(url)).text();
     expect(vi).toContain('<html lang="vi">');
-    expect(vi).toContain('Soạn thay đổi, tôi tự xuất bản');
+    expect(vi).toContain('Soạn thay đổi, tôi tự đăng lên');
     const link = /<a href="([^"]*)" lang="en"/.exec(vi)![1]!.replace(/&amp;/g, '&');
     const en = await (await browser(env, { 'accept-language': 'vi' })(new URL(link, url).href)).text();
     expect(en).toContain('<html lang="en">');

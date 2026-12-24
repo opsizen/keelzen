@@ -93,7 +93,8 @@ export function mcpConfigs(origin: string, token: string, name = 'keelzen', site
 /** Fields of an item type declaration (types.set) used to generate entry forms. */
 export interface TypeField { name: string; label: string; type: 'text' | 'richtext' | 'number' | 'money' | 'bool' | 'date' | 'select' | 'image' | 'url' | 'ref'; required?: boolean; options?: { slug: string; name: Localized }[]; to?: string; many?: boolean }
 /** A page, or the page of an entry, that shows entries of the type. */
-export interface ShownOn { kind: 'page' | 'entry'; id: string; title: string; locale: string; path: string | null }
+/** `form`: the page has no list of them, only a form that offers them. */
+export interface ShownOn { kind: 'page' | 'entry'; id: string; title: string; locale: string; status?: 'published' | 'draft'; path: string | null; form?: boolean }
 export interface ItemType { id: string; name: string; kind?: 'article' | 'category' | 'author'; fields: TypeField[]; url?: string; template?: string; card?: string; sort?: string; order?: number; entries?: number; usedOn?: ShownOn[] }
 
 /** An entry as entries.get returns it; entries.list leaves out seo. */

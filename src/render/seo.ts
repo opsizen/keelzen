@@ -43,7 +43,7 @@ export function llmsTxt(d: SiteData, origin: string): string {
   const table = urlTableOf(d);
   const b = s.business;
   const lines: string[] = [`# ${s.name}`, ''];
-  const desc = pick(s.description, L, L) || pick(s.tagline, L, L);
+  const desc = pick(s.description, L, s) || pick(s.tagline, L, s);
   if (desc) lines.push(`> ${desc.replace(/\n+/g, ' ')}`, '');
   const facts: string[] = [];
   if (b.phone) facts.push(`- Phone: ${b.phoneDisplay ?? b.phone}`);

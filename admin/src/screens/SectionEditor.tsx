@@ -1,14 +1,14 @@
 // One section of a page as plain fields: its texts, links and pictures in the order of the page. Its HTML is the second view.
-import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Issue } from '../lib/issues';
-import { partName } from '../lib/own';
+import { componentName, formName, idAsWords } from '../lib/own';
 import { siteHref } from '../lib/router';
 import { sectionTexts, textPatch, type TextField, type TextGroup } from '../lib/sectionText';
 import { sourcesOf, type Source, type Stored } from '../lib/sections';
-import { useSite } from '../lib/session';
+import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
-import { Empty, ErrorBox, Icon, Loading } from '../ui/kit';
+import { Empty, ErrorBox, Icon, Loading, useLoad } from '../ui/kit';
 import { LinkPick, type Target } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
 import { Tile } from '../ui/parts';
@@ -32,6 +32,7 @@ interface Props {
   id: string; head: ReactNode; stored: Stored; work?: Work; readOnly: boolean; targets?: Target[]; error?: unknown; issues: Issue[]; stops: boolean;
   /** The titles of the other pages that show this section. */
   also: string[];
+  sourceName: (x: Source) => string;
   onEdit: (key: string, v: string) => void; onCode: (v: string) => void;
   onView: (to: 'text' | 'html') => void;
   onField: (key?: string) => void;
@@ -39,7 +40,7 @@ interface Props {
   goTo?: { key: string; n: number };
 }
 
-export function SectionPanel({ id, head, stored, work, readOnly, targets, error, issues, stops, also, onEdit, onCode, onView, onField, goTo }: Props) {
+export function SectionPanel({ id, head, stored, work, readOnly, targets, error, issues, stops, also, sourceName, onEdit, onCode, onView, onField, goTo }: Props) {
   const t = useT();
   const html = work?.base.html ?? stored.html;
   const groups = groupsOf(html);
@@ -70,25 +71,46 @@ export function SectionPanel({ id, head, stored, work, readOnly, targets, error,
           <div ref={box} className="stack fields" onFocus={(e) => onField((e.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key)} onBlur={() => onField(undefined)}>
             {groups.map((g, i) => <Group key={g.key} group={g} first={groups[i - 1]?.kind !== g.kind} edits={work?.edits ?? {}} targets={targets} readOnly={readOnly} set={onEdit} />)}
             {!groups.length && !sources.length && <Empty icon="edit" title={t('text.none')}>{t('text.noneHint')}</Empty>}
-            {sources.length > 0 && <Sources list={sources} />}
+            {sources.length > 0 && <Sources list={sources} nameOf={sourceName} />}
           </div>
         )}
     </section>
   );
 }
 
+/** Calls what a section shows from elsewhere by the name it has there. `used`: all of the page, because forms and shared parts are read only where there are some. */
+export function useSourceName(used: Source[]): (x: Source) => string {
+  const t = useT();
+  const s = useSession();
+  const site = useSite();
+  const [forms, parts] = ([['form', 'forms.list'], ['part', 'components.list']] as const).map(([kind, cmd]) => used.some((x) => x.kind === kind) && s.can(cmd));
+  const { data } = useLoad(async () => {
+    const [f, c] = await Promise.all([
+      forms ? site.call<{ forms: { id: string; kind: string }[] }>('forms.list').then((r) => r.forms, () => []) : [],
+      parts ? site.call<{ components: { name: string; description?: string }[] }>('components.list').then((r) => r.components, () => []) : [],
+    ]);
+    return new Map([...f.map((x) => [`form:${x.id}`, x.kind] as const), ...c.map((x) => [`part:${x.name}`, x.description] as const)]);
+  }, [site.slug, forms, parts]);
+  return useCallback((x) => {
+    if (x.kind === 'business') return t('nav.business');
+    if (x.kind === 'list') return site.types?.find((y) => y.id === x.name)?.name ?? idAsWords(x.name);
+    const known = data?.get(`${x.kind}:${x.name}`);
+    if (x.kind === 'part') return t('sections.fromPart', { name: componentName(t, x.name, known) });
+    return known && known !== 'custom' ? formName(t, x.name, known) : t('sections.fromForm', { name: formName(t, x.name) });
+  }, [data, site.types, t]);
+}
+
 /** What the section shows from elsewhere, with the way there. */
-function Sources({ list }: { list: Source[] }) {
+function Sources({ list, nameOf }: { list: Source[]; nameOf: (x: Source) => string }) {
   const t = useT();
   const site = useSite();
   return (
     <div>
       <p className="lbl">{t('sections.from')}</p>
       <ul className="rows flush">{list.map((x) => {
-        const type = x.kind === 'list' ? site.types?.find((y) => y.id === x.name) : undefined;
-        const [tile, icon, text, to] = x.kind === 'list' ? ([type?.kind === 'article' ? 'article' : 'item', undefined, partName(t, type?.name ?? x.name), type?.kind === 'article' ? ['blog'] : ['items', x.name]] as const)
-          : x.kind === 'form' ? (['design', 'form', t('sections.fromForm', { name: x.name }), ['forms']] as const)
-            : x.kind === 'business' ? (['site', 'clock', t('nav.business'), ['business']] as const) : (['design', 'layers', t('sections.fromPart', { name: x.name }), undefined] as const);
+        const article = x.kind === 'list' && site.types?.find((y) => y.id === x.name)?.kind === 'article', text = nameOf(x);
+        const [tile, icon, to] = x.kind === 'list' ? ([article ? 'article' : 'item', undefined, article ? ['blog'] : ['items', x.name]] as const)
+          : x.kind === 'form' ? (['design', 'form', ['forms']] as const) : x.kind === 'business' ? (['site', 'clock', ['business']] as const) : (['design', 'layers', undefined] as const);
         return <li key={x.kind + text}><Tile kind={tile} icon={icon} size={30} />{to ? <><a className="grow whole" href={siteHref(site.slug, ...to)}><b>{text}</b></a><Icon name="chev" size={16} /></> : <b>{text}</b>}</li>;
       })}</ul>
     </div>

@@ -2,7 +2,8 @@
 import { z } from 'zod';
 import { define, journalArgs, o, widerScope, type Ctx } from './registry.js';
 import { SCOPES, hasScope, type Scope } from '../core/instance.js';
-import { NotFoundSchema, SettingsSchema, localeStr, type Settings } from '../core/schema.js';
+import { mainDomain } from '../core/domain.js';
+import { NotFoundSchema, localeStr, type Settings } from '../core/schema.js';
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
@@ -10,9 +11,9 @@ import { approveBusinessEmail, leadEmailRemarks, remarks } from '../core/form-da
 import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { mediaItem } from '../core/media.js';
 import { logoElement } from '../core/scripts.js';
-import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
+import { isPlainObject, stableJson } from '../core/util.js';
 import { VERSION, type Platform } from '../core/platform.js';
-import { newStep, type Site } from '../core/site.js';
+import { newStep, patchedSettings, type Site } from '../core/site.js';
 import { readStored } from '../core/stored.js';
 import type { ConnectedApp } from '../core/oauth.js';
 import { EXAMPLES, starterSection } from '../core/starter.js';
@@ -70,9 +71,13 @@ define({
 
 define({
   name: 'site.list', title: 'List sites', scope: 'read', instance: true,
-  description: 'The sites that you may open, with their domains: all of this installation, or only your own when your access is for one site.',
+  description: 'The sites that you may open, with their domains: all of this installation, or only your own when your access is for one site. primaryDomain: the main one of several, when the settings of the site name one of them.',
   input: o({}),
-  run: (ctx) => ({ sites: ctx.platform.instance.sites().filter((s) => !ctx.actor.site || s.slug === ctx.actor.site) }),
+  run: (ctx) => ({ sites: ctx.platform.instance.sites().filter((s) => !ctx.actor.site || s.slug === ctx.actor.site).map((s) => {
+    // Only where there is a choice: the settings of a site lie in its own database.
+    const { primaryDomain } = s.domains.length > 1 ? ctx.platform.site(s.slug).settings() : {};
+    return { ...s, ...(primaryDomain && primaryDomain === mainDomain(s.domains, { primaryDomain }) ? { primaryDomain } : {}) };
+  }) }),
 });
 
 define({
@@ -144,8 +149,7 @@ define({
       const last = lastSaved(ctx.site);
       fail('settings_changed', `The settings were saved again since you read them${last ? `, by ${last.by} at ${last.at}` : ''}. Nothing was changed.`, 'Read them with site.get, check what is new, and send the version of that answer.', 'ifVersion', last);
     }
-    const next = SettingsSchema.parse(mergePatch(cur, input.patch));
-    if (!next.locales.includes(next.defaultLocale)) fail('invalid_locales', `defaultLocale "${next.defaultLocale}" is not in locales.`, 'Include the default locale in the locales list.', 'patch.locales');
+    const next = patchedSettings(cur, input.patch);
     const admin = hasScope(ctx.actor.scopes, 'admin');
     if (stableJson(next.notifications) !== stableJson(cur.notifications)) {
       if (!admin) fail('forbidden', 'Changing the notification settings needs scope "admin": they decide at once who gets the leads.', 'Leave notifications out of the patch, and ask an admin to call notifications.set.', 'patch.notifications');

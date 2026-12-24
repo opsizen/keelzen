@@ -1,10 +1,11 @@
 // Home: the site itself with what is not live yet under the line of the water, the requests that wait, what this person changes most, and what
 // happened lately. A new site shows its first steps instead.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Entry } from './shared';
 import { siteMedia } from '../../../src/core/media';
+import { domainOf, liveUrl } from '../lib/address';
 import { useSiteFmt, useToday } from '../lib/fmt';
-import type { Issue } from '../lib/issues';
+import { spotsOf } from '../lib/issues';
 import { useLive } from '../lib/live';
 import { changesOf, madeBy, sayTold, stories, tell, type Kind, type Revision, type Told } from '../lib/log';
 import { listIcon } from '../lib/nav';
@@ -13,10 +14,10 @@ import { siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { sameWho, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
+import { useNotes } from '../ui/Issues';
 import { ErrorBox, Icon, useLoad } from '../ui/kit';
 import { Drawing, Face, SitePicture, Tile, Today, useSaid, useWho } from '../ui/parts';
 import { Say } from '../ui/Say';
-import { liveUrl } from '../shell/Shell';
 import './Home.css';
 
 export function Home() {
@@ -72,10 +73,10 @@ function Harbour() {
       <div className="chart above">
         <div className="harbour-t">
           <h1>{site.info!.settings.name}</h1>
-          <p className="harbour-s">{today && <Today of={today} />}<span className="row"><Icon name="globe" size={16} />{site.info!.domains[0] ?? t('shell.noDomain')}</span></p>
+          <p className="harbour-s">{today && <Today of={today} />}<span className="row"><Icon name="globe" size={16} />{domainOf(site.info) ?? t('shell.noDomain')}</span></p>
           {s.can('pages.update') && <a className="btn paper" href={siteHref(site.slug, 'pages')}><Icon name="edit" size={17} />{t('home.editPages')}</a>}
         </div>
-        <a className="frames" href={liveUrl(site.info!.domains)} target="_blank" rel="noopener" aria-label={t('shell.view')}>
+        <a className="frames" href={liveUrl(site.info)} target="_blank" rel="noopener" aria-label={t('shell.view')}>
           <span className="frame">{wide && <SitePicture ratio={1.62} version={live?.id} as="live" onReady={() => setReady(true)} />}</span>
           {phone && <span className={'frame phone' + (second ? ' on' : '')}><SitePicture width={390} ratio={0.62} version={live?.id} as="live" onReady={() => setSecond(true)} /></span>}
           <span className="row frames-go"><Icon name="ext" size={16} />{t('shell.view')}</span>
@@ -217,20 +218,24 @@ export function Lately() {
   );
 }
 
-/** Notes of the check, one line for each kind, in words that say what it is good for. */
+/** Notes of the check: how many there are of a usual kind, in words that say what it is good for, and of the others the first one with its place. */
 const KNOWN = ['share_image_missing', 'description_missing', 'img_no_alt', 'title_long'];
 export function Better() {
   const t = useT();
   const s = useSession();
   const site = useSite();
   const { warnings } = useLive();
-  if (!s.can('pages.update') || !warnings.length) return null;
-  const kinds = new Map<string, Issue[]>();
-  for (const w of warnings) { const k = KNOWN.includes(w.code) ? w.code : 'other'; kinds.set(k, [...(kinds.get(k) ?? []), w]); }
+  const notes = useNotes(warnings), known = notes.filter((x) => KNOWN.includes(x.code)), rest = notes.filter((x) => !KNOWN.includes(x.code)), [first] = rest;
+  if (!s.can('pages.update') || !notes.length) return null;
+  const seo = siteHref(site.slug, 'seo'), more = spotsOf(rest) - 1;
+  const line = (key: string, icon: string, title: string | undefined, text: ReactNode, to?: string) => <li key={key}><Tile kind={icon === 'image' ? 'media' : 'page'} icon={icon} size={34} /><div className="grow">{title && <b>{title}</b>}{text}</div>{to && <a className="btn sm" href={to}>{t('home.fix')}</a>}</li>;
   return (
     <section className="box better">
       <header className="box-h"><h2>{t('home.better')}</h2></header>
-      <ul className="rows">{[...kinds].map(([k, list]) => <li key={k}><Tile kind={k === 'share_image_missing' ? 'media' : 'page'} icon={k === 'share_image_missing' ? 'image' : 'search'} size={34} /><div className="grow"><b>{t(`better.${k}`, { n: list.length })}</b><p>{t(`better.${k}.why`)}</p></div><a className="btn sm" href={siteHref(site.slug, 'seo')}>{t('home.fix')}</a></li>)}</ul>
+      <ul className="rows">
+        {known.map((x) => line(x.code, x.code === 'share_image_missing' ? 'image' : 'search', t(`better.${x.code}`, { n: warnings.filter((w) => w.code === x.code).length }), <p>{x.text}</p>, x.code === 'img_no_alt' ? x.places[0]?.to : seo))}
+        {first && line('rest', 'info', first.places[0]?.name, <p>{first.text}{more > 0 && <> <a href={seo}>{t('log.more', { n: more })}</a></>}</p>, first.places[0]?.to)}
+      </ul>
     </section>
   );
 }

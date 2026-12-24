@@ -47,9 +47,9 @@ export function useSaid(): (key: keyof typeof SAID, who: Who | undefined, vars: 
   return (key, who, vars) => t(!who ? SAID[key][1] : who.id && who.id === me.id ? SAID[key][0] : key, { ...vars, who: who?.name ?? '' });
 }
 
-/** The site as it looks, scaled to the width of its place: the draft, or with `as="live"` what visitors see. A picture: it takes no clicks and is not
- *  read out. */
-export function SitePicture({ path = '/', width = 1440, ratio, version = 0, as, onReady }: { path?: string; width?: number; ratio: number; version?: number | string; as?: 'live'; onReady?: () => void }) {
+/** The site as it looks, scaled to the width of its place: the draft, with `as="visitor"` what visitors get of it with the next publish, or with
+ *  `as="live"` what they see now. A picture: it takes no clicks and is not read out. */
+export function SitePicture({ path = '/', width = 1440, ratio, version = 0, as, onReady }: { path?: string; width?: number; ratio: number; version?: number | string; as?: 'visitor' | 'live'; onReady?: () => void }) {
   const { slug } = useSite();
   const box = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0);
@@ -96,10 +96,10 @@ export function usePointed<T>() {
   return [at, (x: T) => ({ onMouseEnter: () => point(x), onFocus: () => point(x) })] as const;
 }
 
-/** Beside a list: how the thing under the pointer looks. One picture for all, so that sixty lines are as fast as six. Not where the list needs the room. */
-export function SideLook({ of }: { of: { id: string; title: string; path: string } }) {
+/** Beside a list: how the thing under the pointer looks, without what is switched off, unless it is a draft itself. One picture for all, so that sixty lines are as fast as six. Not where the list needs the room. */
+export function SideLook({ of }: { of: { id: string; title: string; path: string; status: 'draft' | 'published' } }) {
   const t = useT();
-  return <aside className="side-c side-look"><div className="look"><p className="look-h"><b className="clamp">{of.title}</b><span>{t('list.draft')}</span></p><SitePicture path={of.path} width={1280} ratio={0.8} version={of.id} /></div></aside>;
+  return <aside className="side-c side-look"><div className="look"><p className="look-h"><b className="clamp">{of.title}</b><span>{t('list.draft')}</span></p><SitePicture path={of.path} width={1280} ratio={0.8} version={of.id} as={of.status === 'draft' ? undefined : 'visitor'} /></div></aside>;
 }
 
 /** The old and the new value of one thing. */

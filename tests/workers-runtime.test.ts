@@ -93,6 +93,18 @@ describe('Keelzen on Workers', () => {
     expect((await fetch(`${b.url}/_kz/setup`, { redirect: 'manual' })).status).toBe(302);
   });
 
+  it('tries undos before it does them, and keeps nothing of the trial', async () => {
+    const a = await start(fresh()), token = await setUp(a.url);
+    await a.cmd(token, 'sections.create', { id: 'ask', page: 'home', html: '<section data-kz-section="ask" class="kz-section"><h2>Ask</h2></section>' });
+    const newest = async () => (await a.cmd(token, 'revisions.list', { limit: 1 })).data.revisions[0].id;
+    const { id } = (await a.cmd(token, 'revisions.list', { entity: 'section', id: 'ask' })).data.revisions[0], was = await newest();
+    const back = (more = {}) => a.cmd(token, 'batch', { ifUnchanged: { revision: was, records: [], undoes: [id], ...more }, ops: [{ cmd: 'revisions.revert', input: { id } }] });
+    expect((await back({ patches: [{ locales: ['xx'] }] })).error.code).toBe('invalid_locales');
+    expect(await newest()).toBe(was);
+    expect((await back()).data.results[0]).toMatchObject({ ok: true, data: { change: 'delete' } });
+    expect(await newest()).toBe(was + 2); // the section, and the page that listed it
+  });
+
   it('retries a failed lead notification from an alarm, also when the object is no longer in memory', async () => {
     const sent: any[] = [];
     let status = 503;

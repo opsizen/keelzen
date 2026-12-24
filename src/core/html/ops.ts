@@ -252,6 +252,26 @@ export function walk(root: Node, fn: (el: Node, path: number[]) => void, path: n
   childEls(root.tagName === 'template' ? root.content : root).forEach((c, i) => walk(c, fn, [...path, i]));
 }
 
+/** Elements whose text nobody reads as text of the page. */
+const UNREAD = new Set(['svg', 'math', 'script', 'style', 'template', 'noscript', 'iframe', 'textarea', 'select', 'title']);
+/** What a person calls a section: its first heading, else its first text, else what is said of its picture or its form. Undefined: it has none. The admin names an open section the same way (nameOf). */
+export function titleIn(html: string): string | undefined {
+  const text = (n: Node): string => (n.nodeName === '#text' ? n.value : UNREAD.has(n.tagName) ? '' : n.tagName === 'br' ? ' ' : (n.childNodes ?? []).map(text).join(''));
+  const first = (el: Node, of: (el: Node) => string | undefined): string | undefined => {
+    if (UNREAD.has(el.tagName)) return undefined;
+    const own = of(el)?.replace(/\s+/g, ' ').trim();
+    if (own) return own;
+    for (const c of childEls(el)) { const x = first(c, of); if (x) return x; }
+    return undefined;
+  };
+  const [root] = childEls(parse(html));
+  if (!root) return undefined;
+  const title = first(root, (el) => (/^h[1-6]$/.test(el.tagName) ? text(el) : undefined))
+    ?? first(root, (el) => ((el.childNodes ?? []).some((n: Node) => n.nodeName === '#text' && n.value.trim()) ? text(el) : undefined))
+    ?? first(root, (el) => getAttr(el, el.tagName === 'img' ? 'alt' : el.tagName === 'kz-form' ? 'title' : ''));
+  return title && (title.length > 70 ? `${title.slice(0, 68).trimEnd()}…` : title);
+}
+
 export interface OutlineNode { path: string; tag: string; class?: string; text?: string; attrs?: Record<string, string> }
 /** Element outline so agents can pick paths. */
 export function outline(html: string, limit = 400): OutlineNode[] {

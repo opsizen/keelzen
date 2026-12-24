@@ -1,8 +1,8 @@
 // The list of what is not live yet leaves nothing out: every setting that the schema knows, pages with their sections, and texts in several languages.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { z } from 'zod';
-import { FormDefSchema, ItemTypeSchema, SettingsSchema, TokensSchema, type Entry, type MediaItem, type Page, type Redirect } from '../../src/core/schema';
+import { COLOR_ROLES, FormDefSchema, ItemTypeSchema, SettingsSchema, TokensSchema, type Entry, type MediaItem, type Page, type Redirect } from '../../src/core/schema';
 import type { SiteScript } from '../../src/core/scripts';
 import type { ComponentRec } from '../../src/core/site';
 import type { SiteFont } from '../../src/core/site-fonts';
@@ -11,6 +11,7 @@ import en from '../src/i18n/en.json';
 import { areaKey, detailsOf, factsOf, saves, type Detail } from '../src/lib/details';
 import { changesOf, type Change, type Pending, type PendingRecord, type Revision } from '../src/lib/log';
 import History from '../src/screens/History';
+import PageEdit from '../src/screens/PageEdit';
 import type { ItemType } from '../src/screens/shared';
 import { ChangesPanel } from '../src/shell/Changes';
 import { press, stage } from './stage';
@@ -78,7 +79,7 @@ describe('every kind of record', () => {
   const ASKED = KINDS.flatMap(({ kind, id, of }) => ([['comes back', of('a'), null], ['goes away', null, of('b')], ['will be as it was before this change', of('a'), of('b')]] as const).map(([says, before, after]) => ({ kind, says, id, before, after })));
   it.each(ASKED)('the question before an undo: $kind $says', async ({ kind, says, id, before, after }) => {
     const step = { step: 'zz-step' }, r = rev(kind, id, before, after, step), beside = rev('menu', 'zz-other:nb', [], [{ label: 'B', href: '/b' }], step);
-    const { sent } = stage(<History />, { route: 'history/changes', types: [type], settings: { locales: ['en', 'nb'] }, answers: { 'revisions.list': { revisions: [beside, r], next: null }, 'revisions.get': { before: r.before, after: r.after, undone: false, newer: [], sameCommand: [{ id: beside.id, entity: 'menu', entityId: 'zz-other:nb' }] } } });
+    const { sent } = stage(<History />, { route: 'history/changes', types: [type], settings: { locales: ['en', 'nb'] }, answers: { 'revisions.list': { revisions: [beside, r], next: null }, 'revisions.get': { now: r.after, uses: [], undone: false, newer: [], sameCommand: [{ id: beside.id, entity: 'menu', entityId: 'zz-other:nb' }] } } });
     const list = (await screen.findAllByRole('button', { name: /^Undo: / })).map((x) => x.closest('li')!);
     const row = list.find((x) => !/^Menu$/.test(x.querySelector('.ch-t span')!.textContent!))!;
     row.querySelector<HTMLButtonElement>('.icon-btn')!.click();
@@ -176,6 +177,33 @@ describe('on the screen', () => {
     expect(await row('Line at the top')).toBe('Line at the topEnglishOpenClosed today');
     expect(await row('Button at the top')).toBe('Button at the topEnglishBookBook nowNorwegian BokmålBestillBestill nå');
     expect(document.body.textContent).not.toContain('[object');
+  });
+  it('a colour has its name beside it, the main one first; of a whole new look as many as one line of the list can hold', async () => {
+    const look = (colors: Record<string, string>) => ({ colors }), roles = COLOR_ROLES.map((r) => [r, '#111111'] as const);
+    const show = (a: Record<string, string>, b: Record<string, string>) => stage(<ChangesPanel onClose={() => {}} />, { answers: { 'publish.pending': waits({ changed: [{ kind: 'tokens', id: 'tokens' }] }), 'revisions.list': { revisions: [rev('tokens', 'tokens', look(a), look(b))], next: null } } });
+    const row = async () => (await screen.findByRole('button', { name: 'Undo: Colors and fonts' })).closest('li')!;
+    show({ ink: '#111111', primary: '#aa0000' }, { ink: '#222222', primary: '#00aa00' });
+    expect((await row()).textContent).toBe('Colors and fontsMain colorText');
+    expect(within(await row()).getAllByRole('img').map((x) => x.getAttribute('aria-label'))).toEqual(['#aa0000', '#00aa00', '#111111', '#222222']);
+    cleanup();
+    show(Object.fromEntries(roles), Object.fromEntries(roles.map(([r]) => [r, '#222222'])));
+    expect((await row()).textContent).toBe(`Colors and fontsMain colorSecond colorDark sectionsTinted sectionsTextLinesand ${roles.length - 6} more`);
+  });
+  it('a section without a heading is called by what it shows: a form by its kind, a shared part by its description, a list by its name', async () => {
+    const inside = ['<h2>Welcome</h2>', '<kz-form name="zz-contact"></kz-form>', '<kz-form name="gift-wishes"></kz-form>', '<kz-component name="zz-part"></kz-component>', '<kz-component name="opening-offer"></kz-component>', '<kz-slot name="list" of="zz-type"></kz-slot>', '<hr>'];
+    const sections = inside.map((_, i) => `zz-${i}`);
+    const open = (section?: string) => stage(<PageEdit id="zz-home" section={section} />, { types: [type], answers: {
+      'pages.get': { id: 'zz-home', locale: 'en', title: 'Home', slug: '', path: '/', status: 'published', sections, translations: [], seo: {} },
+      'sections.get': ({ id }: { id: string }) => ({ id, html: `<section data-kz-section="${id}">${inside[sections.indexOf(id)]}</section>`, version: 'v', usedBy: ['page:zz-home'] }),
+      'forms.list': { forms: [{ id: 'zz-contact', kind: 'contact' }, { id: 'gift-wishes', kind: 'custom' }] }, 'components.list': { components: [{ name: 'zz-part', description: 'What a visit costs' }, { name: 'opening-offer' }] },
+    } });
+    open('zz-1');
+    await screen.findByRole('heading', { level: 2, name: 'Contact form' });
+    expect(screen.getByRole('link', { name: 'Contact form' }).getAttribute('href')).toBe('#/s/demo/forms');
+    cleanup();
+    open();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sections' }));
+    await waitFor(() => expect([...document.querySelectorAll('.secs b')].map((x) => x.textContent)).toEqual(['Welcome', 'Contact form', 'Form “Gift wishes”', 'Shared part “What a visit costs”', 'Shared part “Opening offer”', 'Treatments', 'Section 7']));
   });
   it('an undo that finds nothing to do says so', async () => {
     const answers = { 'publish.pending': waits({ changed: [{ kind: 'page', id: 'a', title: 'About' }] }), 'revisions.list': { revisions: [rev('page', 'a', { id: 'a', title: 'Us' }, { id: 'a', title: 'About' })], next: null }, 'revisions.revert': { reverted: null } };

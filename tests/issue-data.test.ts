@@ -59,6 +59,16 @@ it('validate names links in the settings that lead nowhere, and the site can sti
   expect(await links({ announcement: { until: null }, dock: { enabled: true } })).toEqual([]);
 });
 
+it('validate names a button whose text is in no language of the site', async () => {
+  env = await makeEnv();
+  const found = async (patch: object) => { await env!.ok('site.update', { patch }); const { warnings, errors } = await env!.ok('validate'); return [...warnings, ...errors].filter((x: any) => x.code === 'button_language').map((x: any) => [x.where, x.data.text]); };
+  const cta = { label: { nb: 'Bestill' }, href: '/' };
+  expect(await found({ header: { cta }, dock: { enabled: true, cta } })).toEqual([['settings.header.cta', 'Bestill'], ['settings.dock.cta', 'Bestill']]);
+  expect(await found({ header: { cta: { label: { 'en-GB': 'Book' } } }, dock: { enabled: false } })).toEqual([]);
+  // Without any text there is no button by choice.
+  expect(await found({ header: { cta: { label: '' } } })).toEqual([]);
+});
+
 it('a refusal names who has it, what kind of film it is and which rule an input broke', async () => {
   env = await makeEnv();
   await env.ok('blog.setup', { categories: [{ en: 'News' }] });

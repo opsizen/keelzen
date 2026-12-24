@@ -7,14 +7,16 @@ import { useClash } from '../lib/clash';
 import { useSaveKey, useUnsaved } from '../lib/editing';
 import { langName } from '../lib/langs';
 import { endOf, inLanguage, itemsOf, newRow, place, removeRow, rowsOf, shownMenus, step, type Row, type Way } from '../lib/menu';
+import { idAsWords } from '../lib/own';
 import { useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useSteps } from '../lib/steps';
+import type { StillPage } from '../lib/still';
 import { useI18n } from '../i18n';
 import { FormModal } from '../ui/FormModal';
 import { Grip, Btn, Card, ErrorBox, Field, Icon, Loading, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { goodHref, leadsNowhere, LinkPick, targetOf, useTargets, type Target } from '../ui/LinkPick';
-import { LivePage, usePageHtml } from '../ui/LivePage';
+import { LivePage, useStillPage } from '../ui/LivePage';
 import { Drop } from '../ui/parts';
 import { Tabs } from '../ui/Tabs';
 import { useUndoBar } from '../ui/UndoBar';
@@ -134,10 +136,10 @@ export default function Menus() {
   const drop = () => { edits.start({}); setWrong({}); setRefusal(undefined); data.reload(); };
 
   // ---- the pictures ----
-  const page = usePageHtml(site.locale === main ? '/' : `/${site.locale}`);
+  const page = useStillPage(site.locale === main ? '/' : `/${site.locale}`, 0, 'visitor');
   // The foot is written anew from the menu that the page was made with.
-  const made = useRef<{ html?: string; menus: Menu[] }>({ menus: [] });
-  if (data.data && made.current.html !== page.data) made.current = { html: page.data, menus: all };
+  const made = useRef<{ page?: StillPage; menus: Menu[] }>({ menus: [] });
+  if (data.data && made.current.page !== page.data) made.current = { page: page.data, menus: all };
   const shownIn = (menus: Menu[], n: string) => menus.find((m) => m.name === n && m.locale === site.locale)?.items ?? menus.find((m) => m.name === n && m.locale === main)?.items ?? [];
   const look = name === top || name === foot;
   const what = useMemo(() => JSON.stringify([edits.now[at] || storedOf(at) ? itemsOf(rows).map((x) => ({ ...x, label: x.label || '…' })) : shownIn(all, name), shownIn(made.current.menus, name), open]), [rows, all, name, open, page.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -152,7 +154,7 @@ export default function Menus() {
   const head = <PageHead title={t('nav.menus')} sub={t('menus.sub')} />;
   if (data.error || !data.data) return <>{head}{data.error ? <ErrorBox error={data.error} onRetry={data.reload} /> : <Loading />}</>;
   const names = [...new Set([top, foot, ...all.map((m) => m.name), ...Object.keys(edits.now).map((k) => k.split(':')[0]!), name])];
-  const nameOf = (n: string) => (n === top ? t('menus.top') : n === foot ? t('menus.foot') : n);
+  const nameOf = (n: string) => (n === top ? t('menus.top') : n === foot ? t('menus.foot') : idAsWords(n));
   const own = !!storedOf(at);
   const other = !own && site.locale !== main ? storedOf(keyOf({ name, locale: main })) : undefined;
   const del = async () => {

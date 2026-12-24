@@ -1,14 +1,16 @@
 // Search engines: how every page looks in search results and as a shared link, what is missing, and the texts of many pages in one table.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { siteMedia, SHARE_TYPES } from '../../../src/core/media';
+import { liveUrl } from '../lib/address';
 import { ApiError, hasScope } from '../lib/api';
 import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
 import { langName } from '../lib/langs';
-import type { Issue } from '../lib/issues';
+import { spotsOf, type Issue } from '../lib/issues';
 import { useLiveMaybe } from '../lib/live';
 import { siteHref, useRoute } from '../lib/router';
 import { headOf, isHome, lacksOf, plainText, plainTitle, roomFor, seoOps, TEXT_MAX, TEXT_MIN, TITLE_MAX, titleBy, widthOf, withEdits, type Seo, type SeoEdits, type SeoField, type SeoLack, type SeoRow } from '../lib/seo';
 import { useSession, useSite } from '../lib/session';
+import { pageHtml } from '../lib/still';
 import { useI18n, useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
 import { Btn, Empty, ErrorBox, Field, FieldGroup, Icon, Loading, PageHead, Saver, Switch, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
@@ -16,7 +18,6 @@ import { FormModal } from '../ui/FormModal';
 import { NotLive, SidePanel, Tile } from '../ui/parts';
 import { PictureInput } from '../ui/Pictures';
 import { Serp } from '../ui/Serp';
-import { liveUrl } from '../shell/Shell';
 import { loc, type Entry, type Localized, type PageSummary } from './shared';
 import './Seo.css';
 
@@ -202,7 +203,7 @@ function Todo({ count, show, picture, warnings }: { count: (x: SeoLack) => numbe
         {pictures > 0 && line('image', t('better.share_image_missing', { n: pictures }), t('better.share_image_missing.why'), picture && <Btn small onClick={picture}>{t('seo.onePicture')}</Btn>)}
         {alt > 0 && line('eye', t('better.img_no_alt', { n: alt }), t('better.img_no_alt.why'), first && <a className="btn sm" href={first.to}>{t('seo.look')}</a>)}
         {rest.length > 0 && (
-          <li><details><summary>{t('better.other', { n: rest.length })}</summary><Notes of={rest} /></details></li>
+          <li>{spotsOf(rest) > 1 ? <details><summary>{t('better.other', { n: spotsOf(rest) })}</summary><Notes of={rest} /></details> : <Notes of={rest} />}</li>
         )}
       </ul>
     </section>
@@ -215,8 +216,8 @@ function One({ r, seo, put, version, texts }: { r: SeoRow; seo: Seo; put?: (r: S
   const s = useSession();
   const site = useSite();
   const st = site.info!.settings;
-  const head = useLoad(() => (s.can('preview.render') ? site.call<{ html?: string }>('preview.render', { path: r.path, full: true }).then((x) => headOf(x.html ?? '')) : Promise.resolve(undefined)), [r.key, version, st]);
-  const host = liveUrl(site.info?.domains ?? []).replace(/^https?:\/\/|\/$/g, '');
+  const head = useLoad(() => (s.can('preview.render') ? pageHtml(site.call, r.path).then((x) => headOf(x ?? '')) : Promise.resolve(undefined)), [r.key, version, st]);
+  const host = liveUrl(site.info).replace(/^https?:\/\/|\/$/g, '');
   const title = seo.title || plainTitle(r, st), text = seo.description || plainText(r, st, site.locale);
   const own = seo.image ?? '';
   // The page names its picture with the address of the website; a file of the site is shown from here, as the draft has it.

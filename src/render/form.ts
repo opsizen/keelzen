@@ -4,7 +4,7 @@
 // Layout never jumps: field errors sit in the label row, the status line keeps its height.
 import { getAttr } from '../core/html/ops.js';
 import { escAttr, escHtml, htmlPattern } from '../core/util.js';
-import { formatTime, pick, t } from '../i18n/index.js';
+import { formatTime, pick, t, type Languages } from '../i18n/index.js';
 import { dateLimits, resolveFormDef, slotTimes, WIRE, type FormField, type ResolvedForm } from '../core/forms.js';
 import { formEntries } from '../core/form-data.js';
 import type { RenderCtx } from './expand.js';
@@ -30,13 +30,13 @@ function autocompleteOf(f: FormField): string {
 }
 
 /** Booking data for site.js: time zone, lead time, days ahead, slot grid, opening rows, closed-day message. */
-function bookingAttr(def: ResolvedForm, L: string, defaultLocale: string): string {
+function bookingAttr(def: ResolvedForm, L: string, site: Languages): string {
   const b = def.booking;
   if (!b) return '';
   const cfg = {
     tz: b.timezone, lead: b.leadTimeMinutes ?? 0, days: b.maxDaysAhead ?? 0, slot: b.slotMinutes ?? 30,
     hours: (b.openHours ?? []).map((r) => [r.day, r.open, r.close]),
-    closed: pick(b.closedMessage, L, defaultLocale) || t(L, 'lead.err.closed_day'), none: t(L, 'form.no_slots'),
+    closed: pick(b.closedMessage, L, site) || t(L, 'lead.err.closed_day'), none: t(L, 'form.no_slots'),
   };
   return ` data-kz-booking="${escAttr(JSON.stringify(cfg))}"`;
 }
@@ -52,8 +52,7 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
   const def = resolveFormDef(stored, formEntries(ctx.data), optionWarnings);
   for (const m of optionWarnings) ctx.warnings.push({ code: 'form_option_dropped', message: `Form "${name}": ${m}` });
   const L = ctx.locale;
-  const d = ctx.data.settings.defaultLocale;
-  const P = (v: Parameters<typeof pick>[0]) => pick(v, L, d);
+  const P = (v: Parameters<typeof pick>[0]) => pick(v, L, ctx.data.settings);
   const n = ++ctx.formSeen;
   const idp = `kzf${n}-`;
   const firstOfName = !(ctx.formIds ??= new Set()).has(name);
@@ -62,7 +61,7 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
   const success = P(def.success) || t(L, 'form.sent');
   const sent = ctx.sent === name;
   const out: string[] = [];
-  out.push(`<form${anchor} class="${escAttr(['kz-form', getAttr(el, 'class')].filter(Boolean).join(' '))}" action="/_kz/lead" method="post" data-kz-form="${escAttr(name)}"${bookingAttr(def, L, d)}>`);
+  out.push(`<form${anchor} class="${escAttr(['kz-form', getAttr(el, 'class')].filter(Boolean).join(' '))}" action="/_kz/lead" method="post" data-kz-form="${escAttr(name)}"${bookingAttr(def, L, ctx.data.settings)}>`);
   const title = getAttr(el, 'title');
   if (title) out.push(`<p class="kz-form-title">${escHtml(title)}</p>`);
   const reqMark = `<span class="kz-req" aria-hidden="true">*</span>`;
@@ -104,7 +103,7 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
       const opts: string[] = [`<option value="">${escHtml(ph || t(L, 'form.choose'))}</option>`];
       let group: string | undefined;
       for (const o of f.options) {
-        const g = o.group !== undefined ? P(o.group) : undefined;
+        const g = P(o.group) || undefined;
         if (g !== group) {
           if (group !== undefined) opts.push('</optgroup>');
           if (g !== undefined) opts.push(`<optgroup label="${escAttr(g)}">`);

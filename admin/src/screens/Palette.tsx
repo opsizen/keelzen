@@ -1,6 +1,7 @@
 // Search (Ctrl+K): things to do, screens, settings, pages, the records of every list, and requests by the customer. Arrow keys + Enter, Esc closes.
 // Screens are found by the words that people use for them, too: those stand in the i18n tables (find.*), and the English ones work in every language.
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { liveUrl } from '../lib/address';
 import { api } from '../lib/api';
 import { SiteCtx, useSession, useSites } from '../lib/session';
 import { go, href, siteHref } from '../lib/router';
@@ -8,12 +9,11 @@ import { template, useI18n } from '../i18n';
 import { Icon, useOpenDialog } from '../ui/kit';
 import { navGroups } from '../lib/nav';
 import { whatOf, type Lead } from '../lib/request';
-import { liveUrl } from '../shell/Shell';
 import { useLiveMaybe } from '../lib/live';
 import type { Entry, ItemType, PageSummary } from './shared';
 
-/** `find`: the key of other words for it, separated by commas. `found`: the server found it by what somebody typed. */
-interface Item { key: string; label: string; hint: string; icon: string; to?: string; act?: () => void; find?: string; found?: boolean }
+/** `find`: the key of other words for it, separated by commas. `id`: what its maker calls it. `found`: the server found it by what somebody typed. */
+interface Item { key: string; label: string; hint: string; icon: string; to?: string; act?: () => void; find?: string; id?: string; found?: boolean }
 /** Settings that people look for by name, and the screen that has them. */
 const SETTINGS: [string, string, string][] = [['area.hours', 'business', 'clock'], ['area.phone', 'business', 'call'], ['area.email', 'business', 'mail'], ['area.address', 'business', 'store'], ['area.line', 'business', 'info'], ['area.button', 'settings', 'gear'], ['area.logo', 'design', 'palette'], ['area.name', 'settings', 'gear']];
 
@@ -28,12 +28,13 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [pages, setPages] = useState<PageSummary[]>(); // undefined while they load
+  const [titles, setTitles] = useState<Map<string, string | undefined>>(); // of the sections
   const [entries, setEntries] = useState<Entry[]>();
   const [leads, setLeads] = useState<Lead[]>([]);
   const sites = useSites();
   const live = useLiveMaybe();
   const ctx = useContext(SiteCtx);
-  const loading = !!site && (!types || (s.can('pages.list') && !pages) || (s.can('entries.list') && !entries));
+  const loading = !!site && (!types || (s.can('pages.list') && !pages) || (s.can('sections.list') && !titles) || (s.can('entries.list') && !entries));
   /** Enter was pressed before anything was found: it opens the first match as soon as there is one. */
   const [early, setEarly] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -42,6 +43,7 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
   useEffect(() => {
     input.current?.focus();
     if (site && s.can('pages.list')) api.call<{ pages: PageSummary[] }>('pages.list', {}, site).then((r) => setPages(r.pages), () => setPages([]));
+    if (site && s.can('sections.list')) api.call<{ sections: { id: string; title?: string }[] }>('sections.list', {}, site).then((r) => setTitles(new Map(r.sections.map((x) => [x.id, x.title]))), () => setTitles(new Map()));
   }, [site, s]);
   useEffect(() => {
     if (!site || !types || !s.can('entries.list')) return;
@@ -60,7 +62,7 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
     const out: Item[] = [];
     const n = live?.changes.length ?? 0;
     if (live && n > 0) out.push({ key: 'do:publish', label: t(s.can('publish') ? 'panel.publish' : 'state.changes', { n }), hint: t('palette.do'), icon: 'upload', act: () => live.openPanel(true) });
-    if (site) out.push({ key: 'do:view', label: t('shell.view'), hint: t('palette.do'), icon: 'ext', act: () => window.open(liveUrl(ctx?.info?.domains ?? [], live?.viewed), '_blank', 'noopener') });
+    if (site) out.push({ key: 'do:view', label: t('shell.view'), hint: t('palette.do'), icon: 'ext', act: () => window.open(liveUrl(ctx?.info, live?.viewed), '_blank', 'noopener') });
     if (site && types?.some((x) => x.kind === 'article') && s.can('entries.create')) out.push({ key: 'do:write', label: t('home.write'), hint: t('palette.do'), icon: 'edit', to: siteHref(site, 'blog', 'new') });
     if (site && s.can('site.update')) out.push({ key: 'do:day', label: t('business.day'), hint: t('nav.business'), icon: 'calendar', to: siteHref(site, 'business') + '?day=1', find: 'find.day' });
     if (sites) out.push({ key: 'sites', label: t('nav.sites'), hint: t('palette.screen'), icon: 'sites', to: href('sites') });
@@ -71,9 +73,11 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
         const type = types?.find((x) => x.id === e.type);
         out.push({ key: 'rec:' + e.id, label: e.title, hint: type?.name ?? e.type, icon: type?.kind === 'article' ? 'news' : 'tag', to: type?.kind === 'article' ? siteHref(site, 'blog', 'edit', e.id) : siteHref(site, 'items', e.type) + `?find=${encodeURIComponent(e.title)}` });
       }
+      const many = new Set(pages?.map((p) => p.locale)).size > 1;
       for (const p of pages ?? []) {
-        out.push({ key: 'page:' + p.id, label: p.title, hint: `${p.locale.toUpperCase()} · ${p.path ?? p.id}`, icon: 'page', to: siteHref(site, 'pages', p.id) });
-        for (const sid of p.sections) out.push({ key: `sec:${p.id}:${sid}`, label: sid, hint: `${t('palette.section')} · ${p.title}`, icon: 'code', to: siteHref(site, 'pages', p.id, 'sections', sid) });
+        const language = p.locale.toUpperCase();
+        out.push({ key: 'page:' + p.id, label: p.title, hint: `${language} · ${p.path ?? p.id}`, icon: 'page', to: siteHref(site, 'pages', p.id) });
+        p.sections.forEach((id, i) => out.push({ key: `sec:${p.id}:${id}`, id, label: titles?.get(id) ?? t('sections.nr', { nr: i + 1 }), hint: `${many ? `${language} · ` : ''}${t('palette.section')} · ${p.title}`, icon: 'layers', to: siteHref(site, 'pages', p.id, 'sections', id) }));
       }
     }
     if (onAccount) out.push({ key: 'account', label: t('account.title'), hint: t('palette.screen'), icon: 'key', act: onAccount, find: 'find.account' });
@@ -83,9 +87,9 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
     const needle = plain(asked);
     if (!needle) return out.slice(0, 50);
     // What is called like that comes first, then the screens that somebody means by it, then requests with the word in them.
-    const rank = (x: Item) => (plain(x.label + ' ' + x.hint).includes(needle) ? 0 : x.find && (meant(template(lang, x.find), needle) || meant(template('en', x.find), needle)) ? 1 : x.found ? 2 : 3);
+    const rank = (x: Item) => (plain(x.label + ' ' + x.hint).includes(needle) ? 0 : x.find && (meant(template(lang, x.find), needle) || meant(template('en', x.find), needle)) ? 1 : x.found || x.id?.includes(asked) ? 2 : 3);
     return [0, 1, 2].flatMap((r) => out.filter((x) => rank(x) === r)).slice(0, 50);
-  }, [asked, leads, pages, entries, sites, site, types, s, t, lang, fmt, live, ctx, onAccount]);
+  }, [asked, leads, pages, titles, entries, sites, site, types, s, t, lang, fmt, live, ctx, onAccount]);
   useEffect(() => setSel(0), [q]);
   const pick = (it?: Item) => { if (it) { onClose(); if (it.act) it.act(); else go(it.to!); } };
   useEffect(() => {

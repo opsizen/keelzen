@@ -1,6 +1,7 @@
 // The articles of the blog in the language that is open, newest first, with the state of each; and the button that sets a blog up.
 import { useState } from 'react';
 import { siteMedia } from '../../../src/core/media';
+import { liveUrl } from '../lib/address';
 import { useSiteFmt } from '../lib/fmt';
 import { useLive } from '../lib/live';
 import { isAbout } from '../lib/log';
@@ -11,7 +12,6 @@ import { useT } from '../i18n';
 import { BlogTabs } from '../ui/BlogTabs';
 import { Btn, ErrorBox, Icon, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
 import { Drawing, Drop, NotLive, SideLook, usePointed } from '../ui/parts';
-import { liveUrl } from '../shell/Shell';
 import { articleTypes, dayIn, refValues, type Entry, type ItemType } from './shared';
 import './Blog.css';
 
@@ -107,7 +107,7 @@ function Articles({ type, types, write }: { type: ItemType; types: ItemType[]; w
                 {e.status === 'draft' ? <Tag>{t('status.draft')}</Tag> : <NotLive of={`entry:${e.id}`} />}
                 <Drop className="icon-btn" label={<><Icon name="dots" /><span className="vh">{t('list.moreOf', { name: e.title })}</span></>}>{(close) => <>
                   <a className="drop-i" href={href}><Icon name={s.can('entries.update') ? 'edit' : 'eye'} size={17} />{t('common.open')}</a>
-                  {isLive(e) && <a className="drop-i" href={liveUrl(site.info!.domains, e.path!)} target="_blank" rel="noopener" onClick={close}><Icon name="ext" size={17} />{t('blog.view')}</a>}
+                  {isLive(e) && <a className="drop-i" href={liveUrl(site.info, e.path!)} target="_blank" rel="noopener" onClick={close}><Icon name="ext" size={17} />{t('blog.view')}</a>}
                   {s.can('entries.delete') && <button type="button" className="drop-i bad" onClick={() => { close(); void del(e); }}><Icon name="trash" size={17} />{t('common.delete')}</button>}
                 </>}</Drop>
               </li>

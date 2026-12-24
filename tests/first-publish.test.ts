@@ -66,7 +66,7 @@ describe('a site that was never published', () => {
   it('is not public after site.create either, and says so in the language of the site', async () => {
     env = await makeEnv({ site: false });
     await env.ok('site.create', { slug: 'demo', name: 'Rose Studio', locales: ['vi'], domains: ['demo.test'] });
-    expect(await hidden('/', 'Trang web này chưa được xuất bản')).toContain('<html lang="vi">');
+    expect(await hidden('/', 'Trang web này chưa được đăng lên')).toContain('<html lang="vi">');
     env.platform.instance.removeDomain('demo', 'demo.test');
     createSite(env.platform, 'test', { slug: 'second', name: 'Rose Studio', locales: ['pt-BR'], domains: ['demo.test'] });
     expect(await hidden('/')).toContain('<html lang="en">'); // no text in this language

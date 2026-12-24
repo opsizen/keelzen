@@ -57,8 +57,8 @@ describe('usedOn', () => {
     await section('dich-vu', 'gia', '<kz-slot name="list" of="price"></kz-slot>');
     await section('home', 'plain', '<kz-slot name="hours" of="price"></kz-slot><!-- <kz-slot name="list" of="price"></kz-slot> --><p>price</p>');
     expect(await usedOn('price')).toEqual([
-      { kind: 'page', id: 'services', title: 'Services', locale: 'en', path: '/services', sections: ['top', 'more'] },
-      { kind: 'page', id: 'dich-vu', title: 'Dịch vụ', locale: 'vi', path: '/vi/dich-vu', sections: ['gia'] },
+      { kind: 'page', id: 'services', title: 'Services', locale: 'en', status: 'published', path: '/services', sections: ['top', 'more'] },
+      { kind: 'page', id: 'dich-vu', title: 'Dịch vụ', locale: 'vi', status: 'draft', path: '/vi/dich-vu', sections: ['gia'] },
     ]);
     expect(await usedOn('team')).toEqual([]);
   });
@@ -82,7 +82,7 @@ describe('usedOn', () => {
     await section('book', 'form', '<kz-form name="book"></kz-form>');
     await section('services', 'all', '<kz-slot name="list" of="service"></kz-slot>');
     await section('visit', 'both', '<kz-slot name="list" of="service"></kz-slot><kz-form name="book"></kz-form>');
-    expect((await usedOn('service')).map((x: any) => x.id)).toEqual(['services', 'visit', 'book']);
+    expect((await usedOn('service')).map((x: any) => [x.id, x.form])).toEqual([['services', undefined], ['visit', undefined], ['book', true]]);
   });
 
   it('counts the page of an entry when a section of its own shows the type', async () => {
@@ -91,6 +91,6 @@ describe('usedOn', () => {
     const { id } = await env.ok('entries.create', { type: 'team', title: 'Robin Example' });
     await env.ok('sections.create', { id: 'robin-prices', html: '<section class="kz-section"><kz-slot name="list" of="price"></kz-slot></section>' });
     await env.ok('entries.update', { id, sections: ['robin-prices'] });
-    expect(await usedOn('price')).toEqual([{ kind: 'entry', id, title: 'Robin Example', locale: 'en', path: '/team/robin-example', sections: ['robin-prices'] }]);
+    expect(await usedOn('price')).toEqual([{ kind: 'entry', id, title: 'Robin Example', locale: 'en', status: 'published', path: '/team/robin-example', sections: ['robin-prices'] }]);
   });
 });

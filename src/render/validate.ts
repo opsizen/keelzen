@@ -174,8 +174,13 @@ export function validate(draft: SiteData, opts: { origin: string; now: Date; can
     };
     walk(items);
   }
+  // A text in no language of the site is no text for its visitors, and there is no button without one.
+  for (const [field, x] of [['header.cta', s.header.cta], ['dock.cta', s.dock.enabled ? s.dock.cta : undefined]] as const) {
+    const text = typeof x?.label === 'object' && !pick(x.label, s.defaultLocale, s) && Object.values(x.label).find((v) => v.trim());
+    if (text) warnings.push({ code: 'button_language', message: `The button "${text}" (${field}) has no text in a language of the site (${s.locales.join(', ')}), so no page shows it.`, fix: `Write its text in one of them with site.update (patch.${field}.label), or take the button out with null.`, where: `settings.${field}`, data: { text } });
+  }
   // Links in the settings. A site may have gone live with one that leads nowhere, before anybody was told: a warning, so that it can still publish.
-  const line = s.announcement, shown = line && !(line.until && Date.parse(line.until) <= opts.now.getTime()) && pick(line.text, s.defaultLocale, s.defaultLocale);
+  const line = s.announcement, shown = line && !(line.until && Date.parse(line.until) <= opts.now.getTime()) && pick(line.text, s.defaultLocale, s);
   for (const [field, name, href] of [
     ['header.cta', 'The button of the header', s.header.cta?.href], ['dock.cta', 'The main button of the dock', s.dock.enabled ? s.dock.cta?.href : undefined],
     ['announcement', 'The announcement', shown ? line.href : undefined], ['business.directionsUrl', 'The way to the business (business.directionsUrl)', s.business.directionsUrl],

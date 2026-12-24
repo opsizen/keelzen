@@ -131,6 +131,18 @@ describe('the websites that somebody may open', () => {
     }
   });
 
+  it('come with their main domain, where there are several to choose from', async () => {
+    const listed = async () => (await env.ok('site.list')).sites.map((s: any) => [s.domains, s.primaryDomain]);
+    await env.ok('site.update', { patch: { primaryDomain: 'www.shop.example' } });
+    expect(await listed()).toEqual([[['demo.test'], undefined]]);
+    await env.ok('site.domains.add', { domain: 'www.shop.example' });
+    expect(await listed()).toEqual([[['demo.test', 'www.shop.example'], 'www.shop.example']]);
+    // One that the settings name and the site does not have, or no longer has, is none of them.
+    await env.ok('site.domains.add', { domain: 'shop.example' });
+    await env.ok('site.domains.remove', { domain: 'www.shop.example' });
+    expect(await listed()).toEqual([[['demo.test', 'shop.example'], undefined]]);
+  });
+
   it('are none before the first; the only one opens at every address, and one that is named and does not exist is no target', async () => {
     const root = env.platform.instance.createToken('k', ['publish'], null).token;
     expect(await seen(key(root, NONE))).toEqual({ target: 'demo', sites: ['demo'] });

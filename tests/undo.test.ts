@@ -266,8 +266,200 @@ describe('taking back from a list that is out of date (batch, ifUnchanged)', () 
     expect((await phone(['settings:business.phone', 'settings:business.hours'])).error).toMatchObject({ code: 'changed_since', data: { newer: [{ actor: 'Bob' }, { actor: 'Dana' }] } });
     expect((await phone(['settings:site'])).error.code).toBe('changed_since');
     expect((await phone(['pages:home'])).error.code).toBe('invalid_input');
+    for (const none of ['nope', 'business.nope', 'header.cta.href.x', 'currency.x']) expect((await phone([`settings:${none}`])).error, none).toMatchObject({ code: 'invalid_input', message: `There is no setting "${none}".`, field: 'ifUnchanged.records' });
+    for (const there of ['header.cta', 'header.cta.href', 'announcement.text.en', 'business.address.country', 'notifications.provider', 'notFound.title', 'css', 'dock.enabled']) expect((await phone([`settings:${there}`])).ok, there).toBe(true);
     await env.ok('publish', {}, bob);
     expect((await phone(['section:a'], { live: 1 })).error).toMatchObject({ code: 'changed_since', data: { newer: [], live: 2 } });
+  });
+});
+
+describe('something new that is used elsewhere by now', () => {
+  const dana = actor('Dana', ['admin']), bob = actor('Bob', ['admin']);
+  const text = (id: string, inner = `<h2>${id}</h2>`) => `<section data-kz-section="${id}" class="kz-section">${inner}</section>`;
+  /** Dana makes something; the id of its revision. */
+  const make = async (cmd: string, input: object, entity: string, id: string) => { await env.ok(cmd, input, dana); return (await revisionsOf(entity, id)).find((r: any) => r.change === 'create')!.id as number; };
+  const last = () => site().db.get<{ id: number }>('SELECT MAX(id) AS id FROM revisions')!.id;
+  const back = (ids: number[], { patches = [], ...more }: { patches?: object[]; [k: string]: unknown } = {}, by = dana) => env.run('batch', { ifUnchanged: { revision: last(), records: [], undoes: ids, patches, ...more },
+    ops: [...ids.map((id) => ({ cmd: 'revisions.revert', input: { id, force: true, keepSections: true } })), ...patches.map((patch) => ({ cmd: 'site.update', input: { patch } }))] }, by);
+  const start = async () => {
+    env = await makeEnv();
+    await env.ok('pages.create', { id: 'team', slug: 'team', title: 'Team' });
+    await env.ok('sections.create', { id: 'words', page: 'team', html: text('words') });
+    await env.ok('publish');
+  };
+  const script = 'customElements.define("a-bell", class extends HTMLElement {});';
+
+  it.each<[string, string, object, string, string, string, object, object]>([
+    ['a section on a page', 'sections.create', { id: 'offer', page: 'home', html: text('offer') }, 'section', 'offer', 'pages.update', { id: 'team', sections: ['words', 'offer'] }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a component in a text', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'sections.update', { id: 'words', html: text('words', '<kz-component name="hint"></kz-component>') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a component in another one', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'components.set', { name: 'box', html: '<kz-component name="hint"></kz-component>', description: 'A box' }, { entity: 'component', id: 'box', title: 'A box' }],
+    ['a form in a text', 'forms.create', { id: 'ask', fields: [{ name: 'email', type: 'email', label: 'Email' }] }, 'form', 'ask', 'sections.update', { id: 'words', html: text('words', '<kz-form name="ask"></kz-form>') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a picture in a text', 'media.upload', { path: 'a-b.svg', data: b64('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>'), alt: 'A' }, 'media', 'a-b.svg', 'sections.update', { id: 'words', html: text('words', '<img src="/media/a-b.svg" alt="A">') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a list in a text', 'types.set', { id: 'price', def: { name: 'Prices', fields: [] } }, 'type', 'price', 'sections.update', { id: 'words', html: text('words', '<kz-slot name="list" of="price"></kz-slot>') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a script in a text', 'scripts.set', { id: 'bell', code: script, elements: ['a-bell'] }, 'script', 'bell', 'sections.update', { id: 'words', html: text('words', '<a-bell>Ring</a-bell>') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a page in a menu', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'menus.set', { name: 'main', items: [{ label: 'Us', children: [{ label: 'Jobs', href: '/jobs#now' }] }] }, { entity: 'menu', id: 'main:en' }],
+    ['a page in a text', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'sections.update', { id: 'words', html: text('words', '<a href="/jobs">Jobs</a>') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a page behind the button', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'site.update', { patch: { header: { cta: { label: 'Jobs', href: '/jobs' } } } }, { entity: 'settings', id: 'header.cta.href' }],
+    ['a page above another one', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'pages.create', { id: 'cook', slug: 'cook', title: 'Cook', parent: 'jobs' }, { entity: 'page', id: 'cook', title: 'Cook' }],
+    ['a list behind the choices of a form', 'types.set', { id: 'price', def: { name: 'Prices', fields: [] } }, 'type', 'price', 'forms.create', { id: 'ask', fields: [{ name: 'what', type: 'select', label: 'What', optionsFrom: { type: 'price' } }] }, { entity: 'form', id: 'ask' }],
+    ['a card of a list', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'types.set', { id: 'price', def: { name: 'Prices', fields: [], card: 'hint' } }, { entity: 'type', id: 'price', title: 'Prices' }],
+    ['the page of an entry', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'types.set', { id: 'price', def: { name: 'Prices', fields: [], template: 'hint' } }, { entity: 'type', id: 'price', title: 'Prices' }],
+    ['a page behind an old address', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'redirects.set', { from: '/work', to: '/jobs' }, { entity: 'redirect', id: '/work' }],
+    ['a menu at the top', 'menus.set', { name: 'short', items: [{ label: 'Team', href: '/team' }] }, 'menu', 'short:en', 'site.update', { patch: { header: { menu: 'short' } } }, { entity: 'settings', id: 'header.menu' }],
+  ])('%s: nothing goes away before whoever undoes it knows', async (_, cmd, input, entity, id, use, by, where) => {
+    await start();
+    const made = await make(cmd, input, entity, id);
+    const read = () => env.ok('revisions.get', { id: made }, dana);
+    expect((await read()).uses).toEqual([]);
+    await env.ok(use, by, bob);
+    const { uses } = await read();
+    expect(uses).toMatchObject([{ ...where, gone: { entity, id } }]);
+    const was = site().loadDraft(), { at: _at, ...draft } = was;
+    const refused = await back([made]);
+    expect(refused.error).toMatchObject({ code: 'used_elsewhere', data: { uses } });
+    expect(site().loadDraft()).toMatchObject(draft);
+    const done = await back([made], { uses: refused.error.data.uses });
+    expect(done.data.results[0]).toMatchObject({ ok: true, data: { change: 'delete' } });
+  });
+
+  // The other page stands before the one where the section was made, or behind it.
+  describe.each(['about', 'team'])('a section that is on "%s" too', (other) => {
+    const waits = async (id: string) => { const { added, changed } = await env.ok('publish.pending'); return [...added, ...changed].find((x: any) => x.kind === 'section' && x.id === id)?.on; };
+    const uses = async (ids: number[], by = dana) => (await env.ok('revisions.get', { id: ids[0], with: ids.slice(1) }, by)).uses.map((x: any) => `${x.entity}:${x.id} ${x.gone.entity}:${x.gone.title}`);
+    const lost = [`page:${other} section:Winter offer`];
+    const open = async () => { await start(); await env.ok('pages.create', { id: 'about', slug: 'about', title: 'About us' }); await env.ok('pages.create', { id: 'prices', slug: 'prices', title: 'Prices' }); await env.ok('publish'); };
+    const list = (id: string, by: Actor) => env.ok('pages.update', { id, sections: [...site().page(id)!.sections, 'offer'] }, by).then(last);
+    const section = (page?: string) => make('sections.create', { id: 'offer', ...(page ? { page } : {}), html: text('offer', '<h2>Winter offer</h2>') }, 'section', 'offer');
+
+    it('goes with its new page only after a question, and both come back together', async () => {
+      await open();
+      const page = await make('pages.create', { id: 'gift', slug: 'gift', title: 'Gift vouchers' }, 'page', 'gift'), offer = await section('gift');
+      expect(await uses([page, offer])).toEqual([]);
+      await list(other, bob);
+      expect([await waits('offer'), await uses([page, offer]), await uses([offer])]).toEqual(['page:gift', lost, lost]);
+      const refused = (await back([page, offer])).error;
+      expect(refused).toMatchObject({ code: 'used_elsewhere', data: { uses: [{ entity: 'page', id: other, gone: { entity: 'section', id: 'offer', title: 'Winter offer' } }] } });
+      const gone = await env.ok('revisions.revert', { id: page, with: [offer], force: true, keepSections: true }, dana);
+      expect(site().page(other)!.sections).not.toContain('offer');
+      await env.ok('revisions.revert', { id: gone.revision, with: gone.with.map((x: any) => x.revision), keepSections: true }, dana);
+      expect([site().page('gift')!.sections, site().page(other)!.sections.includes('offer'), await waits('offer')]).toEqual([['offer'], true, 'page:gift']);
+      // Whoever brought it back did not put it there.
+      expect(await uses([(await revisionsOf('page', 'gift'))[0]!.id, (await revisionsOf('section', 'offer'))[0]!.id])).toEqual(lost);
+    });
+
+    it('is named by the page where it was made, and the question names the other one', async () => {
+      await open();
+      const offer = await section('prices');
+      await list(other, bob);
+      expect([await waits('offer'), await uses([offer]), await uses([offer], bob)]).toEqual(['page:prices', lost, lost]);
+      // Gone and brought back in one go to both, it is still from there.
+      const { revision } = await env.ok('revisions.revert', { id: offer, force: true }, dana);
+      await env.ok('revisions.revert', { id: revision }, dana);
+      expect([await waits('offer'), await uses([(await revisionsOf('section', 'offer'))[0]!.id])]).toEqual(['page:prices', lost]);
+      // It moves away from there: nobody made it where it is now.
+      await env.ok('pages.update', { id: 'prices', sections: [] }, bob);
+      expect([await waits('offer'), await uses([offer])]).toEqual([`page:${other}`, lost]);
+    });
+
+    it('made for no page belongs to the one where its maker put it first, else to nobody', async () => {
+      await open();
+      const offer = await section(), put = await list('prices', dana);
+      expect([await waits('offer'), await uses([offer])]).toEqual(['page:prices', []]);
+      const mine = await list(other, dana);
+      // Her own change counts as known when it goes too, and only hers.
+      expect([await uses([offer, put]), await uses([offer, put, mine]), await uses([offer, put, mine], bob)]).toEqual([lost, [], lost]);
+      await env.ok('pages.update', { id: other, sections: site().page(other)!.sections.filter((x) => x !== 'offer') }, dana);
+      const his = await list(other, bob);
+      expect(await uses([offer, put, mine, his])).toEqual(lost);
+      site().db.run("UPDATE revisions SET step=NULL, step_actor=NULL WHERE entity='page'");
+      expect((await uses([offer, put])).sort()).toEqual([...lost, 'page:prices section:Winter offer'].sort());
+    });
+
+    it('that somebody else put on a page first belongs to nobody', async () => {
+      await open();
+      const offer = await section();
+      await list(other, bob);
+      expect([await waits('offer'), await uses([offer])]).toEqual([`page:${other}`, lost]);
+    });
+  });
+
+  it('what is taken back in the same go is not elsewhere', async () => {
+    await start();
+    const section = await make('sections.create', { id: 'offer', html: text('offer', '<kz-component name="hint"></kz-component><a href="/jobs">Jobs</a>') }, 'section', 'offer');
+    await env.ok('pages.update', { id: 'home', sections: ['home-hero', 'offer'] }, dana);
+    const listed = (await revisionsOf('page', 'home'))[0]!.id;
+    const [hint, jobs] = [await make('components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint'), await make('pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs')];
+    await env.ok('site.update', { patch: { dock: { enabled: true, cta: { label: 'Jobs', href: '/jobs' } } } }, dana);
+    // The button leads there as long as the caller does not change that very part too.
+    expect((await back([jobs, hint, listed, section])).error.data.uses).toEqual([{ entity: 'settings', id: 'dock.cta.href', gone: { entity: 'page', id: 'jobs', title: 'Jobs' } }]);
+    expect((await back([jobs, hint, listed, section], { patches: [{ dock: { cta: { label: 'Work' } } }] })).error.code).toBe('used_elsewhere');
+    expect((await back([jobs, hint, listed, section], { patches: [{ dock: { cta: null } }] })).data.results.map((r: any) => r.ok)).toEqual([true, true, true, true, true]);
+  });
+
+  it('of several nothing goes when one of them has to stay', async () => {
+    await start();
+    const [hint, price] = [await make('components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint'), await make('types.set', { id: 'price', def: { name: 'Prices', fields: [] } }, 'type', 'price')];
+    await env.ok('entries.create', { type: 'price', title: 'Cut' }, bob);
+    expect((await back([hint, price])).error).toMatchObject({ code: 'type_in_use', data: { name: 'Prices' } });
+    expect(site().components().has('hint')).toBe(true);
+  });
+
+  it('nothing goes when a later one cannot: the page would be above its own parent, or the key may not change that', async () => {
+    await start();
+    const cara = actor('Cara', ['publish']);
+    await env.ok('pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs', parent: 'team' });
+    const words = async () => { await env.ok('sections.update', { id: 'words', html: text('words', `<h2>${last()}</h2>`) }, cara); return last(); };
+    const first = await words();
+    await env.ok('pages.update', { id: 'jobs', parent: null }, dana);
+    const moved = last();
+    await env.ok('pages.update', { id: 'team', parent: 'jobs' }, bob);
+    const [bell, was] = [await make('scripts.set', { id: 'bell', code: script, elements: ['a-bell'] }, 'script', 'bell'), last()];
+    expect((await back([first, moved])).error).toMatchObject({ code: 'invalid_parent', message: expect.stringContaining('above its own parent') });
+    expect((await back([first, bell], {}, cara)).error).toMatchObject({ code: 'forbidden', message: expect.stringContaining('needs scope "admin"') });
+    expect((await back([first], { patches: [{ name: 'New' }] }, actor('Eve', ['content']))).error.code).toBe('forbidden');
+    expect((await back([first], { patches: [{ locales: ['nb'] }] })).error.code).toBe('invalid_locales');
+    expect([last(), site().section('words'), site().page('jobs')!.parent]).toEqual([was, expect.stringContaining(String(first - 1)), undefined]);
+    expect((await back([first, bell])).data.results.map((r: any) => r.ok)).toEqual([true, true]);
+  });
+
+  it('a language does not go off before whoever undoes it knows what is written in it', async () => {
+    await start();
+    await env.ok('types.set', { id: 'news', def: { name: 'News', fields: [] } });
+    await env.ok('site.update', { patch: { locales: ['en', 'nb'] } }, dana);
+    const on = last(), off = { patches: [{ locales: ['en'] }] };
+    expect((await env.ok('revisions.get', { id: on })).uses).toEqual([]);
+    await env.ok('pages.create', { id: 'om', slug: 'om', title: 'Om oss', locale: 'nb' }, bob);
+    const page = last();
+    await env.ok('entries.create', { type: 'news', id: 'nytt', title: 'Nytt', locale: 'nb' }, bob);
+    // A menu that leads there is not named: the page itself is.
+    await env.ok('menus.set', { name: 'main', items: [{ label: 'Om oss', href: '/nb/om' }] }, bob);
+    const gone = { entity: 'settings', id: 'locales' }, uses = [{ entity: 'page', id: 'om', title: 'Om oss', gone }, { entity: 'entry', id: 'nytt', title: 'Nytt', gone }];
+    expect((await env.ok('revisions.get', { id: on })).uses).toEqual(uses);
+    for (const refused of [await back([on]), await back([], off)]) expect(refused.error).toMatchObject({ code: 'used_elsewhere', data: { uses } });
+    expect((await back([page], off)).error.data.uses).toEqual(expect.arrayContaining([uses[1]]));
+    expect(site().settings().locales).toEqual(['en', 'nb']);
+    expect((await back([], { ...off, uses })).data.results[0].ok).toBe(true);
+    expect([site().settings().locales, site().page('om')?.title]).toEqual([['en'], 'Om oss']);
+  });
+
+  it('an address that goes away is missed as well: the page is a draft again', async () => {
+    await start();
+    await env.ok('pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs', status: 'draft' }, dana);
+    await env.ok('pages.update', { id: 'jobs', status: 'published' }, dana);
+    const { id } = (await revisionsOf('page', 'jobs'))[0]!;
+    await env.ok('menus.set', { name: 'main', items: [{ label: 'Jobs', href: '/jobs' }] }, bob);
+    expect((await back([id])).error).toMatchObject({ code: 'used_elsewhere', data: { uses: [{ entity: 'menu', id: 'main:en' }] } });
+  });
+
+  it('a revision is read with the record as it is now', async () => {
+    await start();
+    await env.ok('sections.update', { id: 'words', html: text('words', '<h2>Dana</h2>') }, dana);
+    const { id } = (await revisionsOf('section', 'words'))[0]!;
+    await env.ok('sections.update', { id: 'words', html: text('words', '<h2>Bob</h2>') }, bob);
+    expect(await env.ok('revisions.get', { id })).toMatchObject({ after: expect.stringContaining('Dana'), now: expect.stringContaining('Bob'), newer: [{ actor: 'Bob' }] });
+    await env.ok('pages.update', { id: 'team', sections: [] });
+    await env.ok('sections.delete', { id: 'words' });
+    expect((await env.ok('revisions.get', { id })).now).toBe(null);
   });
 });
 

@@ -56,7 +56,7 @@ export function webManifest(d: Pick<SiteData, 'settings' | 'tokens'>): string {
   const s = d.settings;
   const short = s.name.length > 12 ? s.name.split(/\s+/).slice(0, 2).join(' ') : s.name;
   return JSON.stringify({
-    name: s.name, short_name: short.slice(0, 24), description: pick(s.description, s.defaultLocale, s.defaultLocale) || undefined,
+    name: s.name, short_name: short.slice(0, 24), description: pick(s.description, s.defaultLocale, s) || undefined,
     start_url: '/', display: 'browser', background_color: d.tokens.colors.surface, theme_color: d.tokens.colors.surface, lang: s.defaultLocale,
     icons: [{ src: '/_kz/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/_kz/icon-512.png', sizes: '512x512', type: 'image/png' }],
   }, null, 1) + '\n';

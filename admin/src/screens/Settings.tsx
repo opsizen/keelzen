@@ -10,17 +10,18 @@ import { Said } from '../lib/refused';
 import { goSaved, href, useRoute } from '../lib/router';
 import { cleanHref } from '../lib/sectionText';
 import { useSession, useSite } from '../lib/session';
+import { logoGround, pageHtml, stillPage } from '../lib/still';
 import { useI18n, useT } from '../i18n';
 import { Fold } from '../ui/Fold';
 import { useCreate } from '../ui/FormModal';
-import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useToast } from '../ui/kit';
+import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
 import { goodHref, leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
 import { Texts } from '../ui/Texts';
 import { CloudflarePanel } from './CloudflarePanel';
-import { loc, same, type Localized } from './shared';
-import { t as siteText, textFor } from '../../../src/i18n';
+import { same, type Localized } from './shared';
+import { pick, t as siteText, textFor } from '../../../src/i18n';
 import './Settings.css';
 
 /** The texts of the page for a wrong address, with the key of the standard one and of the label. */
@@ -57,8 +58,9 @@ export default function Settings() {
     main: main ?? domains[0] ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
   };
   const targets = useTargets();
-  // On phones the bar has a button of its own, or that of the header.
-  const hasBar = !!(st.dock as { enabled?: boolean } | undefined)?.enabled && !!stored.bar.href;
+  // A light logo is made for a dark header, and would not be seen on the paper of this screen.
+  const ground = useLoad(async () => { const html = s.can('preview.render') ? await pageHtml(site.call, '/') : undefined; return html ? logoGround(stillPage(html, site.slug)) : undefined; }, [site.slug, site.info!.version]);
+  const hasBar = !!(st.dock as { enabled?: boolean } | undefined)?.enabled;
   const { form: f, set, dirty, clash, saved } = useTyped(stored);
   useUnsaved(dirty);
   const update = useSaveSettings(clash);
@@ -80,7 +82,7 @@ export default function Settings() {
     if (same(now, was)) return {};
     const texts = Object.fromEntries(Object.entries(now.texts).map(([l, x]) => [l, x.trim()])), href = cleanHref(now.href);
     if (!Object.values(texts).some(Boolean)) return { [part]: { cta: null } };
-    if (!goodHref(href)) throw new Said(t(href ? 'business.errHref' : 'menus.errLink'), `${part}.cta`);
+    if (!goodHref(href)) throw new Said(t(href ? 'business.errHref' : 'menus.errLink'), `${part}.cta.href`);
     return { [part]: { cta: { label: textOf(texts, buttonOf(st[part])?.label), href } } };
   };
   const profiles = () => f.profiles.split('\n').map((x) => x.trim()).filter(Boolean).map((address) => {
@@ -130,10 +132,10 @@ export default function Settings() {
               <Part id="name" mark={<NotLive of={['settings:name', 'settings:logo']} />}>
                 <fieldset disabled={!canEdit}>
                   <Field label={t('settings.name')} error={err('name')}><input className="inp" required maxLength={120} value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-                  <Field label={inHere(t('settings.tagline'))} hint={t('settings.taglineMore')} error={err('tagline')}><input className="inp" value={loc(f.tagline, site.locale)} onChange={(e) => set({ tagline: change(f.tagline, e.target.value) })} /></Field>
+                  <Field label={inHere(t('settings.tagline'))} hint={t('settings.taglineMore')} error={err('tagline')}><input className="inp" value={pick(f.tagline, site.locale, st)} onChange={(e) => set({ tagline: change(f.tagline, e.target.value) })} /></Field>
                   <div className="grid g2">
                     <FieldGroup label={t('settings.logo')} hint={f.logoElement ? t('settings.logoMoves') : t('settings.logoHint')} error={err('logo')}>
-                      <PictureInput label={t('settings.logo')} readOnly={!canEdit} value={f.logo} onChange={(x) => set({ logo: x, logoElement: '' })} onPick={(p) => { if (p.alt) set({ logoAlt: p.alt }); }} />
+                      <PictureInput label={t('settings.logo')} ground={ground.data} readOnly={!canEdit} value={f.logo} onChange={(x) => set({ logo: x, logoElement: '' })} onPick={(p) => { if (p.alt) set({ logoAlt: p.alt }); }} />
                       {f.logo && <input className="inp" aria-label={t('settings.logoAlt')} placeholder={t('settings.logoAlt')} value={f.logoAlt} onChange={(e) => set({ logoAlt: e.target.value })} />}
                     </FieldGroup>
                     <FieldGroup label={t('settings.icon')} hint={t('settings.iconMore')} error={err('icon')}><PictureInput label={t('settings.icon')} types={['image/png', 'image/svg+xml']} readOnly={!canEdit} value={f.icon} onChange={(x) => set({ icon: x })} /></FieldGroup>
@@ -142,14 +144,14 @@ export default function Settings() {
               </Part>
               <Part id="buttons" mark={<NotLive of={['settings:button', 'settings:dock']} />}>
                 <fieldset disabled={!canEdit}>
-                  {([['top', 'header.cta', 'area.button', many ? 'settings.buttonHintMany' : 'settings.buttonHint'], ...(hasBar ? [['bar', 'dock.cta', 'area.dock', many ? 'settings.barHintMany' : 'settings.barHint'] as const] : [])] as const).map(([k, field, name, hint]) => (
-                    <FieldGroup key={k} label={t(name)} hint={leadsNowhere(f[k].href, targets) ? <span className="warn-t">{t('menus.lost')}</span> : t(hint)} error={err(field)}>
+                  {([['top', 'header.cta', 'area.button', many ? 'settings.buttonHintMany' : 'settings.buttonHint'], ...(hasBar ? [['bar', 'dock.cta', 'area.dock', many ? 'settings.barHintMany' : 'settings.barHint'] as const] : [])] as const).map(([k, field, name, hint]) => { const bad = err(`${field}.href`); return (
+                    <FieldGroup key={k} label={t(name)} hint={leadsNowhere(f[k].href, targets) ? <span className="warn-t">{t('menus.lost')}</span> : t(hint)} error={bad ? undefined : err(field)}>
                       <div className="grid g2">
                         <Texts value={f[k].texts} onChange={(texts) => set({ [k]: { ...f[k], texts } })} />
-                        <div className="field"><span className="lbl" aria-hidden="true">{t('business.link')}</span><LinkPick label={t('business.link')} value={f[k].href} targets={targets} disabled={!canEdit} invalid={!!err(field)} onChange={(href) => set({ [k]: { ...f[k], href } })} /></div>
+                        <div className={'field' + (bad ? ' has-err' : '')}><span className="lbl" aria-hidden="true">{t('business.link')}</span><LinkPick label={t('business.link')} value={f[k].href} targets={targets} disabled={!canEdit} invalid={!!bad} describedBy={bad && field} onChange={(href) => set({ [k]: { ...f[k], href } })} />{bad && <span id={field} className="err">{bad}</span>}</div>
                       </div>
                     </FieldGroup>
-                  ))}
+                  ); })}
                 </fieldset>
               </Part>
               <Part id="languages">
@@ -174,7 +176,7 @@ export default function Settings() {
                   <FieldGroup label={t('settings.closingLine')} error={err('footer')}>
                     <label className="check"><input type="radio" name="closing" checked={f.note === null} onChange={() => set({ note: null })} />{siteText(site.locale, 'rights', { year: new Date().getFullYear(), name: f.name })}</label>
                     <label className="check"><input type="radio" name="closing" checked={f.note !== null} onChange={() => set({ note: f.note ?? stored.note ?? `© {year} ${f.name}` })} />{t('settings.ownLine')}</label>
-                    {f.note !== null && <><input className="inp" aria-label={inHere(t('settings.closingLine'))} value={loc(f.note, site.locale)} onChange={(e) => set({ note: change(f.note, e.target.value) })} /><span className="hint">{t('settings.ownLineHint')}</span></>}
+                    {f.note !== null && <><input className="inp" aria-label={inHere(t('settings.closingLine'))} value={pick(f.note, site.locale, st)} onChange={(e) => set({ note: change(f.note, e.target.value) })} /><span className="hint">{t('settings.ownLineHint')}</span></>}
                   </FieldGroup>
                   <Field label={t('settings.profiles')} hint={t('settings.profilesHint')} error={err('business.sameAs')}><textarea className="inp grows" rows={3} value={f.profiles} onChange={(e) => set({ profiles: e.target.value })} /></Field>
                 </fieldset>

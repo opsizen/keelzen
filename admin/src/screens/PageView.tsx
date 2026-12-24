@@ -4,9 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { openPreview, previewUrl } from '../lib/api';
 import type { TextGroup } from '../lib/sectionText';
 import { useSite } from '../lib/session';
-import { CUT, dress, fieldAt, loadFaces, locate, show, stillCss, stillPage, WINDOWS, type StillPage, type Window } from '../lib/still';
+import { dress, fieldAt, loadFaces, locate, show, stillCss, WINDOWS, type StillPage, type Window } from '../lib/still';
 import { useT } from '../i18n';
-import { ErrorBox, Icon, Loading, useLoad } from '../ui/kit';
+import { ErrorBox, Icon, Loading } from '../ui/kit';
+import { useStillPage } from '../ui/LivePage';
+import { useWayIn } from '../ui/Preview';
 
 export interface Shown { id: string; name: string; groups: TextGroup[] }
 interface Spot { id: string; top: number; height: number }
@@ -35,14 +37,7 @@ export function PageView({ path, version, sections, open, hint, field, typed, on
   const site = useSite();
   const [win, setWin] = useState<Window>(() => (window.innerWidth < 700 ? 'phone' : 'wide'));
   const [visitor, setVisitor] = useState(false);
-  const page = useLoad(async () => {
-    type Answer = { html?: string };
-    const all = await site.call<Answer>('preview.render', { path, full: true });
-    if (!all.html || !all.html.includes('</style>')) return null; // too big to be read in one answer
-    const main = all.html.endsWith(CUT) ? (await site.call<Answer>('preview.render', { path })).html : undefined;
-    return main?.endsWith(CUT) ? null : stillPage(all.html, site.slug, main);
-  }, [site.slug, path, version]);
-  const still = page.data !== null && !visitor;
+  const page = useStillPage(path, version);
   return (
     <div className={'pv look' + (full ? ' full' : '')}>
       <div className="row pv-bar">
@@ -53,9 +48,9 @@ export function PageView({ path, version, sections, open, hint, field, typed, on
         <span className="grow" />
         <a className="icon-btn" href={previewUrl(path, site.slug, visitor ? 'visitor' : undefined)} target="_blank" rel="noopener noreferrer" title={t('view.tab')} aria-label={t('view.tab')} onClick={() => void openPreview(site.slug)}><Icon name="ext" size={17} /></a>
       </div>
-      {page.error ? <div className="box-b"><ErrorBox error={page.error} onRetry={page.reload} /></div>
-        : !still ? <Running path={path} version={version} win={win} as={visitor ? 'visitor' : undefined} />
-          : <Still key={win} {...{ sections, open, hint, field, typed, onOpen, full, win }} page={page.data ?? undefined} />}
+      {visitor ? <Running path={path} version={version} win={win} />
+        : page.error ? <div className="box-b"><ErrorBox error={page.error} onRetry={page.reload} /></div>
+          : <Still key={win} {...{ sections, open, hint, field, typed, onOpen, full, win }} page={page.data} />}
     </div>
   );
 }
@@ -74,16 +69,15 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   return w;
 }
 
-function Running({ path, version, win, as }: { path: string; version: number; win: Window; as?: 'visitor' }) {
+function Running({ path, version, win }: { path: string; version: number; win: Window }) {
   const t = useT();
   const { slug } = useSite();
   const box = useRef<HTMLDivElement>(null);
   const [w, h] = WINDOWS[win];
   const scale = Math.min(1, useWidth(box) / w);
-  const [ready, setReady] = useState(false);
-  useEffect(() => { let on = true; void openPreview(slug).then(() => { if (on) setReady(true); }); return () => { on = false; }; }, [slug, version]);
+  const way = useWayIn(slug, version);
   const height = Math.max(h, (box.current?.clientHeight ?? 0) / (scale || 1));
-  return <div ref={box} className="pv-box">{ready && scale > 0 && <div className="pv-page" style={{ width: w * scale, height: height * scale }}><iframe key={`${version}${win}`} title={t('view.title')} src={previewUrl(path, slug, as)} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ width: w, height, transform: `scale(${scale})` }} /></div>}</div>;
+  return <div ref={box} className="pv-box">{way.error ? <div className="box-b"><ErrorBox error={way.error} onRetry={way.reload} /></div> : way.data && scale > 0 && <div className="pv-page" style={{ width: w * scale, height: height * scale }}><iframe key={`${version}${win}`} title={t('view.title')} src={previewUrl(path, slug, 'visitor')} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ width: w, height, transform: `scale(${scale})` }} /></div>}</div>;
 }
 
 function Still({ page, sections, open, hint, field, typed, onOpen, full, win }: Omit<Props, 'path' | 'version'> & { page?: StillPage; win: Window }) {

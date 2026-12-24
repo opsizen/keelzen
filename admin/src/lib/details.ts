@@ -4,6 +4,7 @@ import { postalAddress } from '../../../src/core/address';
 import { isContent } from '../../../src/core/settings-scope';
 import { loc, type ItemType, type TypeField } from '../screens/shared';
 import { changedLines, type Line } from './changes';
+import { inShort } from './own';
 import { nameOf } from './sections';
 import { sectionTexts } from './sectionText';
 
@@ -25,7 +26,7 @@ export function nameIn(kind: string, id: string, body: string | null | undefined
   switch (kind) {
     case 'page': case 'entry': return text(v.title);
     case 'type': case 'font': return text(v.name);
-    case 'component': case 'script': { const d = text(v.description); return d && d.length > 80 ? `${d.slice(0, 79)}…` : d; }
+    case 'component': case 'script': { const d = text(v.description); return d && inShort(d); }
     case 'redirect': return id;
     case 'media': return id.split('/').at(-1);
     default: return undefined;

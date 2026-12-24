@@ -57,6 +57,9 @@ const digits = (s: string) => s.toUpperCase().replace(/[A-Z]/g, (c) => '22233344
 /** The number that a phone calls is in what visitors read, whether that has the country code, a zero in front or an extension. */
 const sameNumber = (called: string, written: string) => digits(written).includes(digits(called).slice(-6));
 
+/** The line at the top had an end, and visitors no longer see it. */
+export const ended = (until: string) => !!until && Date.parse(until) <= Date.now();
+
 /** The period goes on after midnight. */
 export const overnight = (r: { opens: string; closes: string }) => r.closes < r.opens;
 

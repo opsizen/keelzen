@@ -164,7 +164,7 @@ describe('the screen', () => {
     expect(screen.getByText('There is a menu of this name already.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: ' Für Gäste ' } });
     press('Create');
-    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('fur-gaste not set');
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Fur gaste not set');
     expect(screen.getByText(/Visitors do not see this menu/)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'At the foot' }));
     press('New menu or delete');

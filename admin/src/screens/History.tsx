@@ -1,6 +1,7 @@
 // The history of the site: every version that went live, with who put it there and what it changed, and the way back to it; and every single change,
 // by person, to take one back. What is not live yet stands in the panel of the bar (shell/Changes.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { liveUrl } from '../lib/address';
 import { nameIn } from '../lib/details';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
@@ -16,7 +17,6 @@ import { Btn, Empty, ErrorBox, FieldGroup, Icon, Loading, Modal, PageHead, Tag, 
 import { Drawing, Drop, Face, SitePicture, useBeside, useSaid, useWho } from '../ui/parts';
 import { Pieces, Story } from '../ui/Pieces';
 import { UndoDialog } from '../ui/UndoDialog';
-import { liveUrl } from '../shell/Shell';
 import type { JournalEntry, PageSummary } from './shared';
 import './History.css';
 
@@ -234,7 +234,7 @@ function One({ v, title, all, pieces, h, undo }: { v: Version; title: string; al
       {v.published && <div className="look"><SitePicture as="live" ratio={2.6} version={v.id} /></div>}
       <div className="row wrap between">
         <Seen spans={all.line.filter((x) => x.id === v.id)} />
-        {v.published ? <a className="btn" href={liveUrl(site.info?.domains ?? [])} target="_blank" rel="noopener"><Icon name="ext" size={17} />{t('shell.view')}</a>
+        {v.published ? <a className="btn" href={liveUrl(site.info)} target="_blank" rel="noopener"><Icon name="ext" size={17} />{t('shell.view')}</a>
           : s.can('rollback') && <Btn kind="pri" icon="history" onClick={() => setAsking('back')}>{t('hist.goBack')}</Btn>}
       </div>
       <h3>{t('hist.what')}</h3>

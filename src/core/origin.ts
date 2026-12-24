@@ -2,6 +2,7 @@
 // og:url, JSON-LD, sitemap, robots, llms.txt and the static export all use it. What a person has to trust uses trustedOrigin.
 import type { Platform } from './platform.js';
 import type { Settings } from './schema.js';
+import { mainDomain } from './domain.js';
 import { normHost } from './instance.js';
 
 export function canonicalOrigin(platform: Platform, slug: string, settings?: Pick<Settings, 'primaryDomain'>): string | undefined {
@@ -15,7 +16,7 @@ export function canonicalOrigin(platform: Platform, slug: string, settings?: Pic
  * only chooses among `domains`, which an admin sets.
  */
 export function trustedOrigin(domains: string[], settings?: Pick<Settings, 'primaryDomain'>): string | undefined {
-  const d = domains.find((x) => x === settings?.primaryDomain) ?? domains[0];
+  const d = mainDomain(domains, settings);
   return d ? `https://${d}` : undefined;
 }
 export const mappedDomains = (platform: Platform, slug: string): string[] => platform.instance.sites().find((s) => s.slug === slug)?.domains ?? [];

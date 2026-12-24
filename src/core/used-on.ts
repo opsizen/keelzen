@@ -1,9 +1,12 @@
-// Where a site shows the entries of an item type: read from its sections, with the components, cards and forms that they name.
+// Where a site uses what it has: the pages that show the entries of an item type, read from their sections with the components, cards and forms
+// that they name; and whatever names a record that is about to go away.
+import type { MenuItem } from './schema.js';
 import type { SiteData } from './site.js';
 import { buildUrlTable } from './urls.js';
+import { tryDecode } from './util.js';
 
-/** A page, or the page of an entry, with those of its sections that show the type. `path` is null when it has no address. */
-export interface ShownOn { kind: 'page' | 'entry'; id: string; title: string; locale: string; path: string | null; sections: string[] }
+/** A page, or the page of an entry, with those of its sections that show the type. `path` is null when it has no address; `form`: only a form there offers the entries. */
+export interface ShownOn { kind: 'page' | 'entry'; id: string; title: string; locale: string; status: 'published' | 'draft'; path: string | null; sections: string[]; form?: true }
 
 const TAG = /<kz-(slot|component|form)\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
 function attrOf(attrs: string, name: string): string | undefined {
@@ -42,10 +45,98 @@ export function typesOnPages(d: SiteData): Map<string, ShownOn[]> {
       for (const s of x.sections) for (const [type, list] of inSection.get(s) ?? []) { shown.set(type, [...(shown.get(type) ?? []), s]); if (list) listed.add(type); }
       for (const [type, sections] of shown) {
         const out = listed.has(type) ? lists : forms;
-        out.set(type, [...(out.get(type) ?? []), { kind, id: x.id, title: x.title, locale: x.locale, path: table.pathOf(kind, x.id) ?? null, sections }]);
+        out.set(type, [...(out.get(type) ?? []), { kind, id: x.id, title: x.title, locale: x.locale, status: x.status, path: table.pathOf(kind, x.id) ?? null, sections, ...(listed.has(type) ? {} : { form: true }) }]);
       }
     }
   }
   for (const [type, pages] of forms) lists.set(type, [...(lists.get(type) ?? []), ...pages]);
   return lists;
+}
+
+/** `id` as in the revisions; of a setting its path, like "header.cta.href". */
+export interface Named { entity: string; id: string; title?: string }
+/** Something that is there and names what goes away. A text is told by the pages that show it. */
+export interface UsedBy extends Named { gone: Named }
+export const keyOf = (x: Named) => `${x.entity}:${x.id}`;
+
+/** The pages and entries that list a section. */
+export const listingIt = (d: Pick<SiteData, 'pages' | 'entries'>, id: string) => [...d.pages.map((x) => ({ ...x, entity: 'page' })), ...d.entries.map((x) => ({ ...x, entity: 'entry' }))].filter((x) => x.sections.includes(id));
+
+const FILE = /\/media\/(?!_v\/)([^"'\\\s)?#<>,]+)/g, LINK = /\shref\s*=\s*(?:"(\/[^"]*)"|'(\/[^']*)')/gi, ELEMENT = /<([a-z][a-z0-9]*-[a-z0-9-]*)/g;
+/** What a text names: "component:<name>", "form:<id>", "type:<id>", "media:<path>", "element:<name>", "link:<address>". */
+function namesIn(text: string): string[] {
+  const html = text.replace(/<!--[\s\S]*?-->/g, '');
+  return [
+    ...[...html.matchAll(TAG)].flatMap(([, tag, attrs]) => {
+      const of = (attr: string, kind: string) => { const v = attrOf(attrs!, attr); return v ? [`${kind}:${v}`] : []; };
+      return /^slot$/i.test(tag!) ? [...of('of', 'type'), ...of('card', 'component')] : of('name', tag!.toLowerCase());
+    }),
+    ...[...html.matchAll(FILE)].map((m) => `media:${tryDecode(m[1]!) ?? m[1]}`),
+    ...[...html.matchAll(LINK)].map((m) => `link:${m[1] ?? m[2]}`),
+    ...[...html.matchAll(ELEMENT)].filter((m) => !m[1]!.startsWith('kz-')).map((m) => `element:${m[1]}`),
+    ...(html.startsWith('/') ? [`link:${html}`] : []),
+  ];
+}
+/** The texts of a value, each with its path. */
+const textsOf = (v: unknown, path = ''): [path: string, text: string][] => (typeof v === 'string' ? [[path, v]] : typeof v !== 'object' || v === null ? []
+  : Array.isArray(v) ? v.flatMap((x) => textsOf(x, path)) : Object.entries(v).flatMap(([k, x]) => textsOf(x, path ? `${path}.${k}` : k)));
+const namesOf = (v: unknown): string[] => textsOf(v).flatMap(([, text]) => namesIn(text));
+const linksOf = (items: MenuItem[]): string[] => items.flatMap((x) => [...(x.href ? [`link:${x.href}`] : []), ...linksOf(x.children ?? [])]);
+
+/** The menus that a site shows without anybody having chosen them. */
+const MENUS: Record<string, string> = { 'header.menu': 'main', 'footer.menu': 'footer' };
+
+/** Finds what a name stands for, with 2 for what visitors can open and 1 for the address of a draft. */
+function finder(d: SiteData): (name: string) => { is: Named; seen: 1 | 2 } | undefined {
+  const live = buildUrlTable(d), all = buildUrlTable(d, { drafts: true });
+  const maps: Record<string, Map<string, any>> = { component: d.components, form: d.forms, type: d.types, media: d.media };
+  return (name) => {
+    const entity = name.slice(0, name.indexOf(':')), id = name.slice(entity.length + 1), found = (is: Named, seen: 1 | 2 = 2) => ({ is, seen });
+    switch (entity) {
+      case 'link': {
+        const path = tryDecode(id, decodeURI) ?? id, r = live.route(path) ?? all.route(path), to = live.redirectOf(path);
+        return r ? found({ entity: r.kind, id: r.id, title: r.title }, live.route(path) ? 2 : 1) : to && found({ entity: 'redirect', id: to.from });
+      }
+      case 'element': { const script = [...d.scripts].find(([, s]) => s.elements.includes(id)); return script && found({ entity: 'script', id: script[0] }); }
+      case 'menu': { const key = [...d.menus.keys()].find((k) => k.startsWith(`${id}:`)); return key ? found({ entity, id: key }) : undefined; }
+      case 'page': { const p = d.pages.find((x) => x.id === id); return p && found({ entity, id, title: p.title }); }
+      default: { const x = maps[entity]!.get(id); return x && found({ entity, id, title: x.name ?? x.description }); }
+    }
+  };
+}
+
+/**
+ * Whatever is in `is`, which came out of `was`, and names something that was there and is there no more, or that visitors can open no more.
+ * A page names its sections, also those that left it together with the section, and its language when that goes off; what leads to such a page is
+ * not named for it.
+ */
+export function leftWithout(was: SiteData, is: SiteData): UsedBy[] {
+  const before = finder(was), after = finder(is), out = new Map<string, UsedBy>();
+  const pages = [...is.pages.map((p) => ['page', p] as const), ...is.entries.map((e) => ['entry', e] as const)];
+  const lists = new Map([...was.pages.map((p) => [`page:${p.id}`, p.sections] as const), ...was.entries.map((e) => [`entry:${e.id}`, e.sections] as const)]);
+  const off = (x: { locale: string }) => was.settings.locales.includes(x.locale) && !is.settings.locales.includes(x.locale);
+  const hidden = new Set(pages.flatMap(([entity, x]) => (off(x) ? [`${entity}:${x.id}`] : [])));
+  const add = (by: Named, gone: Named) => out.set(`${keyOf(by)} ${keyOf(gone)}`, { ...by, gone });
+  const look = (by: Named[], names: string[]) => {
+    for (const name of by.length ? new Set(names) : []) {
+      const x = before(name), left = x && !hidden.has(keyOf(x.is)) && (after(name)?.seen ?? 0) < x.seen;
+      if (left) for (const b of by) if (keyOf(b) !== keyOf(x.is)) add(b, x.is);
+    }
+  };
+  for (const [entity, x] of pages) {
+    const by = { entity, id: x.id, title: x.title };
+    if (off(x)) add(by, { entity: 'settings', id: 'locales' });
+    for (const id of lists.get(`${entity}:${x.id}`) ?? []) if (was.sections.has(id) && !is.sections.has(id)) add(by, { entity: 'section', id });
+    look([by], [...namesOf('fields' in x ? [x.fields, x.seo] : x.seo), ...('parent' in x && x.parent ? [`page:${x.parent}`] : [])]);
+  }
+  const shows = new Map<string, Named[]>();
+  for (const [entity, x] of pages) for (const id of x.sections) shows.set(id, [...(shows.get(id) ?? []), { entity, id: x.id, title: x.title }]);
+  for (const [id, html] of is.sections) look(shows.get(id) ?? [], namesIn(html));
+  for (const [id, c] of is.components) look([{ entity: 'component', id, title: c.description }], namesIn(c.html));
+  for (const [id, t] of is.types) look([{ entity: 'type', id, title: t.name }], [t.card, t.template].flatMap((c) => (c ? [`component:${c}`] : [])));
+  for (const [id, f] of is.forms) look([{ entity: 'form', id }], f.fields.flatMap((x) => (x.optionsFrom ? [`type:${x.optionsFrom.type}`] : [])));
+  for (const [id, items] of is.menus) look([{ entity: 'menu', id }], linksOf(items));
+  for (const r of is.redirects) if (!r.auto) look([{ entity: 'redirect', id: r.from }], [`link:${r.to}`]);
+  for (const [id, text] of textsOf(is.settings)) look([{ entity: 'settings', id }], MENUS[id] ? (text === MENUS[id] ? [] : [`menu:${text}`]) : namesIn(text));
+  return [...out.values()];
 }

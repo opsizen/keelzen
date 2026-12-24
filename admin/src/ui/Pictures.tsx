@@ -21,8 +21,8 @@ export const fileName = (path: string) => { const n = path.replace(/[?#].*$/, ''
 /** What stands for a file: the picture itself, the first picture of a video, or the kind of the file. */
 export function Thumb({ m }: { m: MediaItem }) {
   const { slug } = useSite();
-  // A small picture of its own would be made for it, so only a big one gets one.
-  if (m.mime.startsWith('image/')) return <img src={isRaster(m.mime) && (m.width ?? 0) > 480 ? siteMedia(variantUrl(m.sha, 480, 'webp'), slug) : draftSrc(m, slug)} alt="" loading="lazy" decoding="async" />;
+  // A small picture of its own would be made for it, so only a big one gets one. Light may come through every kind but a photo.
+  if (m.mime.startsWith('image/')) return <img className={m.mime === 'image/jpeg' ? undefined : 'clear'} src={isRaster(m.mime) && (m.width ?? 0) > 480 ? siteMedia(variantUrl(m.sha, 480, 'webp'), slug) : draftSrc(m, slug)} alt="" loading="lazy" decoding="async" />;
   if (isVideo(m.mime)) return <span className="film"><video src={draftSrc(m, slug) + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" /><Icon name="play" size={20} /></span>;
   return <span className="file"><Icon name="page" size={28} />{m.mime.split('/')[1]!.replace(/\+.*/, '').toUpperCase()}</span>;
 }
@@ -76,8 +76,8 @@ export function useDrop(take: ((files: File[]) => void) | undefined): [boolean, 
 }
 
 /** `askAlt`: ask for the description of the picture before it is used. `types`: MIME types that fit (default: every picture). `url`: the address of
- *  a picture on another website may be used too. */
-export function MediaPicker({ onPick, onClose, askAlt, types, locale, url }: { onPick: (p: Picked) => void; onClose: () => void; askAlt?: boolean; types?: string[]; locale?: string; url?: boolean }) {
+ *  a picture on another website may be used too. `ground`: the colour that the picture will stand on, so that a light one can be seen. */
+export function MediaPicker({ onPick, onClose, askAlt, types, locale, url, ground }: { onPick: (p: Picked) => void; onClose: () => void; askAlt?: boolean; types?: string[]; locale?: string; url?: boolean; ground?: string }) {
   const t = useT();
   const s = useSession();
   const site = useSite();
@@ -109,7 +109,7 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale, url }: { o
   // In the body, not in the form that holds the field: Enter in the search must not send that form.
   return createPortal(
     <FormModal wide dirty={!!askAlt && !!chosen && alt !== altOf(chosen)} title={t('pic.title')} onClose={onClose} errs={errs} start={url && <button type="button" className="link" aria-expanded={elsewhere} onClick={() => setElsewhere((x) => !x)}>{t('pic.elsewhere')}</button>} footer={askAlt && chosen && <Btn kind="pri" onClick={() => onPick({ src: chosen.src, alt: alt.trim() })}>{t('pic.insert')}</Btn>}>
-      <div className={'stack takes' + (over ? ' over' : '')} {...drop}>
+      <div className={'stack takes' + (over ? ' over' : '')} style={onGround(ground)} {...drop}>
         <div className="row wrap">
           <label className="find-in grow"><Icon name="search" size={16} /><input type="search" placeholder={t('media.find')} aria-label={t('media.find')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
           {can && <>
@@ -125,15 +125,16 @@ export function MediaPicker({ onPick, onClose, askAlt, types, locale, url }: { o
     </FormModal>, document.body);
 }
 
-/** `url`: a picture on another website may be used too. `required`: it can be changed but not removed. */
-export function PictureInput({ value, onChange, onPick, url, required, types, label, readOnly }: { value: string; onChange: (v: string) => void; onPick?: (p: Picked) => void; url?: boolean; required?: boolean; types?: string[]; label: string; readOnly?: boolean }) {
+const onGround = (ground: string | undefined) => (ground ? { '--ground': ground } as React.CSSProperties : undefined);
+/** `url`: a picture on another website may be used too. `required`: it can be changed but not removed. `ground`: as in MediaPicker. */
+export function PictureInput({ value, onChange, onPick, url, required, types, label, readOnly, ground }: { value: string; onChange: (v: string) => void; onPick?: (p: Picked) => void; url?: boolean; required?: boolean; types?: string[]; label: string; readOnly?: boolean; ground?: string }) {
   const t = useT();
   const site = useSite();
   const [open, setOpen] = useState(false);
   const thumb = /^(\/media\/|https:\/\/)./.test(value);
   const inner = thumb ? <img src={siteMedia(value, site.slug)} alt="" /> : <Icon name="image" size={22} />;
   return (
-    <div className="row pic">
+    <div className="row pic" style={thumb ? onGround(ground) : undefined}>
       {readOnly ? <span className="mid pic-thumb">{inner}</span> : <button type="button" className="mid pic-thumb" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(true)}>{inner}</button>}
       <div className="stack pic-b">
         {value && <span className="sub mono ellipsis" title={value}>{value.startsWith('/media/') ? fileName(value) : value}</span>}
@@ -142,7 +143,7 @@ export function PictureInput({ value, onChange, onPick, url, required, types, la
           {value && !required && <Btn small kind="ghost" aria-label={t('common.removeOf', { name: label })} onClick={() => onChange('')}>{t('common.remove')}</Btn>}
         </div>}
       </div>
-      {open && <MediaPicker types={types} url={url} onClose={() => setOpen(false)} onPick={(p) => { setOpen(false); onChange(p.src); onPick?.(p); }} />}
+      {open && <MediaPicker types={types} url={url} ground={ground} onClose={() => setOpen(false)} onPick={(p) => { setOpen(false); onChange(p.src); onPick?.(p); }} />}
     </div>
   );
 }

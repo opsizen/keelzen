@@ -96,8 +96,8 @@ for this website and this address, and can never do more than you may.
 - *"We open at nine on Saturdays now. Show me the opening hours on the website and prepare the change."*
 - *"Read the page about our services and make the first paragraph shorter. Show me the text before you save it."*
 
-Then open the admin. At the top it says how many changes are not live yet; **Publish** beside it lists each one with the old and the new
-text, and an arrow that takes it back. When it looks right, publish.
+Then open the admin. At the top, on a phone at the foot, it says how many changes are not live yet; **Publish** beside it lists each one
+with the old and the new text, and an arrow that takes it back. When it looks right, publish.
 
 ## End the access
 

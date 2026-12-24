@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
 import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Page, type Seo } from '../core/schema.js';
-import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, sectionCopy, type Op } from '../core/html/ops.js';
+import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, sectionCopy, titleIn, type Op } from '../core/html/ops.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
@@ -160,7 +160,8 @@ define({
     const p = mustPage(ctx, input.id);
     ctx.site.deletePage(ctx.actor.name, p.id);
     const removed: string[] = [];
-    if (!input.keepSections) for (const s of p.sections) if (!ctx.site.sectionUsers(s).length) { ctx.site.deleteSection(ctx.actor.name, s); removed.push(s); }
+    const usersOf = ctx.site.sectionUsers();
+    if (!input.keepSections) for (const s of p.sections) if (!usersOf(s).length) { ctx.site.deleteSection(ctx.actor.name, s); removed.push(s); }
     return { deleted: p.id, sectionsDeleted: removed };
   },
 });
@@ -209,10 +210,12 @@ function sectionToChange(ctx: RunCtx, id: string, known: string | undefined): st
 
 define({
   name: 'sections.list', title: 'List sections', scope: 'read',
+  description: 'Every section of the draft with what shows it (usedBy) and its title: its first heading, else its first words (left out when it has no text). With page only the ids of that page, in their order.',
   input: o({ page: idStr.optional() }),
   run(ctx, input) {
     if (input.page) return { sections: mustPage(ctx, input.page).sections };
-    return { sections: ctx.site.sectionIds().map((id) => ({ id, usedBy: ctx.site.sectionUsers(id) })) };
+    const usersOf = ctx.site.sectionUsers();
+    return { sections: ctx.site.sectionIds().map((id) => ({ id, title: titleIn(ctx.site.section(id)!), usedBy: usersOf(id) })) };
   },
 });
 
@@ -223,7 +226,7 @@ define({
   run(ctx, input) {
     const html = ctx.site.section(input.id);
     if (html === undefined) fail('section_not_found', `No section "${input.id}".`, 'List sections with sections.list.', 'id');
-    return { id: input.id, html, version: versionOf(html!), outline: outline(html!), usedBy: ctx.site.sectionUsers(input.id) };
+    return { id: input.id, html, version: versionOf(html!), outline: outline(html!), usedBy: ctx.site.sectionUsers()(input.id) };
   },
 });
 

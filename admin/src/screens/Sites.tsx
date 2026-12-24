@@ -2,14 +2,14 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useTyped } from '../lib/editing';
-import { useSession } from '../lib/session';
+import { useSession, type SiteName } from '../lib/session';
 import { siteHref } from '../lib/router';
 import { useI18n } from '../i18n';
 import { addressFor, htmlPattern, slugify } from '../../../src/core/util';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, useAction, useConfirm, useLoad } from '../ui/kit';
 
-interface SiteRow { slug: string; name: string; createdAt: string; domains: string[] }
+interface SiteRow extends SiteName { createdAt: string }
 
 export default function Sites() {
   const { t, fmt } = useI18n();
@@ -40,7 +40,7 @@ export default function Sites() {
                     <td><a className="row" href={siteHref(x.slug)}><span className="site-mark small">{x.name.slice(0, 1).toUpperCase()}</span><span className="grow"><b>{x.name}</b><span className="sub block">{x.slug}</span></span></a></td>
                     <td>
                       <div className="row wrap">
-                        {x.domains.map((d) => (
+                        {[...x.domains].sort((a, b) => Number(b === x.primaryDomain) - Number(a === x.primaryDomain)).map((d) => (
                           <span className="tag" key={d}>{d}{s.can('site.domains.remove') && <button type="button" aria-label={t('common.removeOf', { name: d })} onClick={() => removeDomain(x, d)}><Icon name="x" size={13} /></button>}</span>
                         ))}
                         {s.can('site.domains.add') && <Btn small icon="plus" onClick={() => setDomainFor(x)}>{t('sites.addDomain')}</Btn>}

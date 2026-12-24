@@ -101,7 +101,7 @@ export function businessLd(d: SiteData, origin: string, locale: string) {
     '@id': origin + '/#business',
     name: s.name,
     legalName: b.legalName,
-    description: pick(s.description, locale, s.defaultLocale) || undefined,
+    description: pick(s.description, locale, s) || undefined,
     url: origin + '/',
     logo: absUrl(origin, mediaSrc(d, s.logo.src ?? '')),
     image: absUrl(origin, mediaSrc(d, s.seo.image ?? s.logo.src ?? '')),
@@ -264,7 +264,7 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
   const fullTitle = seo.title ?? (isHome && route.kind === 'page' ? (title === s.name ? s.name : `${s.name} | ${title}`) : titleFrom(s.seo.titleTemplate, title, s.name));
   // Before the header is rendered: its logo is no picture of the page.
   const picture = sharePicture(ctx, opts.origin, [seo.image, article?.parts.cover, s.seo.image]);
-  const description = seo.description ?? summary ?? pick(s.description, route.locale, s.defaultLocale);
+  const description = seo.description ?? summary ?? pick(s.description, route.locale, s);
   const jsonld: unknown[] = [businessLd(d, opts.origin, route.locale)];
   if (isHome) jsonld.push({ '@context': 'https://schema.org', '@type': 'WebSite', name: s.name, url: opts.origin + route.path, inLanguage: route.locale });
   if (ctx.crumbs.length >= 2) jsonld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: ctx.crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: opts.origin + c.path })) });

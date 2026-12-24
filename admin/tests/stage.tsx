@@ -8,6 +8,7 @@ import { replaceRoute } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import type { ItemType } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { unknown, type UsedBy } from '../src/ui/useTakeBack';
 
 type Answers = Record<string, unknown>;
 interface Stage { settings?: Record<string, unknown>; domains?: string[]; types?: ItemType[]; answers?: Answers; scopes?: any[]; without?: string[]; route?: string; locale?: string }
@@ -29,6 +30,11 @@ export async function batch(call: (name: string, input: any) => Promise<any>, { 
 export function refuseStale(revs: Revision[], { ifUnchanged: seen }: any): void {
   const newer = revs.filter((r) => r.id > seen.revision && seen.records.includes(`${r.entity}:${r.entityId}`));
   if (newer.length) throw new ApiError({ code: 'changed_since', message: 'no', data: { newer } });
+}
+
+/** The server refuses a batch that takes away what something else uses by now, unless the batch names that. */
+export function refuseUsed(uses: UsedBy[], { ifUnchanged: seen }: any): void {
+  if (unknown(uses, seen.uses).length) throw new ApiError({ code: 'used_elsewhere', message: 'no', data: { uses } });
 }
 
 /** An answer that is a function gets the input. An answer that a command changes: write to `answers`, which is this very object. */

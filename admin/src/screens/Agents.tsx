@@ -1,6 +1,7 @@
 // Assistants and keys: which apps and programs may work on this website, what each may do, what it did last, and the button that ends it. A page of
 // its own leads through connecting ChatGPT, Claude or another program. For whoever looks for a mistake: the log of every command.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { liveUrl } from '../lib/address';
 import { api, SCOPES, type Scope } from '../lib/api';
 import { useTyped } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
@@ -147,7 +148,7 @@ function Connect({ way, made, newKey, apps, look }: { way?: Way; made?: string; 
   const here = location.origin;
   const { domains } = site.info!;
   const signIn = tab !== 'other';
-  const known = [...new Set([here, ...domains.slice(0, 1).map((d) => `https://${d}`)])];
+  const known = [...new Set([here, ...(domains.length ? [liveUrl(site.info, '')] : [])])];
   // Who signs in names no site, so a domain of this site goes first; and their servers open the address, not this computer.
   const origins = signIn && known.length > 1 && !isPublic(here) ? known.slice(1) : known;
   const [picked, setOrigin] = useState('');

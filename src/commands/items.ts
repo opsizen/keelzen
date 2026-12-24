@@ -85,7 +85,7 @@ const summary = (ctx: RunCtx, e: Entry) => ({ ...e, path: buildUrlTable(ctx.site
 
 define({
   name: 'types.list', title: 'List item types', scope: 'read',
-  description: 'In their order, with the number of entries. usedOn: the pages, and the pages of entries, whose sections show entries of the type: as a list, through a component or card, or as the choices of a form; those with only a form come last. sections names the sections on each. Empty: no section shows it; the page of an entry and the template of its type do not count.',
+  description: 'In their order, with the number of entries. usedOn: the pages, and the pages of entries, whose sections show entries of the type: as a list, through a component or card, or as the choices of a form; those with only a form come last and say form:true. sections names the sections on each, status says whether it is public. Empty: no section shows it; the page of an entry and the template of its type do not count.',
   input: o({}),
   run(ctx) {
     const d = ctx.site.loadDraft();

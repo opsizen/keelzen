@@ -62,6 +62,13 @@ describe('colours', () => {
     for (const [, rule] of css.matchAll(/\.tbl[^{}]*\{([^}]*)\}/g)) expect(rule).not.toContain('--bg');
     for (const ground of ['surface', 'surface-2']) expect(light[ground]).not.toBe('#f7f4ee');
   });
+  it('behind a picture that light comes through are two greys: a white and a black logo read on both, any other on one of them', () => {
+    const greys = [...new Set(/--clear:([^;]+);/.exec(css)![1]!.match(/#[0-9a-f]{6}/g))];
+    expect(greys).toHaveLength(2);
+    for (const grey of greys) for (const logo of [white, '#000000']) expect(contrastRatio(logo, grey), `${logo} on ${grey}`).toBeGreaterThan(2.6);
+    expect(contrastRatio(greys[0]!, greys[1]!)).toBeGreaterThan(2);
+    for (const [name, rule] of [['src/styles/parts.css', /\.diff img\{[^}]*var\(--clear\)/], ['src/ui/Pictures.css', /img\.clear\{[^}]*var\(--ground,var\(--clear\)\)/], ['src/screens/Media.css', /\.file-v img\{[^}]*var\(--clear\)/]] as const) expect(file(name)).toMatch(rule);
+  });
   it.each([['light', light], ['dark', { ...light, ...dark }]])('small text has a contrast of 4.5:1 or better (%s)', (_, c) => {
     const pairs = [
       ['on-keel', 'keel'], ['on-keel', 'keel-2'], ['keel-t', 'keel-soft'], ['on-signal', 'signal'],

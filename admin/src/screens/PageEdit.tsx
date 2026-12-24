@@ -8,7 +8,6 @@ import type { Issue } from '../lib/issues';
 import { langName } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
 import { isAbout } from '../lib/log';
-import { partName } from '../lib/own';
 import { go, siteHref } from '../lib/router';
 import { copyOf, isHidden, layout, nameOf, sourcesOf, type Stored } from '../lib/sections';
 import { editsFit, textPatch } from '../lib/sectionText';
@@ -22,7 +21,7 @@ import { useUndoBar } from '../ui/UndoBar';
 import { PageDetails, pageForm, pagePatch, type PageFull } from './PageDetails';
 import { PageView } from './PageView';
 import { TranslatePage } from './PageDialogs';
-import { changesIn, groupsOf, SectionPanel, type Work } from './SectionEditor';
+import { changesIn, groupsOf, SectionPanel, useSourceName, type Work } from './SectionEditor';
 import { SectionList, SectionMenu, type SectionAct, type SectionRow } from './SectionList';
 import { loc, moveItem, type Localized, type PageSummary } from './shared';
 import './PageEdit.css';
@@ -129,15 +128,16 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     if (!room) window.scrollTo({ top: 0 });
   };
 
-  const rows = useMemo<SectionRow[]>(() => p.sections.map((sid) => {
+  const sourceName = useSourceName(useMemo(() => Object.values(sections).flatMap((x) => (x ? sourcesOf(x.html) : [])), [sections]));
+  const rows = useMemo<SectionRow[]>(() => p.sections.map((sid, i) => {
     const html = sections[sid]?.html;
     const from = html === undefined ? undefined : sourcesOf(html)[0];
-    const name = (html !== undefined && nameOf(groupsOf(html))) || (from?.kind === 'list' ? partName(t, site.types?.find((x) => x.id === from.name)?.name ?? from.name) : from?.kind === 'form' ? t('sections.fromForm', { name: from.name }) : from?.kind === 'business' ? t('nav.business') : sid);
+    const name = (html !== undefined && nameOf(groupsOf(html))) || (from ? sourceName(from) : t('sections.nr', { nr: i + 1 }));
     return {
       id: sid, name, hidden: html !== undefined && isHidden(html), missing: html === undefined, shared: (sections[sid]?.usedBy?.length ?? 1) > 1,
       unsaved: changesIn(work[sid]) > 0, change: changes.find((c) => c.key === `section:${sid}`),
     };
-  }), [p.sections, sections, work, changes, site.types, t]);
+  }), [p.sections, sections, work, changes, sourceName, t]);
   const at = rows.findIndex((r) => r.id === open);
   const row = rows[at];
   const shown = useMemo(() => p.sections.flatMap((sid) => { const x = work[sid]?.base ?? sections[sid]; return x ? [{ id: sid, name: rows.find((r) => r.id === sid)!.name, groups: groupsOf(x.html) }] : []; }), [p.sections, sections, rows]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -311,7 +311,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
       <div className="stack pe-b">
         {row ? (
           row.missing || !sections[row.id] ? <section className="box stack sec">{head}<Empty icon="layers" title={t('sections.missing')}>{t('sections.missingHint')}</Empty></section>
-            : <SectionPanel key={row.id} id={row.id} head={head} stored={sections[row.id]!} work={work[row.id]} readOnly={!canText} targets={targets} error={errors[row.id]} issues={issues} stops={stops.length > 0} also={titlesOf(sections[row.id])} goTo={goTo}
+            : <SectionPanel key={row.id} id={row.id} head={head} stored={sections[row.id]!} work={work[row.id]} readOnly={!canText} targets={targets} error={errors[row.id]} issues={issues} stops={stops.length > 0} also={titlesOf(sections[row.id])} sourceName={sourceName} goTo={goTo}
               onEdit={(k, v) => put(row.id, (w) => ({ ...w, edits: { ...w.edits, [k]: v } }))} onCode={(code) => put(row.id, (w) => ({ ...w, code }))} onView={(to) => void view(row.id, to)} onField={(k) => setField(k ? { id: row.id, key: k } : undefined)} />
         ) : (
           <>

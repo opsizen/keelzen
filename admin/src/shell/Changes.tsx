@@ -2,6 +2,7 @@
 // What was taken back stays in its place, so that nothing moves under the finger, and can be put back there. The screen behind reads it again.
 // The list can be a minute old: when somebody saved the same thing since, nothing is taken back, and the fresh list comes with who that was.
 import { useEffect, useMemo, useState } from 'react';
+import { liveUrl } from '../lib/address';
 import { ApiError } from '../lib/api';
 import { useSiteFmt } from '../lib/fmt';
 import type { Rec } from '../lib/details';
@@ -15,7 +16,6 @@ import { Btn, ErrorBox, Icon, useConfirm, useToast } from '../ui/kit';
 import { Drawing, SidePanel, useSaid } from '../ui/parts';
 import { Pieces, rowKey, Story, useMayUndo } from '../ui/Pieces';
 import { stepBack, useTakeBack, type Step } from '../ui/useTakeBack';
-import { liveUrl } from './Shell';
 
 /** Until the screen behind has read everything again it is empty; its height stays meanwhile, so that it does not jump to its top. */
 function holdPlace() {
@@ -36,7 +36,7 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const said = useSaid();
   const may = useMayUndo();
   const live = useLive();
-  const takeBack = useTakeBack(() => { holdPlace(); return site.renew(); });
+  const takeBack = useTakeBack(() => { holdPlace(); return site.renew(); }, ['panel.meanwhile', 'panel.meanwhile.you', 'panel.meanwhile.old']);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -83,10 +83,11 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
     if ((await takeBack(steps, { revision: live.revisions[0]?.id ?? 0, live: pending?.live })) === 'late') setWas(seen());
     setBusy(false);
   };
-  // One after the other, the newest first, so that nothing is taken away while another change still needs it.
+  // One after the other, the newest first, so that nothing is taken away while another change still needs it. Sections come last: a page that went
+  // before them still lists them, and has them again when it is put back.
   const undo = (...all: Change[]) => {
-    const list = all.filter((c) => may(c) && !goneOf(c));
-    return work(list.some((c) => closes(c, 'added', c.patch)), list.map((c) => stepBack(live.revisions, c.undo ?? [], c.patch, true, (r) => {
+    const last = (c: Change) => Number(c.area === 'section'), list = all.filter((c) => may(c) && !goneOf(c)).sort((a, b) => last(a) - last(b));
+    return work(list.some((c) => closes(c, 'added', c.patch)), list.map((c) => stepBack(live.revisions, c, c.undo ?? [], c.patch, true, (r) => {
       // What came back along with it, like a section that somebody else had deleted, goes with it again.
       const by = c.patch ? [] : r.revision && [r.revision, ...[...(r.with ?? []), ...(r.along ?? []).filter((x) => x.change === 'create')].map((x) => x.revision)];
       if (by) setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]); else toast(t('undo.already'), 'info');
@@ -94,11 +95,11 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   };
   const putBack = (c: Change) => {
     const { by } = goneOf(c)!;
-    return work(closes(c, 'removed', c.again), [stepBack(live.revisions, by, c.again, false, () => setGone((x) => x.filter((y) => y.change.key !== c.key)))]);
+    return work(closes(c, 'removed', c.again), [stepBack(live.revisions, c, by, c.again, false, () => setGone((x) => x.filter((y) => y.change.key !== c.key)))]);
   };
   const undone = (c: Change) => (goneOf(c) ? () => void putBack(c) : undefined);
   const since = (c: Change) => !!was && (!was.has(c.key) || was.get(c.key) !== c.at);
-  const url = liveUrl(site.info?.domains ?? [], live.viewed);
+  const url = liveUrl(site.info, live.viewed);
   if (done || (!n && live.live && !gone.length)) {
     return (
       <SidePanel title={t(done ? 'panel.doneTitle' : 'state.live')} sub={live.live && said('panel.last', live.live.who, { when: fmt.relative(live.live.createdAt) })} onClose={onClose}>

@@ -1,5 +1,5 @@
 // Platform gaps found while building a whole site through MCP only (G1–G16): each test proves the workaround is gone.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { exportSite } from '../src/export/static.js';
@@ -364,6 +364,18 @@ describe('G15 G16 lists, paging, map', () => {
     const { html } = await publishAndGet(env, '/menu');
     expect(html).toContain('<li class="kz-price-row"><span>Polish change<small>Hands / feet</small></span><span class="kz-amount">$7 / $13</span></li>');
     expect(html).toContain('<span class="kz-amount">+$5 &amp; up</span>');
+  });
+
+  it('sections.list names who uses each section, and reads the pages and entries once for all of them', async () => {
+    env = await makeEnv();
+    for (const slug of ['about', 'team', 'prices']) await page(env, slug, '');
+    await env.ok('pages.update', { id: 'team', sections: ['team-s', 'about-s'] });
+    const reads = (['pages', 'entries'] as const).map((x) => vi.spyOn(env!.platform.site('demo'), x));
+    const { sections } = await env.ok('sections.list');
+    expect(reads.map((x) => x.mock.calls.length)).toEqual([1, 1]);
+    expect(Object.fromEntries(sections.map((x: any) => [x.id, x.usedBy]))).toMatchObject({ 'about-s': ['page:about', 'page:team'], 'team-s': ['page:team'], 'prices-s': ['page:prices'] });
+    expect((await env.ok('sections.get', { id: 'about-s' })).usedBy).toEqual(['page:about', 'page:team']);
+    expect((await env.ok('pages.delete', { id: 'team' })).sectionsDeleted).toEqual(['team-s']);
   });
 
   it('entries.list pages with limit/offset; map slot has a link mode without an iframe', async () => {

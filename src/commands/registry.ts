@@ -163,9 +163,10 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
   return cmd.write && site && !locked ? ctx.platform.withLock(site.slug, run) : run();
 }
 
+const named = o({ entity: z.string(), id: z.string(), title: z.string().optional() });
 define({
   name: 'batch', title: 'Run several commands in order', scope: 'read', write: true, openWorld: true,
-  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes. ifUnchanged: what you go by when others edit too. No op runs (changed_since, with who and when in data) when one of records was saved after revision, the newest one that you have read (revisions.list), or when another version is live than live. Send it with whatever would replace the work of others, like revisions.revert with force.',
+  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes. ifUnchanged: what you go by when others edit too. No op runs (changed_since, with who and when in data) when one of records was saved after revision, the newest one that you have read (revisions.list), or when another version is live than live. With undoes (the ids that revisions.revert gets in ops) no op runs either (used_elsewhere, with uses in data) when something that goes away with them is used by now on a page, in a menu or elsewhere, and uses does not name that; and none runs when one of them cannot be taken back. Send it with whatever would replace the work of others, like revisions.revert with force.',
   input: o({
     ops: z.array(o({ cmd: z.string().min(1), input: z.unknown().optional() })).min(1).max(200),
     stopOnError: z.boolean().default(true),
@@ -173,6 +174,9 @@ define({
       revision: z.number().int().min(0),
       records: z.array(z.string().regex(/^[a-z]+:./s)).max(5000).describe('"<entity>:<entityId>" as in revisions.list, like "section:home-hero", or one of the settings, like "settings:business.hours"'),
       live: z.number().int().positive().nullable().optional().describe('live of publish.pending'),
+      undoes: z.array(z.number().int().positive()).max(5000).optional().describe('Every revision that ops take back'),
+      patches: z.array(z.record(z.string(), z.unknown())).max(100).optional().describe('Every patch that ops send to site.update, checked like undoes: a language that goes off is named with its pages and entries'),
+      uses: z.array(named.extend({ gone: named })).max(5000).optional().describe('What may lose something with them: uses of the error, or of revisions.get'),
     }).optional(),
   }),
   example: { ops: [{ cmd: 'site.get', input: {} }, { cmd: 'pages.list', input: {} }] },
@@ -182,7 +186,7 @@ define({
       if (child?.name === 'batch') throw new KzError('batch_nested', 'Batches cannot be nested.', 'Put all commands in one ops array.', 'ops');
       if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, ctx.actor.app || ctx.actor.session ? widerScope(ctx.actor, child.scope) : `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
     }
-    if (input.ifUnchanged) checkSeen(ctx.site, input.ifUnchanged);
+    if (input.ifUnchanged) checkSeen(ctx.site, ctx.actor, input.ifUnchanged);
     const results: ({ cmd: string } & Result)[] = [];
     const batch = { steps: [] };
     for (const op of input.ops) {

@@ -1,7 +1,7 @@
 // Validate, preview, publish, rollback, history. Drafts are the default; nothing goes live until publish.
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
-import { bodyOf, changeOf, decode, isUndone, laterThan, revertRevisions, revision, sameStep, scopeFor, undo, type Reverted, type RevisionRow } from '../core/undo.js';
+import { bodyOf, changeOf, decode, isUndone, laterThan, nowOf, revertRevisions, revision, sameStep, scopeFor, undo, usesLost, type Reverted, type RevisionRow } from '../core/undo.js';
 import { hasOriginal } from '../core/originals.js';
 import { REVISIONS } from '../core/db-schema.js';
 import { fail } from '../core/errors.js';
@@ -31,7 +31,8 @@ define({
 define({
   name: 'preview.render', title: 'Render a page of the draft or the live site', scope: 'read',
   description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; as:"visitor" (or asVisitor:true) leaves these out and shows what visitors get after a publish, and as:"live" shows the published version, to compare with (not_published before the first publish). Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
-  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), as: z.enum(PREVIEWS).optional().describe('Default: draft'), asVisitor: z.boolean().default(false).describe('The same as as:"visitor"') }),
+  input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), as: z.enum(PREVIEWS).optional().describe('Default: draft'), asVisitor: z.boolean().default(false).describe('The same as as:"visitor"'),
+    uncut: z.boolean().default(false).describe('For programs that show the page. Without it, HTML of more than 60,000 characters ends there with <!-- truncated -->') }),
   example: { path: '/services' },
   run(ctx, input) {
     const shown = previewData(ctx.site, input.as ?? (input.asVisitor ? 'visitor' : 'draft'))
@@ -40,7 +41,7 @@ define({
     if (res.type === 'redirect') return { status: res.status, location: res.location };
     if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };
     const html = input.full ? res.html : (/<main id="main">([\s\S]*)<\/main>/.exec(res.html)?.[1] ?? '');
-    return { status: res.status, warnings: res.warnings, bytes: res.html.length, html: html.length > 60_000 ? html.slice(0, 60_000) + '\n<!-- truncated -->' : html };
+    return { status: res.status, warnings: res.warnings, bytes: res.html.length, html: html.length > 60_000 && !input.uncut ? html.slice(0, 60_000) + '\n<!-- truncated -->' : html };
   },
 });
 
@@ -209,12 +210,12 @@ function bodiesOf(ctx: RunCtx, r: RevisionRow): { before: string | null; after: 
 
 define({
   name: 'revisions.get', title: 'Read a revision', scope: 'read',
-  description: 'One draft change with the record before and after it (null: it was not there), whether it is undone already, the later changes of the record that revisions.revert would refuse to lose, and the other revisions of the same command.',
-  input: o({ id: z.number().int().positive() }),
+  description: 'One draft change with the record before and after it and as it is now (null: it was not there), whether it is undone already, the later changes of the record that revisions.revert would refuse to lose, and the other revisions of the same command. uses: what would stay without something that goes away when this revision, and those in with, are taken back: another page than the one where the section was made that shows it by now, a menu that leads to the page.',
+  input: o({ id: z.number().int().positive(), with: z.array(z.number().int().positive()).max(500).optional().describe('As in revisions.revert; for uses') }),
   run(ctx, input) {
     const r = revision(ctx.site, input.id);
     const view = revisionView(ctx);
-    return { ...view(r), ...bodiesOf(ctx, r), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(view), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(view) };
+    return { ...view(r), ...bodiesOf(ctx, r), now: bodiesOf(ctx, { ...r, after: nowOf(ctx.site, r) }).after, uses: usesLost(ctx.site, ctx.actor, [r.id, ...(input.with ?? [])]), undone: isUndone(ctx.site, r), newer: isUndone(ctx.site, r) ? [] : laterThan(ctx.site, r).map(view), sameCommand: sameStep(ctx.site, r).filter((x) => x.id !== r.id).map(view) };
   },
 });
 

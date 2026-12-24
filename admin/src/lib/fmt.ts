@@ -55,7 +55,7 @@ export function useToday(): { hours?: string; line?: string; gone?: boolean } | 
   const site = useSite();
   const live = useLiveMaybe();
   const st = site.info!.settings, { business } = factsOf(st);
-  const lineOf = ({ announcement: a }: ReturnType<typeof factsOf>) => (a && !(a.until && Date.parse(a.until) <= Date.now()) ? pick(a.text, site.locale, st.defaultLocale) : '');
+  const lineOf = ({ announcement: a }: ReturnType<typeof factsOf>) => (a && !(a.until && Date.parse(a.until) <= Date.now()) ? pick(a.text, site.locale, st) : '');
   const stored = lineOf(factsOf(st)), was = live?.pending?.live && live.changes.find((c) => c.key === 'settings:line')?.patch;
   const line = stored || (was ? lineOf(factsOf(mergePatch(st, was))) : '');
   const now = openNow(business, zoneOf(st));

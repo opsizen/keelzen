@@ -6,8 +6,16 @@ import { siteFile } from './api';
 import type { Face } from './look';
 import type { TextGroup } from './sectionText';
 
-/** What preview.render puts at the end of a long answer. */
-export const CUT = '<!-- truncated -->';
+/** The HTML of a page of the draft, or as visitors get it with the next publish or have it now (`as`), however long it is. Whatever in the admin needs a page reads it here. undefined: the address leads to none. */
+export async function pageHtml(call: <T>(name: string, input: Record<string, unknown>) => Promise<T>, path: string, as?: 'visitor' | 'live'): Promise<string | undefined> {
+  for (let at = path, steps = 0; steps < 5; steps++) {
+    const r = await call<{ html?: string; location?: string }>('preview.render', { path: at, full: true, uncut: true, ...(as ? { as } : {}) });
+    if (!r.location?.startsWith('/')) return r.html;
+    at = r.location;
+  }
+  return undefined;
+}
+
 /** The windows that a page is shown in: a computer and a phone. */
 export const WINDOWS = { wide: [1440, 900], phone: [390, 780] } as const;
 export type Window = keyof typeof WINDOWS;
@@ -33,16 +41,11 @@ export const ownPictures = (css: string, site: string) => css.replace(/(["'(\s])
 
 /** A page in parts: its stylesheet, the fonts of the site in it, which `loadFaces` loads, and its body without anything that runs. */
 export interface StillPage { css: string; faces: Face[]; body: HTMLElement; lang: string }
-/** An answer of preview.render as such a page, with the address of its site in the address of every file. `main`: from a second answer when the first one was cut. */
-export function stillPage(html: string, site: string, main?: string): StillPage {
+/** The HTML of a page as such a page, with the address of its site in the address of every file. */
+export function stillPage(html: string, site: string): StillPage {
   let css = '';
-  const plain = (x: string) => x.replace(CUT, '').replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, rules: string) => { css += rules + '\n'; return ''; }).replace(TAG, (tag) => tag.replace(/\sstyle=/g, ' data-style='));
-  const doc = new DOMParser().parseFromString(plain(html), 'text/html');
-  if (main !== undefined) {
-    let el = doc.querySelector('main');
-    if (!el) { el = doc.createElement('main'); doc.body.append(el); }
-    el.innerHTML = plain(main);
-  }
+  const plain = html.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, rules: string) => { css += rules + '\n'; return ''; }).replace(TAG, (tag) => tag.replace(/\sstyle=/g, ' data-style='));
+  const doc = new DOMParser().parseFromString(plain, 'text/html');
   for (const el of doc.querySelectorAll('script,link,template,object,embed,.kz-skip')) el.remove();
   for (const el of doc.querySelectorAll('iframe')) for (const name of ['src', 'srcdoc']) el.removeAttribute(name);
   for (const el of doc.querySelectorAll('video,audio')) { el.removeAttribute('autoplay'); el.setAttribute('preload', 'none'); }
@@ -54,6 +57,40 @@ export function stillPage(html: string, site: string, main?: string): StillPage 
   }
   const faces = [...css.matchAll(FACE)].map((m): Face => ({ family: said(m[0], 'font-family') ?? '', src: m[1]!, weight: said(m[0], 'font-weight') ?? '400', style: said(m[0], 'font-style') ?? 'normal', range: said(m[0], 'unicode-range') }));
   return { css: ownPictures(css.replace(FACE, ''), site), faces, body: doc.body, lang: doc.documentElement.lang };
+}
+
+/**
+ * What the logo stands on at the top of a page, as a colour: the nearest ground around it, which only the stylesheet of the site knows. A header
+ * without one lets the page behind it through; then its writing tells whether that is dark. undefined: this browser cannot say.
+ */
+export async function logoGround(page: StillPage): Promise<string | undefined> {
+  const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const top = page.body.querySelector('.kzh');
+  if (!paint || !top) return undefined;
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  Object.assign(frame.style, { position: 'fixed', insetInlineStart: '-9999px', top: '0', width: `${WINDOWS.wide[0]}px`, height: '200px', visibility: 'hidden' });
+  frame.srcdoc = '<!doctype html><html><head></head><body></body></html>';
+  try {
+    await new Promise((loaded) => { frame.onload = loaded; document.body.append(frame); });
+    const doc = frame.contentDocument!, view = doc.defaultView as globalThis.Window & typeof globalThis;
+    const sheet = new view.CSSStyleSheet();
+    sheet.replaceSync(page.css);
+    doc.adoptedStyleSheets = [sheet];
+    doc.body.className = page.body.className;
+    const header = doc.importNode(top, true);
+    dress(header);
+    doc.body.append(header);
+    /** Red, green, blue and how much covers what lies behind, whichever way the colour is written. */
+    const seen = (color: string) => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = color; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data] as [number, number, number, number]; };
+    const logo = header.querySelector('.kzh-brand') ?? header;
+    for (let el: Element | null = logo; el && el !== doc.body; el = el.parentElement) {
+      const [r, g, b, cover] = seen(view.getComputedStyle(el).backgroundColor);
+      if (cover > 127) return `rgb(${r} ${g} ${b})`;
+    }
+    const [r, g, b] = seen(view.getComputedStyle(header.querySelector('.kzh-nav a:not([aria-current])') ?? logo).color);
+    return view.getComputedStyle(doc.documentElement).getPropertyValue(r * 0.3 + g * 0.6 + b * 0.1 > 150 ? '--kz-surface-dark' : '--kz-surface').trim() || undefined;
+  } finally { frame.remove(); }
 }
 
 const files = new Map<string, Promise<ArrayBuffer>>();

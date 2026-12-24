@@ -241,7 +241,7 @@ export class Notifier {
     // The log provider writes the would-be message to the server log, so it needs nobody to send to.
     if (!to.length && settings.notifications?.provider !== 'log') return refuse('No recipients: set them with an admin token, notifications.set {to}, or notify.to on the form.', 'no_recipients');
     const lead = { fields: JSON.parse(row.fields) as Record<string, string | string[]>, locale: row.locale, page: row.page, createdAt: row.created_at };
-    const siteInfo = { name: settings.name, defaultLocale: settings.defaultLocale, timezone: settings.timezone, origin: this.originOf(slug) };
+    const siteInfo = { name: settings.name, defaultLocale: settings.defaultLocale, locales: settings.locales, timezone: settings.timezone, origin: this.originOf(slug) };
     const mail = leadEmail(def, lead, siteInfo);
     const replyField = def.notify?.replyToField ?? def.fields.find((f) => f.type === 'email')?.name;
     const replyTo = replyField && typeof lead.fields[replyField] === 'string' ? (lead.fields[replyField] as string) : undefined;
@@ -304,7 +304,7 @@ export class Notifier {
     const to = opts.to?.length ? opts.to : defaultRecipients(site);
     if (!to.length && cfg?.provider !== 'log') throw new KzError('notify_no_recipients', 'No recipients to send the test to.', 'Pass "to", or set it with notifications.set {to}.', 'to');
     const mail = leadEmail(def, { fields: { name: 'Test Visitor', phone: '+1 555 0100', message: 'This is a test notification from Keelzen.' }, locale: settings.defaultLocale, page: '/', createdAt: site.iso() },
-      { name: settings.name, defaultLocale: settings.defaultLocale, timezone: settings.timezone, origin: this.originOf(site.slug) });
+      { name: settings.name, defaultLocale: settings.defaultLocale, locales: settings.locales, timezone: settings.timezone, origin: this.originOf(site.slug) });
     const subject = `[Test] ${mail.subject}`;
     let missed: string | undefined;
     try {

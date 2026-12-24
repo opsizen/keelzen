@@ -525,6 +525,25 @@ describe('components', () => {
     expect(asked).toHaveLength(1);
     vitest.restoreAllMocks();
   });
+  it('search calls a section by its heading with the page it stands on, and one without words by its place; the id finds it too', async () => {
+    const answers: Record<string, unknown> = {
+      'pages.list': { pages: [{ id: 'home', locale: 'en', title: 'Home', path: '/', sections: ['home-hero', 'home-map'] }] },
+      'sections.list': { sections: [{ id: 'home-hero', title: 'Fresh bread every morning', usedBy: ['page:home'] }, { id: 'home-map', usedBy: ['page:home'] }] },
+    };
+    vitest.spyOn(api, 'call').mockImplementation((async (name: string) => answers[name]) as unknown as typeof api.call);
+    const session = makeSession({ id: 't', name: 'n', scopes: ['read'], site: null }, Object.keys(answers).map((name) => ({ name, title: '', scope: 'read' as const, write: false })), () => {});
+    render(<SessionCtx.Provider value={session}><Palette site="demo" types={[]} onClose={() => {}} /></SessionCtx.Provider>);
+    const find = (q: string) => { fireEvent.change(screen.getByRole('combobox'), { target: { value: q } }); return screen.queryAllByRole('option').map((x) => x.textContent); };
+    await waitFor(() => expect(find('· home')).toEqual(['Fresh bread every morningSection · Home', 'Section 2Section · Home']));
+    expect(find('home-hero')).toEqual(['Fresh bread every morningSection · Home']);
+    cleanup();
+    // The same heading in two languages: the language tells them apart, as it does for the pages.
+    answers['pages.list'] = { pages: [{ id: 'home', locale: 'en', title: 'Menu', path: '/', sections: ['home-hero'] }, { id: 'home-de', locale: 'de', title: 'Menu', path: '/de', sections: ['home-map'] }] };
+    answers['sections.list'] = { sections: ['home-hero', 'home-map'].map((id) => ({ id, title: 'Pizza' })) };
+    render(<SessionCtx.Provider value={session}><Palette site="demo" types={[]} onClose={() => {}} /></SessionCtx.Provider>);
+    await waitFor(() => expect(find('pizza')).toEqual(['PizzaEN · Section · Menu', 'PizzaDE · Section · Menu']));
+    vitest.restoreAllMocks();
+  });
   it('Login submits the trimmed token and shows server errors', async () => {
     let got = '';
     render(<Login keyFirst onPassword={async () => {}} onToken={async (t) => { got = t; throw new ApiError({ code: 'unauthorized', message: 'Missing or invalid bearer token.' }, 401); }} />);

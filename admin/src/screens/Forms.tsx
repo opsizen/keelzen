@@ -2,6 +2,7 @@
 // from them are on a screen of their own.
 import { useState } from 'react';
 import { useClash } from '../lib/clash';
+import { formName } from '../lib/own';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
@@ -28,7 +29,7 @@ export default function Forms() {
   const mail = useLoad(() => (s.can('notifications.get') ? site.call<Notifications>('notifications.get') : Promise.resolve(null)), [site.slug]);
   const where = (f: FormRow) => [...new Set((pages.data ?? []).filter((p) => p.locale === site.locale && p.sections.some((x) => f.usedOn.includes(x))).map((p) => p.title))];
   const waiting = mail.data && mail.data.provider !== 'none' && s.can('leads.renotify') && mail.data.deliveries.failed + mail.data.deliveries.pending > 0;
-  const nameOf = (id: string) => { const kind = forms.data?.find((f) => f.id === id)?.kind; return kind && kind !== 'custom' ? t('forms.kind.' + kind) : id; };
+  const nameOf = (id: string) => formName(t, id, forms.data?.find((f) => f.id === id)?.kind);
   const again = async () => {
     const r = await run(() => site.call<{ summary: { total: number; sent: number } }>('leads.renotify', { since: '2000-01-01T00:00:00Z' }), '');
     if (r) { toast(t('forms.sentAgain', { n: r.summary.sent, all: r.summary.total }), r.summary.sent === r.summary.total ? 'ok' : 'bad'); mail.reload(); }
@@ -74,7 +75,7 @@ function Edit({ form, onClose, onSaved }: { form: FormRow; onClose: () => void; 
     if (await create(() => site.call('forms.update', { id: form.id, patch: Object.fromEntries(mine.map((k) => [k, f![k]])) }), t('list.saved'))) onSaved();
   };
   return (
-    <FormModal wide dirty={!same(f, was)} errs={errs} title={form.kind === 'custom' ? form.id : t('forms.kind.' + form.kind)} onClose={onClose} footer={can && <Btn kind="pri" busy={busy} disabled={!f || same(f, was)} onClick={() => void save()}>{t('common.save')}</Btn>}>
+    <FormModal wide dirty={!same(f, was)} errs={errs} title={formName(t, form.id, form.kind)} onClose={onClose} footer={can && <Btn kind="pri" busy={busy} disabled={!f || same(f, was)} onClick={() => void save()}>{t('common.save')}</Btn>}>
       {load.error ? <ErrorBox error={load.error} onRetry={load.reload} /> : !f ? <Loading /> : <>
         <div className="tbl-w"><table className="tbl fold">
           <thead><tr><th>{t('forms.question')}</th><th>{t('forms.answer')}</th><th>{t('forms.must')}</th></tr></thead>

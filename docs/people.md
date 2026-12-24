@@ -50,8 +50,8 @@ more than the person.
 
 - **Forgotten password:** an admin selects **New link** on the screen **People**. The old password works until a new one is chosen; then
   every device and every connected app of the person is signed out. Nobody can look a password up.
-- **Lost device:** the person opens the menu with their picture at the top of the admin, then **Your account**, and signs out there. An admin
-  selects **Edit** → **Sign out everywhere**.
+- **Lost device:** the person opens the menu with their picture at the top of the admin, on a phone **More** at its foot, then **Your
+  account**, and signs out there. An admin selects **Edit** → **Sign out everywhere**.
 - **Somebody leaves:** **Edit** → **Remove**. They are out with the next click, and so are the apps they connected. Their changes and their
   name in the history stay. Keys they know or made go on working: end those under **Assistants & keys**.
 - **The only admin lost the password:** sign in with the admin key of the set-up and make a new link. Without it, on Node and Docker, use

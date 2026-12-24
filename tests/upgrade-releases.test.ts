@@ -7,10 +7,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NodeSqlite } from '../src/adapters/node/sqlite.js';
 import { OLDEST_RELEASE, migrate, oldestRelease } from '../src/core/db-schema.js';
 import { VERSION } from '../src/core/platform.js';
+import { mergePatch } from '../src/core/util.js';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { freePort } from './helpers.js';
 import { book, knows, NEW, OWNER, page, type On } from './new-data.js';
-import { commands, fill, release, releases, root, state, visit } from './releases.js';
+import { commands, fill, release, releases, revisions, root, SETTINGS, state, visit } from './releases.js';
 import { script, setUp, SETUP_KEY, simDir } from './workers-sim.js';
 
 const cleaners: (() => unknown)[] = [];
@@ -21,6 +22,21 @@ const sent = (s: any) => s.leads.map((l: any) => l.fields.name).sort();
 /** What a publish would change, as "kind:id". */
 const waiting = async (cmd: On['cmd']) => { const { added, changed, removed } = await cmd('publish.pending'); return [...added, ...changed, ...removed].map((r: any) => `${r.kind}:${r.id}`); };
 
+type State = Awaited<ReturnType<typeof state>>;
+/** Another release says the same. It may say more of the settings and of the changes, never less. */
+function same(now: State, before: State): void {
+  expect({ ...now, settings: 0, revisions: 0 }).toEqual({ ...before, settings: 0, revisions: 0 });
+  expect(now.settings).toMatchObject(before.settings);
+  expect(now.revisions).toEqual(expect.arrayContaining(before.revisions));
+}
+/** Publishes with the version of today: every change before it is still in the list. */
+async function publish(cmd: On['cmd'], message: string): Promise<number> {
+  const made = await revisions(cmd);
+  const { snapshot } = await cmd('publish', { message });
+  expect(await revisions(cmd)).toEqual(expect.arrayContaining(made));
+  return snapshot;
+}
+
 /** The way of every site: filled by the old release, taken up, used, taken back, used, taken up again. `run` starts a program on the same data and returns its address. */
 async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   let url = await run('old');
@@ -28,19 +44,26 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   const { reader } = await fill(url, token);
   const before = await state(url, token, reader);
   expect(before.visitors[1]![2]).toContain('About us');
+  expect(before.settings).toMatchObject(SETTINGS);
 
   url = await run('new');
-  expect(await state(url, token, reader)).toEqual(before);
-  const { added, changed, removed } = await commands(url, token)('publish.pending');
+  same(await state(url, token, reader), before);
+  const cmd = commands(url, token);
+  const { added, changed, removed } = await cmd('publish.pending');
   expect([added, changed.map((c: any) => c.id), removed]).toEqual([[], ['about-text'], []]); // the draft of before, and nothing that the upgrade changed
   await visit(url, 'Kim New');
-  await commands(url, token)('pages.create', { slug: 'later', title: 'Later' });
-  await commands(url, token)('publish', { message: 'By the new version' });
+  await cmd('pages.create', { slug: 'later', title: 'Later' });
+  const patch = { tagline: 'By the new version', currency: 'EUR' }, settings = { ...before.settings, ...patch };
+  await cmd('site.update', { patch });
+  expect((await cmd('site.get')).settings).toMatchObject(settings);
+  await publish(cmd, 'By the new version');
 
   url = await run('old');
   expect(await waiting(commands(url, token))).toEqual([]); // the older release reads all that this one published as its own draft
   const back = await state(url, token, reader);
   expect(sent(back)).toEqual(['Kim New', 'Sam Before']);
+  expect(back.settings).toMatchObject(settings);
+  expect(back.revisions).toEqual(expect.arrayContaining(before.revisions));
   expect(back.pages.map((p: any) => p.path)).toContain('/later');
   expect(back.visitors[1]![2]).toContain('About us, a draft');
   await visit(url, 'Lee Back');
@@ -48,8 +71,10 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   url = await run('new');
   const again = await state(url, token, reader);
   expect(sent(again)).toEqual(['Kim New', 'Lee Back', 'Sam Before']);
-  expect({ ...again, leads: 0 }).toEqual({ ...back, leads: 0 });
+  same({ ...again, leads: [] }, { ...back, leads: [] });
 }
+/** Right after a publish, in the version of today: neither list names anything. */
+const nothingWaits = async (on: On) => expect([await waiting(on.cmd), (await on.cmd('revisions.list', { since: 'live' })).revisions]).toEqual([[], []]);
 
 const lastRevision = async (on: On) => (await on.cmd('revisions.list', { limit: 1 })).revisions[0].id as number;
 /** The admin key takes back every change after that revision. */
@@ -76,7 +101,12 @@ async function allOf(on: On): Promise<void> {
 
 /** The way of a site that uses all that is new: made and filled by the version of today, run by the older release `tag`, and back again. */
 async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string>, workers: boolean, tag: string) {
-  const at = async (which: 'old' | 'new', o: { token: string; kept: On['kept'] }): Promise<On> => { const url = await run(which); return { ...o, url, cmd: commands(url, o.token), workers }; };
+  let patch = {}; // of the settings, all that was sent
+  const at = async (which: 'old' | 'new', o: { token: string; kept: On['kept'] }): Promise<On> => {
+    const url = await run(which), send = commands(url, o.token);
+    return { ...o, url, workers, cmd: (name, input: any) => { if (name === 'site.update') patch = mergePatch(patch, input.patch); return send(name, input); } };
+  };
+  const settings = async () => (await on.cmd('site.get')).settings;
   const first = await run('new');
   const o = { token: await setUp(first, 'demo', OWNER), kept: {} };
   // Nobody published it yet: the older release says that too.
@@ -89,19 +119,24 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
     if (!last && x.since === things.at(-1)!.since) last = await lastRevision(on);
     await x.make(on);
   }
-  const live = (await on.cmd('publish', { message: 'All that is new' })).snapshot;
+  const live = await publish(on.cmd, 'All that is new');
+  await nothingWaits(on);
+  const [set, made] = [await settings(), await revisions(on.cmd)];
+  expect(set).toMatchObject(mergePatch(SETTINGS, patch)); // what is read is what was written
+  const untouched = Object.fromEntries(Object.entries(SETTINGS).filter(([k]) => !(k in patch)));
   await book(on, 'Ann New');
   const read = async () => Object.fromEntries(await Promise.all(things.map(async (x) => [x.what, await x.read(on)])));
   const before = await read();
   await on.cmd('pages.create', { slug: 'draft', title: 'Not published', status: 'draft' });
-  // Without the last visit, to the 404 page: the older release has its own text there.
-  const seen = async () => { const s = await state(on.url, on.token, reader); return { ...s, visitors: s.visitors.slice(0, -1) }; };
+  // Without the last visit, to the 404 page, and without the settings and changes that only this version knows: the older release has its own there.
+  const seen = async () => { const { settings: _, revisions: __, ...s } = await state(on.url, on.token, reader); return { ...s, visitors: s.visitors.slice(0, -1) }; };
   const was = await seen();
 
   on = await at('old', o);
   expect(await waiting(on.cmd)).toEqual([]);
   await allOf(on);
   expect(await seen()).toEqual(was);
+  expect(await settings()).toMatchObject(untouched);
   await book(on, 'Bo Old');
   await visit(on.url, 'Cy Old');
   for (const x of things) if (knows(tag, x)) expect(await x.read(on), x.what).toEqual(before[x.what]); else await x.older?.(on);
@@ -116,9 +151,10 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
 
   on = await at('new', o);
   expect(await read()).toEqual(before);
+  expect(await settings()).toEqual(set);
+  expect(await revisions(on.cmd)).toEqual(expect.arrayContaining(made));
   await allOf(on);
-  const { added, changed, removed } = await on.cmd('publish.pending');
-  expect([added, changed, removed]).toEqual([[], [], []]);
+  await nothingWaits(on);
   expect(sent(await seen())).toEqual(['Ann New', 'Bo Old', 'Cy Old', 'Sam Before']);
 
   // Also what the older release saved and this one published.

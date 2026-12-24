@@ -2,7 +2,7 @@
 // Portable: only fetch, Intl and the i18n tables, so the Node server and a Worker send the same messages.
 import { KzError } from './errors.js';
 import { escHtml } from './util.js';
-import { dayAndTime, formatTime, languageName, listSign, pick, systemFonts, t } from '../i18n/index.js';
+import { dayAndTime, formatTime, languageName, listSign, pick, systemFonts, t, type Languages } from '../i18n/index.js';
 import { EMAIL_RE, optionLabel, pageSent, type FormDef, type FormField } from './forms.js';
 
 export interface MailMessage { to: string[]; from: string; replyTo?: string; subject: string; text: string; html?: string }
@@ -55,7 +55,7 @@ export function webhookMailer(url: string, fetchImpl: typeof fetch = (...a) => g
 // ---------- message content ----------
 
 export interface LeadForEmail { fields: Record<string, string | string[]>; locale: string; page: string | null; createdAt: string }
-export interface SiteForEmail { name: string; defaultLocale: string; timezone: string; origin?: string }
+export interface SiteForEmail extends Languages { name: string; timezone: string; origin?: string }
 
 function longDate(date: string, locale: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -76,11 +76,11 @@ function moment(iso: string, locale: string, tz: string): string {
 }
 
 /** A stored value as people read it: option labels, long dates, local clock times. */
-export function displayValue(f: FormField, value: string | string[], locale: string, fallback: string): string {
-  if (Array.isArray(value)) return value.map((v) => optionLabel(f, v, locale, fallback)).join(listSign(locale));
+export function displayValue(f: FormField, value: string | string[], locale: string, site: Languages): string {
+  if (Array.isArray(value)) return value.map((v) => optionLabel(f, v, locale, site)).join(listSign(locale));
   switch (f.type) {
-    case 'select': case 'radio': return optionLabel(f, value, locale, fallback);
-    case 'checkbox': return f.options?.length ? optionLabel(f, value, locale, fallback) : t(locale, 'email.yes');
+    case 'select': case 'radio': return optionLabel(f, value, locale, site);
+    case 'checkbox': return f.options?.length ? optionLabel(f, value, locale, site) : t(locale, 'email.yes');
     case 'date': return longDate(value, locale);
     case 'time': return /^\d{2}:\d{2}$/.test(value) ? formatTime(value, locale) : value;
     case 'datetime': {
@@ -97,12 +97,12 @@ function fill(tpl: string, vars: Record<string, string>): string {
 }
 
 /** Labelled rows of a lead in `locale`, in form order (fields the form no longer has come last). */
-export function leadRows(def: FormDef, fields: Record<string, string | string[]>, locale: string, fallback: string): { name: string; label: string; value: string }[] {
+export function leadRows(def: FormDef, fields: Record<string, string | string[]>, locale: string, site: Languages): { name: string; label: string; value: string }[] {
   const rows: { name: string; label: string; value: string }[] = [];
   for (const f of def.fields) {
     const v = fields[f.name];
     if (v === undefined || v === '' || (Array.isArray(v) && !v.length) || f.type === 'hidden') continue;
-    rows.push({ name: f.name, label: pick(f.label, locale, fallback) || f.name, value: displayValue(f, v, locale, fallback) });
+    rows.push({ name: f.name, label: pick(f.label, locale, site) || f.name, value: displayValue(f, v, locale, site) });
   }
   for (const [k, v] of Object.entries(fields)) if (!def.fields.some((f) => f.name === k)) rows.push({ name: k, label: k, value: Array.isArray(v) ? v.join(listSign(locale)) : v });
   return rows;
@@ -112,7 +112,7 @@ function vars(def: FormDef, lead: LeadForEmail, site: SiteForEmail, L: string): 
   const v: Record<string, string> = { site: site.name, form: def.id };
   for (const f of def.fields) {
     const x = lead.fields[f.name];
-    if (x !== undefined) v[f.name] = displayValue(f, x, L, site.defaultLocale);
+    if (x !== undefined) v[f.name] = displayValue(f, x, L, site);
   }
   return v;
 }
@@ -135,9 +135,9 @@ export function leadEmail(def: FormDef, lead: LeadForEmail, site: SiteForEmail):
   const L = site.defaultLocale;
   const kind = def.kind ?? 'contact';
   const name = personName(def, lead.fields);
-  const custom = def.notify?.subject ? pick(def.notify.subject, L, L) : '';
+  const custom = def.notify?.subject ? pick(def.notify.subject, L, site) : '';
   const subject = (custom ? fill(custom, vars(def, lead, site, L)) : t(L, `email.${name ? 'new_from' : 'new'}.${kind}`, { site: site.name, name })).replace(/[\r\n]+/g, ' ').slice(0, 200);
-  const rows = leadRows(def, lead.fields, L, L);
+  const rows = leadRows(def, lead.fields, L, site);
   const page = pageSent(lead.page); // a lead that was stored before 1.0.3 may still have a line break there
   const pageUrl = page ? (site.origin ? site.origin.replace(/\/$/, '') + page : page) : '';
   const meta = [
@@ -167,9 +167,9 @@ export function autoReplyEmail(def: FormDef, lead: LeadForEmail, site: SiteForEm
   if (!ar || typeof to !== 'string' || !EMAIL_RE.test(to)) return null;
   const L = lead.locale;
   const v = vars(def, lead, site, L);
-  const subject = fill(pick(ar.subject, L, site.defaultLocale), v).replace(/[\r\n]+/g, ' ').slice(0, 200);
-  const body = fill(pick(ar.body, L, site.defaultLocale), v);
-  const rows = leadRows(def, lead.fields, L, site.defaultLocale);
+  const subject = fill(pick(ar.subject, L, site) || site.name, v).replace(/[\r\n]+/g, ' ').slice(0, 200);
+  const body = fill(pick(ar.body, L, site) || t(L, 'form.sent'), v);
+  const rows = leadRows(def, lead.fields, L, site);
   const text = `${body}\n\n${lines(rows, L).join('\n')}\n\n— ${site.name}`;
   const html = `<!doctype html><html lang="${escHtml(L)}"><body style="margin:0;padding:24px;background:#f6f3ee;font:15px/1.6 ${systemFonts(L, MAIL_FONTS)};color:#14100b">`
     + `<div style="max-width:560px;margin:0 auto;background:#fff;border-radius:12px;padding:24px">${body.split(/\n{2,}/).map((p) => `<p style="margin:0 0 12px;white-space:pre-wrap">${escHtml(p)}</p>`).join('')}`

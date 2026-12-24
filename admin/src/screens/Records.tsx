@@ -6,7 +6,7 @@ import { siteMedia } from '../../../src/core/media';
 import { ApiError, type OpResult } from '../lib/api';
 import { useSaveKey, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
-import { useLiveMaybe } from '../lib/live';
+import { useLiveMaybe, useViewed } from '../lib/live';
 import { listIcon } from '../lib/nav';
 import { allEntries, inOrder, place, sortOf } from '../lib/records';
 import { told } from '../lib/refused';
@@ -19,7 +19,7 @@ import { PriceInput } from '../ui/FieldInput';
 import { Btn, ErrorBox, Icon, Loading, PageHead, Saver, Switch, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
 import { Drawing, Drop, NotLive, SitePicture, Tile } from '../ui/parts';
 import RecordForm from './RecordForm';
-import { coerceField, loc, type Entry, type ItemType, type TypeField } from './shared';
+import { coerceField, loc, type Entry, type ItemType, type ShownOn, type TypeField } from './shared';
 import './Records.css';
 
 /** Typed and not saved: for each entry the cells that differ. */
@@ -35,6 +35,13 @@ export const columns = (type: ItemType): (TypeField & { rank: number })[] => {
   return all.filter((f) => first.includes(f)).map((f) => ({ ...f, rank: first.indexOf(f) }));
 };
 const columnOf = (f: { type: string; rank: number }) => `c-${f.type} r${f.rank}`;
+
+/** The page where visitors read the list, for somebody who changed a price and wants to see it there; undefined when there are several. One that only offers the entries in a form counts when no page lists them. */
+export function pageOfList(type: ItemType, locale: string): ShownOn | undefined {
+  const all = (type.usedOn ?? []).filter((x) => x.path && x.locale === locale && x.status === 'published'), lists = all.filter((x) => !x.form);
+  const pages = lists.length ? lists : all;
+  return pages.length === 1 ? pages[0] : undefined;
+}
 
 /** What the server has in a cell, as text. */
 const stored = (e: Entry, k: string) => (k === 'title' ? e.title : k === 'status' ? e.status : k === 'order' ? String(e.order) : e.fields[k] === undefined ? '' : String(e.fields[k]));
@@ -75,6 +82,8 @@ export default function Records({ type }: { type: ItemType }) {
   const waits = live?.pending?.live ? live.changes : []; // before the first publish everything waits, and no row says so
   /** What visitors see in a cell that was changed and not published; undefined: the same as here, or nothing. */
   const liveOf = (e: Entry, field: string) => waits.find((c) => c.key === `entry:${e.id}`)?.details.find((d) => d.field === field)?.before;
+  const readOn = pageOfList(type, site.locale);
+  useViewed(`${readOn?.kind}:${readOn?.id}`, readOn?.path, !!readOn);
   const can = s.can('entries.update');
   const cols = useMemo(() => columns(type), [type]);
   const image = type.fields.find((f) => f.type === 'image');
@@ -243,7 +252,7 @@ export default function Records({ type }: { type: ItemType }) {
         )}
         {dirty && <Saver text={changed ? t('list.changed', { n: changed }) : t('list.moved')} busy={busy} onDrop={() => setTyped({})} onSave={save} />}
       </div>
-      {page?.path && entries.length > 0 && <aside className="side-c"><div className="look"><p className="look-h"><b>{t('list.onPage', { page: page.title })}</b><span>{t(dirty ? 'list.after' : 'list.draft')}</span></p><SitePicture path={page.path} width={390} ratio={0.56} version={read.current.nr} /></div></aside>}
+      {page?.path && entries.length > 0 && <aside className="side-c"><div className="look"><p className="look-h"><b>{t('list.onPage', { page: page.title })}</b><span>{t(dirty ? 'list.after' : 'list.draft')}</span></p><SitePicture path={page.path} width={390} ratio={0.56} version={read.current.nr} as={page.status === 'draft' ? undefined : 'visitor'} /></div></aside>}
       {open !== undefined && (row || !open) && <RecordForm type={type} entry={row} all={entries} typed={row && edits[row.id] && { ...row, title: value(row, 'title'), status: value(row, 'status') as Entry['status'], fields: { ...row.fields, ...Object.fromEntries(cols.map((f) => [f.name, value(row, f.name)])) } }}
         onClose={() => setOpen(undefined)} onDone={() => { if (row) forget(row.id); setOpen(undefined); load.reload(); }} onDelete={row && s.can('entries.delete') ? () => void del(row) : undefined} />}
     </div>

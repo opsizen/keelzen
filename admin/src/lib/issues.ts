@@ -3,6 +3,7 @@
 import type { ItemType } from '../screens/shared';
 import type { IssueData } from '../../../src/render/validate';
 import { areaKey, partOf } from './details';
+import { idAsWords } from './own';
 import { siteHref } from './router';
 import type { T } from './refused';
 
@@ -27,6 +28,7 @@ export const CHECKED: Record<string, Say> = {
   broken_link: ({ at, to = '', label = '' }, t, where) => (at?.kind === 'menu' ? t('check.menuLink', { label, to }) : where.startsWith('settings.') ? t('check.partLink', { what: t(areaKey(partOf(where.slice(9)))), to }) : t('check.link', { to })),
   image_missing: ({ file = '' }, t) => t('check.picture', { file: nameOf(file) }), video_missing: 'check.video', video_heavy: ({ mb = 0 }, t) => t('check.heavy', { mb }),
   h1_count: 'check.heading', share_image_ignored: 'check.shareImage', font_missing: 'check.font', low_contrast: 'check.contrast', invalid_hours: ({ time = '' }, t) => t('check.hours', { time }),
+  button_language: ({ text }, t) => t('check.button', { text: text ?? '' }),
   redirect_target_missing: ({ from = '', to = '' }, t) => t('check.redirect', { from, to }),
   // The start page and "Search engines" count these; here one line stands for each.
   img_no_alt: 'better.img_no_alt.why', title_long: 'better.title_long.why', description_missing: 'better.description_missing.why', share_image_missing: 'better.share_image_missing.why',
@@ -47,7 +49,7 @@ export interface Around { slug: string; types?: ItemType[]; menus: { top: string
 export function placeOf({ where, data }: Pick<Issue, 'where' | 'data'>, { slug, types, menus, language }: Around, t: T): Place | undefined {
   const at = data?.at, in_ = (locale?: string) => (locale && language ? ` · ${language(locale)}` : '');
   const go = (name: string, ...parts: (string | undefined)[]) => ({ name, to: siteHref(slug, ...parts) });
-  if (at?.kind === 'menu') return go(t('common.pair', { label: t('kind.menu'), value: at.id === menus.top ? t('menus.top') : at.id === menus.foot ? t('menus.foot') : at.id }) + in_(at.locale), 'menus', at.id, at.locale);
+  if (at?.kind === 'menu') return go(t('common.pair', { label: t('kind.menu'), value: at.id === menus.top ? t('menus.top') : at.id === menus.foot ? t('menus.foot') : idAsWords(at.id) }) + in_(at.locale), 'menus', at.id, at.locale);
   if (at?.kind === 'page') return go((at.nr ? t('check.place', { page: at.title ?? at.id, nr: at.nr }) : at.title ?? at.id) + in_(at.locale), 'pages', at.id, ...(at.section ? ['sections', at.section] : []));
   if (at) {
     const title = at.title ?? at.id, list = go(title + in_(at.locale), 'items', at.type);
@@ -61,6 +63,8 @@ export function placeOf({ where, data }: Pick<Issue, 'where' | 'data'>, { slug, 
 }
 
 export interface Noted { code: string; text: string; places: Place[]; details?: string }
+/** How many places there are to repair. */
+export const spotsOf = (of: Noted[]) => of.reduce((n, x) => n + Math.max(1, x.places.length), 0);
 /** Each thing once, with its places in the order in which the server names them. */
 export function notesOf(list: Issue[], around: Around, t: T): Noted[] {
   const out = new Map<string, Noted & { said: Set<string> }>();

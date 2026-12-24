@@ -120,13 +120,13 @@ describe('a site in one of the languages', () => {
     expect([rangeSign('en'), rangeSign('vi'), rangeSign('ja-JP')]).toEqual([' – ', '–', '～']);
     expect(['–', '至']).toContain(rangeSign('zh'));
     const f = { name: 'visit', label: 'Visit', type: 'datetime' } as FormField, several = { name: 'extras', label: 'Extras', type: 'checkbox', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] } as unknown as FormField;
-    expect(['en', 'de', 'ja', 'zh'].map((id) => plain(displayValue(f, '2026-12-24T14:30', id, id)))).toEqual(['Thursday, December 24, 2026, 2:30 PM', 'Donnerstag, 24. Dezember 2026, 14:30', '2026年12月24日木曜日 14:30', '2026年12月24日星期四 14:30']);
-    expect(['en', 'de', 'ja', 'zh'].map((id) => displayValue(several, ['a', 'b'], id, id))).toEqual(['A, B', 'A, B', 'A、B', 'A、B']);
+    expect(['en', 'de', 'ja', 'zh'].map((id) => plain(displayValue(f, '2026-12-24T14:30', id, { defaultLocale: id, locales: [id] })))).toEqual(['Thursday, December 24, 2026, 2:30 PM', 'Donnerstag, 24. Dezember 2026, 14:30', '2026年12月24日木曜日 14:30', '2026年12月24日星期四 14:30']);
+    expect(['en', 'de', 'ja', 'zh'].map((id) => displayValue(several, ['a', 'b'], id, { defaultLocale: id, locales: [id] }))).toEqual(['A, B', 'A, B', 'A、B', 'A、B']);
   });
 
   it('names the language of a visitor in the email, not its code', () => {
     const name = (locale: string, defaultLocale: string) => {
-      const { text } = leadEmail({ id: 'contact', fields: [] } as unknown as FormDef, { fields: {}, locale, page: '/', createdAt: '2026-12-22T09:00:00+01:00' }, { name: 'Demo Salon', defaultLocale, timezone: 'Europe/Berlin' });
+      const { text } = leadEmail({ id: 'contact', fields: [] } as unknown as FormDef, { fields: {}, locale, page: '/', createdAt: '2026-12-22T09:00:00+01:00' }, { name: 'Demo Salon', defaultLocale, locales: [locale, defaultLocale], timezone: 'Europe/Berlin' });
       return text.split('\n').find((x) => x.startsWith(t(defaultLocale, 'email.language')));
     };
     expect([name('ja', 'en'), name('ja', 'vi')]).toEqual(['Language: Japanese', `${t('vi', 'email.language')}: Tiếng Nhật`]);
@@ -164,7 +164,7 @@ describe('a site in one of the languages', () => {
       expect((await e.ok('site.get')).settings.business.hours, id).toMatchObject([{ opens: '09:30', closes: '17:00' }]);
       expect((await e.ok('leads.list')).leads[0].fields, id).toMatchObject({ date: '2026-12-24', time: '09:30' });
       const def = e.platform.site('demo').forms().get('booking')! as any, lead = { fields: { name: 'Ann', email: 'ann@example.com', date: '2026-12-24', time: '09:30' }, locale: id, page: '/book', createdAt: '2026-12-22T09:00:00+01:00' };
-      const site = { name: 'Demo Salon', defaultLocale: id, timezone: 'Europe/Berlin' };
+      const site = { name: 'Demo Salon', defaultLocale: id, locales: [id], timezone: 'Europe/Berlin' };
       const mail = leadEmail(def, lead, site);
       expect(mail.subject).toBe(own('email.new_from.booking', { name: 'Ann', site: 'Demo Salon' }));
       expect(mail.html).toContain(own('email.new.booking', { site: 'Demo Salon' }));
@@ -188,6 +188,55 @@ describe('a site in one of the languages', () => {
     const r = await e.run('site.update', { patch: { locales: ['zh-Hant'] } });
     expect(JSON.stringify(r.error)).toContain('zh-TW');
   });
+});
+
+it('a text for the same language with another region stands on the button, before one in another language', async () => {
+  env = await makeEnv({ locales: ['nb', 'en'] });
+  await env.ok('site.update', { patch: { header: { cta: { label: { nb: 'Bestill', 'en-GB': 'Book now' }, href: '/' } } } });
+  const button = async (path: string) => />([^<>]*)<\/a>/.exec((await (await env!.get(path)).text()).split('<a class="kz-btn primary')[1] ?? '')?.[1];
+  await env.ok('publish');
+  expect([await button('/'), await button('/en')]).toEqual(['Bestill', 'Book now']);
+});
+
+it('a text in a language that is off is kept and reaches no visitor; one that is on stands in for another', async () => {
+  const e = env = await makeEnv({ locales: ['en', 'nb', 'de'], now: () => new Date('2026-12-22T08:00:00Z') });
+  const only = (text: string) => ({ nb: `Norsk ${text}` });
+  await e.ok('site.update', { patch: {
+    description: only('beskrivelse'), tagline: only('slagord'), announcement: { text: only('linje') }, business: { phone: '+47 555 0100' },
+    header: { cta: { label: only('knapp'), href: '/book' } }, dock: { enabled: true, cta: { label: only('bunn'), href: '/book' } }, footer: { text: only('bunntekst'), note: only('slutt') }, notFound: { title: only('borte') },
+  } });
+  await e.ok('types.set', { id: 'course', def: { name: 'Course', fields: [{ name: 'level', label: 'Level', type: 'select', options: [{ slug: 'first', name: only('nivå') }] }] } });
+  await e.ok('entries.create', { type: 'course', title: 'Pottery', fields: { level: 'first' } });
+  await e.ok('entries.create', { type: 'course', title: 'Norsk keramikk', locale: 'nb' });
+  await e.ok('components.set', { name: 'course-card', html: '<div><kz-field name="level"></kz-field></div>' });
+  await e.ok('forms.create', { id: 'ask',
+    fields: [{ name: 'email', type: 'email', label: only('e-post'), placeholder: only('hint') }, { name: 'course', type: 'select', label: 'Course', optionsFrom: { type: 'course' } }, { name: 'way', type: 'radio', label: 'Way', options: [{ value: 'tram', label: only('trikk') }] }],
+    submitLabel: only('send'), success: only('takk'), notify: { to: ['owner@example.com'], autoReply: { field: 'email', subject: only('svar'), body: only('brev') } },
+  });
+  await e.ok('pages.create', { id: 'book', slug: 'book', title: 'Book' });
+  await e.ok('sections.create', { id: 'book-form', page: 'book', html: '<section data-kz-section="book-form" class="kz-section"><h1>Book</h1><kz-slot name="list" of="course" card="course-card"></kz-slot><kz-form name="ask"></kz-form></section>' });
+  await e.ok('publish');
+  const read = async () => (await Promise.all(['/', '/book', '/nothing', '/llms.txt', '/site.webmanifest'].map(async (x) => (await e.get(x)).text()))).join('\n');
+  const reply = () => { const s = e.platform.site('demo').settings(); return autoReplyEmail(e.platform.site('demo').forms().get('ask')! as FormDef, { fields: { email: 'ann@example.com', way: 'tram' }, locale: 'en', page: '/book', createdAt: '2026-12-22T09:00:00+01:00' }, s)!; };
+  // As long as the language is on, its text is better than none.
+  expect((await read()).match(/Norsk [\p{L}-]+/gu)).toEqual(expect.arrayContaining(['Norsk knapp', 'Norsk bunn', 'Norsk linje', 'Norsk nivå', 'Norsk e-post', 'Norsk keramikk']));
+  await e.ok('site.update', { patch: { locales: ['en', 'de'] } });
+  await e.ok('publish');
+  const html = await read();
+  expect(html).not.toContain('Norsk');
+  expect(html).not.toMatch(/<a class="kz-btn primary[^>]*><\/a>/); // no button without a text
+  expect(html).toContain('<div class="kz-dock"><a class="kz-btn ghost" href="tel:');
+  const mail = reply();
+  expect([mail.subject, mail.text]).toEqual(['Demo Salon', expect.stringContaining(t('en', 'form.sent'))]);
+  expect(mail.text + mail.html).not.toContain('Norsk');
+  // What was written is there again with its language, and the text of a language that is on is taken before it.
+  await e.ok('site.update', { patch: { locales: ['en', 'nb', 'de'], header: { cta: { label: { de: 'Termin' } } } } });
+  await e.ok('publish');
+  expect(await (await e.get('/nb')).text()).toContain('>Norsk knapp</a>');
+  await e.ok('site.update', { patch: { locales: ['en', 'de'] } });
+  await e.ok('publish');
+  // The bar takes the button of the header when its own has no text here.
+  expect((await (await e.get('/book')).text()).match(/<a class="kz-btn primary[^>]*>Termin<\/a>/g)).toHaveLength(2);
 });
 
 it('a full-width title is too long for search engines with half as many characters', async () => {

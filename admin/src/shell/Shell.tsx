@@ -1,7 +1,9 @@
 // The frame of every screen: the menu at the side, the bar at the top, and on a phone the bar at the bottom. `Shell` is the one of a site, with
 // its state and the way to the live page; `InstanceShell` the one of the installation, with its websites and people.
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { mainDomain } from '../../../src/core/domain';
 import { siteMedia } from '../../../src/core/media';
+import { domainOf, liveUrl } from '../lib/address';
 import { langName, upper } from '../lib/langs';
 import { useLive } from '../lib/live';
 import { navAt, navGroups, type NavItem } from '../lib/nav';
@@ -16,9 +18,6 @@ import { StateControl } from './State';
 
 const Palette = lazy(() => import('../screens/Palette'));
 const Account = lazy(() => import('../screens/Account'));
-
-/** `path`: a page of it, like "/contact". */
-export const liveUrl = (domains: string[], path = '/') => (domains[0] ? `https://${domains[0]}` : location.origin) + path;
 
 function useNav() {
   const s = useSession();
@@ -37,13 +36,13 @@ function SiteSwitch({ className = 'switch' }: { className?: string }) {
   const t = useT();
   const site = useSite();
   const sites = useSites();
-  const face = <><SiteMark /><span className="switch-t"><b>{site.info?.settings.name ?? site.slug}</b><small>{site.info?.domains[0] ?? t('shell.noDomain')}</small></span></>;
+  const face = <><SiteMark /><span className="switch-t"><b>{site.info?.settings.name ?? site.slug}</b><small>{domainOf(site.info) ?? t('shell.noDomain')}</small></span></>;
   if (!sites) return <div className={className}>{face}</div>;
   return (
     <Drop align="start" className={className} label={<>{face}<Icon name="updown" size={16} /></>}>
       {(close) => <>
         <p className="drop-h">{t('shell.sites')}</p>
-        {sites.map((x) => <a key={x.slug} className="drop-i" href={siteHref(x.slug)} onClick={close}><span className="site-mark small">{x.name.slice(0, 1).toUpperCase()}</span><span className="grow"><b>{x.name}</b><small>{x.domains[0] ?? t('shell.noDomain')}</small></span>{x.slug === site.slug && <Icon name="check" size={16} />}</a>)}
+        {sites.map((x) => <a key={x.slug} className="drop-i" href={siteHref(x.slug)} onClick={close}><span className="site-mark small">{x.name.slice(0, 1).toUpperCase()}</span><span className="grow"><b>{x.name}</b><small>{mainDomain(x.domains, x) ?? t('shell.noDomain')}</small></span>{x.slug === site.slug && <Icon name="check" size={16} />}</a>)}
         <hr />
         <a className="drop-i" href={href('sites')} onClick={close}><Icon name="sites" size={17} />{t('shell.allSites')}</a>
       </>}
@@ -159,7 +158,7 @@ export function Shell({ children }: { children: ReactNode }) {
         group={at && at.group.id !== 'daily' ? t('group.' + at.group.id) : undefined} title={at ? at.item.name ?? t(at.item.label!) : ''}
         actions={<>
           <div className="only-phone"><StateControl at="top" /></div>
-          <a className="btn view" href={liveUrl(site.info?.domains ?? [], live.viewed)} target="_blank" rel="noopener" aria-label={t('shell.view')}><Icon name="ext" size={17} /><span>{t('shell.view')}</span></a>
+          <a className="btn view" href={liveUrl(site.info, live.viewed)} target="_blank" rel="noopener" aria-label={t('shell.view')}><Icon name="ext" size={17} /><span>{t('shell.view')}</span></a>
           <div className="no-phone"><StateControl /></div>
         </>}
         sheets={{ content: <MenuList only={['business', 'content']} />, more: <MenuList only={['website', 'manage']} /> }}

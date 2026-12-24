@@ -277,7 +277,7 @@ define({
     const s = ctx.site.settings();
     const def = ctx.site.forms().get(lead.form);
     const resolved = def ? resolveFormDef(def, formEntries(ctx.site.loadDraft())) : { id: lead.form, fields: [] };
-    return { ...lead, kind: def?.kind ?? null, rows: leadRows(resolved, lead.fields, s.defaultLocale, s.defaultLocale) };
+    return { ...lead, kind: def?.kind ?? null, rows: leadRows(resolved, lead.fields, s.defaultLocale, s) };
   },
 });
 

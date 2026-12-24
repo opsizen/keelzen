@@ -15,8 +15,8 @@ const APPS = [
 const row = (name: string) => screen.getByText(name).closest('tr')!;
 
 describe('the address to connect with', () => {
-  const connect = async (domains: string[]) => {
-    stage(<Agents />, { domains, route: 'agents/connect', scopes: ['read'] });
+  const connect = async (domains: string[], settings = {}) => {
+    stage(<Agents />, { domains, settings, route: 'agents/connect', scopes: ['read'] });
     await screen.findByRole('heading', { name: 'Connect an assistant' });
     const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
     return { tab, address: () => document.querySelector('.cn code')!.textContent, config: () => document.querySelector('pre.code')!.textContent!, guide: () => screen.getByRole('link', { name: 'Guide for assistants' }).getAttribute('href') };
@@ -52,6 +52,12 @@ describe('the address to connect with', () => {
     expect(guide()).toBe('https://example.com/_kz/agent/SKILL.md');
     await press('Cursor');
     expect(JSON.parse(config()).mcpServers.demo.url).toBe('https://example.com/mcp');
+  });
+  it('of several domains it is the main one, and never one that is not among them', async () => {
+    const of = ['old.example.com', 'www.example.com'];
+    expect((await connect(of, { primaryDomain: 'www.example.com' })).address()).toBe('https://www.example.com/mcp');
+    cleanup();
+    expect((await connect(of, { primaryDomain: 'elsewhere.example.com' })).address()).toBe('https://old.example.com/mcp');
   });
   it('without a domain there is nothing to choose', async () => {
     const { tab, config } = await connect([]);

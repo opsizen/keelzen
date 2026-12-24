@@ -2,7 +2,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ItemType } from '../screens/shared';
 import { api, hasScope, isSignedOut, openPreview, type CommandInfo, type Me } from './api';
+import { namedTypes } from './own';
 import { hasUnsaved } from './router';
+import { useT } from '../i18n';
 
 export interface SiteSettings {
   name: string;
@@ -10,6 +12,7 @@ export interface SiteSettings {
   defaultLocale: string;
   currency?: string;
   timezone: string;
+  primaryDomain?: string;
   [k: string]: unknown;
 }
 export interface SiteInfo { slug: string; settings: SiteSettings; version?: string; domains: string[]; published: number | null; cssBytes?: number }
@@ -38,7 +41,7 @@ export function makeSession(me: Me, list: CommandInfo[], logout: () => void): Se
   };
 }
 
-export interface SiteName { slug: string; name: string; domains: string[] }
+export interface SiteName { slug: string; name: string; domains: string[]; primaryDomain?: string }
 /** The websites to choose from; undefined where there is no choice: one website, and nobody who could add another. */
 export function useSites(): SiteName[] | undefined {
   const s = useSession();
@@ -51,7 +54,7 @@ export function useSites(): SiteName[] | undefined {
 export interface SiteState {
   slug: string;
   info: SiteInfo | undefined;
-  /** Item types of the site; undefined while they load. */
+  /** Item types of the site, with their names in the language of the admin (namedTypes); undefined while they load. */
   types?: ItemType[];
   error: unknown;
   reload(): void;
@@ -78,7 +81,9 @@ export function useSite(): SiteState {
 
 export function SiteProvider({ slug, children }: { slug: string; children: ReactNode }) {
   const [info, setInfo] = useState<SiteInfo>();
-  const [types, setTypes] = useState<ItemType[]>();
+  const [stored, setTypes] = useState<ItemType[]>();
+  const t = useT();
+  const types = useMemo(() => stored && namedTypes(t, stored), [stored, t]);
   const [error, setError] = useState<unknown>();
   const infoRef = useRef(info); // what is shown stays while somebody signs in again
   infoRef.current = info;

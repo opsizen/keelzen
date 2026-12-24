@@ -1,31 +1,25 @@
 // A page of the site as it will look, also with what is typed and not saved yet. SitePicture (parts.tsx) shows the draft as the server has it, in a
-// frame that nothing here can reach into. This one takes the HTML of the page from the server (preview.render) and puts it into a frame of this
+// frame that nothing here can reach into. This one takes the HTML of the page from the server (lib/still.ts) and puts it into a frame of this
 // window, so that a new colour, font, menu or line shows at once. No script runs in it: the frame has no allow-scripts, and the scripts are
 // taken out. Its styles are constructed stylesheets, which the content policy of the admin allows.
 import { useEffect, useRef, useState } from 'react';
 import { partsCss } from '../lib/chrome';
 import type { Face } from '../lib/look';
-import { CUT, dress, loadFaces, ownPictures, stillPage } from '../lib/still';
+import { Said } from '../lib/refused';
+import { dress, loadFaces, ownPictures, pageHtml, stillPage, type StillPage } from '../lib/still';
 import { useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { ErrorBox, Icon, useLoad } from './kit';
 import './LivePage.css';
 
-interface Rendered { html?: string; location?: string }
-
-/** The HTML of a page of the draft, or as visitors have it now (`as`). `version` reads it again. */
-export function usePageHtml(path: string, version: number | string = 0, as?: 'live') {
+/** A page of the draft for a frame without scripts; `as`: what visitors get of it with the next publish, or what they have now. `version` reads it again. */
+export function useStillPage(path: string, version: number | string = 0, as?: 'visitor' | 'live') {
+  const t = useT();
   const { call, slug } = useSite();
   return useLoad(async () => {
-    const read = async (at: string): Promise<string> => {
-      const r = await call<Rendered>('preview.render', { path: at, full: true, ...(as ? { as } : {}) });
-      return r.location?.startsWith('/') && r.location !== at ? read(r.location) : r.html ?? '';
-    };
-    const html = await read(path);
-    if (!html.endsWith(CUT)) return html;
-    // Of a long page the server sends the beginning. Its foot is the same as that of a page that does not exist.
-    const none = await read((/^\/[a-z]{2,3}(-[A-Z]{2})?(?=\/|$)/.exec(path)?.[0] ?? '') + '/-');
-    return `${html.slice(0, html.lastIndexOf('<', html.length - CUT.length - 1))}</main>${none.slice(none.indexOf('<footer class="kzf"'))}`;
+    const html = await pageHtml(call, path, as);
+    if (!html?.includes('<body')) throw new Said(t('view.failed')); // a frame without a page would be white and say nothing
+    return stillPage(html, slug);
   }, [slug, path, version, as]);
 }
 
@@ -38,8 +32,8 @@ const heightOf = (doc: Document) => {
   return Math.floor(Math.max(doc.body.getBoundingClientRect().height, nav ? nav.getBoundingClientRect().top + nav.scrollHeight + 28 : 0));
 };
 export interface LivePageProps {
-  /** From usePageHtml. */
-  page: { data?: string; error?: unknown; reload: () => void };
+  /** From useStillPage. */
+  page: { data?: StillPage; error?: unknown; reload: () => void };
   /** Width of the window that the page believes to be in. */
   width: number;
   title: string;
@@ -79,8 +73,8 @@ export function LivePage({ page, width, title, css = '', faces, own, edit, fill,
   }, []);
   useEffect(() => {
     const view = doc?.defaultView as (Window & typeof globalThis) | null | undefined;
-    if (!doc?.body || !view?.CSSStyleSheet || page.data === undefined) return;
-    const p = stillPage(page.data, slug);
+    const p = page.data;
+    if (!doc?.body || !view?.CSSStyleSheet || !p) return;
     const body = doc.importNode(p.body, true);
     dress(body);
     body.setAttribute('inert', '');

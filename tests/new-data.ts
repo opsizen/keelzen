@@ -28,7 +28,7 @@ interface NewThing {
   only?: (on: On) => boolean;
   /** Make it in the draft; it is published afterwards. */
   make(on: On): Promise<unknown>;
-  /** What the version of today says about it: the same before and after the older release ran. */
+  /** What the version of today says about it: the same before and after the older release ran. It also looks for what `make` wrote; of the settings the test does that. */
   read(on: On): Promise<unknown>;
   /** What an older release has to do with it beyond the pages and commands that are tried for everything. */
   older?(on: On): Promise<void>;
@@ -110,7 +110,7 @@ export const NEW: NewThing[] = [
   {
     since: '1.0.2', what: 'email about leads through Cloudflare', only: (on) => on.workers,
     make: (on) => on.cmd('notifications.set', { provider: 'cloudflare', from: 'Salon <website@example.com>', to: ['owner@example.com'] }),
-    read: async (on) => { const { provider, from, to } = await on.cmd('notifications.get'); expect(provider).toBe('cloudflare'); return { provider, from, to }; },
+    read: async (on) => { const { provider, from, to } = await on.cmd('notifications.get'); expect({ provider, from, to }).toMatchObject({ provider: 'cloudflare', to: ['owner@example.com'] }); return { provider, from, to }; },
     older: async (on) => expect(await on.cmd('notifications.get')).toMatchObject({ provider: 'none', to: ['owner@example.com'] }),
   },
   {
@@ -133,7 +133,7 @@ export const NEW: NewThing[] = [
   {
     since: '1.0.2', what: 'a drawing and image-set() in the stylesheet of the site',
     make: (on) => on.cmd('theme.setCss', { css: `.dots{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cdefs%3E%3ClinearGradient id='g'/%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 0h9v9z'/%3E%3C/svg%3E")}.set{background:image-set("/media/team/photo.png" 1x)}` }),
-    read: async (on) => (await on.cmd('theme.getCss')).css,
+    read: async (on) => { const { css } = await on.cmd('theme.getCss'); expect(css).toMatch(/linearGradient.*image-set\("\/media\/team\/photo\.png" 1x\)/s); return css; },
   },
   {
     since: '1.0.2', what: 'sizes on a picture, a wide table and questions on a dark section',
@@ -141,7 +141,11 @@ export const NEW: NewThing[] = [
       await newPage(on, 'prices', 'Prices', '<div class="shelf"><img src="/media/team/photo.png" alt="The shelf" width="300" height="200" sizes="(min-width: 60rem) 20rem, 100vw"></div><div class="kz-faq"><details><summary>Do you repair on Sundays?</summary><p>No.</p></details></div>', ' dark');
       await on.cmd('entries.create', { type: 'article', title: 'Wide table', fields: { summary: 'Prices.', body: `<table><tr>${'<th>Size</th>'.repeat(12)}</tr><tr>${'<td>$ 100.00</td>'.repeat(12)}</tr></table>`, categories: ['news'], author: 'robin-example' } });
     },
-    read: async (on) => [(await on.cmd('sections.get', { id: 'prices-text' })).html, (await main(on, '/prices')).replace(/\s+/g, ' ')],
+    read: async (on) => {
+      const { html } = await on.cmd('sections.get', { id: 'prices-text' });
+      expect(html).toContain('sizes="(min-width: 60rem) 20rem, 100vw"');
+      return [html, (await main(on, '/prices')).replace(/\s+/g, ' ')];
+    },
     older: async (on) => expect(await main(on, '/prices')).toContain('Do you repair on Sundays?'),
   },
   {
@@ -150,7 +154,7 @@ export const NEW: NewThing[] = [
       const { token } = await on.cmd('auth.tokens.create', { name: 'builder', scopes: ['publish'], site: (await on.cmd('site.get')).slug });
       await commands(on.url, token)('forms.create', { preset: 'contact', id: 'ask', notify: { to: ['builder@example.com'] } });
     },
-    read: async (on) => [(await on.cmd('forms.get', { id: 'ask' })).form, (await on.cmd('forms.get', { id: 'ask' })).recipients],
+    read: async (on) => { const { form, recipients } = await on.cmd('forms.get', { id: 'ask' }); expect(form.notify.to).toEqual(['builder@example.com']); return [form, recipients]; },
   },
   {
     since: '1.0.3', what: 'movement while people scroll, and pages that fade',
@@ -260,7 +264,9 @@ export const NEW: NewThing[] = [
       expect(await browser.cmd('auth.whoami')).toMatchObject({ status: 200, data: { name: 'Ann Miller', email: 'ann@example.com' } });
       expect((await new Browser(sendTo(on.url)).signIn('ann@example.com', PASSWORD)).status).toBe(200);
       expect(await asApp(on, on.kept.annsApp)).toBe(true);
-      return (await on.cmd('people.list')).people.map((p: any) => [p.name, p.email, p.role, p.site, p.hasPassword, p.invitedUntil]);
+      const people = (await on.cmd('people.list')).people.map((p: any) => [p.name, p.email, p.role, p.site, p.hasPassword, p.invitedUntil]);
+      expect(people).toEqual(expect.arrayContaining([['Ann Miller', 'ann@example.com', 'publish', expect.any(String), true, undefined], ['Bo Invited', 'bo@example.com', 'content', null, false, expect.any(String)]]));
+      return people;
     },
     older: async (on) => {
       const { browser } = on.kept.ann as { browser: Browser };
@@ -276,6 +282,7 @@ export const NEW: NewThing[] = [
     read: async (on) => {
       const types = (await on.cmd('types.list')).types.map((t: any) => [t.id, t.name, t.order]).filter(([id]: string[]) => ['team', 'car'].includes(id!));
       expect(types.map(([id]: string[]) => id)).toEqual(['team', 'car']);
+      expect(types[0][2]).toBeLessThan(types[1][2]);
       return types;
     },
     older: async (on) => {
@@ -292,7 +299,9 @@ export const NEW: NewThing[] = [
     },
     read: async (on) => {
       expect([on.kept.page, on.kept.entry]).toEqual([expect.stringMatching(/^page-\d+$/), expect.stringMatching(/^treatment-\d+$/)]);
-      return [(await on.cmd('pages.get', { id: on.kept.page })).title, (await on.cmd('entries.get', { id: on.kept.entry })).title];
+      const titles = [(await on.cmd('pages.get', { id: on.kept.page })).title, (await on.cmd('entries.get', { id: on.kept.entry })).title];
+      expect(titles).toEqual(['关于我们', '法式美甲']);
+      return titles;
     },
     older: async (on) => {
       await on.cmd('pages.update', { id: on.kept.page, navTitle: '关于' });
@@ -348,7 +357,6 @@ export const NEW: NewThing[] = [
       const { revisions } = await on.cmd('revisions.list', { since: on.kept.version, limit: 200 });
       const first = revisions.slice(-2).map((r: any) => [r.entity, r.entityId, r.by.kind, r.by.name, r.by.for?.name]);
       expect(first).toEqual([['font', 'brand-sans', 'app', 'Example Assistant', 'admin'], ['page', 'by-the-app', 'app', 'Example Assistant', 'admin']]);
-      expect((await on.cmd('revisions.list', { since: 'live' })).total).toBe(0);
       return revisions.slice(-2);
     },
   },

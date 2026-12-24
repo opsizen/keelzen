@@ -23,9 +23,9 @@ export function sourcesOf(html: string): Source[] {
   return [...out.values()];
 }
 
-/** What a section is called: its first heading, else its first text. Undefined: it has neither. */
+/** What a section is called: its first heading, else its first text, else what is said of its picture or its form. Undefined: it has none. The server says the same (titleIn). */
 export function nameOf(groups: TextGroup[]): string | undefined {
-  const text = (groups.find((g) => g.kind === 'heading' && g.text) ?? groups.find((g) => g.text))?.text;
+  const text = (groups.find((g) => g.kind === 'heading' && g.text) ?? groups.find((g) => g.text))?.text ?? groups.flatMap((g) => g.fields).find((f) => (f.kind === 'alt' || f.kind === 'title') && f.value)?.value;
   return text && (text.length > 70 ? text.slice(0, 68).trimEnd() + '…' : text);
 }
 

@@ -12,8 +12,9 @@ import type { SiteFont } from './site-fonts.js';
 import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect } from './schema.js';
 import { newStep, type ComponentRec, type Site, type SiteData } from './site.js';
 import { refGroups } from './refs.js';
-import { changedSince, different, inData, inWords, settle, type Target } from './undo.js';
+import { changedSince, checkUndo, different, firstWith, inData, inWords, settle, usesLost, type Target } from './undo.js';
 import { autoRedirects, buildUrlTable, inLoop, routesOf, type Route } from './urls.js';
+import { keyOf, listingIt, type UsedBy } from './used-on.js';
 import { normalizeFormDef } from './forms.js';
 import { readStored, storedComponent, storedEntry, storedForm, storedHtml, storedSettings, storedTokens } from './stored.js';
 
@@ -185,7 +186,7 @@ export interface PendingRecord {
   locale?: string;
   /** Item type of an entry. */
   type?: string;
-  /** For a section: what shows it, like "page:home" or "entry:first-article". */
+  /** For a section: what shows it, like "page:home" or "entry:first-article"; of several the one that had it first. */
   on?: string;
   /** Saved after the review that was sent (checkReview). */
   sinceReview?: true;
@@ -206,7 +207,8 @@ function singleRecords(d: SiteData): Map<string, unknown> {
   return m;
 }
 
-function describeRecord(key: string, value: unknown, d: SiteData): PendingRecord {
+/** `site`: knows on which page a section was made. */
+function describeRecord(site: Site, key: string, value: unknown, d: SiteData): PendingRecord {
   const i = key.indexOf(':');
   if (i < 0) return { kind: key as PendingRecord['kind'], id: 'site' };
   const kind = key.slice(0, i) as PendingRecord['kind'], id = key.slice(i + 1);
@@ -214,8 +216,8 @@ function describeRecord(key: string, value: unknown, d: SiteData): PendingRecord
     case 'page': { const p = value as Page; return { kind, id, title: p.title, locale: p.locale }; }
     case 'entry': { const e = value as Entry; return { kind, id, title: e.title, locale: e.locale, type: e.type }; }
     case 'section': {
-      const on = [...d.pages, ...d.entries].find((x) => x.status === 'published' && x.sections.includes(id));
-      return { kind, id, ...(on ? { title: on.title, locale: on.locale, on: `${'type' in on ? 'entry' : 'page'}:${on.id}` } : {}) };
+      const list = listingIt(d, id).filter((x) => x.status === 'published'), on = list.length > 1 ? firstWith(site, id, list)!.on : list[0];
+      return { kind, id, ...(on ? { title: on.title, locale: on.locale, on: keyOf(on) } : {}) };
     }
     case 'type': case 'font': return { kind, id, title: (value as ItemType | SiteFont).name };
     case 'menu': { const [name, locale] = id.split(':'); return { kind, id: name!, locale }; }
@@ -249,12 +251,12 @@ export function pending(site: Site): Pending {
   for (const [key, value] of now) {
     const content = contentOf(key, value);
     if (was.has(key) && content === contentOf(key, was.get(key))) continue;
-    out[was.has(key) ? 'changed' : 'added'].push(describeRecord(key, value, draft));
+    out[was.has(key) ? 'changed' : 'added'].push(describeRecord(site, key, value, draft));
     parts.push([key, content]);
   }
   for (const [key, value] of was) {
     if (now.has(key)) continue;
-    out.removed.push(describeRecord(key, value, live!));
+    out.removed.push(describeRecord(site, key, value, live!));
     parts.push([key, null]);
   }
   parts.sort(([a], [b]) => (a < b ? -1 : 1));
@@ -297,14 +299,29 @@ function refuse(now: Pending, saved: Set<string>): never {
   return fail('draft_changed', 'The draft or the live site changed after this review. Nothing was published.', 'Look at the fresh list in data (sinceReview marks what was saved meanwhile), show it to whoever decides, and send its review.', 'review', fresh);
 }
 
-/** What a caller goes by: the newest revision that it has read, the records that count for it (changedSince), and the version that was live then. */
-export interface Seen { revision: number; records: string[]; live?: number | null }
-/** Refuses when one of these records is no longer what the caller has seen, or another version is live. */
-export function checkSeen(site: Site, seen: Seen): void {
+/**
+ * What a caller goes by: the newest revision that it has read, the records that count for it (changedSince), and the version that was live then.
+ * `undoes`: the revisions that it is about to take back, `patches`: what it is about to change in the settings, `uses`: what it knows to lose
+ * something with them.
+ */
+export interface Seen { revision: number; records: string[]; live?: number | null; undoes?: number[]; patches?: Record<string, unknown>[]; uses?: UsedBy[] }
+/**
+ * Refuses when one of these records is no longer what the caller (`by`) has seen, another version is live, something else uses by now what goes
+ * away, or one of the undos cannot be done.
+ */
+export function checkSeen(site: Site, by: Actor, seen: Seen): void {
   const newer = changedSince(site, seen.revision, seen.records), live = publishedId(site);
-  if (!newer.length && (seen.live === undefined || seen.live === live)) return;
+  if (!newer.length && (seen.live === undefined || seen.live === live)) return checkUsed(site, by, seen);
   fail('changed_since', `Nothing was done: ${newer.length ? `there is something newer than revision ${seen.revision}: ${inWords(newer)}` : `version ${live} is live now, not ${seen.live ?? 'none'}`}.`,
     'Read what is there now (revisions.list, publish.pending), decide again, and send the newest revision of that answer.', 'ifUnchanged', { newer: inData(newer), live });
+}
+
+function checkUsed(site: Site, by: Actor, { undoes = [], patches = [], uses: known = [] }: Seen): void {
+  checkUndo(site, by, undoes, patches);
+  const uses = usesLost(site, by, undoes, patches);
+  if (uses.every((x) => known.some((y) => keyOf(x) === keyOf(y) && keyOf(x.gone) === keyOf(y.gone)))) return;
+  fail('used_elsewhere', `Nothing was done: something that would go away is used elsewhere by now: ${uses.slice(0, 20).map((x) => `${keyOf(x.gone)} by ${keyOf(x)}${x.title ? ` ("${x.title}")` : ''}`).join(', ')}${uses.length > 20 ? ', …' : ''}.`,
+    'Ask whoever decides: these stay, without it. To go ahead, send the batch again with uses of data as ifUnchanged.uses.', 'ifUnchanged.undoes', { uses });
 }
 
 /** What has to hold for a publish. */
@@ -548,7 +565,7 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
     site.asOne(() => settle(site, by, [...gone.map((t) => ({ ...t, value: undefined })), ...different([...wanted, ...of('section', copies), ...lasting({ ...d, settings })], (t) => current.get(keyOf(t)))]), { check: false });
     const topped = new Map(pages.filter(moved).map((p) => [p.id, p.parent!])), titles = new Map([...now.pages, ...d.pages].map((p) => [p.id, p.title]));
     const describe = (t: Target): RestoredRecord => ({
-      ...describeRecord(keyOf(t), t.value, now),
+      ...describeRecord(site, keyOf(t), t.value, now),
       ...(slugs.has(keyOf(t)) ? { slug: slugs.get(keyOf(t))! } : {}),
       ...(topped.has(t.id) && t.entity === 'page' ? { parent: { was: topped.get(t.id)!, title: titles.get(topped.get(t.id)!) } } : {}),
     });

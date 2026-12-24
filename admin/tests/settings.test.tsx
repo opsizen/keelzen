@@ -128,6 +128,28 @@ describe('the buttons', () => {
     await save(4, saved);
     expect(saved()[3].header).toEqual({ cta: null });
   });
+  it('the bar on phones has its fields as long as it is on, also after its own button went', async () => {
+    const { saved, now, show } = open({ dock: { enabled: true, cta: { label: 'Book', href: '/book' } } });
+    const bar = () => group('Bar at the bottom of phones'), link = () => bar().getByRole('combobox');
+    write(bar().getByRole('textbox'), '');
+    await save(1, saved);
+    expect(saved()[0].dock).toEqual({ cta: null });
+    now.settings.dock = { enabled: true };
+    show();
+    write(bar().getByRole('textbox'), 'Call us');
+    write(link(), '');
+    fireEvent.blur(link());
+    await press('Save');
+    // Only the link is missing, so only that field is marked.
+    await waitFor(() => expect(link().getAttribute('aria-invalid')).toBe('true'));
+    expect([bar().getByRole('textbox').closest('.has-err'), bar().getByRole('textbox').getAttribute('aria-invalid')]).toEqual([null, null]);
+    expect(link().closest('.has-err')!.textContent).toContain('Choose where it leads.');
+    expect(document.activeElement).toBe(link());
+    write(link(), '/book');
+    fireEvent.blur(link());
+    await save(2, saved);
+    expect(saved()[1].dock).toEqual({ cta: { label: 'Call us', href: '/book' } });
+  });
   it('a heading has one sign, however many of its settings wait for a publish', async () => {
     const was = { name: 'Demo' }, is = { name: 'Demo 2', logo: { src: '/media/a.svg' }, header: { cta }, dock: { enabled: true, cta } };
     const revision = { id: 7, at: '2027-01-02T00:00:00Z', actor: 'Sam', entity: 'settings', entityId: 'site', change: 'update', needs: 'design', before: JSON.stringify(was), after: JSON.stringify(is) };

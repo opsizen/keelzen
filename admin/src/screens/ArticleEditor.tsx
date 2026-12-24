@@ -6,7 +6,6 @@ import { articleForm, articleInput, mergeForm, sameForm, type ArticleForm } from
 import { updateEntry, useSaveKey, useUnsaved } from '../lib/editing';
 import { langName, upper } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
-import { fieldName } from '../lib/own';
 import { addressOfEntry, allEntries, slugOfNewEntry } from '../lib/records';
 import { told } from '../lib/refused';
 import { replaceRoute, siteHref } from '../lib/router';
@@ -73,8 +72,7 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   const set = (patch: Partial<ArticleForm>) => setForm((f) => ({ ...f, ...patch }));
   const setField = (name: string, v: unknown) => setForm((f) => ({ ...f, fields: { ...f.fields, [name]: v } }));
 
-  const nameOf = (f: TypeField) => fieldName(t, f.label);
-  const names = Object.fromEntries(type.fields.map((f) => [`fields.${f.name}`, nameOf(f)]));
+  const names = Object.fromEntries(type.fields.map((f) => [`fields.${f.name}`, f.label]));
   const mayOverwrite = (now: Entry) => confirm(t('blog.confirmOverwrite', { when: fmt.date(now.updatedAt) }), { danger: true, ok: t('common.overwrite') });
   /** The editor goes on with what the server has now; `next` is the form that was sent. */
   const adopt = (r: Entry, next: ArticleForm) => {
@@ -116,8 +114,8 @@ function Form({ entry: loaded, type, onMade }: { entry: Entry | null; type: Item
   });
   useSaveKey(() => { if (dirty) void save(); });
 
-  const label = (f: TypeField) => nameOf(f) + (f.required ? ' *' : '');
-  const input = (f: TypeField) => <FieldInput key={f.name} field={f} label={nameOf(f)} big locale={locale} readOnly={!canSave} version={bodyKey} hint={f.name === 'summary' ? t('blog.summaryHint') : undefined}
+  const label = (f: TypeField) => f.label + (f.required ? ' *' : '');
+  const input = (f: TypeField) => <FieldInput key={f.name} field={f} label={f.label} big locale={locale} readOnly={!canSave} version={bodyKey} hint={f.name === 'summary' ? t('blog.summaryHint') : undefined}
     value={form.fields[f.name]} error={errs[`fields.${f.name}`]} onChange={(v) => setField(f.name, v)} />;
   const main = type.fields.filter((f) => f.type === 'text' || f.type === 'richtext');
   const side = type.fields.filter((f) => !main.includes(f));

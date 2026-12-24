@@ -12,8 +12,8 @@ afterEach(cleanup);
 const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 const merge = (a: any, p: any): any => (p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries({ ...(a ?? {}), ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, merge(a?.[k], v)])) }).filter(([, v]) => v !== null)) : p);
 
-function open({ can = ['tokens.update', 'theme.setCss'], refuse = undefined as ApiError | undefined } = {}) {
-  const server = { tokens: plain(defaultTokens('luxe')), css: '.a{color:red}', refuse };
+function open({ can = ['tokens.update', 'theme.setCss'], refuse = undefined as ApiError | undefined, html = '<!doctype html><html lang="en"><head></head><body></body></html>' } = {}) {
+  const server = { tokens: plain(defaultTokens('luxe')), css: '.a{color:red}', refuse, html };
   const sent: [string, any][] = [];
   const call = async (name: string, input: any = {}): Promise<any> => {
     switch (name) {
@@ -24,7 +24,7 @@ function open({ can = ['tokens.update', 'theme.setCss'], refuse = undefined as A
       case 'components.list': return { components: [{ name: 'service-card', description: 'Card for services', bytes: 420 }] };
       case 'pages.list': return { pages: [{ path: '/', title: 'Home', locale: 'en', group: 'h' }, { path: '/about', title: 'About us', locale: 'en', group: 'a' }] };
       case 'revisions.list': return { revisions: [{ actor: 'Claude (tok_1)', at: '2026-12-01T10:00:00Z', entityId: 'x' }] };
-      case 'preview.render': return { html: '<!doctype html><html lang="en"><head></head><body></body></html>' };
+      case 'preview.render': return { html: server.html };
       case 'tokens.update': sent.push([name, plain(input)]); if (server.refuse) throw server.refuse; server.tokens = merge(server.tokens, plain(input.patch)); return plain({ tokens: server.tokens });
       case 'theme.setCss': sent.push([name, plain(input)]); if (server.refuse) throw server.refuse; server.css = input.css; return { warnings: ['.b is not used.'] };
       default: return {};
@@ -143,6 +143,15 @@ describe('safety', () => {
     press('Save');
     expect((await screen.findByText('.b is not used.')).closest('details')!.open).toBe(false);
     expect(sent.at(-1)).toEqual(['theme.setCss', { css: '.b{color:blue}' }]);
+  });
+
+  it('a page that cannot be shown says so in words, and comes with another try', async () => {
+    const { server } = open({ html: '' });
+    const says = await screen.findByRole('alert');
+    expect(says.textContent).toContain('The page cannot be shown here right now.');
+    server.html = '<!doctype html><html lang="en"><head></head><body></body></html>';
+    fireEvent.click(within(says).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBe(null));
   });
 
   it('somebody who may not change the look sees it and changes nothing', async () => {

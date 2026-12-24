@@ -121,7 +121,7 @@ export function feedXml(d: SiteData, table: UrlTable, feed: Feed, origin: string
   const L = feed.locale;
   const type = d.types.get(feed.type)!;
   const page = feed.page && d.pages.find((p) => p.id === feed.page!.id);
-  const about = page?.seo.description || pick(s.description, L, s.defaultLocale) || t(L, 'blog.description', { name: s.name });
+  const about = page?.seo.description || pick(s.description, L, s) || t(L, 'blog.description', { name: s.name });
   const items = newestArticles(d, table, feed.type, L).slice(0, FEED_ITEMS).map((e) => {
     const a = articleOf(d, e);
     const url = origin + table.pathOf('entry', e.id)!;

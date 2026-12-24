@@ -1,6 +1,6 @@
 // The lists of a site: their order, the sheet with its cells, and the articles of a blog.
 import { Fragment } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { api } from '../src/lib/api';
 import { LiveProvider } from '../src/lib/live';
@@ -8,9 +8,10 @@ import { navAt, navGroups } from '../src/lib/nav';
 import { inOrder, place } from '../src/lib/records';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
 import Blog from '../src/screens/Blog';
-import Records, { columns } from '../src/screens/Records';
-import type { Entry, ItemType, TypeField } from '../src/screens/shared';
+import Records, { columns, pageOfList } from '../src/screens/Records';
+import type { Entry, ItemType, ShownOn, TypeField } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { widths } from './stage';
 
 afterEach(cleanup);
 
@@ -38,6 +39,13 @@ describe('the order of a list', () => {
   it('and changes as few others as it can', () => {
     const changes = (numbers: number[], at: number) => Object.keys(place(numbers.map((order, i) => ({ id: String(i), order })), at)).length;
     expect([changes([1, 2, 4, 3, 5, 6, 7], 2), changes([20, 40, 60, 50], 1), changes([3, 9, 1], 2)]).toEqual([2, 1, 1]);
+  });
+  it('visitors read it on one page, unless it stands on several that they can open', () => {
+    const on = (id: string, o: Partial<ShownOn> = {}): ShownOn => ({ kind: 'page', id, title: id, locale: 'en', status: 'published', path: `/${id}`, ...o });
+    const at = (...usedOn: ShownOn[]) => pageOfList({ ...prices, usedOn }, 'en')?.path;
+    expect([at(), at(on('prices')), at(on('prices'), on('home'))]).toEqual([undefined, '/prices', undefined]);
+    expect(at(on('prices'), on('new', { status: 'draft' }), on('priser', { locale: 'nb' }), on('lost', { path: null }), on('book', { form: true }))).toBe('/prices');
+    expect([at(on('book', { form: true })), at(on('new', { status: 'draft' }))]).toEqual(['/book', undefined]);
   });
   it('the price always has a column', () => {
     const f = (name: string, type: TypeField['type']) => ({ name, label: name, type });
@@ -89,6 +97,17 @@ describe('the sheet', () => {
     await screen.findByText('Saved. Visitors see it after you publish.');
     expect(batches).toEqual([[{ cmd: 'entries.update', input: { id: 'gel', ifUpdatedAt: 'v1', fields: { price: 48 } } }]]);
     await waitFor(() => expect(screen.queryByText('Unsaved changes in 1 entry')).toBe(null));
+  });
+  it('the page beside it is the one that visitors get with the next publish, without what is switched off; a draft shows itself', async () => {
+    (window as any).happyDOM.settings.disableIframePageLoading = true;
+    const on = { kind: 'page' as const, id: 'prices', title: 'Prices', locale: 'en', path: '/prices' }, width = widths(390);
+    onTestFinished(width.undo);
+    const src = async () => { await cell('Price: Gel'); width.to(390); return document.querySelector('iframe')!.getAttribute('src'); };
+    open(sheet, { types: [{ ...prices, usedOn: [on] }], entries: [entry('Gel', 1)] });
+    expect(await src()).toContain('/prices?site=demo&as=visitor');
+    cleanup();
+    open(sheet, { types: [{ ...prices, usedOn: [{ ...on, status: 'draft' }] }], entries: [entry('Gel', 1)] });
+    expect(await src()).not.toContain('as=');
   });
   it('writes a day out in the language of the admin, under the field that the browser draws', async () => {
     const events: ItemType = { id: 'event', name: 'Events', fields: [{ name: 'day', label: 'day', type: 'date' }] };

@@ -15,7 +15,7 @@ import type { SiteFont } from './site-fonts.js';
 import { checkHours } from './hours.js';
 import { checkSettingsLinks } from './links.js';
 import { checkAddresses, type Addressed, type AddressHolder } from './urls.js';
-import { randomHex } from './util.js';
+import { mergePatch, randomHex } from './util.js';
 
 export interface ComponentRec { html: string; description?: string }
 
@@ -30,6 +30,13 @@ export interface Step {
   undoes?: string;
 }
 export const newStep = (by?: Pick<Actor, 'id' | 'app' | 'for'>): Step => ({ id: randomHex(8), ...(by ? { actor: by.id } : {}), ...(by?.app ? { app: { name: by.app, for: by.for } } : {}) });
+
+/** The settings with a merge patch, like site.update takes it. */
+export function patchedSettings(cur: Settings, patch: Record<string, unknown>): Settings {
+  const next = SettingsSchema.parse(mergePatch(cur, patch));
+  if (!next.locales.includes(next.defaultLocale)) fail('invalid_locales', `defaultLocale "${next.defaultLocale}" is not in locales.`, 'Include the default locale in the locales list.', 'patch.locales');
+  return next;
+}
 
 /** Everything a renderer needs, from the draft or from a published snapshot. */
 export interface SiteData {
@@ -280,12 +287,13 @@ export class Site {
     this.db.run('DELETE FROM sections WHERE id=?', id);
     this.revise(by, 'section', id, storedHtml(before), undefined);
   }
-  /** Pages and entries whose section list contains `id`. */
-  sectionUsers(id: string): string[] {
-    const out: string[] = [];
-    for (const p of this.pages()) if (p.sections.includes(id)) out.push('page:' + p.id);
-    for (const e of this.entries()) if (e.sections.includes(id)) out.push('entry:' + e.id);
-    return out;
+  /** The pages and entries whose section list contains a section, read once for all sections. */
+  sectionUsers(): (id: string) => string[] {
+    const users = new Map<string, string[]>();
+    const note = (user: string, ids: string[]) => { for (const id of new Set(ids)) users.set(id, users.get(id) ?? []).get(id)!.push(user); };
+    for (const p of this.pages()) note('page:' + p.id, p.sections);
+    for (const e of this.entries()) note('entry:' + e.id, e.sections);
+    return (id) => users.get(id) ?? [];
   }
 
   // ---- components ----

@@ -2,7 +2,7 @@
 // question, the line at the top of every page with its end, phone and address, and beside it the head and the foot of the site as they will look.
 // Saving sends only what changed (site.update, a merge patch). Times are written the way of the language of the admin, in the time zone of the site.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { formOf, kindName, KINDS, lastDayOf, mistakes, overnight, patchOf, quarters, tidy, untilAfter, zoneOf, type BusinessForm } from '../lib/business';
+import { ended, formOf, kindName, KINDS, lastDayOf, mistakes, overnight, patchOf, quarters, tidy, untilAfter, zoneOf, type BusinessForm } from '../lib/business';
 import { writeContact, writeHours, writeLine, type Contact } from '../lib/chrome';
 import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
 import { dayName, span, useSiteFmt, useToday } from '../lib/fmt';
@@ -16,7 +16,7 @@ import { DateInput } from '../ui/DateInput';
 import { FormModal } from '../ui/FormModal';
 import { Btn, Card, Field, Icon, PageHead, Refused, Saver, Tag, useLoad, useToast } from '../ui/kit';
 import { leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
-import { LivePage, usePageHtml } from '../ui/LivePage';
+import { LivePage, useStillPage } from '../ui/LivePage';
 import { Drop, Today } from '../ui/parts';
 import { Texts } from '../ui/Texts';
 import { Waiting } from '../ui/Waiting';
@@ -135,7 +135,7 @@ export default function Business() {
         {dirty && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={drop} onSave={() => void save()} />}
       </div>
       <Look f={f} stored={stored} version={site.info!.version ?? ''} />
-      {asking && <OneDay days={f.days} time={time} tz={tz} locales={st.locales} old={Object.values(f.texts).find((x) => x.trim())} onClose={() => setAsking(false)} onDone={(x) => { set(x); setAsking(false); line.current?.scrollIntoView?.({ block: 'center' }); }} />}
+      {asking && <OneDay days={f.days} time={time} tz={tz} locales={st.locales} old={ended(f.until) ? undefined : Object.values(f.texts).find((x) => x.trim())} onClose={() => setAsking(false)} onDone={(x) => { set(x); setAsking(false); line.current?.scrollIntoView?.({ block: 'center' }); }} />}
     </div>
   );
 }
@@ -145,9 +145,9 @@ function Look({ f, stored, version }: { f: BusinessForm; stored: BusinessForm; v
   const { t } = useI18n();
   const { info, locale } = useSite();
   const main = info!.settings.defaultLocale;
-  const page = usePageHtml(locale === main ? '/' : `/${locale}`, version);
+  const page = useStillPage(locale === main ? '/' : `/${locale}`, version, 'visitor');
   const line = tidy(f).texts, text = line[locale] || line[main] || Object.values(line).find(Boolean) || '';
-  const over = !!f.until && Date.parse(f.until) <= Date.now();
+  const over = ended(f.until);
   const what = JSON.stringify([f.days, contactOf(f, main), over ? '' : text, f.href]);
   const was = JSON.stringify([stored.days, contactOf(stored, main)]);
   const edit = useCallback((doc: Document) => {
@@ -270,7 +270,7 @@ function Line({ canEdit, f, set, err, tz, targets }: { canEdit: boolean; f: Busi
   const { locales } = useSite().info!.settings;
   const written = Object.values(f.texts).some((x) => x.trim());
   const ends = f.until && !isNaN(Date.parse(f.until)) ? fmt.date(f.until) : '';
-  const over = !!ends && Date.parse(f.until) <= Date.now();
+  const over = ended(f.until);
   return (
     <Card title={t('business.line')} actions={<><Waiting of={['settings:line']} />{canEdit && (written || f.href || f.until) && <Btn small kind="ghost" icon="x" onClick={() => set({ texts: Object.fromEntries(locales.map((l) => [l, ''])), href: '', until: '' })}>{t('business.lineOff')}</Btn>}</>}>
       <div className="stack">
@@ -339,8 +339,9 @@ function OneDay({ days, time, tz, locales, old, onClose, onDone }: { days: DayHo
       <div className="row"><div className="seg" role="group" aria-label={t('business.hours')}>{[true, false].map((x) => <button key={String(x)} type="button" className={closed === x ? 'on' : ''} aria-pressed={closed === x} onClick={() => { setTouched(true); setClosed(x); }}>{t(x ? 'business.day.closed' : 'business.other')}</button>)}</div></div>
       {!closed && <div className="grid g2">{pick('opens')}{pick('closes')}</div>}
       {!wrong && <div className="stack say">{locales.filter((l) => texts[l]).map((l) => <p key={l} lang={l}>{texts[l]}</p>)}</div>}
+      {old && <p className="note warn"><Icon name="warn" /><span>{t('business.dayOld', { text: old })}</span></p>}
       {books && <p className="note"><Icon name="calendar" /><span>{t('business.dayBooks')}</span></p>}
-      <p className="hint">{t('business.dayHint')}{missing.length > 0 && <> {t('business.dayMissing', { languages: missing.map((l) => langName(l, lang)) })}</>}{old && <> {t('business.dayOld', { text: old })}</>}</p>
+      <p className="hint">{t('business.dayHint')}{missing.length > 0 && <> {t('business.dayMissing', { languages: missing.map((l) => langName(l, lang)) })}</>}</p>
     </FormModal>
   );
 }

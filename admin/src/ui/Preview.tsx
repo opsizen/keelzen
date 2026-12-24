@@ -4,7 +4,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { openPreview, previewUrl } from '../lib/api';
 import { useT } from '../i18n';
-import { Icon } from './kit';
+import { Said } from '../lib/refused';
+import { ErrorBox, Icon, useLoad } from './kit';
+
+/** A frame cannot say who asks, so before it loads the server gives this browser the preview cookie of the site; the access key never goes into its address. */
+export function useWayIn(site: string, version: number) {
+  const t = useT();
+  return useLoad(async () => { if (!(await openPreview(site))) throw new Said(t('view.failed')); return site; }, [site, version]);
+}
 
 export function Preview({ site, path, version, anchor }: { site: string; path: string; version: number; anchor?: string }) {
   const t = useT();
@@ -13,13 +20,7 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [scale, setScale] = useState(1);
-  // The preview cookie must exist before the frame loads (the token never goes in the frame URL).
-  const [ready, setReady] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void openPreview(site).then(() => { if (live) setReady(site); });
-    return () => { live = false; };
-  }, [site, version]);
+  const way = useWayIn(site, version);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -37,7 +38,7 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
     f.style.height = `${Math.round(760 / scale)}px`;
     f.style.transform = `scale(${scale})`;
     if (box.current) box.current.style.height = `${760}px`;
-  }, [width, scale, version, visitor]);
+  }, [width, scale, version, visitor, way.error]);
   const src = previewUrl(path, site, visitor ? 'visitor' : undefined) + `&v=${version}` + (anchor ? `#${anchor}` : '');
   return (
     <div>
@@ -51,7 +52,7 @@ export function Preview({ site, path, version, anchor }: { site: string; path: s
         <a className="btn sm ghost" href={src} target="_blank" rel="noopener noreferrer" aria-label={t('preview.open')}><Icon name="ext" size={15} /></a>
       </div>
       <div className="preview-box" ref={box}>
-        <iframe ref={frame} key={`${version}${visitor}`} title={t('preview.title')} src={ready === site ? src : 'about:blank'} sandbox="allow-scripts" loading="lazy" referrerPolicy="no-referrer" />
+        {way.error ? <div className="box-b"><ErrorBox error={way.error} onRetry={way.reload} /></div> : <iframe ref={frame} key={`${version}${visitor}`} title={t('preview.title')} src={way.data === site ? src : 'about:blank'} sandbox="allow-scripts" loading="lazy" referrerPolicy="no-referrer" />}
       </div>
     </div>
   );

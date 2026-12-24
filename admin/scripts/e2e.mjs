@@ -97,6 +97,16 @@ try {
     await page.getByText(/changes? (is|are) not saved/).waitFor({ state: 'detached', timeout: 10000 });
   };
   const check = (ok, message) => { if (!ok) throw new Error(message); };
+  /** Messages, the bar that saves and dialogs slide in from 24 pixels lower: waits until each stands where it stays, and says which one never does. */
+  const atRest = async (on = page) => {
+    const moving = await on.evaluate(async () => {
+      const slides = () => [...document.querySelectorAll('.toast,.saver,dialog')].flatMap((el) => el.getAnimations().filter((a) => a.playState !== 'finished').map((a) => `${el.className || el.localName} (${a.animationName ?? a.transitionProperty})`));
+      const end = performance.now() + 5000;
+      do await new Promise(requestAnimationFrame); while (slides().length && performance.now() < end);
+      return slides();
+    });
+    check(!moving.length, `still moving after 5 seconds: ${moving.join(', ')}`);
+  };
   const apiCall = async (name, input = {}) => {
     const r = await fetch(`${base}/api/cmd/${name}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-keelzen-site': 'demo' }, body: JSON.stringify(input) });
     const j = await r.json();
@@ -674,8 +684,8 @@ try {
   });
   await inChromium('command palette jumps to a section (Ctrl+K)', async () => {
     await page.keyboard.press('Control+K');
-    await page.getByPlaceholder(/^Search or do something/).fill('services-1');
-    await dialog.getByRole('option', { name: 'services-1' }).waitFor(); // the pages come from the server
+    await page.getByPlaceholder(/^Search or do something/).fill('nail services');
+    await dialog.getByRole('option', { name: 'Nail services & prices' }).waitFor(); // the pages come from the server
     await page.keyboard.press('Enter');
     await page.locator('.fg').first().waitFor({ timeout: 15000 });
   });
@@ -1153,23 +1163,24 @@ try {
   });
   await inChromium('on a phone no message lies over buttons or over the head of the panel, and a sign says when all is live', async () => {
     const free = async (...of) => {
-      // A message slides up from 24 pixels lower: what counts is where it comes to rest.
-      await page.evaluate(() => Promise.allSettled([...document.querySelectorAll('.toast,.saver,dialog')].flatMap((el) => el.getAnimations()).map((a) => a.finished)));
+      await atRest();
       const [said, ...others] = await Promise.all(['.toast', ...of].map((x) => page.locator(x).evaluateAll((l) => l.map((el) => el.getBoundingClientRect()).filter((r) => r.height).map((r) => [Math.round(r.top), Math.round(r.bottom)]))));
       for (const [top, bottom] of said) for (const [t, b] of others.flat()) check(bottom <= t || top >= b, `a message at ${top}-${bottom} lies over ${of} at ${t}-${b}`);
-      return said.length;
+      check(said.length, `no message stands beside ${of}, so nothing was measured`);
     };
     await page.goto(`${base}/admin/#/s/demo/settings`);
+    // A message goes by itself after some seconds, on a slow machine before the panel is open. Here it stays until somebody closes it.
+    await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...x) => real(fn, ms >= 3000 ? 600_000 : ms, ...x); });
     await page.getByLabel(/^Tagline/).fill('Nails by the harbour');
     await button('Save').click();
     await toast(/^Saved/);
     await page.locator('.saver').waitFor({ state: 'detached' });
-    check(await free('.dock', '.bar'), 'there is no message');
+    await free('.dock', '.bar');
     await page.locator('.in-dock .state-go').click();
     await panel.locator('.ch').first().waitFor();
-    await page.waitForTimeout(400);
     await free('.panel-h', '.panel-f');
     await shot('21b-message-390');
+    await button('Close', panel.locator('.toast')).click();
     await goLive.click();
     await panel.getByText('Your changes are live').waitFor();
     await closePanel();
@@ -1305,6 +1316,7 @@ try {
     /** Tab until the field has the focus; it must not lie under the header or the bar with the button. */
     const reach = async (what) => {
       for (let i = 0; !(await focused(what)); i++) { check(i < 60, 'the Tab key does not lead there'); await desk.keyboard.press('Tab'); }
+      await atRest(desk);
       check(await what.evaluate((el) => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), 'the field with the focus is covered');
     };
     await reach(desk.getByRole('button', { name: /^Sunday/ })); // on a phone a day opens when it is chosen
@@ -1570,6 +1582,133 @@ try {
     await desk.getByText(/^Saved\. Visitors see it after/).waitFor();
     await theirs.close();
     check((await apiCall('site.get')).settings.business.email === 'desk@example.com', 'the text was not saved');
+  });
+  await inChromium('every preview shows the whole page down to its foot, also with a long stylesheet and a long text, and with what is not saved yet', async () => {
+    const { css } = await apiCall('theme.getCss'), { id: home } = (await apiCall('pages.list')).pages.find((p) => p.path === '/');
+    await apiCall('theme.setCss', { css: `${css}\n${Array.from({ length: 1700 }, (_, i) => `.long-${i}{color:var(--kz-ink);margin-inline:auto}`).join('\n')}\n.long-end{letter-spacing:3px}` });
+    const { id: long } = await apiCall('sections.create', { page: home, html: `<section class="kz-section"><div class="kz-container"><h2>A long story</h2>${`<p>${'Hands and feet in good care. '.repeat(100)}</p>`.repeat(36)}<p class="long-end">Here ends the long story</p></div></section>` });
+    await apiCall('menus.set', { name: 'main', items: [{ label: 'Home', href: '/' }] });
+    const { id: story } = await apiCall('entries.create', { type: 'article', title: 'The long story', slug: 'long-story', fields: { body: `<p>${'Hands and feet in good care. '.repeat(3000)}</p><p>Here ends the long story</p>` } });
+    const [own, all] = [(await apiCall('theme.getCss')).css.length, (await apiCall('preview.render', { path: '/', full: true, uncut: true })).html.length];
+    check(own > 80_000 && all > 200_000, `the stylesheet has ${own} characters and the page ${all}`);
+    /** The last words of the page and its foot stand in the frame, in the look of the last rule of the stylesheet, and what was typed too. */
+    const whole = async (where, frame, { end = true, typed } = {}) => {
+      await frame.locator('.kzf').waitFor({ state: 'attached' });
+      if (typed) await frame.getByText(typed).first().waitFor({ state: 'attached' });
+      const last = frame.getByText('Here ends the long story');
+      check(await last.count() === 1 && (await frame.locator('.kzf').innerText()).includes('Demo Nails'), `${where}: the page is not whole`);
+      if (end) check(await last.evaluate((el) => getComputedStyle(el).letterSpacing) === '3px', `${where}: the stylesheet is not whole`);
+    };
+    const framed = (title) => page.frameLocator(`iframe[title="${title}"]`).first();
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      const drop = async () => { await button('Discard').click(); await button('Discard').waitFor({ state: 'detached' }); };
+      await page.goto(`${base}/admin/#/s/demo/design`);
+      await whole(`Design at ${width}`, framed('Page of the site'));
+      await page.getByRole('textbox', { name: 'Main color: color code', exact: true }).fill('#123456');
+      await framed('Page of the site').locator('html').evaluate(async (el) => { while (getComputedStyle(el).getPropertyValue('--kz-primary').trim() !== '#123456') await new Promise((r) => setTimeout(r, 50)); });
+      await shot(`42-long-design-${width}`);
+      await drop();
+      await page.goto(`${base}/admin/#/s/demo/menus`);
+      if (width < 700) await page.locator('[data-row] .opener').first().click();
+      await page.getByRole('textbox', { name: 'Label', exact: true }).first().fill('Typed just now');
+      await whole(`Menus at ${width}`, framed(width < 700 ? 'On a phone' : 'At the top'), { typed: 'Typed just now' });
+      await shot(`42-long-menus-${width}`);
+      await drop();
+      await page.goto(`${base}/admin/#/s/demo/business`);
+      await page.getByLabel(/^Phone(?! as)/).fill('+1 555 555 0177');
+      await whole(`Hours & contact at ${width}`, framed('How it looks on the site'), { typed: /555.*0177/ });
+      await shot(`42-long-business-${width}`);
+      await drop();
+      await page.goto(`${base}/admin/#/s/demo/pages/${home}/sections/${long}`);
+      await page.getByRole('textbox', { name: 'Heading', exact: true }).first().fill('A story typed just now');
+      await whole(`Page at ${width}`, look, { typed: 'A story typed just now' });
+      await shot(`42-long-page-${width}`);
+      await button('Discard').click();
+      await button('Discard', dialog).click();
+      await saved();
+      if (width < 700) continue; // on a phone an article has no preview beside it
+      await page.goto(`${base}/admin/#/s/demo/blog/edit/${story}`);
+      await button('Preview').click();
+      await whole(`Article at ${width}`, page.frameLocator('.preview-box iframe'), { end: false });
+      await shot(`42-long-article-${width}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await apiCall('sections.delete', { id: long });
+    await apiCall('entries.delete', { id: story });
+    await apiCall('menus.delete', { name: 'main' });
+    await apiCall('theme.setCss', { css });
+  });
+  await inChromium('from a price list that stands on one page View site opens that page, also after the publish, and the home page once it stands on two', async () => {
+    await apiCall('types.set', { id: 'care', def: { name: 'Care', fields: [{ name: 'price', label: 'Price', type: 'money' }] } });
+    await apiCall('entries.create', { type: 'care', title: 'Hand mask', fields: { price: 12 } });
+    await apiCall('pages.create', { id: 'care', slug: 'care', title: 'Care' });
+    const list = '<section class="kz-section"><div class="kz-container"><h1>Care</h1><kz-slot name="list" of="care"></kz-slot></div></section>';
+    await apiCall('sections.create', { page: 'care', html: list });
+    const view = page.locator('.bar .view'), leads = (link, to) => link.and(page.locator(`[href$="${to}"]`)).waitFor();
+    await page.goto(`${base}/admin/#/s/demo/items/care`);
+    await page.reload();
+    await page.getByText('On the page Care').waitFor();
+    await leads(view, '/'); // visitors have no such page yet
+    await apiCall('publish', { message: 'Care' });
+    await page.reload();
+    await leads(view, '/care');
+    await page.getByLabel('Price: Hand mask').fill('14');
+    await button('Save').click();
+    await toast(/Saved/);
+    await openPanel();
+    await goLive.click();
+    await panel.getByText('Your changes are live').waitFor();
+    await leads(panel.getByRole('link', { name: 'View site' }), '/care');
+    await shot('44-list-live-1440');
+    await closePanel();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await leads(view, '/care');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await apiCall('pages.create', { id: 'care-too', slug: 'care-too', title: 'Care too' });
+    await apiCall('sections.create', { page: 'care-too', html: list });
+    await page.reload();
+    await page.getByText('On the page').waitFor();
+    await leads(view, '/');
+    await apiCall('pages.delete', { id: 'care-too' });
+  });
+  await inChromium('of several domains the main one is the address of the website everywhere, and a light logo stands on the dark header that it is made for', async () => {
+    const { css } = await apiCall('theme.getCss'), { settings: was, domains: had } = await apiCall('site.get');
+    for (const domain of ['old.example.com', 'www.example.com']) await apiCall('site.domains.add', { domain });
+    await apiCall('media.upload', { path: 'light.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 30"><path fill="#fff" d="M5 5h80v20H5z"/></svg>').toString('base64'), alt: 'Demo Nails' });
+    await apiCall('site.update', { patch: { primaryDomain: 'www.example.com', logo: { src: '/media/light.svg' } } });
+    await apiCall('theme.setCss', { css: `${css}\n.kzh{background:#0b1f33}` });
+    await page.goto(`${base}/admin/#/s/demo`);
+    await page.reload();
+    await page.locator('.menu .switch', { hasText: 'www.example.com' }).waitFor();
+    await page.locator('.harbour-s', { hasText: 'www.example.com' }).waitFor();
+    for (const link of await page.getByRole('link', { name: 'View site' }).all()) check((await link.getAttribute('href')).startsWith('https://www.example.com/'), 'View site opens another address');
+    await page.goto(`${base}/admin/#/s/demo/seo`);
+    await page.locator('.found small', { hasText: /^www\.example\.com/ }).first().waitFor();
+    /** The ground of the logo, once it is the one that is expected. */
+    const ground = (at, want) => page.waitForFunction(([at, want]) => { const el = document.querySelector(at); return el && getComputedStyle(el).backgroundColor === want; }, [at, want]);
+    for (const [width, height, theme] of [[1440, 900, 'light'], [390, 844, 'dark']]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate((x) => localStorage.setItem('kz.theme', x), theme);
+      await page.goto(`${base}/admin/#/s/demo/settings`);
+      await page.reload();
+      await ground('#set-name .pic-thumb', 'rgb(11, 31, 51)');
+      await shot(`43-logo-${theme}-${width}`);
+      await page.getByRole('button', { name: 'Change picture: Logo' }).click();
+      await ground('dialog .file-c>img', 'rgb(11, 31, 51)');
+      await shot(`43-logo-choose-${theme}-${width}`);
+      await page.keyboard.press('Escape');
+    }
+    await page.evaluate(() => localStorage.removeItem('kz.theme'));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // A header that lets the picture behind it through: its white writing tells that this is dark.
+    await apiCall('theme.setCss', { css: `${css}\n.kzh{position:absolute;inset:0 0 auto;background:none}.kzh :is(a,summary){color:#fff}:root{--kz-surface-dark:#102030}` });
+    await page.reload();
+    await ground('#set-name .pic-thumb', 'rgb(16, 32, 48)');
+    await apiCall('theme.setCss', { css });
+    await apiCall('site.update', { patch: { primaryDomain: was.primaryDomain ?? null, logo: { src: null, ...was.logo } } });
+    for (const domain of ['old.example.com', 'www.example.com']) if (!had.includes(domain)) await apiCall('site.domains.remove', { domain });
+    await page.reload();
   });
   // Last, because the steps before count on the only site there is.
   await inChromium('somebody who may work on every website starts on that of the address, or chooses from the list, and gets on everywhere', async () => {

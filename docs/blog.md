@@ -46,8 +46,8 @@ The screen **Blog** lists the articles of a language with date and categories, a
 With **On the website** switched off the article is a draft: **Save** keeps it, and visitors never see it. An article that is already
 published keeps its live version until the next publish. **Publish** takes the whole draft of the site live, not only this article; when
 other changes are waiting, it lists every one of them and asks first. The files that the article itself uses are not in this question; every
-other new file is, also one with a similar name. **Publish** at the top of the admin opens the same list, and agents get it with
-`publish.pending`.
+other new file is, also one with a similar name. **Publish** at the top of the admin, on a phone at its foot, opens the same list, and
+agents get it with `publish.pending`.
 
 A picture you upload is part of the draft too: until the next publish its address answers 404 to visitors, and only the admin and the
 preview show it. A publish takes every new picture of the media live, also one that so far only an article with the status Draft uses; the

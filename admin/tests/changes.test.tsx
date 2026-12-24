@@ -12,7 +12,7 @@ import type { Entry, ItemType } from '../src/screens/shared';
 import { ChangesPanel } from '../src/shell/Changes';
 import { StateControl } from '../src/shell/State';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
-import { batch, refuseStale } from './stage';
+import { batch, refuseStale, refuseUsed } from './stage';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -195,13 +195,80 @@ describe('the panel', () => {
     await press('Undo all');
     await screen.findByText('Kim changed or published this while you were looking, so it stays as it is. The list is up to date again.');
     expect(sent('revisions.revert')).toEqual([]);
-    expect(sent('batch').at(-1).ifUnchanged).toEqual({ revision: revs[1]!.id, live: 1, records: ['entry:gel', 'entry:dip'] });
+    expect(sent('batch').at(-1).ifUnchanged).toEqual({ revision: revs[1]!.id, live: 1, records: ['entry:gel', 'entry:dip'], undoes: [revs[1]!.id, revs[0]!.id], patches: [], uses: [] });
     const line = (name: string) => screen.getByText(name).closest('li')!.textContent;
     expect([line('Gel'), line('Dip')]).toEqual([expect.stringContaining('just saved$45$60'), expect.not.stringContaining('just saved')]);
     // Now the person has seen it.
     await waitFor(() => expect((screen.getByRole('button', { name: 'Undo: Gel' }) as HTMLButtonElement).disabled).toBe(false));
     await press('Undo: Gel');
     await waitFor(() => expect(sent('revisions.revert')).toEqual([{ id: revs[1]!.id, force: true, keepSections: true }]));
+  });
+  it('takes nothing back that is used elsewhere by now before somebody said so, also with all at once', async () => {
+    const [offer, ask] = [{ entity: 'section', id: 'offer' }, { entity: 'form', id: 'ask' }], [home, team] = [{ entity: 'page', id: 'home', title: 'Start' }, { entity: 'page', id: 'team', title: 'Team' }];
+    const uses = [{ ...team, gone: { ...offer, title: 'Winter offer' } }, { ...home, gone: ask }, { entity: 'menu', id: 'main:en', gone: ask }, { entity: 'settings', id: 'header.cta.href', gone: ask }];
+    const revs = [rev({ entity: 'section', entityId: 'offer', change: 'create', before: null, after: '<section><h2>Winter offer</h2></section>' }), rev({ entity: 'form', entityId: 'ask', change: 'create', before: null, after: '{"kind":"contact","fields":[]}' })];
+    const { sent } = open(null, { list: pending({ added: [{ kind: 'section', id: 'offer', title: 'Start', on: 'page:home' }, { kind: 'form', id: 'ask' }], changed: [] }), revisions: revs, answer: (name, input) => { if (name === 'batch') refuseUsed(uses, input); } });
+    await press('Publish');
+    await press('Undo all');
+    const question = await screen.findByText(/^“Contact form” is also used here by now: Start, Menu: .+ and Button at the top\. After the undo it is missing there\. “Winter offer” is also used here by now: Team\. After the undo it is missing there\.$/);
+    fireEvent.click(within(question.closest('dialog')!).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Undo all' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(sent('revisions.revert')).toEqual([]);
+    await press('Undo all');
+    fireEvent.click(within((await screen.findByText(/used here by now/)).closest('dialog')!).getByRole('button', { name: 'Undo anyway' }));
+    await waitFor(() => expect(sent('revisions.revert').map((x) => x.id)).toEqual([revs[1]!.id, revs[0]!.id]));
+  });
+  describe('a section that somebody else put on another page', () => {
+    const KIM = { actor: 'Kim', by: { id: 'per_kim', kind: 'person' as const, name: 'Kim' } }, page = (id: string, title: string, ...sections: string[]) => JSON.stringify({ id, title, status: 'published', sections });
+    const offer = { entity: 'section', entityId: 'offer', change: 'create' as const, before: null, after: '<section><h2>Winter offer</h2></section>' };
+    const about = () => rev({ entity: 'page', entityId: 'about', before: page('about', 'About us', 'a'), after: page('about', 'About us', 'a', 'offer'), ...KIM });
+    const lines = () => [...document.querySelectorAll('section.story')].map((x) => [x.querySelector('h3')!.textContent, ...[...x.querySelectorAll('.ch-t > span')].map((y) => y.textContent)]);
+    const aboutUs = { kind: 'page', id: 'about', title: 'About us' }, uses = [{ entity: 'page', id: 'about', title: 'About us', gone: { entity: 'section', id: 'offer', title: 'Winter offer' } }];
+    it('goes with its new page only after a question, and whoever put it there has a line', async () => {
+      const gift = { entity: 'page', entityId: 'gift' }, menu = { entity: 'menu', id: 'main:en', gone: { entity: 'page', id: 'gift', title: 'Gift vouchers' } };
+      const revs = [rev({ ...gift, change: 'create', before: null, after: page('gift', 'Gift vouchers') }), rev({ ...offer, step: 's' }), rev({ ...gift, before: page('gift', 'Gift vouchers'), after: page('gift', 'Gift vouchers', 'offer'), step: 's' }), about()];
+      const { sent } = open(null, { list: pending({ added: [{ kind: 'page', id: 'gift', title: 'Gift vouchers' }, { kind: 'section', id: 'offer', title: 'Gift vouchers', on: 'page:gift' }], changed: [aboutUs] }), revisions: revs, answer: (name, input) => { if (name === 'batch') refuseUsed([menu, ...uses], input); } });
+      await press('Publish');
+      await screen.findByRole('button', { name: 'Undo: Gift vouchers' });
+      expect(lines()).toEqual([['Kim', 'About us'], ['Dana', 'Gift vouchers']]);
+      await press('Undo: Gift vouchers');
+      const question = await screen.findByText(/^“Gift vouchers” is also used here by now: Menu: .+\. After the undo it is missing there\. “Winter offer” is also used here by now: About us\. After the undo it is missing there\.$/);
+      expect(sent('batch')[0].ifUnchanged).toMatchObject({ undoes: [revs[0]!.id, revs[1]!.id], uses: [] });
+      fireEvent.click(within(question.closest('dialog')!).getByRole('button', { name: 'Undo anyway' }));
+      await waitFor(() => expect(sent('revisions.revert')).toHaveLength(1));
+    });
+    it('is a line of its own beside the page, also when it is on no other one', async () => {
+      const revs = [rev(offer), about()], { sent } = open(null, { list: pending({ added: [{ kind: 'section', id: 'offer', title: 'About us', on: 'page:about' }], changed: [aboutUs] }), revisions: revs, answer: (name, input) => { if (name === 'batch') refuseUsed(uses, input); } });
+      await press('Publish');
+      await screen.findByRole('button', { name: 'Undo: About us' });
+      expect(lines()).toEqual([['Kim', 'About us'], ['Dana', 'Section “Winter offer” on “About us”']]);
+      await press('Undo: Section “Winter offer” on “About us”');
+      await screen.findByText('“Winter offer” is also used here by now: About us. After the undo it is missing there.');
+      await press('Cancel');
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Undo: About us' }) as HTMLButtonElement).disabled).toBe(false));
+      // Whoever takes the page back leaves the section to the one who made it.
+      await press('Undo: About us');
+      await waitFor(() => expect(sent('batch').at(-1).ifUnchanged.undoes).toEqual([revs[1]!.id]));
+    });
+    it('goes after the pages, so that a page that comes back still has it', async () => {
+      const gift = { entity: 'page', entityId: 'gift' };
+      const revs = [rev({ ...offer, step: 's' }), rev({ entity: 'page', entityId: 'home', before: page('home', 'Start', 'a'), after: page('home', 'Start', 'a', 'offer'), step: 's' }), rev({ ...gift, change: 'create', before: null, after: page('gift', 'Gift vouchers', 'offer') }), rev({ entity: 'section', entityId: 'offer', before: offer.after, after: '<section><h2>Winter</h2></section>' })];
+      const { sent } = open(null, { list: pending({ added: [{ kind: 'page', id: 'gift', title: 'Gift vouchers' }, { kind: 'section', id: 'offer', title: 'Start', on: 'page:home' }], changed: [{ kind: 'page', id: 'home', title: 'Start' }] }), revisions: revs });
+      await press('Publish');
+      await press('Undo all');
+      await waitFor(() => expect(sent('revisions.revert').map((x) => x.id)).toEqual([revs[2]!.id, revs[0]!.id]));
+    });
+  });
+  it('takes no language back before somebody said that what is written in it goes too', async () => {
+    const set = (...locales: string[]) => JSON.stringify({ name: 'Demo', defaultLocale: 'en', locales });
+    const uses = [{ entity: 'page', id: 'om', title: 'Om oss', gone: { entity: 'settings', id: 'locales' } }];
+    const { sent } = open(null, { list: pending({ changed: [{ kind: 'settings', id: 'site' }] }), revisions: [rev({ entity: 'settings', entityId: 'site', before: set('en'), after: set('en', 'nb') })], answer: (name, input) => { if (name === 'batch') refuseUsed(uses, input); } });
+    await press('Publish');
+    await press(/^Undo: /);
+    const question = await screen.findByText('Visitors will no longer see what is written in the language that goes away: Om oss. It stays stored.');
+    expect([sent('site.update'), sent('batch')[0].ifUnchanged]).toEqual([[], expect.objectContaining({ undoes: [], patches: [{ locales: ['en'] }] })]);
+    fireEvent.click(within(question.closest('dialog')!).getByRole('button', { name: 'Undo anyway' }));
+    await waitFor(() => expect(sent('site.update')).toEqual([{ patch: { locales: ['en'] } }]));
   });
   it('takes many back in several goes, and stops where somebody saved in between', async () => {
     const ids = Array.from({ length: 60 }, (_, i) => `p${i}`), revs = ids.map((id) => rev({ entityId: id, at: '2027-01-02T00:00:00Z', before: entry(id, id, 1), after: entry(id, id, 2) })), refuse = stale(revs);

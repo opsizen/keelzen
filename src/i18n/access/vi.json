@@ -50,7 +50,7 @@
   "setup.done.with_password": "(đăng nhập bằng email và mật khẩu của bạn)",
   "setup.done.with_token": "(đăng nhập bằng khóa)",
   "setup.done.your_site": "Website của bạn:",
-  "setup.done.unpublished": "(khách thấy website từ lần xuất bản đầu tiên)",
+  "setup.done.unpublished": "(khách thấy website từ lần đăng lên đầu tiên)",
   "setup.err.password_short": "Mật khẩu cần ít nhất 12 ký tự. Ba bốn từ không liên quan với nhau thì vừa dài vừa dễ nhớ.",
   "setup.err.password_long": "Mật khẩu dài nhất là 200 ký tự. Hãy chọn mật khẩu ngắn hơn.",
   "setup.err.password_common": "Mật khẩu này dễ đoán: nó quá phổ biến, hoặc lấy từ tên, email của bạn hay tên website. Hãy ghép ba bốn từ không liên quan với nhau.",

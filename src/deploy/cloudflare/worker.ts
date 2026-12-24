@@ -156,7 +156,7 @@ async function notifyLead(env: Env, deps: Deps, file: FormsFile, def: ResolvedFo
     const picked = pickMailer(env, n, deps);
     if (!picked) throw new Error('no email provider bound (send_email binding EMAIL, RESEND_API_KEY or NOTIFY_WEBHOOK)');
     const from = n.from ?? `Keelzen <noreply@${new URL(n.origin ?? 'https://keelzen.invalid').hostname}>`;
-    const mail = leadEmail({ ...def, notify: { ...cfg, to } }, lead, { name: file.site.name, defaultLocale: file.site.defaultLocale, timezone: file.site.timezone, origin: n.origin });
+    const mail = leadEmail({ ...def, notify: { ...cfg, to } }, lead, { ...file.site, origin: n.origin });
     const replyField = cfg?.replyToField ?? def.fields.find((f) => f.type === 'email')?.name;
     const reply = replyField ? lead.fields[replyField] : undefined;
     await picked.mailer.send({ to, from, subject: mail.subject, text: mail.text, html: mail.html, ...(typeof reply === 'string' && reply.includes('@') ? { replyTo: reply } : {}) });

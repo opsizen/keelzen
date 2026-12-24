@@ -64,8 +64,8 @@ http://localhost:8080/_kz/setup?key=...
 Open it, name your site and choose the email and password you sign in with; the page speaks the language of your browser when it is one of
 the [nine](CONTRIBUTING.md#add-a-language), else English. The next page shows your **admin key** once, so store it, and with it the address
 for AI agents and the link to the admin. Your site is at `http://localhost:8080/`. Visitors and search engines see only that it is not
-published yet, until you publish it for the first time: with **Publish** at the top of the admin, or through an agent. The admin shows you
-the pages before that.
+published yet, until you publish it for the first time: with **Publish** at the top of the admin, on a phone at its foot, or through an
+agent. The admin shows you the pages before that.
 
 The key in the address keeps strangers from setting up your installation before you do. It is printed at every start until the setup is
 done. On a server, open the same address with the name of your server instead of `localhost`.
@@ -180,10 +180,10 @@ Open `http://localhost:8080/admin/` and sign in with email and password, or with
 - **Website**: **Design**, **Menus**, **Forms**, **Search engines**, **Redirects**,
 - **Administration**: **People**, **Assistants & keys**, **History**, **Settings**.
 
-At the top you see whether everything is live or how many changes are not. **Publish** beside it lists them by the person who made them,
-with the old and the new values, and takes them live. **View site** opens what visitors have now. The admin speaks English, Spanish, French,
-German, Norwegian, Japanese, Chinese (simplified), Hindi and Vietnamese; each browser picks its own language. Ctrl+K finds a page, a section
-or a price, and does things like publishing.
+At the top you see whether everything is live or how many changes are not; on a phone the changes that wait stand at the foot. **Publish**
+beside them lists them by the person who made them, with the old and the new values, and takes them live. **View site** opens what visitors
+have now. The admin speaks English, Spanish, French, German, Norwegian, Japanese, Chinese (simplified), Hindi and Vietnamese; each browser
+picks its own language. Ctrl+K finds a page, a section by its heading, or a price, and does things like publishing.
 
 When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the screen
 **Search engines** (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), and another one there or in the details of any page.
@@ -211,8 +211,9 @@ names them: footer, contact page, booking forms made from the preset, and the da
   midnight says so. The menu of a day takes over the hours of the day before, or gives its own to every day.
 - Times are written in the way of your language and count in the time zone of the site (**Settings**). Visitors read them in the way of theirs.
 - The address goes the way of its country, so fill in **Country**, with a code like `JP`.
-- **Close or change a day** writes the line at the top for a holiday, and the line goes away by itself after the last day.
-- A mistake is named beside its field. **Save** changes the draft; **Publish** at the top then takes it live.
+- **Close or change a day** writes the line at the top for a holiday, and the line goes away by itself after the last day. It
+  replaces a line that stands there already; write that one again afterwards.
+- A mistake is named beside its field. **Save** changes the draft; **Publish** then takes it live.
 
 A key with the scope `content` is enough, so you can give one to the person at the desk: of the settings it can save only these, in the admin,
 over HTTP and as an agent (`announcement` and, in `business`, `type`, `phone`, `phoneDisplay`, `email`, `address`, `geo`, `directionsUrl`,

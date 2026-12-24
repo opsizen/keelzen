@@ -3,8 +3,8 @@
 .blk{padding:10px 0;border-top:1px solid var(--line)}.blk-h{gap:12px}.typed{padding-inline-start:42px!important}
 .ch{position:relative;display:flex;gap:12px;align-items:flex-start;padding:5px 0}.ch-b{flex:1;min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}.ch-t{display:flex;flex-wrap:wrap;gap:0 8px;align-items:baseline}.ch-d{display:grid;gap:3px}
 .ch.short{align-items:center;padding:1px 0}.short .ch-b{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.alone .ch-t{font-weight:620;min-height:30px;align-items:center}
-/* colours before and after, one line under the other */
-.sw-row{display:grid;gap:4px}.sw-row>span{display:flex;gap:4px}.sw-row i{width:22px;height:22px;border-radius:99px;box-shadow:inset 0 0 0 1px var(--line-2)}.sw-row>span:first-child i{height:12px;opacity:.6}
+/* a colour before, smaller, and after, with its name */
+.sw-row{display:flex;flex-wrap:wrap;gap:4px 16px}.sw-row>span{display:flex;align-items:center;gap:5px}.sw-row i{width:22px;height:22px;border-radius:99px;box-shadow:inset 0 0 0 1px var(--line-2)}.sw-row i:first-child{width:14px;height:14px}
 @media (max-width:760px){.typed{padding:0!important}.ch:not(.short) .icon-btn{position:absolute;inset-block-start:-2px;inset-inline-end:-6px}.ch:not(.short) .ch-t{padding-inline-end:40px}}
 /* taken back in the panel: it stays where it was, with the way to put it back */
 .gone .ch-t{color:var(--muted);text-decoration:line-through}.gone .ch-t small{text-decoration:none}.ch .link{padding:0;min-height:30px}

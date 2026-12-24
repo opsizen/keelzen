@@ -256,11 +256,20 @@ describe('the line at the top of every page', () => {
     put(/^First day/, '2099-12-24');
     fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/^Last day/), { target: { value: '2099-12-26' } });
     expect(await screen.findByText('We are closed from Thursday, December 24 to Saturday, December 26.')).toBeTruthy();
-    expect(screen.getByText(/Please write it yourself for: Dutch\. It replaces the line “New owners”\./)).toBeTruthy();
+    expect(screen.getByText(/Please write it yourself for: Dutch\./)).toBeTruthy();
+    // The line that stands there now is named before it goes.
+    expect(screen.getByText(/^Your line “New owners” will be replaced/).closest('.note')).toBeTruthy();
     press('Use this line');
     put(/^Text \(Dutch\)/, 'Wij zijn gesloten.');
     save();
     await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'We are closed from Thursday, December 24 to Saturday, December 26.', vi: 'Chúng tôi nghỉ từ Thứ Năm, 24 tháng 12 đến hết Thứ Bảy, 26 tháng 12.', nl: 'Wij zijn gesloten.' }, href: null, until: '2099-12-27T00:00:00-06:00' } }]));
+  });
+
+  it('replaces a line that has ended without a word about it', async () => {
+    open({ announcement: { text: 'Closed at Easter', until: '2020-04-14T00:00:00-05:00' } });
+    press('Close or change a day');
+    expect(await screen.findByText(/^We are closed on /)).toBeTruthy();
+    expect(screen.queryByText(/will be replaced/)).toBe(null);
   });
 
   it('stands also beside what the hours of the week say for today, for as long as visitors read it', async () => {

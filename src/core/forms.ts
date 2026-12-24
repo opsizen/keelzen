@@ -4,7 +4,7 @@
 // Submission wire format (POST /_kz/lead, urlencoded, multipart text fields or JSON; parsed by lead-body.ts): fields by name; `_form` = form id, `_kz_hp` = honeypot
 // (must stay empty), `_kz_locale` = page locale, `_kz_page` = page path to return to; utm_* / click ids are kept as source.
 import { KzError } from './errors.js';
-import { dayAndTime, formatDate, formatTime, pick, t, textLocale } from '../i18n/index.js';
+import { dayAndTime, formatDate, formatTime, pick, t, textLocale, type Languages } from '../i18n/index.js';
 
 export type LocalizedText = string | Record<string, string>;
 
@@ -64,7 +64,7 @@ export interface Submission {
 export const WIRE = { form: '_form', honeypot: '_kz_hp', locale: '_kz_locale', page: '_kz_page' } as const;
 
 /** The language of the page that a submission comes from, when it is one of the site. */
-export function visitorLocale(body: Record<string, unknown>, site: { locales: string[]; defaultLocale: string }): string {
+export function visitorLocale(body: Record<string, unknown>, site: Languages): string {
   const asked = first(body[WIRE.locale]).trim();
   return site.locales.includes(asked) ? asked : site.defaultLocale;
 }
@@ -311,14 +311,14 @@ export function pageSent(v: unknown): string | null {
  * Throws KzError('spam') when the honeypot is filled, KzError('lead_invalid') with `fields` = { name: message } (messages
  * in the visitor's locale), or KzError('lead_empty').
  */
-export function validateSubmission(def: ResolvedForm, body: Record<string, unknown>, opts: { now: Date; locales: string[]; defaultLocale: string }): Submission {
+export function validateSubmission(def: ResolvedForm, body: Record<string, unknown>, opts: Languages & { now: Date }): Submission {
   const locale = visitorLocale(body, opts);
   if (first(body[WIRE.honeypot]).trim()) throw new KzError('spam', t(locale, 'lead.spam'), 'Leave the hidden field empty.');
   const page = pageSent(body[WIRE.page]);
   const source: Record<string, string> = {};
   for (const [k, v] of Object.entries(body)) if (SOURCE_KEY.test(k) && first(v).trim()) source[k] = first(v).trim().slice(0, 300);
 
-  const L = (v: LocalizedText | undefined) => pick(v, locale, opts.defaultLocale);
+  const L = (v: LocalizedText | undefined) => pick(v, locale, opts);
   /** A limit as the message about it says it: a number, "09:30", "2027-01-06" or both with a T between them. */
   const shown = (limit: number | string): string => {
     const tag = textLocale(locale);
@@ -460,7 +460,7 @@ export function validateSubmission(def: ResolvedForm, body: Record<string, unkno
 }
 
 /** Option label for a stored value (select / radio / checkbox), or the value itself. */
-export function optionLabel(f: FormField, value: string, locale: string, fallback: string): string {
+export function optionLabel(f: FormField, value: string, locale: string, site: Languages): string {
   const o = f.options?.find((x) => x.value === value);
-  return o ? pick(o.label, locale, fallback) || value : value;
+  return o ? pick(o.label, locale, site) || value : value;
 }

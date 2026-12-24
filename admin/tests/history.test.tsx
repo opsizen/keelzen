@@ -5,7 +5,7 @@ import { placesOf, type Revision } from '../src/lib/log';
 import { atPatch, baseOf, piecesOf, stepsOf, timeline, type Version } from '../src/lib/versions';
 import History from '../src/screens/History';
 import type { ItemType } from '../src/screens/shared';
-import { batch, press, refuseStale, stage, widths } from './stage';
+import { batch, press, refuseStale, refuseUsed, stage, widths } from './stage';
 
 afterEach(cleanup);
 
@@ -32,6 +32,14 @@ describe('versions', () => {
 
 describe('changes in words', () => {
   const of = (list: Revision[], onSite = true) => piecesOf([...list].reverse(), [manicure], placesOf(list, [{ id: 'home', title: 'Start', sections: ['hero'] }]), onSite).map((p) => [p.title ?? p.area, p.act, p.details.map((d) => [d.label ?? d.key, d.before, d.after])]);
+  it.each([['about', 'gift'], ['gift', 'about']])('a section is on the page that had it first, whatever their order: %s, %s', (...order) => {
+    const page = (id: string, ...sections: string[]) => ({ id, title: { gift: 'Gift vouchers', about: 'About us' }[id]!, sections }), body = (...x: Parameters<typeof page>) => JSON.stringify(page(...x));
+    const list = [rev({ entity: 'section', entityId: 'offer', change: 'create', before: null, after: '<h2>Offer</h2>', step: 's' }), rev({ entity: 'page', entityId: 'gift', before: body('gift'), after: body('gift', 'offer'), step: 's' }), rev({ entity: 'page', entityId: 'about', before: body('about'), after: body('about', 'offer') })].reverse();
+    const on = (pages: ReturnType<typeof page>[]) => placesOf(list, pages).get('offer');
+    expect(on(order.map((id) => page(id, 'offer')))).toEqual({ on: 'page:gift', title: 'Gift vouchers' });
+    expect(on(order.map((id) => page(id, ...(id === 'about' ? ['offer'] : []))))).toEqual({ on: 'page:about', title: 'About us' });
+    expect(piecesOf(list, [], placesOf(list, order.map((id) => page(id, 'offer')))).map((p) => [p.key, p.on]).sort()).toEqual([['page:about', undefined], ['section:offer', 'page:gift']]);
+  });
   it('a record counts once, from its first to its last value; what ended as it began is no change', () => {
     expect(of([rev({ before: gel(45), after: gel(46) }), rev({ before: gel(46), after: gel(48) })])).toEqual([['Gel', 'changed', [['Price', 45, 48]]]]);
     expect(of([rev({ before: gel(45), after: gel(46) }), rev({ before: gel(46), after: gel(45) })])).toEqual([]);
@@ -69,6 +77,16 @@ function open(o: Parameters<typeof stage>[1] = {}) {
 }
 
 describe('the list of versions', () => {
+  it('has a word of its own for what was switched off, in the versions and in the changes, and does not say it twice', async () => {
+    const off = rev({ at: '2027-01-03T10:00:00Z', before: gel(40), after: gel(45, { status: 'draft' }) }), answers = { 'revisions.list': { revisions: [off], next: null }, 'publish.pending': { live: 3, added: [], changed: [], removed: [], review: 'r' } };
+    for (const route of ['history/3', 'history/changes']) {
+      open({ route, answers });
+      const row = (await screen.findAllByText('Gel')).at(-1)!.closest('li.ch')!;
+      expect([route, row.textContent]).toEqual([route, expect.stringMatching(/^Gelno longer shown/)]);
+      expect(row.textContent).not.toMatch(/removed|On the website/);
+      cleanup();
+    }
+  });
   it('says who changed what for the version that is live, with the old and the new value', async () => {
     open({ route: 'history/3' });
     await screen.findAllByText('Winter prices');
@@ -179,14 +197,14 @@ describe('all changes', () => {
     expect(location.hash).toBe('#/s/demo/history/changes?who=app_1');
     expect(screen.getAllByText('Gel').length).toBe(1);
   });
-  it('one is taken back after both values and what came later were shown', async () => {
+  it('one is taken back after what stands there now, what comes back and what came later were shown', async () => {
     const { sent } = open({ route: 'history/changes?who=app_1', answers: {
-      'revisions.get': { before: gel(40), after: gel(45), undone: false, newer: [{ ...rev({}), id: 99, actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }], sameCommand: [] }, 'revisions.revert': { reverted: 2 },
+      'revisions.get': { now: gel(50), uses: [], undone: false, newer: [{ ...rev({}), id: 99, actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }], sameCommand: [] }, 'revisions.revert': { reverted: 2 },
     } });
     await press('Undo: Gel');
     const dialog = within((await screen.findByText('Undo: Gel')).closest('dialog')!);
     expect((await dialog.findByRole('alert')).textContent).toBe('Kim changed this once more after that. That change goes away too.');
-    expect([dialog.getByText('$45').tagName, dialog.getByText('$40').tagName]).toEqual(['DEL', 'INS']);
+    expect([dialog.getByText('$50').tagName, dialog.getByText('$40').tagName, dialog.queryByText('$45')]).toEqual(['DEL', 'INS', null]);
     dialog.getByText('“Gel” will be as it was before this change.');
     expect(dialog.queryByRole('button', { name: 'Show it as code' })).toBe(null); // nobody wrote it as code
     expect(sent('revisions.revert')).toEqual([]);
@@ -200,7 +218,7 @@ describe('all changes', () => {
     const section = (text: string) => ({ entity: 'section', entityId: 'offers-hero', after: `<h1>${text}</h1>` });
     const revs = [rev({ entity: 'page', entityId: 'offers', change: 'create', step: 's', before: null, after: JSON.stringify({ id: 'offers', title: 'Offers', status: 'published', sections: ['offers-hero'] }) }), rev({ ...section('Hello'), change: 'create', step: 's', before: null })];
     const { sent } = open({ route: 'history/changes', answers: {
-      'revisions.list': () => ({ revisions: [...revs].reverse(), next: null }), 'revisions.get': { undone: false, newer: [], sameCommand: [] },
+      'revisions.list': () => ({ revisions: [...revs].reverse(), next: null }), 'revisions.get': { now: revs[0]!.after, uses: [], undone: false, newer: [], sameCommand: [] },
       batch: async (input: any) => { refuseStale(revs, input); return batch(async () => ({}), input); },
     } });
     await press('Undo: Offers');
@@ -209,20 +227,58 @@ describe('all changes', () => {
     expect(dialog.queryByRole('alert')).toBe(null);
     revs.push(rev({ ...section('Better'), before: '<h1>Hello</h1>', ...KIM }));
     fireEvent.click(dialog.getByRole('button', { name: 'Undo' }));
-    await screen.findByText('Kim changed or published this while you were looking, so it stays as it is. The list is up to date again.');
+    await screen.findByText('Kim changed this while you were looking, so nothing was undone. You see here what stands there now.');
     await dialog.findByText('Kim changed this once more after that. That change goes away too.');
     await waitFor(() => expect((dialog.getByRole('button', { name: 'Undo anyway' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
     await screen.findByText(/^Undone/);
-    expect(sent('batch').map((x) => [x.ifUnchanged, x.ops[0]])).toEqual([2, revs[2]!.id].map((revision) => [{ revision, records: ['section:offers-hero', 'page:offers'] }, { cmd: 'revisions.revert', input: { id: 1, force: true, keepSections: true, with: [2] } }]));
+    expect(sent('batch').map((x) => [x.ifUnchanged, x.ops[0]])).toEqual([2, revs[2]!.id].map((revision) => [{ revision, records: ['section:offers-hero', 'page:offers'], undoes: [1, 2], patches: [], uses: [] }, { cmd: 'revisions.revert', input: { id: 1, force: true, keepSections: true, with: [2] } }]));
+  });
+  it('something new that is used elsewhere by now: the dialog names where, and a place that comes meanwhile is asked about', async () => {
+    n = 0;
+    const page = (id: string, title: string) => ({ entity: 'page', id, title, gone: { entity: 'section', id: 'offer', title: 'Winter offer' } });
+    const uses = [page('team', 'Team')];
+    const made = rev({ entity: 'section', entityId: 'offer', change: 'create', before: null, after: '<section><h2>Winter offer</h2></section>' });
+    const { sent } = open({ route: 'history/changes', answers: {
+      'pages.list': { pages: [{ id: 'home', title: 'Start', sections: ['offer'] }] }, 'revisions.list': { revisions: [made], next: null }, 'revisions.get': () => ({ now: made.after, uses, undone: false, newer: [], sameCommand: [] }),
+      batch: async (input: any) => { refuseUsed(uses, input); return batch(async () => ({}), input); },
+    } });
+    await press('Undo: Section “Winter offer” on “Start”');
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('“Winter offer” is also used here by now: Team. After the undo it is missing there.');
+    uses.push(page('prices', 'Prices'));
+    fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
+    const question = within((await screen.findByText('“Winter offer” is also used here by now: Prices. After the undo it is missing there.')).closest('dialog')!);
+    expect(sent('batch')).toHaveLength(1);
+    fireEvent.click(question.getByRole('button', { name: 'Undo anyway' }));
+    await screen.findByText(/^Undone/);
+    expect(sent('batch')[1].ifUnchanged).toMatchObject({ undoes: [1], uses: expect.arrayContaining(uses) });
+  });
+  it('says before the undo of a language which pages are written in it', async () => {
+    n = 0;
+    const set = (more: object) => JSON.stringify({ name: 'Demo', defaultLocale: 'en', locales: ['en'], ...more }), after = set({ name: 'New', locales: ['en', 'nb'] });
+    const uses = [{ entity: 'page', id: 'om', title: 'Om oss', gone: { entity: 'settings', id: 'locales' } }];
+    const { sent } = open({ route: 'history/changes', settings: { locales: ['en', 'nb'] }, answers: { 'revisions.list': { revisions: [rev({ entity: 'settings', entityId: 'site', before: set({}), after })], next: null }, 'revisions.get': { now: after, uses, undone: false, newer: [], sameCommand: [] } } });
+    const says = 'Visitors will no longer see what is written in the language that goes away: Om oss. It stays stored.';
+    for (const line of await screen.findAllByRole('button', { name: /^Undo: / })) {
+      fireEvent.click(line);
+      const dialog = within(await screen.findByRole('dialog')), language = /Languages/.test(line.getAttribute('aria-label') ?? line.textContent!);
+      await dialog.findByText('Visitors see it only when you publish.');
+      expect(!!dialog.queryByText(says)).toBe(language);
+      if (!language) { fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })); continue; }
+      fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
+      await screen.findByText(/^Undone/);
+    }
+    expect(sent('batch').map((x) => x.ifUnchanged)).toEqual([expect.objectContaining({ patches: [{ locales: ['en'] }], uses })]);
   });
   it('a part of the settings goes by the latest change too, not by the settings that were read with the site', async () => {
     n = 0;
     const name = (before: string, after: string, more = {}) => rev({ entity: 'settings', entityId: 'site', before: JSON.stringify({ name: before }), after: JSON.stringify({ name: after }), ...more });
-    const { sent } = open({ route: 'history/changes', settings: { name: 'New' }, answers: { 'revisions.list': { revisions: [name('Demo', 'New'), name('New', 'Newest', KIM)].reverse(), next: null }, 'revisions.get': { undone: false, newer: [], sameCommand: [] } } });
+    const { sent } = open({ route: 'history/changes', settings: { name: 'New' }, answers: { 'revisions.list': { revisions: [name('Demo', 'New'), name('New', 'Newest', KIM)].reverse(), next: null }, 'revisions.get': { now: '{"name":"Newest"}', uses: [], undone: false, newer: [], sameCommand: [] } } });
     fireEvent.click((await screen.findAllByRole('button', { name: /^Undo: / })).at(-1)!);
     const dialog = within(await screen.findByRole('dialog'));
     await dialog.findByText('Somebody changed this again after that. That change goes away too.');
+    expect([dialog.getByText('Newest').tagName, dialog.getByText('Demo').tagName, dialog.queryByText('New')]).toEqual(['DEL', 'INS', null]);
     fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
     await screen.findByText(/^Undone/);
     expect(sent('batch')[0]).toMatchObject({ ifUnchanged: { revision: 2, records: ['settings:name'] }, ops: [{ cmd: 'site.update', input: { patch: { name: 'Demo' } } }, {}] });

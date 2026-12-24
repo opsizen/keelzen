@@ -41,6 +41,20 @@ describe('preview.render', () => {
     expect((await env.get('/jobs')).status).toBe(404);
     expect((await env.get('/team')).headers.get('location')).toBe('/people');
   });
+
+  it('ends a long answer after 60,000 characters, and with uncut gives the whole page to who may read it', async () => {
+    await env.ok('theme.setCss', { css: '.long{color:red}\n'.repeat(5_000) });
+    await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Prices', `${'<p>Many words</p>'.repeat(4_000)}<p>The last words</p>`) });
+    await env.ok('publish');
+    for (const input of [{ full: true }, { full: false }, { full: true, as: 'live' }]) {
+      const { html } = await env.ok('preview.render', { path: '/', ...input });
+      expect([html.length, html.endsWith('\n<!-- truncated -->')]).toEqual([60_019, true]);
+      const { html: all } = await env.ok('preview.render', { path: '/', ...input, uncut: true });
+      expect(all.length).toBeGreaterThan(input.full ? 140_000 : 60_019);
+      expect(all).toContain('The last words');
+      expect([all.includes('<footer class="kzf"'), all.includes('truncated')]).toEqual([input.full, false]);
+    }
+  });
 });
 
 describe('/_kz/preview', () => {
@@ -140,7 +154,7 @@ describe('the published version (as=live)', () => {
     // The admin shows it in a frame, like every preview.
     expect(page.headers.get('content-security-policy')).toMatch(/style-src [^;]*'unsafe-inline'.*frame-ancestors 'self'; sandbox/);
     const html = await page.text();
-    expect(html).toContain('Trang web này chưa được xuất bản');
+    expect(html).toContain('Trang web này chưa được đăng lên');
     expect(html).not.toContain('Demo Salon');
   });
 });

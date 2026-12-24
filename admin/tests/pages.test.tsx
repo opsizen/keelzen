@@ -4,7 +4,7 @@ import { cleanup, screen, waitFor } from '@testing-library/react';
 import { below, pageTree, slugOfNew, slugOfTranslation } from '../src/lib/pageTree';
 import { sectionTexts } from '../src/lib/sectionText';
 import { copyOf, isHidden, layout, nameOf, sourcesOf } from '../src/lib/sections';
-import { CUT, dress, fieldAt, locate, show, stillCss, stillPage } from '../src/lib/still';
+import { dress, fieldAt, locate, pageHtml, show, stillCss, stillPage } from '../src/lib/still';
 import { filesIn, readUsage } from '../src/lib/usage';
 import { findFiles } from '../src/ui/Pictures';
 import Pages from '../src/screens/Pages';
@@ -26,9 +26,12 @@ describe('the page as a still picture', () => {
     dress(page.body);
     expect(page.body.querySelector<HTMLElement>('section')!.style.color).toBe('red');
   });
-  it('takes the content from a second answer when the first one was cut', () => {
-    const page = stillPage('<html><head><style></style></head><body><header>H</header><main><p>cu' + CUT, 'demo', '<p>whole</p>');
-    expect(page.body.querySelector('main')!.textContent).toBe('whole');
+  it('is asked for whole, also as visitors have it, at the address that another one leads to', async () => {
+    const sent: any[] = [];
+    const read = (path: string, as?: 'live') => pageHtml(async (_, input: any) => { sent.push(input); return (input.path === '/old' ? { status: 301, location: '/new' } : input.path === '/round' ? { status: 301, location: '/round' } : { html: input.path }) as any; }, path, as);
+    expect([await read('/old', 'live'), await read('/round')]).toEqual(['/new', undefined]);
+    expect(sent.slice(0, 2)).toEqual(['/old', '/new'].map((path) => ({ path, full: true, uncut: true, as: 'live' })));
+    expect(sent.every((x) => x.uncut)).toBe(true);
   });
   it('measures a part of the window by a window, not by the height of the frame', () => {
     expect(stillCss('.a{height:50vh;min-height:calc(100svh - 10px)}@media (scripting:enabled){.b{opacity:0}}', [1440, 900])).toBe('.a{height:450px;min-height:calc(900px - 10px)}@media (max-width:0){.b{opacity:0}}');

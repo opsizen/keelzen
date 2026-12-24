@@ -40,7 +40,29 @@ const send = async (url: string, name: string) => {
 };
 const section = (id: string, heading: string, more = '') => `<section data-kz-section="${id}" class="kz-section"><div class="kz-container"><h1>${heading}</h1>${more}</div></section>`;
 
-/** A site like many: pages in a menu, a blog, a picture, a price, a form with requests, a second key, and an edit that nobody published yet. */
+/** Settings that every release knows, as somebody fills them in. */
+export const SETTINGS = {
+  tagline: 'Bread by the harbour', description: { en: 'Bread and cakes, baked at four.' }, timezone: 'America/Chicago', home: 'home', primaryDomain: 'www.example.com', redirectToPrimary: true,
+  icon: '/media/team/photo.png', logo: { src: '/media/team/photo.png', alt: 'The bakery', text: 'Bakery' },
+  business: { type: 'Bakery', phone: '+15555550123', address: { street: '1 Example Street', locality: 'Austin', region: 'TX', postalCode: '78701', country: 'US' }, hours: [{ days: ['Mo', 'Tu', 'We'], opens: '08:00', closes: '17:30' }] },
+  header: { menu: 'main', sticky: false, cta: { label: 'Order', href: '/contact' }, ctaOnMobile: false },
+  footer: { menu: 'main', text: 'Come and see us.' },
+  dock: { enabled: true, call: false, cta: { label: { en: 'Order now' }, href: '/contact', icon: 'calendar' } },
+  announcement: { text: 'New owners since May', href: '/about', until: '2099-01-01T00:00:00Z' },
+  seo: { titleTemplate: '%s, %site', image: '/media/team/photo.png', noindex: true },
+};
+/** The numbers of all changes of the draft, newest first. The releases before 1.0.4 say the newest 200. */
+export async function revisions(cmd: Cmd): Promise<number[]> {
+  const ids: number[] = [];
+  for (let next: number | null | undefined; next !== null;) {
+    const r = await cmd('revisions.list', { limit: 200, ...(next ? { before: next } : {}) });
+    ids.push(...r.revisions.map((x: any) => x.id));
+    next = r.next ?? null;
+  }
+  return ids;
+}
+
+/** A site like many: its settings, pages in a menu, a blog, a picture, a price, a form with requests, a second key, and an edit that nobody published yet. */
 export async function fill(url: string, token: string): Promise<{ reader: string }> {
   const cmd = commands(url, token);
   await cmd('forms.create', { id: 'enquiry', success: 'We call you back.', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }] });
@@ -49,6 +71,7 @@ export async function fill(url: string, token: string): Promise<{ reader: string
     await cmd('pages.create', { slug, title });
     await cmd('sections.create', { id: `${slug}-text`, page: slug, html: section(`${slug}-text`, title, more) });
   }
+  await cmd('site.update', { patch: SETTINGS });
   await cmd('menus.set', { name: 'main', items: [{ label: 'About us', href: '/about' }, { label: 'Contact', href: '/contact' }] });
   await cmd('blog.setup', { categories: ['News'], authors: ['Robin Example'] });
   await cmd('entries.create', { type: 'article', title: 'First article', fields: { summary: 'In short.', body: '<p>All of it.</p>', categories: ['news'], author: 'robin-example' } });
@@ -73,7 +96,9 @@ export async function state(url: string, token: string, reader: string) {
   const media = await fetch(`${url}/media/team/photo.png`);
   const site = await cmd('site.get');
   return {
-    site: [site.slug, site.domains, site.settings.name, site.settings.locales],
+    site: [site.slug, site.domains],
+    settings: { ...site.settings, currency: site.settings.currency ?? 'USD' }, // up to 1.0.1 every site named USD, chosen or not
+    revisions: await revisions(cmd),
     pages: pick((await cmd('pages.list')).pages, 'id', 'path', 'title', 'status'),
     entries: pick((await cmd('entries.list', { type: 'article' })).entries, 'id', 'path', 'title', 'status'),
     draft: (await cmd('sections.get', { id: 'about-text' })).html.includes('About us, a draft'),

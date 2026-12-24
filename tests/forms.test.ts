@@ -145,7 +145,7 @@ describe('form definitions', () => {
 
 describe('notifications', () => {
   const lead = { fields: { name: 'Jane Doe', phone: '(555) 555-0100', email: 'jane@example.com', service: 'Gel Manicure', date: '2027-01-08', time: '10:30', extras: ['paraffin', 'art'] }, locale: 'vi', page: '/vi/dat-lich', createdAt: '2027-01-06T15:00:00.000Z' };
-  const site = { name: 'Demo Salon & Spa', defaultLocale: 'en', timezone: 'America/Chicago', origin: 'https://salon.test' };
+  const site = { name: 'Demo Salon & Spa', defaultLocale: 'en', locales: ['en', 'vi'], timezone: 'America/Chicago', origin: 'https://salon.test' };
 
   it('leadEmail: subject with the name, labelled rows, local times, escaped HTML', () => {
     const m = leadEmail(booking, { ...lead, fields: { ...lead.fields, notes: '<b>hi</b>' } }, site);

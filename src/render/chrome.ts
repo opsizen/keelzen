@@ -5,7 +5,7 @@ import { icon, socialIcon } from '../core/icons.js';
 import { mediaItem } from '../core/media.js';
 import { logoElement } from '../core/scripts.js';
 import { pick, t } from '../i18n/index.js';
-import type { MenuItem } from '../core/schema.js';
+import type { MenuItem, Settings } from '../core/schema.js';
 import { addressLine, hoursHtml, imgHtml, languagesHtml, telHref, type RenderCtx } from './expand.js';
 
 /** A menu item as a link, marked when it leads to the page `here`. A heading is an <a> without href, with the attributes `heading`. */
@@ -24,7 +24,7 @@ export function announcementHtml(ctx: RenderCtx): string {
   const a = ctx.data.settings.announcement;
   if (!a) return '';
   if (a.until && Date.parse(a.until) <= ctx.now.getTime()) return '';
-  const text = pick(a.text, ctx.locale, ctx.data.settings.defaultLocale);
+  const text = pick(a.text, ctx.locale, ctx.data.settings);
   if (!text) return '';
   const until = a.until ? ` data-until="${escAttr(a.until)}"` : '';
   return `<div class="kz-announce"${until}>${a.href ? `<a href="${escAttr(a.href)}">${escHtml(text)}</a>` : escHtml(text)}</div>`;
@@ -33,7 +33,7 @@ export function announcementHtml(ctx: RenderCtx): string {
 function brand(ctx: RenderCtx): string {
   const s = ctx.data.settings;
   const href = ctx.locale !== s.defaultLocale && ctx.table.route(`/${ctx.locale}`) ? `/${ctx.locale}` : '/';
-  const tagline = pick(s.tagline, ctx.locale, s.defaultLocale);
+  const tagline = pick(s.tagline, ctx.locale, s);
   let inner: string, label = '';
   if (s.logo.src) {
     const saved = ctx.imgSeen;
@@ -50,12 +50,21 @@ function brand(ctx: RenderCtx): string {
   return `<a class="kzh-brand" href="${escAttr(href)}"${label}>${inner}</a>`;
 }
 
+/** The first of these buttons that has a text for this page: as in the admin, there is none without a text. */
+function button(ctx: RenderCtx, cls: string, ...from: Settings['header']['cta'][]): string {
+  for (const x of from) {
+    const label = pick(x?.label, ctx.locale, ctx.data.settings);
+    if (label) return `<a class="kz-btn primary${cls}" href="${escAttr(x!.href)}">${x!.icon ? icon(x!.icon) : ''}${escHtml(label)}</a>`;
+  }
+  return '';
+}
+
 export function headerHtml(ctx: RenderCtx): string {
   const s = ctx.data.settings;
   const L = ctx.locale;
   const here = ctx.route?.path;
   const items = menuFor(ctx, s.header.menu);
-  const cta = s.header.cta ? `<a class="kz-btn primary${s.header.ctaOnMobile === false ? ' hide-m' : ''}" href="${escAttr(s.header.cta.href)}">${s.header.cta.icon ? icon(s.header.cta.icon) : ''}${escHtml(pick(s.header.cta.label, L, s.defaultLocale))}</a>` : '';
+  const cta = button(ctx, s.header.ctaOnMobile === false ? ' hide-m' : '', s.header.cta);
   const phone = s.business.phone ? `<a class="kz-btn ghost hide-t" href="${telHref(s.business.phone)}">${icon('phone')}${escHtml(s.business.phoneDisplay ?? s.business.phone)}</a>` : '';
   const langs = languagesHtml(ctx, 'kzh-nav');
   // A submenu opens while its item is hovered or has the focus, so a heading must be able to get the focus. The menu stands at the right
@@ -79,7 +88,7 @@ export function footerHtml(ctx: RenderCtx): string {
   const menu = menuFor(ctx, s.footer.menu);
   const groups = menu.filter((it) => it.children?.length);
   const items = menu.filter((it) => !it.children?.length);
-  const about = pick(s.footer.text, L, s.defaultLocale) || pick(s.description, L, s.defaultLocale);
+  const about = pick(s.footer.text, L, s) || pick(s.description, L, s);
   const social = (b.sameAs ?? []).map((u) => {
     const si = socialIcon(u);
     return `<a href="${escAttr(u)}" rel="noopener" aria-label="${escAttr(si.label)}" title="${escAttr(si.label)}">${icon(si.icon)}</a>`;
@@ -97,7 +106,7 @@ export function footerHtml(ctx: RenderCtx): string {
     hours ? `<div><h2>${escHtml(t(L, 'hours'))}</h2>${hours}</div>` : '',
   ].filter(Boolean);
   const year = ctx.now.getUTCFullYear();
-  const note = s.footer.note === undefined ? t(L, 'rights', { year, name: s.name }) : pick(s.footer.note, L, s.defaultLocale).replaceAll('{year}', String(year)).trim();
+  const note = s.footer.note === undefined ? t(L, 'rights', { year, name: s.name }) : pick(s.footer.note, L, s).replaceAll('{year}', String(year)).trim();
   const bottom = (note && `<span>${escHtml(note)}</span>`) + languagesHtml(ctx, 'kz-chips');
   // Side by side as long as there is room. Four and five columns break into rows where the last one would not stand alone (css.ts).
   const shape = !groups.length ? '' : ' kzf-cols' + (cols.length > 5 ? ' kzf-many' : cols.length > 3 ? ` kzf-${cols.length}` : '');
@@ -110,7 +119,7 @@ export function dockHtml(ctx: RenderCtx): string {
   const L = ctx.locale;
   const btns: string[] = [];
   if (s.dock.call && s.business.phone) btns.push(`<a class="kz-btn ghost" href="${telHref(s.business.phone)}">${icon('phone')}${escHtml(t(L, 'call'))}</a>`);
-  const cta = s.dock.cta ?? s.header.cta;
-  if (cta) btns.push(`<a class="kz-btn primary" href="${escAttr(cta.href)}">${cta.icon ? icon(cta.icon) : ''}${escHtml(pick(cta.label, L, s.defaultLocale))}</a>`);
+  const main = button(ctx, '', s.dock.cta, s.header.cta);
+  if (main) btns.push(main);
   return btns.length ? `<div class="kz-dock">${btns.join('')}</div>` : '';
 }

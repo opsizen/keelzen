@@ -33,7 +33,7 @@ function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?
   };
   const settings = { name: 'Demo Studio', locales: ['en', 'es'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', ...o.settings };
   const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: ['demo.example'], published: 1 }, types: [], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'es', setLocale: () => {}, call: call as SiteState['call'] };
-  const names = ['publish.pending', 'revisions.list', 'history.list', 'leads.list', 'leads.update', 'leads.delete', 'pages.update', 'site.update', 'forms.update', 'publish', ...(o.mail ? ['notifications.get'] : [])].map((name) => ({ name, title: '', scope: name === 'publish' ? 'publish' as const : 'content' as const, write: true }));
+  const names = ['publish.pending', 'revisions.list', 'history.list', 'validate', 'leads.list', 'leads.update', 'leads.delete', 'pages.update', 'site.update', 'forms.update', 'publish', ...(o.mail ? ['notifications.get'] : [])].map((name) => ({ name, title: '', scope: name === 'publish' ? 'publish' as const : 'content' as const, write: true }));
   const Panel = () => <i data-testid="panel">{JSON.stringify(useLive().panel)}</i>;
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: o.scopes ?? ['publish'], site: 'demo' }, names, () => {})}><SiteCtx.Provider value={site}><LiveProvider>{ui}<Panel /></LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return { sent: (name: string) => calls.filter(([x]) => x === name).map(([, input]) => input), now: () => leads };
@@ -117,6 +117,23 @@ describe('Home', () => {
     open(<Home />, { pending: { live: 1, added: [], removed: [], changed: ['tokens', 'page', 'menu', 'form', 'settings'].map((kind) => ({ kind, id: kind, title: kind === 'page' ? 'About' : undefined })), review: 'r' } });
     await screen.findByText('5 changes are not live yet');
     expect([...document.querySelectorAll('.below-t .told')].map((x) => x.textContent).slice(3)).toEqual(['and 2 more']);
+  });
+  it('says what could be better and leads to the place; of several things the first, and how many more', async () => {
+    const icon = { code: 'icon_not_set', message: 'For agents.', fix: 'For agents.', where: 'settings.icon' };
+    const link = (id: string) => ({ code: 'broken_link', message: 'For agents.', fix: 'For agents.', where: `page:${id}`, data: { to: '/gone', at: { kind: 'page', id, title: id, section: `${id}-1`, nr: 2 } } });
+    const alt = { code: 'img_no_alt', message: 'For agents.', fix: 'For agents.', where: 'page:team', data: { at: { kind: 'page', id: 'team', title: 'team', section: 'team-1', nr: 1 } } };
+    const lines = async (...warnings: unknown[]) => {
+      open(<Home />, { answer: (name) => (name === 'validate' ? { errors: [], warnings } : undefined) });
+      const list = (await screen.findByRole('heading', { name: 'Could be better' })).closest('section')!;
+      const out = within(list).getAllByRole('listitem').map((li) => [li.textContent, within(li).getByRole('link', { name: 'Fix' }).getAttribute('href')]);
+      cleanup();
+      return out;
+    };
+    expect(await lines(icon)).toEqual([['SettingsYour website has no icon. Choose a square picture: browsers show it beside the name.Fix', '#/s/demo/settings/name']]);
+    expect(await lines(link('about'), link('team'), icon, alt)).toEqual([
+      ['1 picture has no descriptionPeople who cannot see a picture do not know what it shows.Fix', '#/s/demo/pages/team/sections/team-1'],
+      ['about, section 2A link leads to /gone, but there is no page there. Choose another page for it. and 2 moreFix', '#/s/demo/pages/about/sections/about-1'],
+    ]);
   });
   it('a new site shows its next step instead', async () => {
     open(<Home />, { published: false });

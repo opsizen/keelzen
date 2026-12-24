@@ -75,7 +75,6 @@ const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const hasClass = (el: Node, c: string) => (getAttr(el, 'class') ?? '').split(/\s+/).includes(c);
 const attrsStr = (attrs: [string, string][]) => attrs.map(([n, v]) => ` ${n}="${escAttr(v)}"`).join('');
 export const telHref = (phone: string) => 'tel:' + phone.replace(/[^\d+]/g, '');
-const lc = (ctx: RenderCtx) => ctx.data.settings.defaultLocale;
 
 /** Alt text of a media item in `locale`: its own text for that locale, else the default-locale `alt`. */
 export const mediaAlt = (m: MediaItem, locale: string): string | undefined => m.alts?.[locale] || m.alt;
@@ -314,7 +313,7 @@ export function fieldText(ctx: RenderCtx, e: Entry, name: string): string {
     case 'number': return new Intl.NumberFormat(L).format(Number(v));
     case 'bool': return v ? '✓' : '';
     case 'date': return formatDate(String(v), L);
-    case 'select': return pick(f.options?.find((o) => o.slug === v)?.name, L, lc(ctx)) || String(v);
+    case 'select': return pick(f.options?.find((o) => o.slug === v)?.name, L, ctx.data.settings) || String(v);
     case 'richtext': return clean(textOf(parse(String(v))));
     case 'ref': return refTargets(ctx.data.entries, f.to!, v, L).map((x) => x.title).join(listSign(L));
     default: return String(v);
@@ -405,7 +404,7 @@ export function fieldHtml(ctx: RenderCtx, el: Node, depth = 0): string {
     case 'number': return escHtml(new Intl.NumberFormat(L).format(Number(v)));
     case 'bool': return v ? '✓' : '';
     case 'date': return escHtml(formatDate(String(v), L));
-    case 'select': return escHtml(pick(f.options?.find((o) => o.slug === v)?.name, L, lc(ctx)) || String(v));
+    case 'select': return escHtml(pick(f.options?.find((o) => o.slug === v)?.name, L, ctx.data.settings) || String(v));
     case 'image': return /^\/media\//.test(String(v)) ? imgHtml(ctx, [{ name: 'src', value: String(v) }, { name: 'alt', value: getAttr(el, 'alt') ?? e.title }, { name: 'sizes', value: getAttr(el, 'sizes') ?? '' }]) : '';
     case 'url': return escHtml(String(v));
     case 'richtext': { // sanitized when the entry is saved

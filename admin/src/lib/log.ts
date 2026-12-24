@@ -3,8 +3,8 @@
 import type { ItemType } from '../screens/shared';
 import { hasScope } from './api';
 import { areaKey, detailsOf, json, nameIn, partsOf, partText, same, sectionName, type Detail, type Rec } from './details';
-import { partKey, partName } from './own';
-import type { MadeBy, Who } from './who';
+import { partKey } from './own';
+import { sameWho, type MadeBy, type Who } from './who';
 
 /** `sinceReview`: somebody saved it after the list that was shown before. `on`: what shows a section, like "page:home". */
 export interface PendingRecord { kind: string; id: string; title?: string; locale?: string; type?: string; on?: string; sinceReview?: boolean }
@@ -18,6 +18,8 @@ export interface Revision { id: number; at: string; actor: string; by?: MadeBy; 
 export type Kind = 'page' | 'article' | 'item' | 'media' | 'site' | 'design';
 export interface Change {
   key: string; kind: Kind; act: 'added' | 'changed' | 'removed';
+  /** A page or an entry that was there and still is, and only goes from the visitors ("off": its switch, or a draft again) or comes to them ("on"). */
+  turned?: 'off' | 'on';
   /** Whoever saved it last; undefined: from before the revisions that are kept. */
   who?: Who; at?: string;
   /** What it is called: the title of a page or record; undefined for the parts of the settings, which `area` names. */
@@ -53,13 +55,14 @@ export function byRecord(revisions: Revision[]): Map<string, Revision[]> {
   return out;
 }
 
-/** Which page or entry a section stands on, as far as the pages of today and the revisions tell. */
+/** Which page or entry a section stands on, of several the one that had it first, as far as the pages of today and the revisions tell. `revisions`: newest first. */
 export type Places = Map<string, { on: string; title: string }>;
 export function placesOf(revisions: Revision[], pages: { id: string; title: string; sections: string[] }[] = []): Places {
   const out: Places = new Map();
   const note = (kind: string, p: Rec) => { if (Array.isArray(p.sections)) for (const s of p.sections) out.set(String(s), { on: `${kind}:${p.id}`, title: String(p.title) }); };
   for (const r of revisions) if (r.entity === 'page' || r.entity === 'entry') for (const text of [r.after, r.before]) note(r.entity, json(text));
-  for (const p of pages) note('page', p);
+  const had = new Map(out), today = new Set<string>();
+  for (const p of pages) for (const s of p.sections) if (!today.has(s) || had.get(s)?.on === `page:${p.id}`) { today.add(s); out.set(s, { on: `page:${p.id}`, title: p.title }); }
   return out;
 }
 
@@ -69,6 +72,11 @@ const content = (body: string | null | undefined) => (body?.startsWith('{') ? JS
 const listed = (body: string | null | undefined) => (body?.startsWith('{') ? json(body).sections ?? [] : []) as string[];
 /** What visitors could see of a record: nothing of a page or an entry that is a draft. */
 const seen = (kind: string, body: string | null | undefined) => ((kind === 'page' || kind === 'entry') && json(body).status === 'draft' ? null : body ?? null);
+/** Whether what was there and still is went from the visitors or came to them. */
+const turnOf = (kind: string, before: string | null | undefined, after: string | null | undefined): Change['turned'] => {
+  const [was, is] = [seen(kind, before) !== null, seen(kind, after) !== null];
+  return before == null || after == null || was === is ? undefined : is ? 'on' : 'off';
+};
 /** The revision that took a record away the last time: that deleted it, or made it a draft. A section made anew under its name with another text is not the one that went. Oldest first. */
 export function removalOf(revs: Revision[]): Revision | undefined {
   let removal: Revision | undefined, another = false;
@@ -149,6 +157,11 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
   const since = byRecord(revisions.filter((r) => !liveAt || r.at > liveAt).reverse()), before = byRecord([...known].reverse());
   const of = (key: string) => since.get(key) ?? [];
   const acts = new Map((['added', 'changed', 'removed'] as const).flatMap((act) => pending[act].map((r) => [keyOf(r), act] as const)));
+  /** Whether whoever made a section put it on this page: where somebody else did, that is a change of the page, by them. */
+  const ownPut = (on: string, id: string) => {
+    const made = of(`section:${id}`).find((x) => x.before == null), put = of(on).find((x) => listed(x.after).includes(id) && !listed(x.before).includes(id));
+    return !made || !put || (!!put.step && put.step === made.step) || sameWho(whoOf(put), whoOf(made));
+  };
   /** Sections that came or went with their page are one thing with it, and so are those that the page only lists or lists no more. */
   const parts = new Map<string, Revision[][]>(), inside = new Set<PendingRecord>();
   /** Sections that somebody made on a page that is there, or deleted from it: each is a change of its own, and the list of the page is part of it. */
@@ -157,6 +170,7 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
     const on = r.kind === 'section' ? r.on : undefined, there = on && acts.get(on);
     if (!on || (there !== act && !(there === 'changed' && of(on).length))) continue;
     const revs = of(keyOf(r)), own = act === 'added' ? revs.some((x) => x.before == null) : !!revs.length && revs.at(-1)!.after == null;
+    if (act === 'added' && own && !ownPut(on, r.id)) continue;
     if (there === act || !own) { parts.set(on, [...(parts.get(on) ?? []), own ? revs : []]); inside.add(r); }
     else alone.set(on, (alone.get(on) ?? new Set()).add(r.id));
   }
@@ -167,7 +181,7 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
     const type = r.type ? types.find((x) => x.id === r.type) : undefined;
     // What the record went through before these changes, also before the last publish: they may only bring back what was there then.
     const steps = first ? [...(act === 'changed' ? (before.get(key) ?? []).filter((x) => x.id < first.id) : []), { before: first.before, after: last!.after }] : [];
-    const base = { act, type, kind: kindOf(r, type), locale: r.locale, who: last && whoOf(last), at: last?.at, made: [], needs: (removal ?? first)?.needs };
+    const base = { act, type, kind: kindOf(r, type), locale: r.locale, who: last && whoOf(last), at: last?.at, made: [], needs: (removal ?? first)?.needs, turned: turnOf(r.kind, act === 'removed' ? removal?.before : first?.before, last?.after) };
     if (r.kind === 'settings') {
       // The settings are one record for the server, and several things for a person: each part has whoever changed it last.
       // Who gets the email about requests is decided at once, and waits for no publish.
@@ -192,7 +206,7 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
     }
     // A section of another page that somebody deleted and made anew on this one goes from here with the undo, unless the other has it again.
     const other = (id: string) => [...since].some(([k, x]) => k !== key && listed(x.at(-1)?.after).includes(id));
-    const anew = act !== 'changed' ? [] : listed(last?.after).filter((id) => !listed(first?.before).includes(id) && !alone.get(key)?.has(id) && !other(id)).flatMap((id) => madeAt(of(`section:${id}`))?.id ?? []);
+    const anew = act !== 'changed' ? [] : listed(last?.after).filter((id) => !listed(first?.before).includes(id) && acts.get(`section:${id}`) !== 'added' && !other(id)).flatMap((id) => madeAt(of(`section:${id}`))?.id ?? []);
     const with_ = parts.get(key) ?? [], latest = [...revs, ...with_.flat()].reduce<Revision | undefined>((x, y) => (x && x.id > y.id ? x : y), undefined);
     // Sections of a page that was there as a draft stay: only what came with it goes with it.
     const from = act === 'added' ? madeAt(revs) : first, together = act === 'added' && from?.before != null ? [] : with_.flatMap((x) => madeAt(x)?.id ?? []);
@@ -217,8 +231,11 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
 /** One line of a story, like "Changed 5 prices in Manicures". `what`: a key of the i18n tables for the {title} in it. */
 export interface Told { k: string; v: Record<string, string | number>; kind: Kind; what?: string }
 /** The line in words. */
-export const sayTold = (t: (k: string, v?: Record<string, any>) => string, x: Told): string => t(x.k, { ...x.v, ...(x.what ? { title: t(x.what) } : {}), ...(x.v.type ? { type: partName(t, String(x.v.type)) } : {}) });
+export const sayTold = (t: (k: string, v?: Record<string, any>) => string, x: Told): string => t(x.k, { ...x.v, ...(x.what ? { title: t(x.what) } : {}) });
 export interface Story { who?: Who; at?: string; changes: Change[]; told: Told[] }
+
+/** The word for what happened to it, in the keys pending.*, log.one.* and log.items.*. */
+export const wordOf = (c: Pick<Change, 'act' | 'turned'>) => c.turned ?? c.act;
 
 /** Changes as whole sentences, one for each kind of thing. What was taken back is called that, and stands last. */
 export function tell(changes: Change[]): Told[] {
@@ -227,17 +244,17 @@ export function tell(changes: Change[]): Told[] {
   const undid = changes.filter((c) => c.undid);
   for (const c of changes) {
     if (c.undid) continue;
-    const g = c.type ? `type:${c.type.id}:${c.act}` : c.area === 'page' || c.area === 'section' ? `page:${c.act}` : c.kind === 'design' || !c.area ? `${c.kind}:${c.act}` : `area:${SAID.has(c.area) ? c.area : 'settings'}`;
+    const g = c.type ? `type:${c.type.id}:${wordOf(c)}` : c.area === 'page' || c.area === 'section' ? `page:${wordOf(c)}` : c.kind === 'design' || !c.area ? `${c.kind}:${c.act}` : `area:${SAID.has(c.area) ? c.area : 'settings'}`;
     groups.set(g, [...(groups.get(g) ?? []), c]);
   }
   for (const list of [...groups.values()].sort((a, b) => b.length - a.length)) {
     const [c] = list as [Change];
-    const n = list.length;
+    const n = list.length, word = wordOf(c);
     if (c.type) {
-      const prices = c.act === 'changed' && list.every((x) => x.details.length && x.details.every((d) => d.as === 'money'));
-      out.push(n === 1 && !prices ? { k: `log.one.${c.act}`, v: { title: c.title ?? '' }, kind: c.kind } : { k: prices ? 'log.prices' : `log.items.${c.act}`, v: { n, type: c.type.name }, kind: c.kind });
+      const prices = word === 'changed' && list.every((x) => x.details.length && x.details.every((d) => d.as === 'money'));
+      out.push(n === 1 && !prices ? { k: `log.one.${word}`, v: { title: c.title ?? '' }, kind: c.kind } : { k: prices ? 'log.prices' : `log.items.${word}`, v: { n, type: c.type.name }, kind: c.kind });
     } else if (c.kind === 'media') out.push({ k: `log.pictures.${c.act}`, v: { n }, kind: 'media' });
-    else if (c.area === 'page' || c.area === 'section') { const title = c.area === 'section' && c.act !== 'changed' ? c.section : c.title; out.push(n === 1 && title ? { k: `log.one.${c.act}`, v: { title }, kind: 'page' } : { k: 'log.pages', v: { n }, kind: 'page' }); }
+    else if (c.area === 'page' || c.area === 'section') { const title = c.area === 'section' && c.act !== 'changed' ? c.section : c.title; out.push(n === 1 && title ? { k: `log.one.${word}`, v: { title }, kind: 'page' } : { k: 'log.pages', v: { n }, kind: 'page' }); }
     else if (c.kind === 'design') { if (!out.some((x) => x.k === 'log.area.design')) out.push({ k: 'log.area.design', v: {}, kind: 'design' }); }
     else if (n === 1 && c.area && c.area !== 'settings' && !SAID.has(c.area)) out.push({ k: 'log.one.changed', v: { title: '' }, kind: 'site', what: areaKey(c.area) });
     else out.push({ k: `log.area.${SAID.has(c.area!) ? c.area : 'settings'}`, v: {}, kind: 'site' });
