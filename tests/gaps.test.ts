@@ -265,6 +265,46 @@ describe('G9 G14 site icon and primary domain', () => {
     expect((await env.get('/', 'localhost')).status).toBe(200);
     expect((await env.run('site.update', { patch: { primaryDomain: 'https://salon.example/' } })).error.code).toBe('invalid_input');
   });
+
+  it('a primaryDomain that is taken off the site counts no more, live at once: the first of the others takes its place until another is chosen or it is back', async () => {
+    env = await makeEnv();
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => `${x}.salon.example`) as [string, string, string];
+    for (const domain of [a, b]) await env.ok('site.domains.add', { domain });
+    await env.ok('site.domains.remove', { domain: 'demo.test' });
+    await env.ok('site.update', { patch: { primaryDomain: b, redirectToPrimary: true } });
+    await env.ok('publish', {});
+    const writer = { id: 'writer', name: 'Writer', scopes: ['content' as const], site: 'demo', via: 'mcp' as const };
+    /** The addresses that a visitor of `host` is told, and the export; the status of the page. */
+    const told = async (host: string) => {
+      const r = await env!.get('/', host), map = await (await env!.get('/sitemap.xml', host)).text(), html = await r.text();
+      const of = (re: RegExp, text = html) => re.exec(text)?.[1];
+      return [r.status, of(/rel="canonical" href="https:\/\/([^/"]+)/), of(/property="og:url" content="https:\/\/([^/"]+)/), of(/<loc>https:\/\/([^/<]+)/, map), new URL((await exportSite(env!.platform, 'demo', async () => undefined)).origin).host];
+    };
+    const main = async () => { const { primaryDomain, redirectToPrimary } = (await env!.ok('site.get')).settings; return [primaryDomain, redirectToPrimary]; };
+    expect([(await env.get('/', a)).status, await told(b), await main()]).toEqual([301, [200, b, b, b, b], [b, true]]);
+
+    expect(await env.ok('site.domains.remove', { domain: `HTTPS://${b.toUpperCase()}/` })).toEqual({ domains: [a] });
+    expect([await told(a), await main()]).toEqual([[200, a, a, a, a], [undefined, false]]);
+    // It stays so after another change, for which nobody needs to be allowed more than before, and after publishing it.
+    await env.ok('site.update', { patch: { business: { phone: '+15555550123' } } }, writer);
+    await env.ok('publish', {});
+    expect([await told(a), await main()]).toEqual([[200, a, a, a, a], [undefined, false]]);
+    // Whoever chooses another one gets what he saw: no redirect.
+    await env.ok('site.domains.add', { domain: c });
+    expect((await env.ok('site.update', { patch: { primaryDomain: c } })).settings).toMatchObject({ primaryDomain: c, redirectToPrimary: false });
+    await env.ok('publish', {});
+    expect(await told(a)).toEqual([200, c, c, c, c]);
+    // One that is gone is not the main one either when somebody names it, like whoever takes a change back; as soon as the site has it again, it is.
+    await env.ok('site.domains.remove', { domain: c });
+    const named = await env.ok('site.update', { patch: { primaryDomain: c } });
+    expect([named.settings.primaryDomain, named.notes, named.warnings]).toEqual([undefined, [{ code: 'address_gone', domain: c }], [expect.stringContaining(`go by "${a}"`)]]);
+    expect([await told(a), await main()]).toEqual([[200, a, a, a, a], [undefined, false]]);
+    await env.ok('site.domains.add', { domain: c });
+    expect([await told(a), await main()]).toEqual([[200, c, c, c, c], [c, false]]);
+    // One that the site never had is served there from elsewhere.
+    expect((await env.ok('site.update', { patch: { primaryDomain: 'elsewhere.example' } })).notes).toBeUndefined();
+    expect(await main()).toEqual(['elsewhere.example', false]);
+  });
 });
 
 describe('G10 log notifications', () => {

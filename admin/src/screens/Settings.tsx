@@ -3,24 +3,25 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasScope } from '../lib/api';
 import { textOf } from '../lib/business';
-import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
+import { useSaveKey, useSettingsForm, useUnsaved } from '../lib/editing';
 import { useLiveMaybe } from '../lib/live';
 import { currencies, currencyNames, hostOf, isLanguage, languageNames, LANGUAGES, timeIn, timeZones } from '../lib/places';
 import { Said } from '../lib/refused';
 import { goSaved, href, useRoute } from '../lib/router';
 import { cleanHref } from '../lib/sectionText';
-import { useSession, useSite } from '../lib/session';
+import { useSession, useSite, type SiteInfo } from '../lib/session';
 import { logoGround, pageHtml, stillPage } from '../lib/still';
 import { useI18n, useT } from '../i18n';
 import { Fold } from '../ui/Fold';
 import { useCreate } from '../ui/FormModal';
-import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useLoad, useRemarks, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
 import { goodHref, leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
 import { Texts } from '../ui/Texts';
+import { useRemoveAddress } from '../ui/useRemoveAddress';
 import { CloudflarePanel } from './CloudflarePanel';
-import { same, type Localized } from './shared';
+import { same, typedIn, written, type Localized } from './shared';
 import { pick, t as siteText, textFor } from '../../../src/i18n';
 import './Settings.css';
 
@@ -34,6 +35,41 @@ const buttonOf = (x: unknown) => (x as { cta?: { label?: Localized; href?: strin
 const linkOf = (x: unknown, locales: string[]): Link => { const cta = buttonOf(x); return { texts: Object.fromEntries(locales.map((l) => [l, textFor(cta?.label, l)])), href: cta?.href ?? '' }; };
 const FORM = 'settings';
 
+/** Texts hold every language, so that choosing another one keeps what was typed. `note` null: the standard line. `main` '': nobody chose the main address. */
+function formOf({ settings: st }: SiteInfo) {
+  const logo = (st.logo ?? {}) as { src?: string; alt?: string; element?: string };
+  const { title = '', text = '', button = '' } = (st.notFound ?? {}) as { title?: Localized; text?: Localized; button?: Localized };
+  return {
+    name: st.name, tagline: (st.tagline ?? '') as Localized, logo: logo.src ?? '', logoAlt: logo.alt ?? '', logoElement: logo.element ?? '', icon: String(st.icon ?? ''),
+    locales: st.locales, defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '',
+    note: (st.footer as { note?: Localized } | undefined)?.note ?? null, profiles: ((st.business as { sameAs?: string[] } | undefined)?.sameAs ?? []).join('\n'),
+    notFound: { title, text, button }, pageTransitions: !!st.pageTransitions,
+    main: st.primaryDomain ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
+  };
+}
+type Form = ReturnType<typeof formOf>;
+const profilesOf = (text: string) => text.split('\n').map((x) => x.trim()).filter(Boolean);
+/** The main address in a form: the first one as long as nobody chose, and when the chosen one is no address of the website any more. */
+const mainOf = (x: Form, { settings: st, domains }: SiteInfo) => (x.main && (domains.includes(x.main) || x.main === st.primaryDomain) ? x.main : domains[0] ?? '');
+function patchOf(x: Form, info: SiteInfo) {
+  /** Without a text in any language of the site the button goes. */
+  const button = (now: Link, was: unknown) => {
+    const texts = Object.fromEntries(Object.entries(now.texts).map(([l, text]) => [l, text.trim()]));
+    return { cta: Object.values(texts).some(Boolean) ? { label: textOf(texts, buttonOf(was)?.label), href: cleanHref(now.href) } : null };
+  };
+  const st = info.settings, profiles = profilesOf(x.profiles).map(cleanHref), notFound = Object.entries(x.notFound).map(([k, v]) => [k, written(v)] as const);
+  return {
+    name: x.name.trim(), tagline: written(x.tagline), icon: x.icon || null,
+    // An element of a script that draws the logo needs the picture, so it goes with it.
+    logo: x.logo ? { src: x.logo, alt: x.logoAlt.trim() || null, element: x.logoElement || null } : { src: null, alt: null, element: null },
+    locales: x.locales, defaultLocale: x.defaultLocale, timezone: x.timezone.trim(), currency: x.currency || null,
+    footer: { note: x.note }, business: { sameAs: profiles.length ? profiles : null }, notFound: notFound.some(([, v]) => v !== null) ? Object.fromEntries(notFound) : null, pageTransitions: x.pageTransitions || null,
+    header: button(x.top, st.header), dock: button(x.bar, st.dock),
+    // Others lead to the main address only when it was chosen.
+    primaryDomain: x.main || x.redirect ? mainOf(x, info) || null : null, redirectToPrimary: x.redirect || null,
+  };
+}
+
 export default function Settings() {
   const { t, lang } = useI18n();
   const s = useSession();
@@ -41,75 +77,42 @@ export default function Settings() {
   const live = useLiveMaybe();
   const run = useAction();
   const toast = useToast();
-  const { settings: st, domains } = site.info!;
+  const remarks = useRemarks();
+  const info = site.info!, { settings: st, domains } = info;
   const canEdit = hasScope(s.me.scopes, 'design');
   const canDelete = s.can('site.delete');
   const canDeploy = s.can('deploy.cloudflare.get') && s.can('deploy.cloudflare.publish');
   const { parts } = useRoute();
-  const logo = (st.logo ?? {}) as { src?: string; alt?: string; element?: string };
-  const { title = '', text = '', button = '' } = (st.notFound ?? {}) as { title?: Localized; text?: Localized; button?: Localized };
-  const main = st.primaryDomain as string | undefined;
-  // Texts hold every language, so that choosing another one keeps what was typed. `note` null: the standard line.
-  const stored = {
-    name: st.name, tagline: (st.tagline ?? '') as Localized, logo: logo.src ?? '', logoAlt: logo.alt ?? '', logoElement: logo.element ?? '', icon: String(st.icon ?? ''),
-    locales: st.locales, defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '',
-    note: (st.footer as { note?: Localized } | undefined)?.note ?? null, profiles: ((st.business as { sameAs?: string[] } | undefined)?.sameAs ?? []).join('\n'),
-    notFound: { title, text, button }, pageTransitions: !!st.pageTransitions,
-    main: main ?? domains[0] ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
-  };
   const targets = useTargets();
   // A light logo is made for a dark header, and would not be seen on the paper of this screen.
-  const ground = useLoad(async () => { const html = s.can('preview.render') ? await pageHtml(site.call, '/') : undefined; return html ? logoGround(stillPage(html, site.slug)) : undefined; }, [site.slug, site.info!.version]);
+  const ground = useLoad(async () => { const html = s.can('preview.render') ? await pageHtml(site.call, '/') : undefined; return html ? logoGround(stillPage(html, site.slug)) : undefined; }, [site.slug, info.version]);
   const hasBar = !!(st.dock as { enabled?: boolean } | undefined)?.enabled;
-  const { form: f, set, dirty, clash, saved } = useTyped(stored);
+  const { form: f, base, set, dirty, save: send, drop } = useSettingsForm(formOf, patchOf);
+  const main = mainOf(f, info);
   useUnsaved(dirty);
-  const update = useSaveSettings(clash);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (Object.keys(errs).length) box.current?.querySelector<HTMLElement>('.has-err :is(input,textarea,select,button)')?.focus(); }, [errs]);
   const err = (...names: string[]) => Object.entries(errs).find(([k]) => names.some((n) => k.replace(/^patch\./, '').startsWith(n)))?.[1];
 
-  // A text changed in the open language. The first change on a site with several keeps the text that all of them had for the others.
-  const change = (v: Localized | null, x: string): Localized => (st.locales.length < 2 ? x : { ...(typeof v === 'string' ? Object.fromEntries(st.locales.map((l) => [l, v])) : v), [site.locale]: x });
-  const written = (v: Localized) => ((typeof v === 'string' ? [v] : Object.values(v)).some((x) => x.trim()) ? v : null);
-  const notFound = () => {
-    const texts = Object.entries(f.notFound).map(([k, v]) => [k, written(v)] as const);
-    return texts.some(([, v]) => v !== null) ? Object.fromEntries(texts) : null;
+  const change = (v: Localized | null, x: string) => typedIn(v, site.locale, x, st.locales);
+  /** Stops at a mistake in what was changed. */
+  const check = () => {
+    const bad = same(f.profiles, base.profiles) ? undefined : profilesOf(f.profiles).find((x) => !/^https?:\/\/./i.test(cleanHref(x)));
+    if (bad !== undefined) throw new Said(t('settings.profilesBad', { address: bad }), 'business.sameAs');
+    for (const [part, k] of [['header', 'top'], ['dock', 'bar']] as const) {
+      const href = cleanHref(f[k].href);
+      if (!same(f[k], base[k]) && Object.values(f[k].texts).some((x) => x.trim()) && !goodHref(href)) throw new Said(t(href ? 'business.errHref' : 'menus.errLink'), `${part}.cta.href`);
+    }
   };
-  /** The patch for a button that changed; without a text in any language of the site it goes. */
-  const cta = (part: 'header' | 'dock', now: Link, was: Link) => {
-    if (same(now, was)) return {};
-    const texts = Object.fromEntries(Object.entries(now.texts).map(([l, x]) => [l, x.trim()])), href = cleanHref(now.href);
-    if (!Object.values(texts).some(Boolean)) return { [part]: { cta: null } };
-    if (!goodHref(href)) throw new Said(t(href ? 'business.errHref' : 'menus.errLink'), `${part}.cta.href`);
-    return { [part]: { cta: { label: textOf(texts, buttonOf(st[part])?.label), href } } };
-  };
-  const profiles = () => f.profiles.split('\n').map((x) => x.trim()).filter(Boolean).map((address) => {
-    const to = cleanHref(address);
-    if (!/^https?:\/\/./i.test(to)) throw new Said(t('settings.profilesBad', { address }), 'business.sameAs');
-    return to;
-  });
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!dirty || busy) return;
     setBusy(true);
-    const r = await run(async () => {
-      try {
-        const links = profiles();
-        return await update({
-          name: f.name.trim(), tagline: written(f.tagline), icon: f.icon || null,
-          // An element of a script that draws the logo needs the picture, so it goes with it. Nobody chooses one here: one that stays is not sent.
-          logo: f.logo ? { src: f.logo, alt: f.logoAlt.trim() || null, ...(f.logoElement ? {} : { element: null }) } : { src: null, alt: null, element: null },
-          locales: f.locales, defaultLocale: f.defaultLocale, timezone: f.timezone.trim(), currency: f.currency || null,
-          footer: { note: f.note }, business: { sameAs: links.length ? links : null }, notFound: notFound(), pageTransitions: f.pageTransitions || null,
-          ...cta('header', f.top, stored.top), ...cta('dock', f.bar, stored.bar),
-          ...(f.main !== stored.main || f.redirect !== stored.redirect ? { primaryDomain: f.main || null, redirectToPrimary: f.redirect || null } : {}),
-        });
-      } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
-    }, '');
+    const r = await run(async () => { try { check(); return await send(); } catch (x) { setErrs(fieldErrors(x, t)); throw x; } }, '');
     setBusy(false);
-    if (r) { setErrs({}); saved(f); toast(t('common.saved')); site.reload(); }
+    if (r) { setErrs({}); toast(t('common.saved')); remarks(r); }
   };
   useSaveKey(() => void save());
 
@@ -175,7 +178,7 @@ export default function Settings() {
                 <fieldset disabled={!canEdit}>
                   <FieldGroup label={t('settings.closingLine')} error={err('footer')}>
                     <label className="check"><input type="radio" name="closing" checked={f.note === null} onChange={() => set({ note: null })} />{siteText(site.locale, 'rights', { year: new Date().getFullYear(), name: f.name })}</label>
-                    <label className="check"><input type="radio" name="closing" checked={f.note !== null} onChange={() => set({ note: f.note ?? stored.note ?? `© {year} ${f.name}` })} />{t('settings.ownLine')}</label>
+                    <label className="check"><input type="radio" name="closing" checked={f.note !== null} onChange={() => set({ note: f.note ?? base.note ?? `© {year} ${f.name}` })} />{t('settings.ownLine')}</label>
                     {f.note !== null && <><input className="inp" aria-label={inHere(t('settings.closingLine'))} value={pick(f.note, site.locale, st)} onChange={(e) => set({ note: change(f.note, e.target.value) })} /><span className="hint">{t('settings.ownLineHint')}</span></>}
                   </FieldGroup>
                   <Field label={t('settings.profiles')} hint={t('settings.profilesHint')} error={err('business.sameAs')}><textarea className="inp grows" rows={3} value={f.profiles} onChange={(e) => set({ profiles: e.target.value })} /></Field>
@@ -194,10 +197,10 @@ export default function Settings() {
           </form>
           <div className="stack">
             <Part id="address">
-              <Domains main={f.main} />
-              {(domains.length > 1 || !!main) && (
+              <Domains main={main} />
+              {(domains.length > 1 || !!st.primaryDomain) && (
                 <fieldset disabled={!canEdit} form={FORM} className="set-main">
-                  <Field label={t('settings.domain')} hint={t('settings.domainMore')} error={err('primaryDomain')}><select className="inp" form={FORM} value={f.main} onChange={(e) => set({ main: e.target.value })}>{[...new Set([...domains, ...(main ? [main] : [])])].map((d) => <option key={d}>{d}</option>)}</select></Field>
+                  <Field label={t('settings.domain')} hint={t('settings.domainMore')} error={err('primaryDomain')}><select className="inp" form={FORM} value={main} onChange={(e) => set({ main: e.target.value })}>{[...new Set([...domains, main])].map((d) => <option key={d}>{d}</option>)}</select></Field>
                   {domains.length > 1 && <label className="check"><input type="checkbox" form={FORM} checked={f.redirect} onChange={(e) => set({ redirect: e.target.checked })} />{t('settings.redirect')}</label>}
                 </fieldset>
               )}
@@ -205,7 +208,7 @@ export default function Settings() {
             {canDeploy && <Fold id="set-cloudflare" title={t('cf.title')} sub={t('cf.lead')} start={parts[3] === 'cloudflare'}><CloudflarePanel liveSnapshot={live?.live?.id ?? null} /></Fold>}
             {canDelete && <Part id="delete"><Delete /></Part>}
           </div>
-          {dirty && canEdit && <Saver text={t('settings.unsaved')} busy={busy} onDrop={() => { setErrs({}); set(stored); }} onSave={() => void save()} />}
+          {dirty && canEdit && <Saver text={t('settings.unsaved')} busy={busy} onDrop={() => { setErrs({}); drop(); }} onSave={() => void save()} />}
         </div>
       </div>
     </>
@@ -282,9 +285,8 @@ function Domains({ main }: { main: string }) {
   const t = useT();
   const s = useSession();
   const site = useSite();
-  const run = useAction();
   const toast = useToast();
-  const confirm = useConfirm();
+  const remove = useRemoveAddress();
   const { errs, busy, create } = useCreate(['domain']);
   const [typed, setTyped] = useState('');
   const { domains } = site.info!;
@@ -292,16 +294,12 @@ function Domains({ main }: { main: string }) {
     e.preventDefault();
     const domain = hostOf(typed);
     if (!domain) return;
-    if (await create(() => site.call('site.domains.add', { domain }), '')) { toast(t('settings.domainAdded', { domain })); setTyped(''); site.reload(); }
-  };
-  const remove = async (domain: string) => {
-    if (!(await confirm(t('settings.askDomain', { domain }), { danger: true, ok: t('common.remove') }))) return;
-    if (await run(() => site.call('site.domains.remove', { domain }), t('settings.domainGone', { domain }))) site.reload();
+    if (await create(() => site.call('site.domains.add', { domain }), '')) { toast(t('settings.domainAdded', { domain })); setTyped(''); }
   };
   return (
     <>
       <p className="sub">{t(domains.length ? 'settings.addressLead' : 'settings.addressNone')}</p>
-      {domains.length > 0 && <ul className="rows flush">{domains.map((d) => <li key={d}><Icon name="globe" /><a className="grow wrap-any" href={`https://${d}`} target="_blank" rel="noopener noreferrer">{d}</a>{domains.length > 1 && d === main && <Tag>{t('settings.domain')}</Tag>}{s.can('site.domains.remove') && <button type="button" className="icon-btn" aria-label={t('common.removeOf', { name: d })} onClick={() => remove(d)}><Icon name="trash" size={17} /></button>}</li>)}</ul>}
+      {domains.length > 0 && <ul className="rows flush">{domains.map((d) => <li key={d}><Icon name="globe" /><a className="grow wrap-any" href={`https://${d}`} target="_blank" rel="noopener noreferrer">{d}</a>{domains.length > 1 && d === main && <Tag>{t('settings.domain')}</Tag>}{s.can('site.domains.remove') && <button type="button" className="icon-btn" aria-label={t('common.removeOf', { name: d })} onClick={() => void remove(site.call, d)}><Icon name="trash" size={17} /></button>}</li>)}</ul>}
       {s.can('site.domains.add') ? (
         <form className="row set-add" onSubmit={add}>
           <Field label={t('settings.addDomain')} hint={t('settings.addDomainHint')} error={errs.domain ?? errs.form}><input className="inp" value={typed} autoComplete="off" spellCheck={false} placeholder="www.example.com" onChange={(e) => setTyped(e.target.value)} /></Field>

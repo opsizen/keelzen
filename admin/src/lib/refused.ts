@@ -38,8 +38,8 @@ export const REFUSED: Record<string, Say> = {
   person_exists: 'people.taken', last_admin: 'people.lastAdmin', invalid_email: 'refused.email', invalid_name: 'refused.required', invalid_role: 'refused.everySite', invalid_scopes: 'refused.everySite',
   // Somebody else was faster.
   ...Object.fromEntries(['page', 'entry', 'section', 'media', 'form', 'lead', 'person', 'token', 'app', 'script', 'component', 'type', 'revision', 'snapshot'].map((x) => [`${x}_not_found`, 'refused.gone'])), not_found: 'refused.gone',
-  ...Object.fromEntries(['page', 'entry', 'section', 'settings', 'recipients'].map((x) => [`${x}_changed`, 'refused.changed'])), path_not_found: 'refused.changed', text_not_found: 'refused.changed', field_unknown: 'refused.changed',
-  site_not_found: 'refused.noSite', not_a_site: 'refused.noSite', changed_later: 'refused.later', changed_since: 'refused.changed', used_elsewhere: 'refused.changed', draft_changed: 'publish.again', nothing_to_undo: 'refused.nothing', snapshot_corrupt: 'refused.version',
+  ...Object.fromEntries(['page', 'entry', 'section', 'settings', 'recipients', 'notes'].map((x) => [`${x}_changed`, 'refused.changed'])), path_not_found: 'refused.changed', text_not_found: 'refused.changed', field_unknown: 'refused.changed',
+  site_not_found: 'refused.noSite', not_a_site: 'refused.noSite', changed_later: 'refused.later', changed_since: 'refused.changed', used_elsewhere: 'refused.changed', draft_changed: 'publish.again', snapshot_corrupt: 'refused.version',
   // It is still needed elsewhere.
   entry_in_use: ({ title, total, users }, t) => users && t('refused.inUse', { title, names: [...users.slice(0, NAMES).map((x: { title: string }) => x.title), ...(total > NAMES ? [t('media.others', { n: total - NAMES })] : [])] }),
   type_in_use: ({ name }, t) => name && t('refused.typeInUse', { name: partName(t, name) }), font_in_use: 'refused.fontInUse',
@@ -134,6 +134,7 @@ const NOTES: Record<string, (d: Data, t: T) => string> = {
   no_recipients: ({ forms }, t) => t('mail.unheardNoAddress', { forms }),
   auto_reply: (_, t) => t('note.autoReply'),
   original_gone: ({ file }, t) => t('note.original', { file }),
+  address_gone: ({ domain }, t) => t('note.addressGone', { domain }),
 };
 /** Those remarks in words for a person. */
 export function remarksOf(r: Remarked, t: T): { text: string; details?: string }[] {

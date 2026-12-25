@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { exportSite } from '../../export/static.js';
-import { mappedDomains, trustedOrigin } from '../../core/origin.js';
+import { mappedDomains, trustedOrigin, withoutRemoved } from '../../core/origin.js';
 import { loadPublished } from '../../core/publish.js';
 import { fail, KzError } from '../../core/errors.js';
 import type { RunCtx } from '../../commands/registry.js';
@@ -133,8 +133,9 @@ export async function prepare(ctx: RunCtx, cfg: CfConfig, o: { outDir?: string; 
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, body);
   };
-  // settings.primaryDomain wins (canonical links); else the first deploy domain.
-  const primary = loadPublished(ctx.site)?.settings.primaryDomain;
+  // settings.primaryDomain wins (canonical links), also when only the copy has it by now; else the first deploy domain.
+  const live = loadPublished(ctx.site)?.settings;
+  const primary = cfg.domains.find((d) => d === live?.primaryDomain) ?? (live && withoutRemoved(ctx.platform, ctx.site.slug, live).primaryDomain);
   const origin = primary ? `https://${primary}` : cfg.domains[0] ? `https://${cfg.domains[0]}` : undefined;
   const res = await exportSite(ctx.platform, ctx.site.slug, async (p, b) => write(p, b), { origin, analytics: cfg.analytics });
 

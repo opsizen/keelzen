@@ -150,9 +150,11 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
     } finally {
       if (cmd.write && site) site.step = outer;
     }
-    if (cmd.write) {
+    const ops = cmd.name === 'batch' ? (parsed.data as { ops: { cmd: string }[] }).ops.map((op) => op.cmd) : undefined;
+    // A batch that only reads is no write, like the one that asks what a delete would take from others.
+    if (ops ? ops.some((x) => getCommand(x)?.write) : cmd.write) {
       try {
-        const args = cmd.name === 'batch' ? JSON.stringify({ ops: (parsed.data as { ops: { cmd: string }[] }).ops.map((op) => op.cmd) }) : JSON.stringify(summarize(parsed.data)).slice(0, 4000);
+        const args = ops ? JSON.stringify({ ops }) : JSON.stringify(summarize(parsed.data)).slice(0, 4000);
         const who = `${ctx.actor.name} (${ctx.actor.id})`;
         if (site) site.journal(who, ctx.actor.via, cmd.name, args, res.ok, res.ok ? undefined : res.error.code);
         else ctx.platform.instance.journal(who, ctx.actor.via, cmd.name, args, res.ok, res.ok ? undefined : res.error.code);
@@ -166,7 +168,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
 const named = o({ entity: z.string(), id: z.string(), title: z.string().optional() });
 define({
   name: 'batch', title: 'Run several commands in order', scope: 'read', write: true, openWorld: true,
-  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes. ifUnchanged: what you go by when others edit too. No op runs (changed_since, with who and when in data) when one of records was saved after revision, the newest one that you have read (revisions.list), or when another version is live than live. With undoes (the ids that revisions.revert gets in ops) no op runs either (used_elsewhere, with uses in data) when something that goes away with them is used by now on a page, in a menu or elsewhere, and uses does not name that; and none runs when one of them cannot be taken back. Send it with whatever would replace the work of others, like revisions.revert with force.',
+  description: 'One write lock for all ops; checks the scope of EVERY op before running. Each result has cmd, ok, data or error. Stops at the first error by default (stopOnError:false to continue). Not a transaction; no nested batch. publish.pending with a review, then your own changes, then publish: takes live only that list and your changes. ifUnchanged: what you go by when others edit too. No op runs (changed_since, with who and when in data) when one of records was saved after revision, the newest one that you have read (revisions.list), or when another version is live than live. With undoes (the ids that revisions.revert gets in ops) or goes (the records that ops delete or hide) no op runs either (used_elsewhere, with uses in data) when something that goes away with them is used by now on a page, in a menu or elsewhere, or when a section is hidden or comes back with them on another page, and uses does not name that; and none runs when one of undoes cannot be taken back. Send it with whatever would replace the work of others, like revisions.revert with force, and with a delete: whoever decides then knows which pages lose something with it.',
   input: o({
     ops: z.array(o({ cmd: z.string().min(1), input: z.unknown().optional() })).min(1).max(200),
     stopOnError: z.boolean().default(true),
@@ -176,7 +178,8 @@ define({
       live: z.number().int().positive().nullable().optional().describe('live of publish.pending'),
       undoes: z.array(z.number().int().positive()).max(5000).optional().describe('Every revision that ops take back'),
       patches: z.array(z.record(z.string(), z.unknown())).max(100).optional().describe('Every patch that ops send to site.update, checked like undoes: a language that goes off is named with its pages and entries'),
-      uses: z.array(named.extend({ gone: named })).max(5000).optional().describe('What may lose something with them: uses of the error, or of revisions.get'),
+      goes: z.array(z.string().regex(/^(section|page|entry|media|component|form|type|menu|script|font|redirect):./s)).max(5000).optional().describe('Every record that ops delete or hide, like "media:photos/door.jpg", checked like undoes'),
+      uses: z.array(named.extend({ type: z.string().optional(), section: z.string().optional(), gone: named, as: z.enum(['hidden', 'back']).optional() })).max(5000).optional().describe('What may change with them: uses of the error, or of revisions.get'),
     }).optional(),
   }),
   example: { ops: [{ cmd: 'site.get', input: {} }, { cmd: 'pages.list', input: {} }] },

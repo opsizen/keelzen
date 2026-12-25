@@ -1,7 +1,7 @@
 // Site and instance commands: create/list sites, settings, locales, domains, access tokens, journal.
 import { z } from 'zod';
 import { define, journalArgs, o, widerScope, type Ctx } from './registry.js';
-import { SCOPES, hasScope, type Scope } from '../core/instance.js';
+import { SCOPES, hasScope, normHost, type Scope } from '../core/instance.js';
 import { mainDomain } from '../core/domain.js';
 import { NotFoundSchema, localeStr, type Settings } from '../core/schema.js';
 import { PRESETS } from '../core/tokens.js';
@@ -10,6 +10,7 @@ import { sha256Hex } from '../core/sha256.js';
 import { approveBusinessEmail, leadEmailRemarks, remarks } from '../core/form-data.js';
 import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { mediaItem } from '../core/media.js';
+import { mappedDomains, noteRemoved, withoutRemoved } from '../core/origin.js';
 import { logoElement } from '../core/scripts.js';
 import { isPlainObject, stableJson } from '../core/util.js';
 import { VERSION, type Platform } from '../core/platform.js';
@@ -125,12 +126,12 @@ function checkLogo(site: Site, cur: Settings, next: Settings): void {
 
 define({
   name: 'site.get', title: 'Read site settings', scope: 'read',
-  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. version stands for exactly these settings: send it as ifVersion with your change.',
+  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. A primaryDomain that was taken off the site (site.domains.remove) is left out: it counts no more, and the first of domains takes its place. version stands for exactly these settings: send it as ifVersion with your change.',
   input: o({}),
   run(ctx) {
-    const s = ctx.site.settings();
+    const s = ctx.site.settings(), { slug } = ctx.site;
     const { css, ...rest } = s;
-    return { slug: ctx.site.slug, settings: rest, version: versionOf(s), cssBytes: css.length, domains: ctx.platform.instance.sites().find((x) => x.slug === ctx.site.slug)?.domains ?? [], published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
+    return { slug, settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(s), cssBytes: css.length, domains: mappedDomains(ctx.platform, slug), published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
   },
 });
 
@@ -144,11 +145,13 @@ define({
     const texts = Object.keys(NotFoundSchema.shape);
     const other = isPlainObject(input.patch.notFound) ? Object.entries(input.patch.notFound).find(([k, v]) => v !== null && !texts.includes(k))?.[0] : undefined;
     if (other !== undefined) fail('unknown_setting', `The 404 page has no setting "${other}".`, `It has ${texts.join(', ')}; the button always leads to the home page.`, `patch.notFound.${other}`);
-    const cur = ctx.site.settings();
-    if (input.ifVersion !== undefined && input.ifVersion !== versionOf(cur)) {
+    const saved = ctx.site.settings(), { slug } = ctx.site;
+    if (input.ifVersion !== undefined && input.ifVersion !== versionOf(saved)) {
       const last = lastSaved(ctx.site);
       fail('settings_changed', `The settings were saved again since you read them${last ? `, by ${last.by} at ${last.at}` : ''}. Nothing was changed.`, 'Read them with site.get, check what is new, and send the version of that answer.', 'ifVersion', last);
     }
+    // Whoever decides about the main address goes by what site.get says of it.
+    const cur = 'primaryDomain' in input.patch || 'redirectToPrimary' in input.patch ? withoutRemoved(ctx.platform, slug, saved) : saved;
     const next = patchedSettings(cur, input.patch);
     const admin = hasScope(ctx.actor.scopes, 'admin');
     if (stableJson(next.notifications) !== stableJson(cur.notifications)) {
@@ -162,9 +165,11 @@ define({
     const sent = isPlainObject(input.patch.business) && 'email' in input.patch.business;
     if (admin && (sent || next.business?.email !== cur.business?.email)) approveBusinessEmail(ctx.site);
     const said = sent || next.business?.email !== cur.business?.email ? leadEmailRemarks(ctx.site) : [];
-    if (next.name !== cur.name) ctx.platform.instance.renameSite(ctx.site.slug, next.name);
+    const gone = 'primaryDomain' in input.patch && next.primaryDomain, [first] = mappedDomains(ctx.platform, slug);
+    if (gone && !withoutRemoved(ctx.platform, slug, next).primaryDomain) said.push({ note: { code: 'address_gone', domain: gone }, text: `"${gone}" was taken off the site, so it is not its main address: visitors and search engines go by ${first ? `"${first}"` : 'none'}. It counts again once the site has it: site.domains.add {"domain":"${gone}"}.` });
+    if (next.name !== cur.name) ctx.platform.instance.renameSite(slug, next.name);
     const { css: _css, ...rest } = next;
-    return { settings: rest, version: versionOf(next), ...remarks(said) };
+    return { settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(next), ...remarks(said) };
   },
 });
 
@@ -181,10 +186,13 @@ define({
 
 define({
   name: 'site.domains.remove', title: 'Unmap a domain', scope: 'admin', write: true,
+  description: 'The site no longer answers there, at once. When it was the primaryDomain, the first of the others takes its place for visitors, search engines and shared links, at once and without a redirect, until site.update names another one or the site has it again.',
   input: o({ domain: z.string() }),
   run(ctx, input) {
-    ctx.platform.instance.removeDomain(ctx.site.slug, input.domain);
-    return { domains: ctx.platform.instance.sites().find((x) => x.slug === ctx.site.slug)?.domains ?? [] };
+    const { site, platform } = ctx, host = normHost(input.domain);
+    if (platform.instance.siteForHost(host) === site.slug) noteRemoved(site, host);
+    platform.instance.removeDomain(site.slug, host);
+    return { domains: mappedDomains(platform, site.slug) };
   },
 });
 

@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Issue } from './issues';
 import { changesOf, isAbout, type Change, type Pending, type Revision } from './log';
-import { onWrite, useSession, useSite } from './session';
+import { useFresh, useSession, useSite } from './session';
 import { directory, type Who } from './who';
 
 export interface Snapshot { id: number; createdAt: string; actor: string; who?: Who; message: string; published: boolean }
@@ -96,14 +96,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   }, [call, s]);
   const look = useCallback(() => { if (Date.now() - read.current > 1000) void reload(); }, [reload]);
   const openPanel = useCallback((open: boolean, first?: string) => { setPanel(open && { first }); if (open) look(); }, [look]);
-  useEffect(() => {
-    look();
-    const off = onWrite(() => void reload());
-    const timer = setInterval(() => { if (!document.hidden) void reload(); }, 60_000);
-    const focus = () => void reload();
-    window.addEventListener('focus', focus);
-    return () => { off(); clearInterval(timer); window.removeEventListener('focus', focus); read.current = 0; };
-  }, [reload, look]);
+  useEffect(() => { look(); return () => { read.current = 0; }; }, [look]);
+  useFresh(reload);
   const live = data.snapshots.find((x) => x.published);
   const changes = useMemo(() => (data.pending ? changesOf(data.pending, data.revisions, live?.createdAt, site.types) : []), [data, live?.createdAt, site.types]);
   const value = useMemo<Live>(() => ({ ...data, failed: data.pending ? undefined : failed, live, changes, reload, look, panel, openPanel, strip, setStrip, viewed, setViewed }), [data, failed, live, changes, reload, look, panel, openPanel, strip, viewed]);

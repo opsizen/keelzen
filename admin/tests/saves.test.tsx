@@ -6,6 +6,7 @@ import { ApiError } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import PageEdit from '../src/screens/PageEdit';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { batch } from './stage';
 
 vi.mock('../src/ui/CodeEditor', () => ({ default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <textarea aria-label="code" value={value} onChange={(e) => onChange(e.target.value)} /> }));
 
@@ -24,7 +25,8 @@ function open(ui: React.ReactNode, before: (n: number) => void = () => {}) {
     if (name === 'sections.get') return { id: 's', html: db.html, version: db.html };
     if (name === 'pages.get') return pageNow();
     if (name === 'pages.list') return { pages: [] };
-    if (!/^(sections\.(update|patch)|pages\.update)$/.test(name)) return { entries: [], types: [], errors: [], warnings: [] };
+    if (name === 'batch') return batch(call, input);
+    if (!/^(sections\.(update|patch)|pages\.update)$/.test(name)) return { entries: [], types: [], errors: [], warnings: [], revisions: [] };
     before(++n);
     if (name === 'pages.update') {
       if (input.ifUpdatedAt !== `v${db.stamp}`) throw new ApiError({ code: 'page_changed', message: 'Page changed.' });

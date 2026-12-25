@@ -1,5 +1,6 @@
 // Shapes returned by the command API that several screens use, plus small pure helpers (unit tested).
 import { siteMedia } from '../../../src/core/media';
+import { isPlainObject } from '../../../src/core/util';
 
 export interface JournalEntry { id: number; at: string; actor: string; via: string; command: string; args: unknown; ok: boolean; error: string | null }
 export interface PageSummary { id: string; locale: string; slug: string; title: string; status: 'draft' | 'published'; path: string | null; group: string; sections: string[]; parent?: string }
@@ -32,9 +33,25 @@ export function loc(v: Localized | undefined, locale: string): string {
 
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** What a form shows after the server answered: `stored`, except in the fields that changed since the form was `was`. */
-export const mergeTyped = <T extends object>(now: T, was: T, stored: T): T =>
-  Object.fromEntries(Object.keys(stored).map((k) => [k, same(now[k as keyof T], was[k as keyof T]) ? stored[k as keyof T] : now[k as keyof T]])) as T;
+/** The parts of a value under these keys; a text that is one for all languages is that of each. */
+const partsOf = (x: unknown, keys: string[]): Record<string, unknown> => (isPlainObject(x) ? x : typeof x === 'string' ? Object.fromEntries(keys.map((k) => [k, x])) : {});
+/** A text of a site with these languages after `text` was typed in one of them: the others keep theirs, also one that is switched off. */
+export const typedIn = (was: Localized | null, locale: string, text: string, locales: string[]): Localized =>
+  (locales.length < 2 && !isPlainObject(was) ? text : { ...partsOf(was, locales) as Record<string, string>, [locale]: text });
+/** Null when no language has any words of it. */
+export const written = (v: Localized) => ((typeof v === 'string' ? [v] : Object.values(v)).some((x) => x.trim()) ? v : null);
+/**
+ * What a form shows after the server answered: `stored`, except where the form was changed since it was `was`. Of a field that has parts, like a text in
+ * each language, only the changed ones stay.
+ */
+export function mergeTyped<T>(now: T, was: T, stored: T): T {
+  if (same(now, was)) return stored;
+  const keys = [...new Set([stored, now].flatMap((x) => (isPlainObject(x) ? Object.keys(x) : [])))], [old, there] = [partsOf(was, keys), partsOf(stored, keys)];
+  if (isPlainObject(now)) return Object.fromEntries(keys.map((k) => [k, mergeTyped(now[k], old[k], there[k])]).filter(([, v]) => v !== undefined)) as T;
+  // One text for all languages, and somebody gave them texts of their own since: it goes where the old one still stands.
+  const mine = typeof now === 'string' ? keys.filter((k) => same(there[k], old[k])) : [];
+  return mine.length ? { ...there, ...partsOf(now, mine) } as T : now;
+}
 
 /** Whether `stored` has another new text for a field that changed in the form too. */
 export const clashes = <T extends object>(now: T, was: T, stored: T): boolean =>

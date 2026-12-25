@@ -20,6 +20,8 @@ import type { ItemType } from '../src/screens/shared';
 import { FormModal } from '../src/ui/FormModal';
 import { ConfirmProvider, Modal, ToastProvider, useConfirm } from '../src/ui/kit';
 import { defaultTokens } from '../../src/core/tokens';
+import { mergePatch } from '../../src/core/util';
+import { batch } from './stage';
 
 afterEach(cleanup);
 
@@ -60,7 +62,7 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
         return (db.page = { ...db.page, ...rest, seo: { ...db.page.seo, ...seo }, updatedAt: `v${++stamp}` });
       }
       case 'site.get': return { slug: 'demo', settings: db.settings, version: db.version, domains: [], published: 1 };
-      case 'site.update': db.settings = { ...db.settings, ...input.patch }; show(); return { version: db.version };
+      case 'site.update': db.settings = mergePatch(db.settings, input.patch); show(); return { version: db.version };
       case 'types.list': return { types: [service, article] };
       case 'entries.list': return { entries: [db.entry] };
       case 'entries.get': return db.entry;
@@ -79,7 +81,7 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
       default: return { presets: [], fonts: [], components: [] };
     }
   };
-  const call = async (name: string, input: any = {}): Promise<any> => { calls.push([name, input]); await before(name, db); return structuredClone(run(name, input)); };
+  const call = async (name: string, input: any = {}): Promise<any> => { calls.push([name, input]); await before(name, db); return name === 'batch' ? batch(call, input) : structuredClone(run(name, input)); };
   const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: 'demo' }, ['pages.create', 'pages.update', 'site.update', 'entries.create', 'entries.update', 'menus.set', 'media.update', 'redirects.set', 'tokens.update', 'sections.update', 'sections.patch', 'publish'].map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   let locale = 'en';
   const tree = () => {

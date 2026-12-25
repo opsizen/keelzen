@@ -8,7 +8,7 @@ import { ConfirmProvider, useConfirm } from '../src/ui/kit';
 
 const PAGE = { id: 'about', locale: 'en', slug: 'about', title: 'About', status: 'published', path: '/about', group: 'about', seo: {}, sections: [], sectionOutlines: [], translations: [], updatedAt: 'v1' };
 const SITE = { slug: 'demo', settings: { name: 'Demo', locales: ['en'], defaultLocale: 'en', timezone: 'UTC' }, domains: [], published: 1 };
-const COMMANDS = ['pages.list', 'pages.get', 'pages.update', 'pages.create', 'seo.set', 'site.get'].map((name) => ({ name, title: '', scope: 'read', write: true }));
+const COMMANDS = ['pages.list', 'pages.get', 'pages.update', 'pages.create', 'seo.set', 'site.get'].map((name) => ({ name, title: '', scope: 'read', write: !/\.(get|list)$/.test(name) }));
 
 // Its frame would ask a real server.
 vi.mock('../src/ui/Preview', () => ({ Preview: () => null }));

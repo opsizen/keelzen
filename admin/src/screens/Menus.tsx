@@ -14,7 +14,7 @@ import { useSteps } from '../lib/steps';
 import type { StillPage } from '../lib/still';
 import { useI18n } from '../i18n';
 import { FormModal } from '../ui/FormModal';
-import { Grip, Btn, Card, ErrorBox, Field, Icon, Loading, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Grip, Btn, Card, ErrorBox, Field, Icon, Loading, PageHead, Saver, Tag, fieldErrors, useLoad, useToast } from '../ui/kit';
 import { goodHref, leadsNowhere, LinkPick, targetOf, useTargets, type Target } from '../ui/LinkPick';
 import { LivePage, useStillPage } from '../ui/LivePage';
 import { Drop } from '../ui/parts';
@@ -35,8 +35,6 @@ export default function Menus() {
   const s = useSession();
   const site = useSite();
   const toast = useToast();
-  const run = useAction();
-  const confirm = useConfirm();
   const mayOverwrite = useClash();
   const targets = useTargets();
   const st = site.info?.settings;
@@ -51,8 +49,7 @@ export default function Menus() {
     if (asked) setName(asked);
     if (askedIn && askedIn !== site.locale) site.setLocale(askedIn);
   }, [asked, askedIn]); // eslint-disable-line react-hooks/exhaustive-deps
-  const again = () => { data.reload(); site.reload(); };
-  const { offer, bar } = useUndoBar(again);
+  const { command, bar } = useUndoBar(data.reload);
   /** Changed menus by name and language, so that another tab does not lose them. */
   const edits = useSteps<Edits>({});
   const [wrong, setWrong] = useState<Mistakes>({});
@@ -129,7 +126,6 @@ export default function Menus() {
       edits.start({});
       setWrong({});
       toast(t('list.saved'));
-      site.reload();
     } catch (e) { setRefusal(e); } finally { setBusy(false); }
   };
   useSaveKey(() => void save());
@@ -158,8 +154,11 @@ export default function Menus() {
   const own = !!storedOf(at);
   const other = !own && site.locale !== main ? storedOf(keyOf({ name, locale: main })) : undefined;
   const del = async () => {
-    if (!(await confirm(t('menus.confirmDelete', { name: nameOf(name) }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('menus.delete', { name, locale: site.locale }), '')) { const { [at]: _gone, ...rest } = edits.now; edits.start(rest); again(); offer(t('menus.deleted')); }
+    const what = nameOf(name);
+    if (!(await command(['menus.delete', { name, locale: site.locale }], t('menus.deleted'), { goes: [`menu:${at}`], name: what, ask: t('menus.confirmDelete', { name: what }) }))) return;
+    const { [at]: _gone, ...rest } = edits.now;
+    edits.start(rest);
+    data.reload();
   };
   const sub = Math.max(0, ...(own || edits.now[at] ? tops : other ?? []).map((x) => x.children?.length ?? 0));
   const only = name === top ? `main,.kzf,.kz-announce{display:none}body{min-height:${sub ? 6 + sub * 2.9 : 0}rem}.kzh{position:relative!important}.kzh-nav>.is-open>ul{display:block!important}.kzh-nav>.is-open>ul,.kzh-menu>nav{max-height:none!important}` : 'main,.kzh,.kz-announce{display:none}';

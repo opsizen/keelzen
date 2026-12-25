@@ -36,6 +36,12 @@ it('there is one field for a day', () => {
   expect(sources(srcDir).filter((f) => /type="date"|'date' : 'text'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.basename(f))).toEqual(['DateInput.tsx']);
 });
 
+// So whoever deletes or takes back something hears first what others lose with it (UndoBar.tsx, useTakeBack.ts). A request is used nowhere, and a whole website asks for its name.
+it('there is one way to take something away, and one to take it back', () => {
+  const sent = sources(srcDir).flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/\bcall(?:<.*?>)?\('(undo|revisions\.revert|[\w.]+\.delete)'/g)].map((m) => m[1]!));
+  expect([...new Set(sent)].sort()).toEqual(['leads.delete', 'site.delete']);
+});
+
 describe('i18n', () => {
   it('Vietnamese text lives only in vi.json', () => {
     const viChars = /[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i;
@@ -352,15 +358,19 @@ describe('api helpers', () => {
   });
   it('shows no screen of a site before the preview cookie is there, because pictures of the draft need it', async () => {
     let answer = () => {};
+    const asked: string[] = [];
     vitest.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
       if (url === '/_kz/preview-entry') await new Promise<void>((r) => { answer = r; });
       const data = url.endsWith('site.get') ? { slug: 'pictures', settings: { name: 'Pictures', locales: ['en'], defaultLocale: 'en' } } : { types: [], expiresIn: 7200 };
       return new Response(JSON.stringify({ ok: true, data }), { status: 200 });
     });
-    const Name = () => { const { info, types } = useSite(); return <p>{info ? info.settings.name : types ? 'waiting' : ''}</p>; };
+    const Name = () => <p>{useSite().info?.settings.name ?? 'waiting'}</p>;
     try {
       render(<SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: ['admin'], site: null }, [], () => {})}><SiteProvider slug="pictures"><Name /></SiteProvider></SessionCtx.Provider>);
-      await screen.findByText('waiting');
+      await waitFor(() => expect(asked).toHaveLength(3));
+      await new Promise((r) => setTimeout(r, 20));
+      screen.getByText('waiting');
       answer();
       await screen.findByText('Pictures');
     } finally {

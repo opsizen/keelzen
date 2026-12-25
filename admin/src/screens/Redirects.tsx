@@ -8,10 +8,11 @@ import { isOutside, pathOf, readLines, targetOf, type Address, type Redirect } f
 import { detailsOf, told } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
-import { Btn, Empty, ErrorBox, Field, Icon, Loading, PageHead, Tag, fieldErrors, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
+import { Btn, Empty, ErrorBox, Field, Icon, Loading, PageHead, Tag, fieldErrors, useAction, useLoad, useToast } from '../ui/kit';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { PagePick, useAddresses } from '../ui/PagePick';
 import { NotLive } from '../ui/parts';
+import { useCommand } from '../ui/UndoBar';
 import './Redirects.css';
 
 const STEP = 50;
@@ -25,7 +26,8 @@ export default function Redirects() {
   const site = useSite();
   const live = useLiveMaybe();
   const run = useAction();
-  const confirm = useConfirm();
+  const toast = useToast();
+  const erase = useCommand();
   const list = useLoad(() => site.call<{ redirects: Redirect[] }>('redirects.list').then((r) => r.redirects), [site.slug]);
   const pages = useAddresses();
   const [typed, setTyped] = useState('');
@@ -68,7 +70,7 @@ export default function Redirects() {
     setChecking(false);
   };
   const changed = () => { setFound({}); list.reload(); };
-  const del = async (r: Redirect) => { if (await confirm(t('redirects.confirmDelete', { from: r.from }), { danger: true, ok: t('common.delete') }) && await run(() => site.call('redirects.delete', { from: r.from }), t('redirects.deleted'))) changed(); };
+  const del = async ({ from }: Redirect) => { if (await erase(['redirects.delete', { from }], { goes: [`redirect:${from}`], name: from, ask: t('redirects.confirmDelete', { from }) })) { toast(t('redirects.deleted')); changed(); } };
   const n = { '': all.length, look: all.filter(look).length, auto: all.filter((r) => r.auto).length };
   const state = (r: Redirect) => {
     const w = wrong(r), is = found[r.from];

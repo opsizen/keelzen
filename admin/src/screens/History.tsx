@@ -215,7 +215,6 @@ function One({ v, title, all, pieces, h, undo }: { v: Version; title: string; al
     if (!r) return;
     remarks(r);
     if (r.kept.length || r.removed.length || r.scriptsKept || r.locales) setRestored(r);
-    site.reload();
   };
   const goBack = async (draftToo: boolean) => {
     const r = await run(() => site.call<{ scriptsKept?: string[] }>('rollback', { snapshot: v.id }), t(v.id === all.versions[0]?.id ? 'hist.newestBack' : 'hist.isBack'));

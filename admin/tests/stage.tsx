@@ -6,9 +6,9 @@ import { LiveProvider } from '../src/lib/live';
 import type { Revision } from '../src/lib/log';
 import { replaceRoute } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
+import { unknown, type UsedBy } from '../src/lib/usage';
 import type { ItemType } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
-import { unknown, type UsedBy } from '../src/ui/useTakeBack';
 
 type Answers = Record<string, unknown>;
 interface Stage { settings?: Record<string, unknown>; domains?: string[]; types?: ItemType[]; answers?: Answers; scopes?: any[]; without?: string[]; route?: string; locale?: string }
@@ -46,8 +46,9 @@ export function stage(ui: React.ReactNode, { settings = {}, domains = [], types 
     calls.push([name, input]);
     if (name === 'site.get' && !all[name]) return { slug: 'demo', ...now };
     if (name === 'batch' && !all[name]) return batch(call, input);
-    const x = all[name];
-    return structuredClone(typeof x === 'function' ? await x(input, now) : x ?? {});
+    const x = all[name], answer = structuredClone(typeof x === 'function' ? await x(input, now) : x ?? {});
+    if (name in SCOPES && SCOPES[name] !== 'read') queueMicrotask(show); // the site is read again after every write
+    return answer;
   };
   const names = [...new Set([...Object.keys(NONE), ...Object.keys(SCOPES), ...Object.keys(answers)])].filter((n) => !without.includes(n));
   const session = makeSession({ id: 'per_sam', name: 'Sam', scopes, site: 'demo' }, names.map((name) => ({ name, title: '', scope: (SCOPES[name] ?? 'read') as any, write: name in SCOPES })), () => {});

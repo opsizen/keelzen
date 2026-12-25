@@ -10,10 +10,10 @@ import { pageTree, type PageRow } from '../lib/pageTree';
 import { goSaved, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useI18n } from '../i18n';
-import { Btn, Empty, ErrorBox, Icon, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Btn, Empty, ErrorBox, Icon, Loading, PageHead, Tag, useLoad } from '../ui/kit';
 import { Drawing, Drop, NotLive, SideLook, Tile, usePointed, useWho } from '../ui/parts';
 import { useUndoBar } from '../ui/UndoBar';
-import { CreatePage, TranslatePage } from './PageDialogs';
+import { CreatePage, deletion, TranslatePage } from './PageDialogs';
 import type { PageSummary } from './shared';
 import './Pages.css';
 
@@ -25,14 +25,12 @@ export default function Pages() {
   const { t, lang } = useI18n();
   const s = useSession();
   const site = useSite();
-  const run = useAction();
-  const confirm = useConfirm();
   const live = useLiveMaybe();
   const fmt = useSiteFmt();
   const who = useWho();
   const { locales } = site.info!.settings;
   const list = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list'), [site.slug]);
-  const { offer, bar } = useUndoBar(list.reload);
+  const { command, bar } = useUndoBar(list.reload);
   const [creating, setCreating] = useState<{ under?: PageSummary }>();
   const [translating, setTranslating] = useState<{ page: PageSummary; locale: string }>();
   const [q, setQ] = useState('');
@@ -52,12 +50,9 @@ export default function Pages() {
   const listed = !words && pick === 'all';
   const seen = (look && pages?.find((p) => p.id === look.id)) ?? found[0]?.page;
 
-  const del = async (r: PageRow) => {
-    const { page: p, under } = r;
-    if (!(await confirm(under.length ? t('pages.confirmDeleteOver', { title: p.title, n: under.length }) : t('pages.confirmDelete', { title: p.title }), { danger: true, ok: t('common.delete') }))) return;
-    if (!(await run(() => site.call('pages.delete', { id: p.id }), ''))) return;
-    list.reload();
-    offer(t('pages.deletedOf', { title: p.title }));
+  const del = async (p: PageSummary) => {
+    const [what, going] = deletion(t, p);
+    if (await command(what, t('pages.deletedOf', { title: p.title }), going)) list.reload();
   };
   const line = (r: PageRow) => {
     const { page: p } = r;
@@ -80,7 +75,7 @@ export default function Pages() {
           <a className="drop-i" href={siteHref(site.slug, 'pages', p.id)}><Icon name="edit" size={17} />{t('common.edit')}</a>
           {p.path && <a className="drop-i" href={previewUrl(p.path, site.slug)} target="_blank" rel="noopener noreferrer" onClick={() => { close(); void openPreview(site.slug); }}><Icon name="ext" size={17} />{t('view.tab')}</a>}
           {s.can('pages.create') && p.slug && <button type="button" className="drop-i" onClick={() => { close(); setCreating({ under: p }); }}><Icon name="plus" size={17} />{t('pages.newBelow')}</button>}
-          {s.can('pages.delete') && <button type="button" className="drop-i bad" onClick={() => { close(); void del(r); }}><Icon name="trash" size={17} />{t('common.delete')}</button>}
+          {s.can('pages.delete') && <button type="button" className="drop-i bad" onClick={() => { close(); void del(p); }}><Icon name="trash" size={17} />{t('common.delete')}</button>}
         </>}</Drop>
       </div>
     );

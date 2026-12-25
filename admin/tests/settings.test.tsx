@@ -51,7 +51,7 @@ describe('the logo', () => {
     write(field('What the logo shows, in words'), 'A leaf');
     await save(1, saved);
     expect(saved()[0].name).toBe('New name');
-    expect(saved()[0].logo).toEqual({ src: '/media/logo.svg', alt: 'A leaf' });
+    expect(saved()[0].logo).toEqual({ alt: 'A leaf' });
   });
   it('another picture takes the place of the script', async () => {
     const { saved } = open({ logo }, { answers: { 'media.list': { media: [{ path: 'b.svg', src: '/media/b.svg', mime: 'image/svg+xml', size: 1, sha: 'x', alt: 'A leaf' }] } } });
@@ -109,7 +109,7 @@ describe('the buttons', () => {
     write(text('Vietnamese'), ' ');
     expect(text('Vietnamese').placeholder).toBe('Contact');
     await save(1, saved);
-    expect(saved()[0].header).toEqual({ cta: { label: { en: 'Contact', vi: null }, href: '/contact' } });
+    expect(saved()[0].header).toEqual({ cta: { label: { vi: null } } });
     write(text('English'), '');
     expect(top.getByText('Empty: visitors read the text in another language. All empty: no button.')).toBeTruthy();
     await save(2, saved);
@@ -186,8 +186,14 @@ describe('the last line of every page', () => {
     await save(2, saved);
     expect(saved()[1].footer).toEqual({ note: null });
   });
-  it('can be empty, which is not the standard line', () => {
-    open({ footer: { note: '' } });
+  it('can be empty, which is not the standard line', async () => {
+    const { saved, now, show } = open();
+    fireEvent.click(screen.getByRole('radio', { name: 'My own line' }));
+    write(line()!, '');
+    await save(1, saved);
+    expect(saved()[0].footer).toEqual({ note: '' });
+    now.settings.footer = { note: '' };
+    show();
     expect([standard().checked, line()!.value]).toEqual([false, '']);
   });
   it('is changed only for the language that is open', async () => {
@@ -233,7 +239,7 @@ describe('the texts for a wrong address', () => {
     write(field('Heading'), 'Gone');
     write(field('Text'), '');
     await save(1, saved);
-    expect(saved()[0].notFound).toEqual({ title: { en: 'Gone', vi: 'Lost?' }, text: null, button: { vi: 'Trang đầu' } });
+    expect(saved()[0].notFound).toEqual({ title: { en: 'Gone', vi: 'Lost?' }, text: null });
   });
 });
 

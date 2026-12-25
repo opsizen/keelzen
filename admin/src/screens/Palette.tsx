@@ -31,7 +31,7 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
   const [titles, setTitles] = useState<Map<string, string | undefined>>(); // of the sections
   const [entries, setEntries] = useState<Entry[]>();
   const [leads, setLeads] = useState<Lead[]>([]);
-  const sites = useSites();
+  const sites = useSites()?.sites;
   const live = useLiveMaybe();
   const ctx = useContext(SiteCtx);
   const loading = !!site && (!types || (s.can('pages.list') && !pages) || (s.can('sections.list') && !titles) || (s.can('entries.list') && !entries));

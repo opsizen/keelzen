@@ -1,12 +1,14 @@
 // What every text editor of the admin does: warn before unsaved text is lost, save with Ctrl+S, and never save over somebody else's
 // version unasked.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isPlainObject } from '../../../src/core/util';
 import { actorName, clashes, mergeTyped, same, type Entry } from '../screens/shared';
 import { useT } from '../i18n';
 import { useConfirm } from '../ui/kit';
 import { ApiError } from './api';
 import { useSiteFmt } from './fmt';
 import { focused, inPlace } from './focus';
+import type { Remarked } from './refused';
 import { setGuard } from './router';
 import { useSite, type SiteInfo } from './session';
 
@@ -47,35 +49,57 @@ export function updateEntry(call: <T>(name: string, input: Record<string, unknow
   });
 }
 
+type Patch = Record<string, unknown>;
+interface Answer extends Remarked { version?: string }
+/** What differs from the patch `was`, down to one language of a text; what was no such thing goes as a whole. */
+function changing(patch: Patch, was: Patch): Patch {
+  const out: Patch = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const old = was[k], parts = isPlainObject(v) && isPlainObject(old) ? changing(v, old) : undefined;
+    if (parts ? Object.keys(parts).length : !same(v, old)) out[k] = parts ?? v;
+  }
+  return out;
+}
+
 /**
- * Saves a patch of the site settings over the version that the form is based on; when somebody else saved since, it says who and asks.
- * `clash`: from useTyped. The version stays the older one then, so that saving asks. null: the person chose not to save.
+ * A form of the site settings: `formOf` reads it out of them, and `patchOf` is all that site.update would get for a form. A save sends only what differs
+ * from what the form is based on, so that nobody puts back what somebody else saved, whether this screen has read that by now or not. When somebody
+ * saved since, it says who and asks. `save` answers null when the person chose not to, and undefined when there was nothing to save.
  */
-export function useSaveSettings(clash: boolean): (patch: Record<string, unknown>) => Promise<unknown> {
+export function useSettingsForm<T extends object>(formOf: (info: SiteInfo) => T, patchOf: (form: T, info: SiteInfo) => Patch) {
   const t = useT();
   const site = useSite();
   const fmt = useSiteFmt();
   const confirm = useConfirm();
-  const version = site.info!.version;
-  const read = useRef(version), known = useRef(version);
-  if (version !== read.current) {
-    read.current = version;
-    if (!clash) known.current = version;
+  const info = site.info!;
+  const { form, base, set, dirty, clash, saved } = useTyped(formOf(info));
+  // It stays the older version when somebody changed the same field, so that saving asks.
+  const read = useRef(info.version), known = useRef(info.version);
+  if (info.version !== read.current) {
+    read.current = info.version;
+    if (!clash) known.current = info.version;
   }
-  return async (patch) => {
-    const r = await saveOver<SiteInfo, { version?: string }>({
-      known: known.current, changed: 'settings_changed', versionOf: (now) => now.version,
+  const save = async (): Promise<Answer | null | undefined> => {
+    let [mine, was, now] = [form, base, info];
+    const patch = () => changing(patchOf(mine, now), patchOf(was, now));
+    if (!Object.keys(patch()).length) { saved(form); return undefined; }
+    /** Shows what they changed in the other fields. */
+    const show = () => { if (now !== info) site.reload(); };
+    const r = await saveOver<SiteInfo, Answer>({
+      known: known.current, changed: 'settings_changed', versionOf: (x) => x.version,
       read: () => site.call('site.get'),
-      write: (ifVersion) => site.call('site.update', { patch, ifVersion }),
-      mayOverwrite: (_now, e) => {
-        const { by, at } = (e.data ?? {}) as { by?: string; at?: string };
+      write: (ifVersion) => site.call('site.update', { patch: patch(), ifVersion }),
+      mayOverwrite: async (fresh, e) => {
+        // What was typed goes into what is stored now.
+        const there = formOf(fresh), { by, at } = (e.data ?? {}) as { by?: string; at?: string };
+        [mine, was, now] = [mergeTyped(mine, was, there), there, fresh];
         return confirm(by && at ? t('settings.confirmOverwrite', { who: actorName(by), when: fmt.date(at) }) : t('settings.confirmOverwriteSome'), { danger: true, ok: t('common.overwrite') });
       },
-    });
-    if (r) known.current = r.version;
-    else site.reload(); // shows their version in the fields that were not changed here
+    }).catch((e) => { show(); throw e; });
+    if (r) { known.current = r.version; saved(form); } else show();
     return r;
   };
+  return { form, base, set, dirty, save, drop: () => set(base) };
 }
 
 /**
@@ -116,6 +140,8 @@ export function useTyped<T extends object>(stored: T) {
   }
   return {
     form,
+    /** What the form is based on: the last reading, or what was saved since. */
+    base,
     /** Something in the form is not saved. */
     dirty: !same(form, base),
     /** Somebody else changed a field that the person changed too, and the form still holds the text of the person. */

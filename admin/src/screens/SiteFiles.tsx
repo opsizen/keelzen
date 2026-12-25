@@ -12,9 +12,10 @@ import { useSession, useSite } from '../lib/session';
 import { toBase64 } from '../lib/upload';
 import { directory, type MadeBy, type Who } from '../lib/who';
 import { useT } from '../i18n';
-import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, Refused, Tag, useAction, useConfirm, useLoad, useRemarks, useToast } from '../ui/kit';
+import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, Refused, Tag, useConfirm, useLoad, useRemarks, useToast } from '../ui/kit';
 import { loadFaces } from '../lib/still';
 import { Face, NotLive, useWho } from '../ui/parts';
+import type { useUndoBar } from '../ui/UndoBar';
 import { actorName } from './shared';
 
 interface Script { id: string; elements: string[]; everywhere: boolean; description?: string; bytes: number; by?: string; at?: string; live: boolean }
@@ -52,22 +53,20 @@ function Made({ who, at, children }: { who?: Who; at?: string; children?: ReactN
   return <div className="made row wrap sub">{who && <><Face who={who} size={24} /><span>{name(who)}{at && <> · <time title={fmt.date(at)}>{fmt.relative(at)}</time></>}</span></>}{children}</div>;
 }
 
-/** `onGone` gets what was deleted, for the way back. */
-export function FontFiles({ fonts, used = [], onChange, onGone }: { fonts: Font[]; used?: string[]; onChange: (fonts: Font[]) => void; onGone: (text: string) => void }) {
+/** `command`: the one of the screen, which shows the way back. */
+interface Deletes { command: ReturnType<typeof useUndoBar>['command'] }
+export function FontFiles({ fonts, used = [], onChange, command }: Deletes & { fonts: Font[]; used?: string[]; onChange: (fonts: Font[]) => void }) {
   const t = useT();
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
-  const run = useAction();
-  const confirm = useConfirm();
   const [adding, setAdding] = useState(false);
   const made = useMade('font');
   if (!s.has('fonts.upload')) return null;
   const own = fonts.filter((f) => f.site);
   const reload = async () => onChange((await site.call<{ fonts: Font[] }>('fonts.list')).fonts);
   const remove = async (f: Font) => {
-    if (!(await confirm(t('fonts.confirmDelete', { name: f.family }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('fonts.delete', { family: f.id }), '')) { await reload(); onGone(t('fonts.deleted')); }
+    if (await command(['fonts.delete', { family: f.id }], t('fonts.deleted'), { goes: [`font:${f.id}`], name: f.family, ask: t('fonts.confirmDelete', { name: f.family }) })) await reload();
   };
   return (
     <Card title={t('fonts.title')} pad={false} actions={s.can('fonts.upload') && <Btn small icon="upload" onClick={() => setAdding(true)}>{t('fonts.add')}</Btn>}>
@@ -135,21 +134,18 @@ function AddFont({ onClose, onDone }: { onClose: () => void; onDone: () => Promi
   );
 }
 
-export function Scripts({ version = 0, onGone }: { version?: number; onGone: (text: string) => void }) {
+export function Scripts({ version = 0, command }: Deletes & { version?: number }) {
   const t = useT();
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
-  const run = useAction();
-  const confirm = useConfirm();
   const list = useLoad(async () => (s.has('scripts.list') ? (await site.call<{ scripts: Script[] }>('scripts.list')).scripts : []), [site.slug, version]);
   const [editing, setEditing] = useState<Script | 'new' | null>(null);
   const made = useMade('script');
   if (!s.has('scripts.list')) return null;
   const admin = s.can('scripts.set');
   const remove = async (x: Script) => {
-    if (!(await confirm(t('scripts.confirmDelete', { name: x.id }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('scripts.delete', { id: x.id }), '')) { list.reload(); onGone(t('scripts.deleted')); }
+    if (await command(['scripts.delete', { id: x.id }], t('scripts.deleted'), { goes: [`script:${x.id}`], name: x.id, ask: t('scripts.confirmDelete', { name: x.id }) })) list.reload();
   };
   return (
     <Card title={t('scripts.title')} pad={false} actions={admin && <Btn small icon="plus" onClick={() => setEditing('new')}>{t('common.add')}</Btn>}>

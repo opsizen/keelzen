@@ -1,4 +1,4 @@
-// The two ways to get a page: a new one, and a page in another language, which starts with the texts of the one that is there.
+// The two ways to get a page: a new one, and a page in another language, which starts with the texts of the one that is there. And how one goes.
 import { useTyped } from '../lib/editing';
 import { langName, upper } from '../lib/langs';
 import { slugOfNew, slugOfTranslation } from '../lib/pageTree';
@@ -6,11 +6,15 @@ import { useSite } from '../lib/session';
 import { useI18n } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Field, Switch, useLoad } from '../ui/kit';
+import type { Command, Going } from '../ui/UndoBar';
 import type { PageSummary } from './shared';
 import './PageDialogs.css';
 
 /** What stands before the last part of the address of a page. */
 export const addressOf = (locale: string, main: string, parent?: { path: string | null }) => (parent ? `${parent.path ?? ''}/` : locale === main ? '/' : `/${locale}/`);
+
+/** What deletes a page, and what to ask before: the same in the list and in its editor. */
+export const deletion = (t: ReturnType<typeof useI18n>['t'], { id, title }: Pick<PageSummary, 'id' | 'title'>): [Command, Going] => [['pages.delete', { id }], { goes: [`page:${id}`], name: title, ask: t('pages.confirmDelete', { title }), also: (places) => t('pages.confirmDeleteUsed', { title, places }) }];
 
 /** `under`: the page that the new one belongs to. */
 export function CreatePage({ under, onClose, onDone }: { under?: PageSummary; onClose: () => void; onDone: (id: string) => void }) {

@@ -5,11 +5,15 @@ import { ApiError, type Scope } from '../src/lib/api';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import { FontFiles, Scripts } from '../src/screens/SiteFiles';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { useUndoBar } from '../src/ui/UndoBar';
 
 afterEach(cleanup);
 
 const logo = { id: 'my-logo', elements: ['my-logo', 'my-mark'], everywhere: false, description: 'Logo that moves', bytes: 32_000, by: 'Kim', at: '2026-05-04T08:00:00.000Z', live: false };
 const COMMANDS: [string, Scope][] = [['scripts.list', 'read'], ['scripts.get', 'admin'], ['scripts.set', 'admin'], ['scripts.delete', 'admin'], ['fonts.list', 'read'], ['fonts.upload', 'design'], ['fonts.delete', 'design']];
+
+/** The list with the way back that its screen has. */
+const Bar = ({ of: List }: { of: (x: Pick<ReturnType<typeof useUndoBar>, 'command'>) => React.ReactNode }) => { const { command, bar } = useUndoBar(() => {}); return <>{List({ command })}{bar}</>; };
 
 function open(ui: React.ReactNode, scope: Scope, answer: (name: string, input: any) => unknown) {
   const sent: [string, any][] = [];
@@ -22,7 +26,7 @@ function open(ui: React.ReactNode, scope: Scope, answer: (name: string, input: a
 }
 
 it('a key without admin sees that there is a script, its size and who set it, and can change nothing', async () => {
-  const sent = open(<Scripts onGone={() => {}} />, 'publish', () => ({ scripts: [logo] }));
+  const sent = open(<Bar of={(x) => <Scripts {...x} />} />, 'publish', () => ({ scripts: [logo] }));
   const row = (await screen.findByText('my-logo')).closest('li')!;
   expect(row.textContent).toMatch(/Not live yet.*Logo that moves.*<my-logo> <my-mark>.*3[12](\.\d)? kB.*Kim/);
   expect(screen.queryAllByRole('button')).toEqual([]);
@@ -32,7 +36,7 @@ it('a key without admin sees that there is a script, its size and who set it, an
 
 it('an admin changes the code, and an error of the server stands beside its field', async () => {
   let refused = true, stored = 'old()';
-  const sent = open(<Scripts onGone={() => {}} />, 'admin', (name) => {
+  const sent = open(<Bar of={(x) => <Scripts {...x} />} />, 'admin', (name) => {
     if (name === 'scripts.get') return { code: stored };
     if (name === 'scripts.set' && refused) { refused = false; throw new ApiError({ code: 'element_taken', message: 'Words for agents', field: 'elements', data: { script: 'logo', element: 'my-logo' } }); }
     return name === 'scripts.list' ? { scripts: [logo] } : {};
@@ -55,7 +59,7 @@ it('an admin changes the code, and an error of the server stands beside its fiel
 
 it('font files go up one by one under one name', async () => {
   let shown: unknown;
-  const sent = open(<FontFiles fonts={[{ id: 'inter', family: 'Inter', category: 'sans-serif', weights: [400] }]} onChange={(f) => { shown = f; }} onGone={() => {}} />, 'design', (name) => (name === 'fonts.list' ? { fonts: ['new list'] } : {}));
+  const sent = open(<Bar of={(x) => <FontFiles fonts={[{ id: 'inter', family: 'Inter', category: 'sans-serif', weights: [400] }]} onChange={(f) => { shown = f; }} {...x} />} />, 'design', (name) => (name === 'fonts.list' ? { fonts: ['new list'] } : {}));
   screen.getByText('No fonts of its own');
   fireEvent.click(screen.getByRole('button', { name: 'Add font files' }));
   const dialog = within(await screen.findByRole('dialog'));

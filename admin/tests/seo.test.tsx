@@ -124,7 +124,7 @@ describe('for all pages', () => {
     expect(screen.queryByRole('button', { name: /svg|avif/ })).toBe(null);
     await press('b.jpg');
     await press('Save');
-    await waitFor(() => expect(sent('site.update').map((x) => x.patch)).toEqual([{ seo: { titleTemplate: '%site: %s', image: '/media/b.jpg', noindex: false }, description: GOOD }]));
+    await waitFor(() => expect(sent('site.update').map((x) => x.patch)).toEqual([{ seo: { titleTemplate: '%site: %s', image: '/media/b.jpg' }, description: GOOD }]));
   });
   it('asks before the settings of somebody else are saved over', async () => {
     let ann = true;

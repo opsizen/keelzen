@@ -1,5 +1,6 @@
 // Requests from the forms of the site: the list, and beside it (on a phone: over it) the one that is open, with the ways to answer it.
-import { useDeferredValue, useEffect, useState } from 'react';
+import { useDeferredValue, useRef, useState } from 'react';
+import { saveOver } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { useLive } from '../lib/live';
 import { whatOf, type Lead } from '../lib/request';
@@ -95,8 +96,6 @@ function One({ id, known, set, del, spam }: { id: string; known?: Lead; set: (l:
   const run = useAction();
   const toast = useToast();
   const load = useLoad(() => site.call<Lead>('leads.get', { id }), [id]);
-  const [notes, setNotes] = useState<string>();
-  useEffect(() => { if (load.data && notes === undefined) setNotes(load.data.notes ?? ''); }, [load.data, notes]);
   if (load.error) return <ErrorBox error={load.error} onRetry={load.reload} />;
   if (!load.data) return <Loading />;
   const l = { ...load.data, status: known?.status ?? load.data.status };
@@ -128,8 +127,35 @@ function One({ id, known, set, del, spam }: { id: string; known?: Lead; set: (l:
       {w.text && <blockquote className="said">{w.text}</blockquote>}
       {more.length > 0 && <dl className="meta">{more.map((r) => <div key={r.name}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>}
       <div className="track" role="group" aria-label={t('common.status')}>{STATUSES.map((x, i) => <button key={x} type="button" disabled={!can} className={(x === l.status ? 'on' : '') + (i < STATUSES.indexOf(l.status as never) ? ' past' : '')} aria-pressed={x === l.status} onClick={() => set(l, { status: x })}><span className="mid track-d">{i < STATUSES.indexOf(l.status as never) ? <Icon name="check" size={12} /> : null}</span>{t('req.s.' + x)}</button>)}</div>
-      <label className="field"><span className="lbl">{t('leads.notes')}</span><textarea className="inp grows" rows={3} maxLength={4000} readOnly={!can} placeholder={t('req.notesPh')} value={notes ?? ''} onChange={(e) => setNotes(e.target.value)} onBlur={() => { if (can && notes !== undefined && notes !== (l.notes ?? '')) void set(l, { notes }, t('common.saved')); }} /></label>
+      <Notes id={l.id} known={l.notes ?? ''} can={can} />
       <p className="hint">{t('req.from', { page: l.page ?? '/' })}{l.source?.utm_source ? ` · ${l.source.utm_source}` : ''}</p>
     </article>
   );
+}
+
+/** What the team notes on a request. Leaving the field saves it, without a question: what a colleague wrote there meanwhile stays, and stands above it. */
+function Notes({ id, known, can }: { id: string; known: string; can: boolean }) {
+  const t = useT();
+  const site = useSite();
+  const run = useAction();
+  const toast = useToast();
+  const [text, setText] = useState(known);
+  /** What is stored, and the last saving: the next one waits for it, so that nobody meets his own words as those of a colleague. */
+  const stored = useRef(known), last = useRef<Promise<unknown>>(Promise.resolve());
+  const save = async (typed: string) => {
+    const was = stored.current;
+    if (typed === was) return;
+    let theirs: string | undefined;
+    const under = (mine: string) => (theirs === undefined ? mine : [theirs, (mine.startsWith(was) ? mine.slice(was.length) : mine).trim()].filter(Boolean).join('\n'));
+    const r = await run(() => saveOver<Lead, Lead>({
+      known: was, changed: 'notes_changed', versionOf: (now) => now.notes, read: () => site.call('leads.get', { id }),
+      write: (ifNotes) => site.call('leads.update', { id, notes: under(typed), ifNotes }),
+      mayOverwrite: (now) => { theirs = now.notes ?? ''; return true; },
+    }), '');
+    if (!r) return;
+    stored.current = under(typed);
+    setText(under); // somebody may have gone on typing
+    toast(t(!theirs ? 'common.saved' : stored.current === theirs ? 'refused.changed' : 'req.bothNotes'), theirs ? 'info' : 'ok');
+  };
+  return <label className="field"><span className="lbl">{t('leads.notes')}</span><textarea className="inp grows" rows={3} maxLength={4000} readOnly={!can} placeholder={t('req.notesPh')} value={text} onChange={(e) => setText(e.target.value)} onBlur={(e) => { const typed = e.target.value; last.current = last.current.then(() => save(typed)); }} /></label>;
 }

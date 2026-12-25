@@ -25,7 +25,7 @@ export const rowKey = (p: Pick<Change, 'key' | 'act'>) => `${p.key}:${p.act}`;
 /** What a change is about, in words; a record that has only an id is called by what it is. */
 export function usePieceName() {
   const t = useT();
-  const { top, foot } = shownMenus(useSite().info!.settings);
+  const { top, foot } = shownMenus(useSite().info?.settings);
   return (p: Pick<Change, 'title' | 'called' | 'area' | 'key' | 'act' | 'section'>) => {
     const area = t(areaKey(p.area));
     if (p.area === 'section' && p.act !== 'changed' && p.title) return p.section ? t('log.sectionOf', { name: p.section, page: p.title }) : t('log.someSection', { page: p.title });

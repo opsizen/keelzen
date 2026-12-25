@@ -3,13 +3,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { siteMedia, SHARE_TYPES } from '../../../src/core/media';
 import { liveUrl } from '../lib/address';
 import { ApiError, hasScope } from '../lib/api';
-import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
+import { useSaveKey, useSettingsForm, useUnsaved } from '../lib/editing';
 import { langName } from '../lib/langs';
 import { spotsOf, type Issue } from '../lib/issues';
 import { useLiveMaybe } from '../lib/live';
 import { siteHref, useRoute } from '../lib/router';
 import { headOf, isHome, lacksOf, plainText, plainTitle, roomFor, seoOps, TEXT_MAX, TEXT_MIN, TITLE_MAX, titleBy, widthOf, withEdits, type Seo, type SeoEdits, type SeoField, type SeoLack, type SeoRow } from '../lib/seo';
-import { useSession, useSite } from '../lib/session';
+import { useSession, useSite, type SiteInfo } from '../lib/session';
 import { pageHtml } from '../lib/still';
 import { useI18n, useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
@@ -18,7 +18,7 @@ import { FormModal } from '../ui/FormModal';
 import { NotLive, SidePanel, Tile } from '../ui/parts';
 import { PictureInput } from '../ui/Pictures';
 import { Serp } from '../ui/Serp';
-import { loc, type Entry, type Localized, type PageSummary } from './shared';
+import { loc, typedIn, written, type Entry, type Localized, type PageSummary } from './shared';
 import './Seo.css';
 
 type OpResult = { ok: true } | { ok: false; error: ConstructorParameters<typeof ApiError>[0] };
@@ -242,6 +242,15 @@ function One({ r, seo, put, version, texts }: { r: SeoRow; seo: Seo; put?: (r: S
   );
 }
 
+type ForAll = { titleTemplate: string; image: string; noindex: boolean; description: Localized };
+const forAll = ({ settings: st }: SiteInfo): ForAll => {
+  const seo = (st.seo ?? {}) as Partial<ForAll>;
+  return { titleTemplate: seo.titleTemplate ?? '%s | %site', image: seo.image ?? '', noindex: !!seo.noindex, description: (st.description ?? '') as Localized };
+};
+const patchForAll = (x: ForAll) => ({
+  seo: { titleTemplate: x.titleTemplate.trim() || null, image: x.image || null, noindex: x.noindex },
+  description: written(x.description),
+});
 /** What counts for every page without texts and a picture of its own. */
 function Defaults({ example, onClose }: { example: string; onClose: () => void }) {
   const { t, lang } = useI18n();
@@ -250,24 +259,22 @@ function Defaults({ example, onClose }: { example: string; onClose: () => void }
   const run = useAction();
   const toast = useToast();
   const st = site.info!.settings;
-  const seo = (st.seo ?? {}) as { titleTemplate?: string; image?: string; noindex?: boolean };
-  const { form: f, set, dirty, clash, saved } = useTyped({ titleTemplate: seo.titleTemplate ?? '%s | %site', image: seo.image ?? '', noindex: !!seo.noindex, description: (st.description ?? '') as Localized });
-  const update = useSaveSettings(clash);
+  const { form: f, set, dirty, save: send } = useSettingsForm(forAll, patchForAll);
   const [busy, setBusy] = useState(false);
   const can = hasScope(s.me.scopes, 'design');
   const many = st.locales.length > 1;
-  const words = (text: string): Localized => (many ? { ...(typeof f.description === 'string' ? Object.fromEntries(st.locales.map((l) => [l, f.description as string])) : f.description), [site.locale]: text } : text);
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setBusy(true);
-    const r = await run(() => update({ seo: { titleTemplate: f.titleTemplate.trim() || null, image: f.image || null, noindex: f.noindex }, description: Object.values(typeof f.description === 'string' ? [f.description] : f.description).some((x) => x.trim()) ? f.description : null }), '');
+    const r = await run(async () => ({ sent: await send() }), '');
     setBusy(false);
-    if (r) { saved(f); toast(t('common.saved')); site.reload(); onClose(); }
+    if (r?.sent) toast(t('common.saved'));
+    if (r && r.sent !== null) onClose();
   };
   return (
     <FormModal dirty={dirty} title={t('seo.forAll')} onClose={onClose} footer={can && <Btn kind="pri" busy={busy} disabled={!dirty} onClick={() => save()}>{t('common.save')}</Btn>}>
       <form onSubmit={save}><fieldset disabled={!can}>
-        <Field label={many ? t('seo.textAllIn', { locale: langName(site.locale, lang) }) : t('seo.textAll')} hint={t('seo.textAllHint')}><textarea className="inp grows" rows={3} value={loc(f.description, site.locale)} onChange={(e) => set({ description: words(e.target.value) })} /></Field>
+        <Field label={many ? t('seo.textAllIn', { locale: langName(site.locale, lang) }) : t('seo.textAll')} hint={t('seo.textAllHint')}><textarea className="inp grows" rows={3} value={loc(f.description, site.locale)} onChange={(e) => set({ description: typedIn(f.description, site.locale, e.target.value, st.locales) })} /></Field>
         <FieldGroup label={t('seo.pictureAll')} hint={t('seo.pictureAllHint')}><PictureInput url types={SHARE_TYPES} label={t('seo.pictureAll')} readOnly={!can} value={f.image} onChange={(image) => set({ image })} /></FieldGroup>
         <Field label={t('seo.pattern')} hint={t('seo.patternHint', { title: titleBy(f.titleTemplate || '%s | %site', example, st.name) })}><input className="inp mono" value={f.titleTemplate} onChange={(e) => set({ titleTemplate: e.target.value })} /></Field>
         <label className="check"><input type="checkbox" checked={f.noindex} onChange={(e) => set({ noindex: e.target.checked })} />{t('seo.hideAll')}</label>

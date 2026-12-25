@@ -16,8 +16,9 @@ import { useI18n, useT } from '../i18n';
 import { BlogTabs } from '../ui/BlogTabs';
 import { DateInput } from '../ui/DateInput';
 import { PriceInput } from '../ui/FieldInput';
-import { Btn, ErrorBox, Icon, Loading, PageHead, Saver, Switch, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
+import { Btn, ErrorBox, Icon, Loading, PageHead, Saver, Switch, useAction, useLoad, useRefusal, useToast } from '../ui/kit';
 import { Drawing, Drop, NotLive, SitePicture, Tile } from '../ui/parts';
+import { useCommand } from '../ui/UndoBar';
 import RecordForm from './RecordForm';
 import { coerceField, loc, type Entry, type ItemType, type ShownOn, type TypeField } from './shared';
 import './Records.css';
@@ -55,7 +56,7 @@ export default function Records({ type }: { type: ItemType }) {
   const run = useAction();
   const toast = useToast();
   const refusal = useRefusal();
-  const confirm = useConfirm();
+  const erase = useCommand();
   // `type`, not its id: it comes anew with each reading of the site. After an undo beside typed cells the other cells then show what is stored now.
   const load = useLoad(() => allEntries(site.call, type.id), [site.slug, type]);
   const { query } = useRoute();
@@ -152,8 +153,11 @@ export default function Records({ type }: { type: ItemType }) {
   useSaveKey(() => void save());
   const forget = (id: string) => setTyped(({ [id]: _, ...rest }) => rest);
   const del = async (e: Entry) => {
-    if (!(await confirm(t('items.confirmDelete', { title: e.title }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('entries.delete', { id: e.id }), t('items.deleted'))) { setOpen(undefined); forget(e.id); load.reload(); }
+    if (!(await erase(['entries.delete', { id: e.id }], { goes: [`entry:${e.id}`], name: e.title, ask: t('items.confirmDelete', { title: e.title }) }))) return;
+    toast(t('items.deleted'));
+    setOpen(undefined);
+    forget(e.id);
+    load.reload();
   };
   const step = (e: Entry, by: -1 | 1) => {
     const list = entries.map((x) => ({ id: x.id, order: Number(value(x, 'order')) }));

@@ -183,8 +183,9 @@ ${BUILD.footer}
 **Later changes.** Read first (\`pages_list\`, \`sections_get\`), change only what was asked, check, publish:
 \`${BUILD.patch}\`
 
-**Taking something back.** \`undo {"steps":1}\` takes back your own last commands in the draft, newest first; other people's changes stay.
-Publish afterwards. For anything else (an older change, a live site that must be right at once, the whole draft) read topic \`restore\`.
+**Taking something back.** \`undo {"steps":1}\` takes back your own last commands in the draft, newest first. What you made goes
+away everywhere, also from a page where somebody else put it since; a warning then names that page: tell the owner. Publish afterwards.
+For anything else (an older change, a live site that must be right at once, the whole draft) read topic \`restore\`.
 
 ## 4. How a site is organized
 

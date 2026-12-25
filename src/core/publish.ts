@@ -14,7 +14,7 @@ import { newStep, type ComponentRec, type Site, type SiteData } from './site.js'
 import { refGroups } from './refs.js';
 import { changedSince, checkUndo, different, firstWith, inData, inWords, settle, usesLost, type Target } from './undo.js';
 import { autoRedirects, buildUrlTable, inLoop, routesOf, type Route } from './urls.js';
-import { keyOf, listingIt, type UsedBy } from './used-on.js';
+import { keyOf, listingIt, useKey, useText, type UsedBy } from './used-on.js';
 import { normalizeFormDef } from './forms.js';
 import { readStored, storedComponent, storedEntry, storedForm, storedHtml, storedSettings, storedTokens } from './stored.js';
 
@@ -301,10 +301,10 @@ function refuse(now: Pending, saved: Set<string>): never {
 
 /**
  * What a caller goes by: the newest revision that it has read, the records that count for it (changedSince), and the version that was live then.
- * `undoes`: the revisions that it is about to take back, `patches`: what it is about to change in the settings, `uses`: what it knows to lose
- * something with them.
+ * `undoes`: the revisions that it is about to take back, `patches`: what it is about to change in the settings, `goes`: the records that it is about
+ * to delete or hide, `uses`: what it knows to lose something with them.
  */
-export interface Seen { revision: number; records: string[]; live?: number | null; undoes?: number[]; patches?: Record<string, unknown>[]; uses?: UsedBy[] }
+export interface Seen { revision: number; records: string[]; live?: number | null; undoes?: number[]; patches?: Record<string, unknown>[]; goes?: string[]; uses?: UsedBy[] }
 /**
  * Refuses when one of these records is no longer what the caller (`by`) has seen, another version is live, something else uses by now what goes
  * away, or one of the undos cannot be done.
@@ -316,12 +316,12 @@ export function checkSeen(site: Site, by: Actor, seen: Seen): void {
     'Read what is there now (revisions.list, publish.pending), decide again, and send the newest revision of that answer.', 'ifUnchanged', { newer: inData(newer), live });
 }
 
-function checkUsed(site: Site, by: Actor, { undoes = [], patches = [], uses: known = [] }: Seen): void {
+function checkUsed(site: Site, by: Actor, { undoes = [], patches = [], goes = [], uses: known = [] }: Seen): void {
   checkUndo(site, by, undoes, patches);
-  const uses = usesLost(site, by, undoes, patches);
-  if (uses.every((x) => known.some((y) => keyOf(x) === keyOf(y) && keyOf(x.gone) === keyOf(y.gone)))) return;
-  fail('used_elsewhere', `Nothing was done: something that would go away is used elsewhere by now: ${uses.slice(0, 20).map((x) => `${keyOf(x.gone)} by ${keyOf(x)}${x.title ? ` ("${x.title}")` : ''}`).join(', ')}${uses.length > 20 ? ', …' : ''}.`,
-    'Ask whoever decides: these stay, without it. To go ahead, send the batch again with uses of data as ifUnchanged.uses.', 'ifUnchanged.undoes', { uses });
+  const uses = usesLost(site, by, undoes, patches, goes), agreed = new Set(known.map(useKey));
+  if (uses.every((x) => agreed.has(useKey(x)))) return;
+  fail('used_elsewhere', `Nothing was done, because more would change with it: ${uses.slice(0, 20).map(useText).join(', ')}${uses.length > 20 ? ', …' : ''}.`,
+    'Ask whoever decides. To go ahead, send the batch again with uses of data as ifUnchanged.uses.', undoes.length || patches.length ? 'ifUnchanged.undoes' : 'ifUnchanged.goes', { uses });
 }
 
 /** What has to hold for a publish. */

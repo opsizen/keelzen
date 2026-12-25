@@ -1,42 +1,30 @@
-// Where the files of the library are used: read from the pages, the entries of the lists, the parts and the settings of the draft.
-import type { Entry, PageSummary } from '../screens/shared';
+// What uses what, as the server knows it: who names a record, and would stay without it when it goes.
+import { ApiError } from './api';
+import { placeOf, type Around } from './issues';
+import type { T } from './refused';
 import type { SiteState } from './session';
 
-/** `to`: the parts of the address of the screen that changes it. `where`: a key of the i18n tables for what has no title. */
-export interface Use { title?: string; where?: 'design' | 'settings'; to: string[] }
-export type Usage = Map<string, Use[]>;
+export interface Named { entity: string; id: string; title?: string }
+/**
+ * Who names what goes away: an entry with its `type`, a page with the `section` that shows it. `as`, of a page and a section on it: "hidden" when it
+ * stays there and visitors no longer see it, "back" when it was deleted and is there again.
+ */
+export interface UsedBy extends Named { type?: string; section?: string; gone: Named; as?: 'hidden' | 'back' }
+export const keyOf = (x: Named) => `${x.entity}:${x.id}`;
+/** Without those that are among `known`. */
+export const unknown = (uses: UsedBy[], known: UsedBy[]): UsedBy[] => uses.filter((x) => !known.some((y) => keyOf(x) === keyOf(y) && keyOf(x.gone) === keyOf(y.gone) && x.as === y.as));
+/** Without the page where the person sees it: that a section is hidden there needs no words. */
+export const elsewhere = (uses: UsedBy[], here: string | undefined): UsedBy[] => uses.filter((x) => !(x.as && keyOf(x) === here));
 
-const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
-/** The files that a text names: in HTML, in CSS and in the fields of a record. */
-export const filesIn = (text: string): string[] => [...new Set([...text.matchAll(/\/media\/(?!_v\/)([^"'\\\s)?#<>,]+)/g)].map((m) => decode(m[1]!)))];
+/** For a batch with `ifUnchanged`: whom the server named when it did nothing, because something is used elsewhere. */
+export const usedIn = (e: unknown): UsedBy[] => { if (e instanceof ApiError && e.code === 'used_elsewhere') return (e.data as { uses: UsedBy[] }).uses; throw e; };
+/** Who names these records by now, each like "media:photos/door.jpg". */
+export const usersOf = (call: SiteState['call'], records: string[]): Promise<UsedBy[]> =>
+  call('batch', { ifUnchanged: { revision: 0, records: [], goes: records }, ops: [{ cmd: 'revisions.list', input: { limit: 1 } }] }).then(() => [], usedIn);
 
-/** `fn` for each of `list`, a few at a time. */
-async function each<T, R>(list: T[], fn: (x: T) => Promise<R>, at = 8): Promise<R[]> {
-  const out: R[] = [];
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(at, list.length) }, async () => { while (next < list.length) { const i = next++; out[i] = await fn(list[i]!); } }));
-  return out;
-}
-
-export async function readUsage(site: Pick<SiteState, 'call' | 'info' | 'types'>): Promise<Usage> {
-  const usage: Usage = new Map();
-  const note = (text: string, use: Use) => {
-    for (const f of filesIn(text)) {
-      const have = usage.get(f) ?? [];
-      if (!have.some((x) => x.to.join('/') === use.to.join('/') || (x.title && x.title === use.title))) usage.set(f, [...have, use]);
-    }
-  };
-  const { pages } = await site.call<{ pages: PageSummary[] }>('pages.list');
-  const work = pages.flatMap((p) => p.sections.map((id) => ({ p, id })));
-  const html = await each([...new Set(work.map((w) => w.id))], async (id) => [id, (await site.call<{ html: string }>('sections.get', { id })).html] as const).then((x) => new Map(x));
-  for (const { p, id } of work) note(html.get(id) ?? '', { title: p.title, to: ['pages', p.id, 'sections', id] });
-  for (const p of await each(pages, (x) => site.call<{ id: string; title: string; seo?: unknown }>('pages.get', { id: x.id }))) note(JSON.stringify(p.seo ?? {}), { title: p.title, to: ['pages', p.id] });
-  for (const type of site.types ?? []) {
-    const { entries } = await site.call<{ entries: Entry[] }>('entries.list', { type: type.id, limit: 1000 });
-    for (const e of entries) note(JSON.stringify(e.fields), { title: e.title, to: type.kind === 'article' ? ['blog', 'edit', e.id] : ['items', type.id] });
-  }
-  const parts = await site.call<{ components?: { name: string }[] }>('components.list');
-  for (const c of await each(parts.components ?? [], (x) => site.call<{ html?: string }>('components.get', { name: x.name }))) note(c.html ?? '', { where: 'design', to: ['design'] });
-  note(JSON.stringify(site.info?.settings ?? {}), { where: 'settings', to: ['settings'] });
-  return usage;
+/** The address of the screen that changes it. */
+export function screenOf({ entity, id, title, type, section }: Omit<UsedBy, 'gone'>, around: Around, t: T): string | undefined {
+  const [name = '', locale] = id.split(':');
+  const at = entity === 'page' || entity === 'entry' ? { kind: entity, id, title, type, section } as const : entity === 'menu' ? { kind: entity, id: name, locale } as const : undefined;
+  return placeOf({ where: `${entity}:${id}`, data: { at } }, around, t)?.to;
 }

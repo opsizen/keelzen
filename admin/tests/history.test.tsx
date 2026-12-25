@@ -199,7 +199,7 @@ describe('all changes', () => {
   });
   it('one is taken back after what stands there now, what comes back and what came later were shown', async () => {
     const { sent } = open({ route: 'history/changes?who=app_1', answers: {
-      'revisions.get': { now: gel(50), uses: [], undone: false, newer: [{ ...rev({}), id: 99, actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }], sameCommand: [] }, 'revisions.revert': { reverted: 2 },
+      'revisions.get': { now: gel(50), uses: [], undone: false, newer: [{ ...rev({}), id: 99, actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }], sameCommand: [] }, 'revisions.revert': { reverted: 2, revision: 100 },
     } });
     await press('Undo: Gel');
     const dialog = within((await screen.findByText('Undo: Gel')).closest('dialog')!);
@@ -219,7 +219,7 @@ describe('all changes', () => {
     const revs = [rev({ entity: 'page', entityId: 'offers', change: 'create', step: 's', before: null, after: JSON.stringify({ id: 'offers', title: 'Offers', status: 'published', sections: ['offers-hero'] }) }), rev({ ...section('Hello'), change: 'create', step: 's', before: null })];
     const { sent } = open({ route: 'history/changes', answers: {
       'revisions.list': () => ({ revisions: [...revs].reverse(), next: null }), 'revisions.get': { now: revs[0]!.after, uses: [], undone: false, newer: [], sameCommand: [] },
-      batch: async (input: any) => { refuseStale(revs, input); return batch(async () => ({}), input); },
+      batch: async (input: any) => { refuseStale(revs, input); return batch(async () => ({ revision: 100 }), input); },
     } });
     await press('Undo: Offers');
     const dialog = within((await screen.findByText('Undo: Offers')).closest('dialog')!);
@@ -241,7 +241,7 @@ describe('all changes', () => {
     const made = rev({ entity: 'section', entityId: 'offer', change: 'create', before: null, after: '<section><h2>Winter offer</h2></section>' });
     const { sent } = open({ route: 'history/changes', answers: {
       'pages.list': { pages: [{ id: 'home', title: 'Start', sections: ['offer'] }] }, 'revisions.list': { revisions: [made], next: null }, 'revisions.get': () => ({ now: made.after, uses, undone: false, newer: [], sameCommand: [] }),
-      batch: async (input: any) => { refuseUsed(uses, input); return batch(async () => ({}), input); },
+      batch: async (input: any) => { refuseUsed(uses, input); return batch(async () => ({ revision: 100 }), input); },
     } });
     await press('Undo: Section “Winter offer” on “Start”');
     const dialog = within(await screen.findByRole('dialog'));

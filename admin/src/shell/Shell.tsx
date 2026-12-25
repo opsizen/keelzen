@@ -35,14 +35,14 @@ function SiteMark({ size = 36 }: { size?: number }) {
 function SiteSwitch({ className = 'switch' }: { className?: string }) {
   const t = useT();
   const site = useSite();
-  const sites = useSites();
+  const all = useSites();
   const face = <><SiteMark /><span className="switch-t"><b>{site.info?.settings.name ?? site.slug}</b><small>{domainOf(site.info) ?? t('shell.noDomain')}</small></span></>;
-  if (!sites) return <div className={className}>{face}</div>;
+  if (!all) return <div className={className}>{face}</div>;
   return (
-    <Drop align="start" className={className} label={<>{face}<Icon name="updown" size={16} /></>}>
+    <Drop align="start" className={className} onOpen={all.look} label={<>{face}<Icon name="updown" size={16} /></>}>
       {(close) => <>
         <p className="drop-h">{t('shell.sites')}</p>
-        {sites.map((x) => <a key={x.slug} className="drop-i" href={siteHref(x.slug)} onClick={close}><span className="site-mark small">{x.name.slice(0, 1).toUpperCase()}</span><span className="grow"><b>{x.name}</b><small>{mainDomain(x.domains, x) ?? t('shell.noDomain')}</small></span>{x.slug === site.slug && <Icon name="check" size={16} />}</a>)}
+        {all.sites.map((x) => <a key={x.slug} className="drop-i" href={siteHref(x.slug)} onClick={close}><span className="site-mark small">{x.name.slice(0, 1).toUpperCase()}</span><span className="grow"><b>{x.name}</b><small>{mainDomain(x.domains, x) ?? t('shell.noDomain')}</small></span>{x.slug === site.slug && <Icon name="check" size={16} />}</a>)}
         <hr />
         <a className="drop-i" href={href('sites')} onClick={close}><Icon name="sites" size={17} />{t('shell.allSites')}</a>
       </>}

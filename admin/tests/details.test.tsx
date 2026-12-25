@@ -209,7 +209,7 @@ describe('on the screen', () => {
     const answers = { 'publish.pending': waits({ changed: [{ kind: 'page', id: 'a', title: 'About' }] }), 'revisions.list': { revisions: [rev('page', 'a', { id: 'a', title: 'Us' }, { id: 'a', title: 'About' })], next: null }, 'revisions.revert': { reverted: null } };
     stage(<ChangesPanel onClose={() => {}} />, { answers });
     await press('Undo: About');
-    await screen.findByText('This was undone already.');
+    await screen.findByText('Nothing changed. There is nothing left to undo here.');
   });
   it('in the history only what still waits is not live yet: not a change that was taken back, nor the way back', async () => {
     const price = (v: number, id = 'gel') => ({ id, type: 'manicure', title: id, status: 'published', fields: { price: v } });

@@ -285,16 +285,20 @@ describe('something new that is used elsewhere by now', () => {
     env = await makeEnv();
     await env.ok('pages.create', { id: 'team', slug: 'team', title: 'Team' });
     await env.ok('sections.create', { id: 'words', page: 'team', html: text('words') });
+    await env.ok('media.upload', { path: 'logo.svg', data: b64(svg('red')), alt: 'Logo' });
     await env.ok('publish');
   };
   const script = 'customElements.define("a-bell", class extends HTMLElement {});';
+  const drawing = { path: 'a-b.svg', data: b64('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>'), alt: 'A' };
 
   it.each<[string, string, object, string, string, string, object, object]>([
     ['a section on a page', 'sections.create', { id: 'offer', page: 'home', html: text('offer') }, 'section', 'offer', 'pages.update', { id: 'team', sections: ['words', 'offer'] }, { entity: 'page', id: 'team', title: 'Team' }],
     ['a component in a text', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'sections.update', { id: 'words', html: text('words', '<kz-component name="hint"></kz-component>') }, { entity: 'page', id: 'team', title: 'Team' }],
     ['a component in another one', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'components.set', { name: 'box', html: '<kz-component name="hint"></kz-component>', description: 'A box' }, { entity: 'component', id: 'box', title: 'A box' }],
     ['a form in a text', 'forms.create', { id: 'ask', fields: [{ name: 'email', type: 'email', label: 'Email' }] }, 'form', 'ask', 'sections.update', { id: 'words', html: text('words', '<kz-form name="ask"></kz-form>') }, { entity: 'page', id: 'team', title: 'Team' }],
-    ['a picture in a text', 'media.upload', { path: 'a-b.svg', data: b64('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>'), alt: 'A' }, 'media', 'a-b.svg', 'sections.update', { id: 'words', html: text('words', '<img src="/media/a-b.svg" alt="A">') }, { entity: 'page', id: 'team', title: 'Team' }],
+    ['a picture in a text', 'media.upload', drawing, 'media', 'a-b.svg', 'sections.update', { id: 'words', html: text('words', '<img src="/media/a-b.svg" alt="A">') }, { entity: 'page', id: 'team', title: 'Team', section: 'words' }],
+    ['a file behind an item of a menu', 'media.upload', drawing, 'media', 'a-b.svg', 'menus.set', { name: 'main', items: [{ label: 'Card', href: '/media/a-b.svg' }] }, { entity: 'menu', id: 'main:en' }],
+    ['a file behind an old address', 'media.upload', drawing, 'media', 'a-b.svg', 'redirects.set', { from: '/card', to: '/media/a-b.svg' }, { entity: 'redirect', id: '/card' }],
     ['a list in a text', 'types.set', { id: 'price', def: { name: 'Prices', fields: [] } }, 'type', 'price', 'sections.update', { id: 'words', html: text('words', '<kz-slot name="list" of="price"></kz-slot>') }, { entity: 'page', id: 'team', title: 'Team' }],
     ['a script in a text', 'scripts.set', { id: 'bell', code: script, elements: ['a-bell'] }, 'script', 'bell', 'sections.update', { id: 'words', html: text('words', '<a-bell>Ring</a-bell>') }, { entity: 'page', id: 'team', title: 'Team' }],
     ['a page in a menu', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'menus.set', { name: 'main', items: [{ label: 'Us', children: [{ label: 'Jobs', href: '/jobs#now' }] }] }, { entity: 'menu', id: 'main:en' }],
@@ -306,6 +310,7 @@ describe('something new that is used elsewhere by now', () => {
     ['the page of an entry', 'components.set', { name: 'hint', html: '<p>Hint</p>' }, 'component', 'hint', 'types.set', { id: 'price', def: { name: 'Prices', fields: [], template: 'hint' } }, { entity: 'type', id: 'price', title: 'Prices' }],
     ['a page behind an old address', 'pages.create', { id: 'jobs', slug: 'jobs', title: 'Jobs' }, 'page', 'jobs', 'redirects.set', { from: '/work', to: '/jobs' }, { entity: 'redirect', id: '/work' }],
     ['a menu at the top', 'menus.set', { name: 'short', items: [{ label: 'Team', href: '/team' }] }, 'menu', 'short:en', 'site.update', { patch: { header: { menu: 'short' } } }, { entity: 'settings', id: 'header.menu' }],
+    ['a script that draws the logo', 'scripts.set', { id: 'bell', code: script, elements: ['a-bell'] }, 'script', 'bell', 'site.update', { patch: { logo: { src: '/media/logo.svg', element: 'a-bell' } } }, { entity: 'settings', id: 'logo.element' }],
   ])('%s: nothing goes away before whoever undoes it knows', async (_, cmd, input, entity, id, use, by, where) => {
     await start();
     const made = await make(cmd, input, entity, id);
@@ -318,8 +323,42 @@ describe('something new that is used elsewhere by now', () => {
     const refused = await back([made]);
     expect(refused.error).toMatchObject({ code: 'used_elsewhere', data: { uses } });
     expect(site().loadDraft()).toMatchObject(draft);
+    // The same for a command that deletes it or hides it, before the question and with the answer.
+    const goes = (more = {}) => env.run('batch', { ifUnchanged: { revision: 0, records: [], goes: [`${entity}:${id}`], ...more }, ops: [{ cmd: 'revisions.list', input: { limit: 1 } }] }, bob);
+    const { error } = await goes();
+    expect(error).toMatchObject({ code: 'used_elsewhere', field: 'ifUnchanged.goes', data: { uses: expect.arrayContaining(uses) } });
+    expect((await goes({ uses: error.data.uses })).ok).toBe(true);
     const done = await back([made], { uses: refused.error.data.uses });
     expect(done.data.results[0]).toMatchObject({ ok: true, data: { change: 'delete' } });
+  });
+
+  it('what is deleted goes only from the places that somebody agreed to, also when one came since the question', async () => {
+    await start();
+    await env.ok('pages.create', { id: 'prices', slug: 'prices', title: 'Prices' });
+    await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') }, bob);
+    const del = (uses: object[]) => env.run('batch', { ifUnchanged: { revision: 0, records: [], goes: ['section:offer'], uses }, ops: [{ cmd: 'sections.delete', input: { id: 'offer' } }] }, dana);
+    const on = (id: string, title: string) => ({ entity: 'page', id, title, gone: { entity: 'section', id: 'offer', title: 'offer' } });
+    const home = [on('home', site().page('home')!.title)];
+    // Every page that shows it is named, also the one where whoever deletes it made it.
+    expect((await del([])).error.data.uses).toEqual(home);
+    await env.ok('pages.update', { id: 'team', sections: ['words', 'offer'] }, bob);
+    const { error } = await del(home);
+    expect(error).toMatchObject({ code: 'used_elsewhere', data: { uses: expect.arrayContaining([...home, on('team', 'Team')]) } });
+    expect(site().page('team')!.sections).toEqual(['words', 'offer']);
+    expect((await del(error.data.uses)).data.results).toMatchObject([{ ok: true }]);
+    expect([site().page('team')!.sections, site().section('offer')]).toEqual([['words'], undefined]);
+    // Nobody misses what is gone, and a list of things that do not exist is a mistake.
+    expect((await del([])).ok).toBe(true);
+    expect((await env.run('batch', { ifUnchanged: { revision: 0, records: [], goes: ['sections:offer'] }, ops: [{ cmd: 'validate' }] })).error.code).toBe('invalid_input');
+  });
+
+  it('a batch that only reads leaves nothing in the journal, one that is refused before it writes does', async () => {
+    await start();
+    const kept = async () => (await env.ok('journal.list', { command: 'batch' })).entries.map((x: any) => [x.ok, x.error, x.args.ops]);
+    const goes = (ops: object[]) => env.run('batch', { ifUnchanged: { revision: 0, records: [], goes: ['section:words'] }, ops }, dana);
+    expect([(await goes([{ cmd: 'revisions.list' }])).error.code, (await env.run('batch', { ops: [{ cmd: 'validate' }] })).ok, await kept()]).toEqual(['used_elsewhere', true, []]);
+    await goes([{ cmd: 'revisions.list' }, { cmd: 'sections.delete', input: { id: 'words' } }]);
+    expect(await kept()).toEqual([[false, 'used_elsewhere', ['revisions.list', 'sections.delete']]]);
   });
 
   // The other page stands before the one where the section was made, or behind it.
@@ -392,6 +431,71 @@ describe('something new that is used elsewhere by now', () => {
     });
   });
 
+  describe('a section on a second page', () => {
+    const lists = () => ['home', 'team'].map((id) => site().page(id)!.sections);
+    const uses = async (id: number) => (await env.ok('revisions.get', { id }, dana)).uses;
+    const at = (id: string, title: string, as: string) => ({ entity: 'page', id, title, gone: { entity: 'section', id: 'offer', title: 'offer' }, as });
+    const set = (hidden: boolean) => env.ok('sections.patch', { id: 'offer', ops: [hidden ? { op: 'setAttr', path: '', name: 'hidden', value: '' } : { op: 'removeAttr', path: '', name: 'hidden' }] }, dana).then(last);
+    const hidden = () => site().section('offer')!.includes('hidden');
+    const offer = async (on: string[]) => { await start(); await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') }, bob); for (const id of on) await env.ok('pages.update', { id, sections: [...site().page(id)!.sections, 'offer'] }, bob); };
+
+    it('is hidden there with an undo, or when that is put back, only after a question; nobody is asked when it stands on one page', async () => {
+      await offer([]);
+      await set(true);
+      const alone = await set(false);
+      expect(await uses(alone)).toEqual([]);
+      await env.ok('pages.update', { id: 'team', sections: ['words', 'offer'] }, bob);
+      const both = [at('home', site().page('home')!.title, 'hidden'), at('team', 'Team', 'hidden')];
+      expect(await uses(alone)).toEqual(both);
+      expect((await back([alone])).error).toMatchObject({ code: 'used_elsewhere', message: expect.stringContaining('page:team ("Team") shows section:offer no more (hidden)'), data: { uses: both } });
+      // Whoever agreed that it goes from a page did not agree to hide it, nor the other way round.
+      expect((await back([alone], { uses: both.map(({ as: _, ...x }) => x) })).error.code).toBe('used_elsewhere');
+      expect(hidden()).toBe(false);
+      expect((await back([alone], { uses: both })).ok).toBe(true);
+      expect([hidden(), lists()]).toEqual([true, [['home-hero', 'offer'], ['words', 'offer']]]);
+      const shown = await set(false), again = (await env.ok('revisions.revert', { id: shown, keepSections: true }, dana)).revision;
+      await env.ok('revisions.revert', { id: again, keepSections: true }, dana);
+      expect([hidden(), await uses(last())]).toEqual([false, both]);
+      const { undone, warnings } = await env.ok('undo', {}, dana);
+      expect([hidden(), undone[0].uses, warnings]).toEqual([true, both, [expect.stringContaining('page:team ("Team") shows section:offer no more (hidden).')]]);
+      // The page that has it alone by now is not the one where it was shown.
+      await set(false);
+      await env.ok('pages.update', { id: 'home', sections: ['home-hero'] }, bob);
+      expect(await uses(alone)).toEqual([both[1]]);
+    });
+
+    it.each([[false], [true]])('comes back there too, when somebody deleted it since, only after a question (force: %s)', async (force) => {
+      await offer(['team']);
+      await env.ok('pages.update', { id: 'home', sections: ['home-hero'] }, dana);
+      const off = last(), was = lists();
+      expect(await uses(off)).toEqual([]);
+      await env.ok('sections.delete', { id: 'offer' }, bob);
+      const gone = lists(), there = [at('team', 'Team', 'back')];
+      expect(await uses(off)).toEqual(there);
+      const revert = (more = {}) => env.run('batch', { ifUnchanged: { revision: last(), records: ['page:home'], undoes: [off], ...more }, ops: [{ cmd: 'revisions.revert', input: { id: off, force, keepSections: true } }] }, dana);
+      expect((await revert()).error).toMatchObject({ code: 'used_elsewhere', message: expect.stringContaining('page:team ("Team") has section:offer again (it was deleted since)'), data: { uses: there } });
+      expect([lists(), site().section('offer')]).toEqual([gone, undefined]);
+      expect((await revert({ uses: there })).data.results[0]).toMatchObject({ ok: true, data: { reverted: off } });
+      expect([lists(), site().section('offer')]).toEqual([[['home-hero', 'offer'], was[1]], text('offer')]);
+    });
+
+    it('comes back there with a page that had it, and with an undo of an assistant, which hears of it', async () => {
+      await offer(['team']);
+      await env.ok('pages.delete', { id: 'home' }, dana);
+      const gone = (await revisionsOf('page', 'home'))[0]!.id;
+      await env.ok('sections.delete', { id: 'offer' }, bob);
+      expect(await uses(gone)).toEqual([at('team', 'Team', 'back')]);
+      const { undone, warnings } = await env.ok('undo', {}, dana);
+      expect([undone[0].uses, warnings]).toEqual([[at('team', 'Team', 'back')], [expect.stringContaining('page:team ("Team") has section:offer again (it was deleted since).')]]);
+      // Whoever takes the deletion itself back knows that.
+      await env.ok('sections.delete', { id: 'offer' }, bob);
+      const deleted = (await revisionsOf('section', 'offer'))[0]!.id;
+      expect(await uses(deleted)).toEqual([]);
+      expect((await env.ok('undo', {}, bob)).undone[0].uses).toBeUndefined();
+      expect(lists()).toEqual([['home-hero', 'offer'], ['words', 'offer']]);
+    });
+  });
+
   it('what is taken back in the same go is not elsewhere', async () => {
     await start();
     const section = await make('sections.create', { id: 'offer', html: text('offer', '<kz-component name="hint"></kz-component><a href="/jobs">Jobs</a>') }, 'section', 'offer');
@@ -442,7 +546,7 @@ describe('something new that is used elsewhere by now', () => {
     await env.ok('entries.create', { type: 'news', id: 'nytt', title: 'Nytt', locale: 'nb' }, bob);
     // A menu that leads there is not named: the page itself is.
     await env.ok('menus.set', { name: 'main', items: [{ label: 'Om oss', href: '/nb/om' }] }, bob);
-    const gone = { entity: 'settings', id: 'locales' }, uses = [{ entity: 'page', id: 'om', title: 'Om oss', gone }, { entity: 'entry', id: 'nytt', title: 'Nytt', gone }];
+    const gone = { entity: 'settings', id: 'locales' }, uses = [{ entity: 'page', id: 'om', title: 'Om oss', gone }, { entity: 'entry', id: 'nytt', title: 'Nytt', type: 'news', gone }];
     expect((await env.ok('revisions.get', { id: on })).uses).toEqual(uses);
     for (const refused of [await back([on]), await back([], off)]) expect(refused.error).toMatchObject({ code: 'used_elsewhere', data: { uses } });
     expect((await back([page], off)).error.data.uses).toEqual(expect.arrayContaining([uses[1]]));
@@ -625,16 +729,16 @@ describe('a page and its sections go back together', () => {
     }
   });
 
-  it('an undo with force does not bring back a section that somebody deleted since', async () => {
+  it('what a change took off a page is back with its undo, also when it was deleted since; what only stood beside that stays away', async () => {
     await start();
     await env.ok('sections.create', { id: 'offer', page: 'home', html: text('offer') });
     await env.ok('pages.update', { id: 'team', sections: ['a', 'b', 'c', 'offer'] });
     await env.ok('publish');
     await env.ok('pages.update', { id: 'team', sections: ['a', 'b', 'c'] });
     const off = await last('page', 'team');
-    await env.ok('sections.delete', { id: 'offer' });
-    expect((await env.ok('revisions.revert', { id: off, force: true, keepSections: true })).reverted).toBeNull();
-    expect([page(), site().section('offer')]).toEqual([['a', 'b', 'c'], undefined]);
+    for (const id of ['offer', 'b']) await env.ok('sections.delete', { id });
+    expect((await env.ok('revisions.revert', { id: off, force: true, keepSections: true })).reverted).toBe(off);
+    expect([page(), site().page('home')!.sections, site().section('b')]).toEqual([['a', 'c', 'offer'], ['home-hero', 'offer'], undefined]);
   });
 
   it('a section that is put back on a page does not lose what somebody else did to the page meanwhile', async () => {
@@ -670,16 +774,46 @@ describe('a page and its sections go back together', () => {
     }
   });
 
+  it('a page comes back as it was when it went, without a section that had left it before', async () => {
+    await start();
+    const made = (await revisionsOf('page', 'team')).at(-1)!.id;
+    await env.ok('sections.delete', { id: 'b' });
+    // The page goes in the go that brings the section back, and both are taken back.
+    await env.ok('revisions.revert', { id: made, with: [await last('section', 'b')], force: true });
+    expect([page(), site().section('b')]).toEqual([undefined, text('b')]);
+    await env.ok('undo');
+    expect([page(), site().section('b')]).toEqual([['a', 'c'], undefined]);
+    // Somebody makes the section again for another page.
+    await env.ok('sections.create', { id: 'b', page: 'home', html: text('b') });
+    await env.ok('pages.delete', { id: 'team' });
+    await env.ok('undo');
+    expect(page()).toEqual(['a', 'c']);
+  });
+
   it('undo: a new section goes away from the page too on which somebody else put it', async () => {
     await start();
     const mine = actor('tok_mine', ['content']);
     await env.ok('sections.create', { id: 'new', page: 'team', html: text('new') }, mine);
     await env.ok('pages.create', { id: 'shop', slug: 'shop', title: 'Shop' });
     await env.ok('pages.update', { id: 'shop', sections: ['new', 'a'] });
-    const { undone } = await env.ok('undo', {}, mine);
+    const { undone, warnings } = await env.ok('undo', {}, mine);
     expect(undone[0].records.map((x: any) => `${x.change} ${x.entity}:${x.entityId}`).sort()).toEqual(['delete section:new', 'update page:shop', 'update page:team']);
     expect([page(), site().page('shop')!.sections]).toEqual([['a', 'b', 'c'], ['a']]);
     expect((await env.ok('validate')).errors).toEqual([]);
+    // Whoever undoes it hears that the other page lost it too, and of nothing else.
+    expect(undone[0].uses).toEqual([{ entity: 'page', id: 'shop', title: 'Shop', gone: { entity: 'section', id: 'new', title: 'new' } }]);
+    expect(warnings).toEqual([expect.stringContaining('page:shop ("Shop") is without section:new.')]);
+  });
+
+  it('undo: says when somebody wrote a page in the language that goes off with it, and says nothing when nobody loses anything', async () => {
+    env = await makeEnv();
+    const mine = actor('tok_mine', ['design']);
+    await env.ok('site.update', { patch: { locales: ['en', 'nb'] } }, mine);
+    await env.ok('pages.create', { id: 'om', slug: 'om', title: 'Om oss', locale: 'nb' });
+    await env.ok('sections.create', { id: 'new', page: 'home', html: text('new') }, mine);
+    const first = await env.ok('undo', {}, mine), second = await env.ok('undo', {}, mine);
+    expect([first.undone[0].uses, first.warnings]).toEqual([undefined, undefined]);
+    expect([second.undone[0].uses, second.warnings]).toEqual([[{ entity: 'page', id: 'om', title: 'Om oss', gone: { entity: 'settings', id: 'locales' } }], [expect.stringContaining('page:om ("Om oss") is without settings:locales.')]]);
   });
 
   it('whatever is done and taken back: no page is left with a section that is not there, and undo takes each revert back exactly', async () => {

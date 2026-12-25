@@ -274,7 +274,15 @@ describe('the screen People', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^Admin/ }));
     expect((screen.getByLabelText('Website') as HTMLSelectElement).disabled).toBe(true);
     press('Save');
-    await waitFor(() => expect(sent('people.update')).toEqual([{ id: 'per_2', name: 'Bo', role: 'admin', site: null }]));
+    await waitFor(() => expect(sent('people.update')).toEqual([{ id: 'per_2', role: 'admin', site: null }]));
+  });
+
+  it('corrects a name and sends nothing else: somebody else may have changed the role meanwhile', async () => {
+    await start();
+    press('Edit Bo');
+    fireEvent.change(await screen.findByDisplayValue('Bo'), { target: { value: 'Bob ' } });
+    press('Save');
+    await waitFor(() => expect(sent('people.update')).toEqual([{ id: 'per_2', name: 'Bob' }]));
   });
 
   it('asks before a new link for somebody who has a password, before signing out everywhere and before removing', async () => {

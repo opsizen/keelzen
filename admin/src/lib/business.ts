@@ -90,27 +90,18 @@ export function mistakes(form: BusinessForm, was: BusinessForm, st: SiteSettings
   return out;
 }
 
-/** The patch for site.update; undefined: nothing changed. What was not touched is not in it, so that saving the hours approves no e-mail address. */
-export function patchOf(form: BusinessForm, was: BusinessForm, st: SiteSettings): Record<string, unknown> | undefined {
-  const f = tidy(form), stored = tidy(was);
-  const { business: b, announcement: a } = factsOf(st);
-  const business: Record<string, unknown> = {};
-  for (const k of PLAIN) if (f[k] !== stored[k]) business[k] = f[k] || null;
-  if (!same(f.address, stored.address)) {
-    business.address = Object.values(f.address).some(Boolean) ? Object.fromEntries(ADDRESS.map((k) => [k, f.address[k] || null])) : null;
-    if (b?.geo) business.geo = null; // the place of the old address
-  }
-  if (!same(f.days, stored.days)) {
-    const rows = hoursRows(f.days);
-    business.hours = rows.length ? rows : null;
-    if (rows.length && f.days.some((d) => d.state === 'unknown')) business.hoursUnlisted = 'unknown';
-  }
-  const texts = Object.values(f.texts);
-  const line = !texts.some(Boolean) ? (a ? null : undefined)
-    : same([f.texts, f.href, f.until], [stored.texts, stored.href, stored.until]) ? undefined
-      : { ...(same(f.texts, stored.texts) ? {} : { text: textOf(f.texts, a?.text) }), href: f.href || null, until: f.until || null };
-  if (!Object.keys(business).length && line === undefined) return undefined;
-  return { ...(Object.keys(business).length ? { business } : {}), ...(line === undefined ? {} : { announcement: line }) };
+/** All that site.update gets for a form; only what changed is sent (useSettingsForm), so that saving the hours approves no e-mail address. */
+export function patchOf(form: BusinessForm, st: SiteSettings): Record<string, unknown> {
+  const f = tidy(form), rows = hoursRows(f.days), { business: b, announcement: a } = factsOf(st);
+  const orNull = (keys: readonly string[], of: object) => Object.fromEntries(keys.map((k) => [k, (of as Record<string, string>)[k] || null]));
+  return {
+    business: {
+      ...orNull(PLAIN, f), address: Object.values(f.address).some(Boolean) ? orNull(ADDRESS, f.address) : null,
+      ...(b?.geo && !same(f.address, tidy(formOf(st)).address) ? { geo: null } : {}), // the place of the old address
+      hours: rows.length ? rows : null, ...(rows.length && f.days.some((d) => d.state === 'unknown') ? { hoursUnlisted: 'unknown' } : {}),
+    },
+    announcement: Object.values(f.texts).some(Boolean) ? { text: textOf(f.texts, a?.text), ...orNull(['href', 'until'], f) } : null,
+  };
 }
 
 /** What is stored of a text by language: one text when all languages have the same, as long as none was stored by language: there may be one that the site does not show now. */

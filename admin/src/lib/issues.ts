@@ -56,9 +56,9 @@ export function placeOf({ where, data }: Pick<Issue, 'where' | 'data'>, { slug, 
     return types?.find((x) => x.id === at.type)?.kind === 'article' ? go(title + in_(at.locale), 'blog', 'edit', at.id) : { ...list, to: `${list.to}?find=${encodeURIComponent(title)}` };
   }
   const [kind = '', part = ''] = where.split(/[:.]/);
+  if (kind === 'tokens' || kind === 'component' || part === 'css') return go(t('nav.design'), 'design');
   if (kind === 'settings') return part === 'business' || part === 'announcement' ? go(t('nav.business'), 'business') : part === 'seo' ? go(t('nav.seo'), 'seo') : go(t('nav.settings'), 'settings', part === 'icon' || part === 'logo' ? 'name' : part === 'header' || part === 'dock' ? 'buttons' : undefined);
   if (kind === 'redirect') return go(t('nav.redirects'), 'redirects');
-  if (kind === 'tokens' || kind === 'component') return go(t('nav.design'), 'design');
   return kind === 'pages' || kind === 'page' || kind === 'section' ? go(t('nav.pages'), 'pages') : undefined;
 }
 

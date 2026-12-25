@@ -10,8 +10,9 @@ import { siteHref, useRoute } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { BlogTabs } from '../ui/BlogTabs';
-import { Btn, ErrorBox, Icon, Loading, PageHead, Tag, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Btn, ErrorBox, Icon, Loading, PageHead, Tag, useAction, useLoad, useToast } from '../ui/kit';
 import { Drawing, Drop, NotLive, SideLook, usePointed } from '../ui/parts';
+import { useCommand } from '../ui/UndoBar';
 import { articleTypes, dayIn, refValues, type Entry, type ItemType } from './shared';
 import './Blog.css';
 
@@ -45,7 +46,7 @@ function SetUp({ onMade }: { onMade: (path: string) => void }) {
     setBusy(true);
     const r = await run(() => site.call<{ pages: { path: string }[] }>('blog.setup'), '');
     setBusy(false);
-    if (r) { onMade(r.pages[0]?.path ?? '/blog'); site.reload(); }
+    if (r) onMade(r.pages[0]?.path ?? '/blog');
   };
   return <div className="box nothing"><Drawing of="ship" /><b>{t('blog.none')}</b><p>{t(may ? 'blog.noneHint' : 'blog.noneScope')}</p>{may && <Btn kind="pri" icon="plus" busy={busy} onClick={go}>{t('blog.setUp')}</Btn>}</div>;
 }
@@ -57,8 +58,8 @@ function Articles({ type, types, write }: { type: ItemType; types: ItemType[]; w
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
-  const run = useAction();
-  const confirm = useConfirm();
+  const erase = useCommand();
+  const toast = useToast();
   const live = useLive();
   const [q, setQ] = useState(useRoute().query.get('find') ?? '');
   const [state, setState] = useState<State>('all');
@@ -78,8 +79,7 @@ function Articles({ type, types, write }: { type: ItemType; types: ItemType[]; w
   /** Its categories, and who wrote it. */
   const of = (e: Entry) => refs.flatMap((f) => refValues(e.fields[f.name])).flatMap((g) => names.get(g) ?? []);
   const del = async (e: Entry) => {
-    if (!(await confirm(t('items.confirmDelete', { title: e.title }), { danger: true, ok: t('common.delete') }))) return;
-    if (await run(() => site.call('entries.delete', { id: e.id }), t('items.deleted'))) load.reload();
+    if (await erase(['entries.delete', { id: e.id }], { goes: [`entry:${e.id}`], name: e.title, ask: t('items.confirmDelete', { title: e.title }) })) { toast(t('items.deleted')); load.reload(); }
   };
   if (!articles.length) return <div className="box nothing"><Drawing of="harbour" /><b>{t('blog.empty')}</b><p>{t('blog.emptyHint')}</p>{write}</div>;
   const count = (x: State) => (x === 'all' ? articles : articles.filter((e) => e.status === x)).length;

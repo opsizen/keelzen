@@ -1740,7 +1740,22 @@ try {
     await apiCall('pages.update', { id: 'tulips-there', sections: ['tulip'] });
     const on = async () => (await Promise.all(['tulips-here', 'tulips-there'].map((id) => apiCall('pages.get', { id })))).map((p) => p.sections.map((s) => s.id ?? s).includes('tulip'));
     const both = async (want) => { for (let i = 0, is; (is = await on()).some((x) => x !== want); i++) { check(i < 100, `on the two pages: ${is}`); await page.waitForTimeout(100); } };
-    const back = panel.getByRole('button', { name: /^Put it back/ });
+    const back = panel.getByRole('button', { name: /^Put it back/ }), asks = dialog.getByText(/comes back on these pages too: tulips-/);
+    /** Puts a line back. When the other page has the section again with it, a question names that page before anything happens. */
+    const putBack = async (line, called) => {
+      const left = await back.count();
+      await line.click();
+      for (let i = 0; await back.count() >= left; i++) {
+        check(i < 100, 'the line is still undone');
+        if (await asks.count()) {
+          await shot(`44-put-back-asks-${called}-1440`);
+          check((await on()).every((x) => !x), 'a page changed before the question was answered');
+          await button('Put it back', dialog.last()).click();
+          await asks.waitFor({ state: 'detached' });
+        }
+        await page.waitForTimeout(100);
+      }
+    };
     for (const first of ['top', 'bottom']) {
       await page.reload();
       await openPanel();
@@ -1749,11 +1764,10 @@ try {
       await back.nth(1).waitFor();
       await both(false);
       await shot(`44-both-undone-${first}-1440`);
-      await (first === 'top' ? back.first() : back.last()).click();
+      await putBack(first === 'top' ? back.first() : back.last(), first);
       // The second line may be back with the first one: then there is nothing left to put back.
-      await panel.getByRole('button', { name: /^Undo:/ }).first().waitFor();
       await page.waitForTimeout(500);
-      if (await back.count()) await back.first().click();
+      if (await back.count()) await putBack(back.first(), `${first}-second`);
       await both(true);
       await back.waitFor({ state: 'detached' });
       await shot(`44-both-back-${first}-1440`);

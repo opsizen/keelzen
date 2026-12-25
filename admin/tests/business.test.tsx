@@ -28,10 +28,12 @@ function open(more: Record<string, unknown> = {}, { scope = 'content' as Scope, 
     const r = answer();
     saved.push(plain(input.patch));
     settings = merge(settings, input.patch);
+    queueMicrotask(again); // the site is read again after every write
     return r;
   };
+  const again = () => { if (view) act(() => view!.rerender(tree())); };
   const tree = () => {
-    const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: () => { if (view) act(() => view!.rerender(tree())); }, renew: async () => {}, epoch: 0, locale, setLocale: () => {}, call };
+    const site: SiteState = { slug: 'salon', info: { slug: 'salon', settings, domains: [], published: 1 }, error: undefined, reload: again, renew: async () => {}, epoch: 0, locale, setLocale: () => {}, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
   let view: ReturnType<typeof render> | undefined; // the screen reads the settings again when it opens
@@ -163,7 +165,7 @@ describe('phone, email and address', () => {
     expect(screen.getAllByText('The address is new. Does this still lead there?')).toHaveLength(2);
     put(/^Map on the page/, '<iframe src="https://maps.example.com/embed?a=1&amp;b=2" width="600"></iframe>');
     save();
-    await waitFor(() => expect(saved).toEqual([{ business: { address: { street: '5 New Road', locality: 'Springfield', region: null, postalCode: null, country: null }, geo: null, mapEmbed: 'https://maps.example.com/embed?a=1&b=2' } }]));
+    await waitFor(() => expect(saved).toEqual([{ business: { address: { street: '5 New Road' }, geo: null, mapEmbed: 'https://maps.example.com/embed?a=1&b=2' } }]));
   });
 
   it('asks for the parts of the address in the order of the country, once that is written', async () => {
@@ -225,7 +227,7 @@ describe('the line at the top of every page', () => {
     expect(screen.getByText('Gone from Feb 20, 2099, 12:00 AM on.')).toBeTruthy();
     put(/^Text \(Vietnamese\)/, 'Chủ mới');
     save();
-    await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'New owners', vi: 'Chủ mới' }, href: null, until: UNTIL } }]));
+    await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'New owners', vi: 'Chủ mới' } } }]));
     put(/^Last day/, '2099-07-04');
     put('Link', 'example.com/new');
     fireEvent.blur(field('Link'));
@@ -262,7 +264,7 @@ describe('the line at the top of every page', () => {
     press('Use this line');
     put(/^Text \(Dutch\)/, 'Wij zijn gesloten.');
     save();
-    await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'We are closed from Thursday, December 24 to Saturday, December 26.', vi: 'Chúng tôi nghỉ từ Thứ Năm, 24 tháng 12 đến hết Thứ Bảy, 26 tháng 12.', nl: 'Wij zijn gesloten.' }, href: null, until: '2099-12-27T00:00:00-06:00' } }]));
+    await waitFor(() => expect(saved).toEqual([{ announcement: { text: { en: 'We are closed from Thursday, December 24 to Saturday, December 26.', vi: 'Chúng tôi nghỉ từ Thứ Năm, 24 tháng 12 đến hết Thứ Bảy, 26 tháng 12.', nl: 'Wij zijn gesloten.' }, until: '2099-12-27T00:00:00-06:00' } }]));
   });
 
   it('replaces a line that has ended without a word about it', async () => {

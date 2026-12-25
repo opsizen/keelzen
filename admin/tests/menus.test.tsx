@@ -6,6 +6,7 @@ import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/ses
 import Menus from '../src/screens/Menus';
 import type { MenuItem } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { batch } from './stage';
 
 afterEach(cleanup);
 
@@ -18,18 +19,20 @@ const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 interface Menu { name: string; locale: string; items: MenuItem[] }
 
 /** The screen on a server with these menus; `sent`: what was saved. */
-function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, can = ['menus.set', 'menus.delete', 'undo'] } = {}) {
+function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
   const sent: any[] = [];
   const server = { menus: plain(menus) as Menu[] };
   let gone: Menu[] = [];
+  const revisions = [{ id: 1, entity: 'menu', entityId: 'main:en', actor: 'Claude (tok_1)', at: '2026-12-01T10:00:00Z' }];
   const call = async (name: string, input?: any): Promise<any> => {
     if (name === 'menus.list') return plain({ menus: server.menus });
     if (name === 'pages.list') return { pages: PAGES };
-    if (name === 'revisions.list') return { revisions: [{ actor: 'Claude (tok_1)', at: '2026-12-01T10:00:00Z' }] };
+    if (name === 'revisions.list') return { revisions: plain(revisions) };
+    if (name === 'batch') return batch(call, input);
     if (name === 'preview.render') return { html: '<!doctype html><html lang="en"><head></head><body></body></html>' };
     if (name === 'menus.set') { sent.push(plain(input)); server.menus = [...server.menus.filter((m) => m.name !== input.name || m.locale !== input.locale), plain(input)]; return input; }
-    if (name === 'undo') { server.menus = gone; return {}; }
-    if (name === 'menus.delete') { gone = server.menus; server.menus = server.menus.filter((m) => m.name !== input.name || m.locale !== input.locale); return {}; }
+    if (name === 'revisions.revert') { server.menus = gone; return { revision: 3 }; }
+    if (name === 'menus.delete') { gone = server.menus; revisions.unshift({ ...revisions[0]!, id: 2, entityId: `${input.name}:${input.locale}` }); server.menus = server.menus.filter((m) => m.name !== input.name || m.locale !== input.locale); return {}; }
     return {};
   };
   const site = { slug: 'demo', locale, setLocale: () => {}, reload: () => {}, call, info: { slug: 'demo', settings: { name: 'Demo', locales, defaultLocale: 'en', ...settings }, domains: [], published: 1 } } as unknown as SiteState;

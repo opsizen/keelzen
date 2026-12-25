@@ -17,10 +17,10 @@ import { Btn, Empty, ErrorBox, Icon, Loading, Modal, PageHead, Saver, Tag, field
 import { useTargets } from '../ui/LinkPick';
 import { MediaPicker } from '../ui/Pictures';
 import { Face, NotLive, useRoom, useWho } from '../ui/parts';
-import { useUndoBar } from '../ui/UndoBar';
+import { useCommand, useUndoBar } from '../ui/UndoBar';
 import { PageDetails, pageForm, pagePatch, type PageFull } from './PageDetails';
 import { PageView } from './PageView';
-import { TranslatePage } from './PageDialogs';
+import { deletion, TranslatePage } from './PageDialogs';
 import { changesIn, groupsOf, SectionPanel, useSourceName, type Work } from './SectionEditor';
 import { SectionList, SectionMenu, type SectionAct, type SectionRow } from './SectionList';
 import { loc, moveItem, type Localized, type PageSummary } from './shared';
@@ -64,7 +64,6 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   const live = useLiveMaybe();
   useViewed(`page:${id}`, p.path, p.status === 'published');
   const changes = useMemo(() => (live?.pending?.live ? live.changes : []), [live?.pending?.live, live?.changes]);
-  const pages = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list'), [site.slug]).data?.pages;
   const targets = useTargets();
   const [ref, room] = useRoom(860); // for the page and the fields side by side
   const [tab, setTab] = useState<Tab>('look');
@@ -99,10 +98,13 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     setVersion((v) => v + 1);
     return now;
   }, [run, setData]);
-  const { offer, bar } = useUndoBar(refresh);
+  const { command, bar } = useUndoBar(refresh, `page:${id}`);
+  const erase = useCommand();
 
-  // Somebody else, or an assistant, changed this page while it is open: show it. What is typed here stays.
-  const theirs = live?.revisions.find((r) => r.who?.id !== s.me.id && ((r.entity === 'page' && r.entityId === id) || (r.entity === 'section' && p.sections.includes(r.entityId))))?.id;
+  // Somebody else, or an assistant, changed this page or one of its sections while it is open, or put one on another page: show it. What is typed here stays.
+  const theirs = useMemo(() => live?.revisions.find((r) => r.who?.id !== s.me.id && (r.entity === 'section' ? p.sections.includes(r.entityId) : r.entity === 'page' && r.entityId === id
+    || (r.entity === 'page' || r.entity === 'entry') && p.sections.some((x) => `${r.before} ${r.after}`.includes(`"${x}"`))))?.id, [live?.revisions, p.sections, id, s.me.id]);
+  const pages = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list'), [site.slug, theirs]).data?.pages;
   const seen = useRef<number | undefined | null>(null);
   useEffect(() => {
     if (!live?.pending) return;
@@ -228,11 +230,11 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   };
 
   // ---- the sections of the page ----
-  const store = async (ids: string[], done?: string) => {
+  const store = async (ids: string[], done: string) => {
     if (moving.current) return;
     moving.current = true;
     // This sends the whole list: over a newer version of the page it would drop a section that somebody else added.
-    if (await run(() => site.call('pages.update', { id, sections: ids, ifUpdatedAt: p.updatedAt }), '') && done) offer(done);
+    await command(['pages.update', { id, sections: ids, ifUpdatedAt: p.updatedAt }], done);
     const now = await refresh(); // what is stored, also when it was refused
     // What is saved right after this comes before the screen has drawn it, and is based on it when only the order is new.
     if (now && known.current === p.updatedAt && JSON.stringify(pageForm(now.page)) === JSON.stringify(pageForm(p))) known.current = now.page.updatedAt;
@@ -247,11 +249,10 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     if (wait) later.current = setTimeout(() => void moved(), 700); else void moved();
   };
   const create = async (html: string, position: number, done: string) => {
-    const r = await run(() => site.call<{ id: string }>('sections.create', { page: id, position, html }), '');
+    const r = await command<{ id: string }>(['sections.create', { page: id, position, html }], done);
     if (!r) return;
     await refresh();
-    offer(done);
-    openSection(r.id);
+    openSection(r.data.id);
   };
   const act = async (what: SectionAct, sid: string) => {
     const i = p.sections.indexOf(sid);
@@ -261,24 +262,23 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     if (what === 'below') return setAdding(i + 1);
     if (what === 'copy') return create(copyOf(mine!.html, Object.values(sections).map((x) => x?.html ?? '')), i + 1, t('sections.copied', { name }));
     if (what === 'off') { if (open === sid) openSection(undefined); return store(p.sections.filter((x) => x !== sid), t('sections.takenOff', { name })); }
+    // It goes from every page that shows it, not from this one alone.
+    const goes = { goes: [`section:${sid}`], name, here: `page:${id}` };
     if (what === 'hide' || what === 'show') {
-      const op = what === 'hide' ? { op: 'setAttr', path: '', name: 'hidden', value: '' } : { op: 'removeAttr', path: '', name: 'hidden' };
-      if (await run(() => site.call('sections.patch', { id: sid, ops: [op], ifVersion: mine!.version }), '')) offer(t(what === 'hide' ? 'sections.nowHidden' : 'sections.nowShown', { name }));
-      return refresh();
+      const hide = what === 'hide', op = hide ? { op: 'setAttr', path: '', name: 'hidden', value: '' } : { op: 'removeAttr', path: '', name: 'hidden' };
+      await command(['sections.patch', { id: sid, ops: [op], ifVersion: mine!.version }], t(hide ? 'sections.nowHidden' : 'sections.nowShown', { name }), hide ? { ...goes, also: (pages) => t('sections.confirmHideAlso', { name, pages }), ok: t('sections.do.hide') } : undefined);
+    } else {
+      if (!(await command(['sections.delete', { id: sid }], t('sections.deleted', { name }), { ...goes, ask: t('sections.confirmDelete', { name }), also: (pages) => t('sections.confirmDeleteAlso', { name, pages }) }))) return;
+      drop(sid);
+      if (open === sid) openSection(undefined);
     }
-    const others = titlesOf(mine);
-    if (!(await confirm(others.length ? t('sections.confirmDeleteAlso', { name, pages: others }) : t('sections.confirmDelete', { name }), { danger: true, ok: t('common.delete') }))) return;
-    if (!(await run(() => site.call('sections.delete', { id: sid }), ''))) return;
-    drop(sid);
-    if (open === sid) openSection(undefined);
     await refresh();
-    offer(t('sections.deleted', { name }));
   };
   /** The other pages that show a section. */
   const titlesOf = (x: Stored | undefined) => (x?.usedBy ?? []).filter((u) => u !== `page:${id}`).map((u) => pages?.find((y) => y.id === u.slice(5))?.title ?? u.replace(/^\w+:/, ''));
   const remove = async () => {
-    if (!(await confirm(t('pages.confirmDelete', { title: p.title }), { danger: true, ok: t('common.delete') }))) return;
-    if (!(await run(() => site.call('pages.delete', { id }), t('pages.deleted')))) return;
+    if (!(await erase(...deletion(t, p)))) return;
+    toast(t('pages.deleted'));
     setWork({});
     reset();
     setTimeout(() => go(siteHref(site.slug, 'pages'))); // after the form has let go of what was typed

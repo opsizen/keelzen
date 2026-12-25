@@ -7,23 +7,20 @@ import { siteHref } from '../lib/router';
 import { useI18n } from '../i18n';
 import { addressFor, htmlPattern, slugify } from '../../../src/core/util';
 import { FormModal, useCreate } from '../ui/FormModal';
-import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, useAction, useConfirm, useLoad } from '../ui/kit';
+import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, useAction, useLoad } from '../ui/kit';
+import { useRemoveAddress } from '../ui/useRemoveAddress';
 
 interface SiteRow extends SiteName { createdAt: string }
 
 export default function Sites() {
   const { t, fmt } = useI18n();
   const s = useSession();
-  const run = useAction();
-  const confirm = useConfirm();
+  const remove = useRemoveAddress();
   const list = useLoad(() => api.call<{ sites: SiteRow[] }>('site.list'), []);
   const [creating, setCreating] = useState(false);
   const [domainFor, setDomainFor] = useState<SiteRow | null>(null);
   const [deleting, setDeleting] = useState<SiteRow | null>(null);
-  const removeDomain = async (site: SiteRow, d: string) => {
-    if (!(await confirm(t('sites.confirmUnmap', { domain: d }), { danger: true, ok: t('common.remove') }))) return;
-    if (await run(() => api.call('site.domains.remove', { domain: d }, site.slug), t('sites.unmapped'))) list.reload();
-  };
+  const removeDomain = async (site: SiteRow, d: string) => { if (await remove((name, input) => api.call(name, input, site.slug), d)) list.reload(); };
   return (
     <>
       <PageHead title={t('nav.sites')} sub={t('sites.sub')} actions={s.can('site.create') && <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>{t('sites.new')}</Btn>} />

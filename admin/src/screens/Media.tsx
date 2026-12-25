@@ -6,15 +6,16 @@ import { useTyped } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
 import { fitting, Said, told } from '../lib/refused';
-import { siteHref } from '../lib/router';
-import { onWrite, useSession, useSite } from '../lib/session';
-import { readUsage, type Usage } from '../lib/usage';
+import { useSession, useSite } from '../lib/session';
+import { keyOf, screenOf, usersOf } from '../lib/usage';
 import { useI18n, useT } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
-import { Btn, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
+import { useAround } from '../ui/Issues';
+import { Btn, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useLoad, useRefusal, useToast } from '../ui/kit';
 import { Drawing, NotLive } from '../ui/parts';
 import { fileName, findFiles, MediaGrid, Thumb, useDrop } from '../ui/Pictures';
 import { useUndoBar } from '../ui/UndoBar';
+import { useNamed } from '../ui/useTakeBack';
 import { draftSrc, type MediaItem } from './shared';
 import { extOf } from '../../../src/core/media';
 import { isVideo } from '../../../src/core/video';
@@ -34,8 +35,6 @@ export default function Media() {
   const fmt = useSiteFmt();
   const toast = useToast();
   const refusal = useRefusal();
-  const confirm = useConfirm();
-  const run = useAction();
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<Kind>('all');
   // A site with more files than one answer holds is searched on the server.
@@ -45,12 +44,11 @@ export default function Media() {
   if (list.data && !asked && !list.loading && kept !== list.data) setKept(list.data);
   const cut = !!kept && kept.total > kept.media.length;
   useEffect(() => { const timer = setTimeout(() => setAsked(cut ? q.trim().slice(0, 80) : ''), 300); return () => clearTimeout(timer); }, [q, cut]);
-  const { offer, bar } = useUndoBar(list.reload);
+  const { command, bar } = useUndoBar(list.reload);
   const [going, setGoing] = useState<{ at: number; of: number }>();
   const [edit, setEdit] = useState<MediaItem>();
   const [describing, setDescribing] = useState<MediaItem[]>();
   const input = useRef<HTMLInputElement>(null);
-  const usage = useUsage();
   const canUpload = s.can('media.upload');
   const upload = async (files: File[]) => {
     let ok = 0;
@@ -72,15 +70,10 @@ export default function Media() {
   const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k, (kept?.media ?? []).filter(is[k]).length])) as Record<Kind, number>, [kept]);
 
   const del = async (m: MediaItem) => {
-    const known = await usage.fresh().catch(() => undefined);
-    const names = (known?.get(m.path) ?? []).map((x) => x.title ?? t('nav.' + x.where!));
-    const places = names.length > 6 ? [...names.slice(0, 5), t('media.others', { n: names.length - 5 })] : names;
     const name = fileName(m.path);
-    if (!(await confirm(names.length ? t('media.confirmDeleteUsed', { name, places }) : t(known ? 'media.confirmDelete' : 'media.confirmDeleteUnknown', { name }), { danger: true, ok: t('common.delete') }))) return;
-    if (!(await run(() => site.call('media.delete', { path: m.path }), ''))) return;
+    if (!(await command(['media.delete', { path: m.path }], t('media.deletedOf', { name }), { goes: [`media:${m.path}`], name, ask: t('media.confirmDelete', { name }), also: (places) => t('media.confirmDeleteUsed', { name, places }) }))) return;
     setEdit(undefined);
     list.reload();
-    offer(t('media.deletedOf', { name }));
   };
   const line = (m: MediaItem) => {
     const text = m.alts?.[site.locale] || m.alt;
@@ -108,23 +101,10 @@ export default function Media() {
         </>
       )}
       {bar}
-      {edit && <EditMedia key={edit.path + edit.sha} item={edit} all={media ?? []} usage={usage} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); list.reload(); }} onReplaced={(m) => { setEdit(m); list.reload(); }} onDelete={s.can('media.delete') ? () => del(edit) : undefined} />}
+      {edit && <EditMedia key={edit.path + edit.sha} item={edit} all={media ?? []} onClose={() => setEdit(undefined)} onSaved={() => { setEdit(undefined); list.reload(); }} onReplaced={(m) => { setEdit(m); list.reload(); }} onDelete={s.can('media.delete') ? () => del(edit) : undefined} />}
       {describing && <Describe items={describing} onClose={(changed) => { setDescribing(undefined); if (changed) list.reload(); }} />}
     </div>
   );
-}
-
-/** Where the files are used, read when somebody first asks, and again after a change. */
-function useUsage() {
-  const site = useSite();
-  const have = useRef<Promise<Usage>>(undefined);
-  const latest = useRef(site);
-  latest.current = site;
-  useEffect(() => { have.current = undefined; return onWrite(() => { have.current = undefined; }); }, [site.slug]);
-  return useMemo(() => {
-    const read = () => (have.current ??= readUsage(latest.current).catch((e: unknown) => { have.current = undefined; throw e; }));
-    return { read, fresh: () => { have.current = undefined; return read(); } };
-  }, []);
 }
 
 /**
@@ -143,8 +123,10 @@ export function videoTag(item: MediaItem, all: MediaItem[], alt: string): string
 function useAlt(item: MediaItem) {
   const { locales, defaultLocale: def } = useSite().info!.settings;
   const others = locales.filter((l) => l !== def);
-  const typed = useTyped<Record<string, string>>(Object.fromEntries([[def, item.alt ?? ''], ...others.map((l) => [l, item.alts?.[l] ?? ''])]));
-  return { ...typed, def, others, patch: { path: item.path, alt: others.length ? typed.form : typed.form[def] } };
+  const stored: Record<string, string> = Object.fromEntries([[def, item.alt ?? ''], ...others.map((l) => [l, item.alts?.[l] ?? ''])]);
+  const typed = useTyped(stored);
+  // Only what was changed here: an assistant may have written the other languages since.
+  return { ...typed, def, others, patch: { path: item.path, alt: Object.fromEntries(Object.entries(typed.form).filter(([l, text]) => text !== stored[l])) } };
 }
 function AltFields({ alt, first }: { alt: ReturnType<typeof useAlt>; first?: boolean }) {
   const { t, lang } = useI18n();
@@ -172,14 +154,15 @@ async function sameType(file: File, mime: string): Promise<Blob | null> {
   } catch { return null; }
 }
 
-function EditMedia({ item, all, usage, onClose, onSaved, onReplaced, onDelete }: { item: MediaItem; all: MediaItem[]; usage: ReturnType<typeof useUsage>; onClose: () => void; onSaved: () => void; onReplaced: (m: MediaItem) => void; onDelete?: () => Promise<void> }) {
+function EditMedia({ item, all, onClose, onSaved, onReplaced, onDelete }: { item: MediaItem; all: MediaItem[]; onClose: () => void; onSaved: () => void; onReplaced: (m: MediaItem) => void; onDelete?: () => Promise<void> }) {
   const t = useT();
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
   const { errs, create } = useCreate();
   const alt = useAlt(item);
-  const uses = useLoad(() => usage.read(), [item.path]);
+  const named = useNamed(), around = useAround();
+  const uses = useLoad(() => usersOf(site.call, [`media:${item.path}`]), [item.path]);
   const [busy, setBusy] = useState<'save' | 'replace' | 'delete'>();
   const file = useRef<HTMLInputElement>(null);
   const during = (what: typeof busy, fn: () => Promise<unknown>) => async () => { setBusy(what); await fn(); setBusy(undefined); };
@@ -196,7 +179,6 @@ function EditMedia({ item, all, usage, onClose, onSaved, onReplaced, onDelete }:
   const altAttr = (alt.form[alt.def] ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const snippet = isVideo(item.mime) ? videoTag(item, all, altAttr) : isPicture(item) ? `<img src="${item.src}" alt="${altAttr}">` : `<a href="${item.src}">${name}</a>`;
   const src = draftSrc(item, site.slug);
-  const found = uses.data?.get(item.path) ?? [];
   return (
     <FormModal wide dirty={alt.dirty} title={name} onClose={onClose} errs={errs} start={onDelete && <Btn kind="bad" icon="trash" busy={busy === 'delete'} onClick={during('delete', onDelete)}>{t('common.delete')}</Btn>}
       footer={s.can('media.update') && <Btn kind="pri" busy={busy === 'save'} disabled={!alt.dirty} onClick={during('save', save)}>{t('common.save')}</Btn>}>
@@ -215,8 +197,8 @@ function EditMedia({ item, all, usage, onClose, onSaved, onReplaced, onDelete }:
           <AltFields alt={alt} />
           <section>
             <h3>{t('media.usedOn')}</h3>
-            {uses.error ? <ErrorBox error={uses.error} onRetry={uses.reload} /> : !uses.data ? <p className="sub row"><span className="spin" />{t('media.looking')}</p> : !found.length ? <p className="sub">{t('media.unused')}</p>
-              : <ul className="rows flush">{found.map((x) => <li key={x.to.join('/')}><a className="grow whole" href={siteHref(site.slug, ...x.to)}><b>{x.title ?? t('nav.' + x.where!)}</b></a><Icon name="chev" size={16} /></li>)}</ul>}
+            {uses.error ? <ErrorBox error={uses.error} onRetry={uses.reload} /> : !uses.data ? <p className="sub row"><span className="spin" />{t('media.looking')}</p> : !uses.data.length ? <p className="sub">{t('media.unused')}</p>
+              : <ul className="rows flush">{uses.data.map((x) => <li key={keyOf(x)}><a className="grow whole" href={screenOf(x, around, t)}><b>{named(x)}</b></a><Icon name="chev" size={16} /></li>)}</ul>}
           </section>
           <details><summary>{t('media.code')}</summary><div className="row"><code className="grow">{snippet}</code><CopyBtn text={snippet} /></div></details>
         </div>

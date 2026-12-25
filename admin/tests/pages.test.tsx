@@ -1,11 +1,10 @@
-// The parts under the page editor and the files: the page as a still picture, names and copies of sections, the tree of pages, uses of files.
+// The parts under the page editor and the files: the page as a still picture, names and copies of sections, the tree of pages.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { below, pageTree, slugOfNew, slugOfTranslation } from '../src/lib/pageTree';
 import { sectionTexts } from '../src/lib/sectionText';
 import { copyOf, isHidden, layout, nameOf, sourcesOf } from '../src/lib/sections';
 import { dress, fieldAt, locate, pageHtml, show, stillCss, stillPage } from '../src/lib/still';
-import { filesIn, readUsage } from '../src/lib/usage';
 import { findFiles } from '../src/ui/Pictures';
 import Pages from '../src/screens/Pages';
 import type { MediaItem, PageSummary } from '../src/screens/shared';
@@ -103,19 +102,6 @@ describe('files', () => {
     const list = [file('a.png', { alt: 'Chairs' }), file('b.png', { alts: { vi: 'Ghế' }, createdAt: '2026-02-01T00:00:00Z' })];
     expect(findFiles(list, '').map((m) => m.path)).toEqual(['b.png', 'a.png']);
     expect([findFiles(list, 'chair')[0]!.path, findFiles(list, 'ghế')[0]!.path]).toEqual(['a.png', 'b.png']);
-  });
-  it('are read out of HTML and CSS, without the small versions', () => {
-    expect(filesIn(`<img src="/media/a/b.jpg?v=1" srcset="/media/_v/12/480.webp 480w"> url('/media/c.png') /media/d%20e.pdf`)).toEqual(['a/b.jpg', 'c.png', 'd e.pdf']);
-  });
-  it('say where they are used: pages, search results, lists and settings', async () => {
-    const answers: Record<string, any> = {
-      'pages.list': { pages: [page('home', { sections: ['s'] })] }, 'sections.get': { html: '<img src="/media/a.png">' }, 'pages.get': { id: 'home', title: 'home', seo: { image: '/media/share.png' } },
-      'entries.list': { entries: [{ id: 'e', title: 'Cut', fields: { photo: '/media/a.png' } }] }, 'components.list': { components: [] },
-    };
-    const usage = await readUsage({ call: (async (name: string) => answers[name]) as any, types: [{ id: 'cuts', name: 'Cuts', fields: [] }], info: { settings: { logo: { src: '/media/logo.svg' } } } as any });
-    expect(usage.get('a.png')!.map((x) => x.to)).toEqual([['pages', 'home', 'sections', 's'], ['items', 'cuts']]);
-    expect(usage.get('share.png')![0]!.to).toEqual(['pages', 'home']);
-    expect(usage.get('logo.svg')![0]!.where).toBe('settings');
   });
 });
 

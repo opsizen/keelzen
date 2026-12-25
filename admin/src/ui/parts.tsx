@@ -148,8 +148,8 @@ export function SidePanel({ title, sub, onClose, children, footer, className = '
   );
 }
 
-/** A button that opens a small menu under it, or over it when there is no room below. Esc, a click elsewhere and a choice close it. */
-export function Drop({ label, className, children, align = 'end' }: { label: ReactNode; className?: string; children: (close: () => void) => ReactNode; align?: 'start' | 'end' }) {
+/** A button that opens a small menu under it, or over it when there is no room below. Esc, a click elsewhere and a choice close it. `onOpen`: brings its content up to date. */
+export function Drop({ label, className, children, align = 'end', onOpen }: { label: ReactNode; className?: string; children: (close: () => void) => ReactNode; align?: 'start' | 'end'; onOpen?: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null), menu = useRef<HTMLDivElement>(null);
   // It never hangs out of the window, and never under the bars at the foot of a phone.
@@ -170,7 +170,7 @@ export function Drop({ label, className, children, align = 'end' }: { label: Rea
   }, [open]);
   return (
     <div ref={box} className="drop-box">
-      <button type="button" className={className} aria-expanded={open} onClick={() => setOpen((x) => !x)}>{label}</button>
+      <button type="button" className={className} aria-expanded={open} onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}>{label}</button>
       {open && <div ref={menu} className={`drop-menu ${align}`}>{children(() => setOpen(false))}</div>}
     </div>
   );

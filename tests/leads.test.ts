@@ -137,6 +137,18 @@ describe('submissions', () => {
     const lead = (await env.ok('leads.list', { form: 'contact' })).leads[0];
     expect(lead.fields).toEqual({ name: 'Ann', topics: ['nails', 'lashes'] });
   });
+
+  it('a note takes the place of the one that was read, and of no other', async () => {
+    ({ env } = await salon());
+    await env.ok('publish', {});
+    const { id } = (await (await post(env, booking)).json()) as { id: string };
+    const note = (input: object) => env!.run('leads.update', { id, ...input });
+    expect((await note({ notes: 'Called.', ifNotes: '' })).data.notes).toBe('Called.');
+    expect((await note({ status: 'booked', notes: 'Booked.', ifNotes: '' })).error).toMatchObject({ code: 'notes_changed', field: 'ifNotes' });
+    expect(await env.ok('leads.get', { id })).toMatchObject({ notes: 'Called.', status: 'new' });
+    expect((await note({ notes: 'Called.', ifNotes: '' })).ok).toBe(true); // the same words are no clash
+    expect((await note({ notes: 'Booked.' })).data.notes).toBe('Booked.');
+  });
 });
 
 describe('notifications', () => {

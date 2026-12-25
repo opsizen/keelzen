@@ -8,13 +8,14 @@ import { REVISIONS } from '../core/db-schema.js';
 import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { scriptBytes, scriptHash, type SiteScript } from '../core/scripts.js';
-import { formRecipientRemarks, leadEmailRemarks, remarks } from '../core/form-data.js';
+import { formRecipientRemarks, leadEmailRemarks, remarks, type Remark } from '../core/form-data.js';
 import { PREVIEWS, checkReview, loadPublished, madeAt, pending, previewData, publish, publishedId, restoreDraft, rollback, snapshots } from '../core/publish.js';
 import { idStr } from '../core/schema.js';
 import { validate } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
 import { canonicalOrigin } from '../core/origin.js';
 import type { Step } from '../core/site.js';
+import { useText } from '../core/used-on.js';
 
 /** Canonical origin of a site: settings.primaryDomain, else the first mapped domain (https), else the request origin, else localhost. */
 export function siteOrigin(ctx: RunCtx): string {
@@ -129,13 +130,13 @@ define({
   },
 });
 
-/** What a change of the draft tables does not reach: the name of the site in the instance, who gets the leads, and the files behind media records. */
-async function afterReverting(ctx: RunCtx): Promise<ReturnType<typeof remarks>> {
+/** What a change of the draft tables does not reach: the name of the site in the instance, who gets the leads, and the files behind media records. `more`: what else there is to say. */
+async function afterReverting(ctx: RunCtx, more: Remark[] = []): Promise<ReturnType<typeof remarks>> {
   const name = ctx.site.settings().name;
   if (ctx.platform.instance.sites().find((s) => s.slug === ctx.site.slug)?.name !== name) ctx.platform.instance.renameSite(ctx.site.slug, name);
   const settings = ctx.site.db.get("SELECT id FROM revisions WHERE entity='settings' AND step=? LIMIT 1", ctx.site.step!.id);
   const forms = ctx.site.db.all<{ entity_id: string }>("SELECT DISTINCT entity_id FROM revisions WHERE entity='form' AND step=?", ctx.site.step!.id);
-  const said = [...(settings ? leadEmailRemarks(ctx.site) : []), ...formRecipientRemarks(ctx.site, forms.map((r) => r.entity_id))];
+  const said = [...more, ...(settings ? leadEmailRemarks(ctx.site) : []), ...formRecipientRemarks(ctx.site, forms.map((r) => r.entity_id))];
   for (const r of ctx.site.db.all<{ entity_id: string }>("SELECT DISTINCT entity_id FROM revisions WHERE entity='media' AND step=?", ctx.site.step!.id)) {
     const m = ctx.site.media(r.entity_id);
     if (m && !(await hasOriginal(ctx.platform, ctx.site.slug, m))) said.push({ note: { code: 'original_gone', file: m.path }, text: `The file of "${m.path}" from that time is gone: it was replaced before Keelzen kept replaced files. The newer picture still shows; upload the old one again with overwrite:true.` });
@@ -145,12 +146,13 @@ async function afterReverting(ctx: RunCtx): Promise<ReturnType<typeof remarks>> 
 
 define({
   name: 'undo', title: 'Undo your last changes', scope: 'content', write: true,
-  description: 'Takes back your own latest draft changes (those of this token), newest first. One step is one command with everything it wrote; the commands of a batch count one by one. All steps or none. Called again, it goes further back. It leaves the changes of others alone and refuses when one of them changed the same record later, or when what comes back would have the address that another page or entry has now (address_taken). To take an undo back: revisions.revert with the revision ids in the answer. The live site changes at the next publish.',
+  description: 'Takes back your own latest draft changes (those of this token), newest first. One step is one command with everything it wrote; the commands of a batch count one by one. All steps or none. Called again, it goes further back. It refuses when somebody else changed the same record later, or when what comes back would have the address that another page or entry has now (address_taken). What was new goes away everywhere, also from a page where somebody else put it since; so does a language with what is written in it. uses names what else changed with it, like a page that lost something, and a warning says it: tell the owner. To know before: revisions.revert in a batch with ifUnchanged.undoes. To take an undo back: revisions.revert with the revision ids in the answer. The live site changes at the next publish.',
   input: o({ steps: z.number().int().min(1).max(50).default(1) }),
   example: { steps: 1 },
   async run(ctx, input) {
-    const undone = undo(ctx.site, ctx.actor, input.steps);
-    return { undone, ...(await afterReverting(ctx)) };
+    const undone = undo(ctx.site, ctx.actor, input.steps), more = [...new Set(undone.flatMap((x) => x.uses ?? []).map(useText))];
+    const text = `More changed with it than what you had done: ${more.join(', ')}. Tell the owner. revisions.revert with the revision ids of this answer puts it back.`;
+    return { undone, ...(await afterReverting(ctx, more.length ? [{ note: { code: 'used_elsewhere', by: more }, text }] : [])) };
   },
 });
 
@@ -196,7 +198,7 @@ define({
     const rows = [input.id, ...(input.with ?? [])].map((id) => revision(ctx.site, id));
     const done = revertRevisions(ctx.site, ctx.actor, rows.map((r) => r.id), input.force, input.keepSections);
     const r = rows[0]!;
-    if (!done.length) return { reverted: null, note: `${r.entity} "${r.entity_id}" is already as it was before revision ${r.id}.` };
+    if (!done.length) return { reverted: null, note: `Nothing changed: there is nothing left of revision ${r.id} (${r.entity} "${r.entity_id}") to take back.` };
     const is = (a: RevisionRow) => (b: Reverted) => a.entity === b.entity && a.entity_id === (b.copyOf ?? b.entityId);
     const asked = rows.flatMap((x) => done.find(is(x)) ?? []), [first = done[0]!, ...others] = new Set(asked);
     const along = done.filter((x) => x !== first && !asked.includes(x));
@@ -218,7 +220,7 @@ function bodiesOf(ctx: RunCtx, r: RevisionRow): { before: string | null; after: 
 
 define({
   name: 'revisions.get', title: 'Read a revision', scope: 'read',
-  description: 'One draft change with the record before and after it and as it is now (null: it was not there), whether it is undone already, the later changes of the record that revisions.revert would refuse to lose, and the other revisions of the same command. uses: what would stay without something that goes away when this revision, and those in with, are taken back: another page than the one where the section was made that shows it by now, a menu that leads to the page.',
+  description: 'One draft change with the record before and after it and as it is now (null: it was not there), whether it is undone already, the later changes of the record that revisions.revert would refuse to lose, and the other revisions of the same command. uses: what else changes when this revision, and those in with, are taken back. It stays without something that goes away (gone): another page than the one where the section was made that shows it by now, a menu that leads to the page; as "hidden": a page where the section is hidden with it; as "back": a page on which a section stands again that was deleted since.',
   input: o({ id: z.number().int().positive(), with: z.array(z.number().int().positive()).max(500).optional().describe('As in revisions.revert; for uses') }),
   run(ctx, input) {
     const r = revision(ctx.site, input.id);

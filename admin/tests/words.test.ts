@@ -19,10 +19,10 @@ const GENERAL = ['internal', 'other_origin', 'deploy_unavailable', 'bundle_too_l
 /** No screen of the admin sends what these refuse: commands and inputs that only agents, programs and the command line use, and answers to visitors. */
 const AGENTS = ['batch_nested', 'confirm_mismatch', 'duplicate_field', 'entry_exists', 'fetch_failed', 'fields_required', 'forbidden_attr', 'form_exists', 'form_id_fixed', 'incomplete', 'invalid_attr', 'invalid_base64', 'invalid_body',
   'invalid_client', 'invalid_client_metadata', 'invalid_json', 'invalid_limit', 'invalid_notify', 'invalid_path', 'invalid_pattern', 'invalid_position', 'invalid_redirect_uri', 'invalid_schema', 'invalid_timezone', 'invalid_url_pattern', 'lead_empty', 'lead_file_unsupported',
-  'lead_invalid', 'lead_unknown_form', 'method_not_allowed', 'move_into_self', 'nothing_to_change', 'options_required', 'out_not_empty', 'outside_root', 'page_exists', 'part_too_large', 'path_required', 'rate_limited', 'ref_type_unknown', 'reserved_field',
+  'lead_invalid', 'lead_unknown_form', 'method_not_allowed', 'move_into_self', 'nothing_to_change', 'nothing_to_undo', 'options_required', 'out_not_empty', 'outside_root', 'page_exists', 'part_too_large', 'path_required', 'rate_limited', 'ref_type_unknown', 'reserved_field',
   'rollback_failed', 'section_exists', 'setup_done', 'site_required', 'spam', 'temporarily_unavailable', 'topic_not_found', 'unknown_op', 'unknown_setting', 'upload_required', 'url_forbidden', 'use_notifications_set', 'use_theme_css', 'void_element'];
 /** Remarks on something that was done (remarksOf). */
-const NOTES = { leads_elsewhere: { now: 'new@example.com', to: 'old@example.com' }, form_recipients: { form: 'contact', kind: 'contact' }, no_recipients: { forms: ['contact'] }, auto_reply: {}, original_gone: { file: 'a.jpg' } };
+const NOTES = { leads_elsewhere: { now: 'new@example.com', to: 'old@example.com' }, form_recipients: { form: 'contact', kind: 'contact' }, no_recipients: { forms: ['contact'] }, auto_reply: {}, original_gone: { file: 'a.jpg' }, address_gone: { domain: 'www.example.com' } };
 
 /** One of everything that a sentence can name. */
 const DATA = {

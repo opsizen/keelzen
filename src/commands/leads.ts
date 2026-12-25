@@ -282,13 +282,14 @@ define({
 });
 
 define({
-  name: 'leads.update', title: 'Set status or notes of a submission', scope: 'content', write: true,
-  description: 'Workflow: new → contacted → booked → done; spam hides junk. notes replace the whole note text.',
-  input: o({ id: z.string().min(1).max(40), status: statusEnum.optional(), notes: z.string().max(4000).optional() }),
+  name: 'leads.update', title: 'Set status or notes of a submission', scope: 'content', write: true, atomic: true,
+  description: 'Workflow: new → contacted → booked → done; spam hides junk. notes replace the whole note text: send the text that you read as ifNotes, and nothing changes when somebody else wrote there since.',
+  input: o({ id: z.string().min(1).max(40), status: statusEnum.optional(), notes: z.string().max(4000).optional(), ifNotes: z.string().max(4000).optional() }),
   example: { id: 'lead_0123456789abcdef', status: 'booked', notes: 'Confirmed by phone for Sat 10:00.' },
   run(ctx, input) {
     const cur = mustLead(ctx, input.id);
     if (input.status === undefined && input.notes === undefined) fail('nothing_to_change', 'Send status and/or notes.', 'Example: {"id":"lead_…","status":"contacted"}.');
+    if (input.ifNotes !== undefined && ![input.ifNotes, input.notes].includes(cur.notes ?? '')) fail('notes_changed', 'Somebody else changed the notes since you read them. Nothing was changed.', 'Read them with leads.get, keep what is new, and send the text that you read as ifNotes.', 'ifNotes');
     ctx.site.db.run('UPDATE leads SET status=?, notes=?, updated_at=? WHERE id=?', input.status ?? cur.status, input.notes ?? cur.notes ?? '', ctx.site.iso(), input.id);
     return leadFromRow(mustLead(ctx, input.id));
   },

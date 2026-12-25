@@ -12,7 +12,7 @@ import { useSession, useSite } from '../lib/session';
 import { hasUnsaved, parseHash, siteHref } from '../lib/router';
 import { useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
-import { Btn, ErrorBox, Icon, useConfirm, useToast } from '../ui/kit';
+import { Btn, ErrorBox, Icon, useConfirm } from '../ui/kit';
 import { Drawing, SidePanel, useSaid } from '../ui/parts';
 import { Pieces, rowKey, Story, useMayUndo } from '../ui/Pieces';
 import { stepBack, useTakeBack, type Step } from '../ui/useTakeBack';
@@ -31,7 +31,6 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const s = useSession();
   const site = useSite();
   const fmt = useSiteFmt();
-  const toast = useToast();
   const confirm = useConfirm();
   const said = useSaid();
   const may = useMayUndo();
@@ -63,7 +62,7 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const publish = async () => {
     if (!pending) return;
     setBusy(true); setError(undefined); setAgain(false);
-    try { await site.call('publish', { message: note ?? '', review: pending.review }); setDone(true); site.reload(); } catch (e) {
+    try { await site.call('publish', { message: note ?? '', review: pending.review }); setDone(true); } catch (e) {
       // Somebody saved something after this list was made: nothing went live, and the fresh list comes.
       if (e instanceof ApiError && e.code === 'draft_changed') { setWas(seen()); setAgain(true); } else setError(e);
       void live.reload();
@@ -80,8 +79,10 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
   const work = async (closing: boolean, steps: Step[]) => {
     if (busy || (closing && hasUnsaved() && !(await confirm(t('common.confirmLeave'), { danger: true, ok: t('common.leave') })))) return;
     setBusy(true); setWas(undefined); setAgain(false);
-    if ((await takeBack(steps, { revision: live.revisions[0]?.id ?? 0, live: pending?.live })) === 'late') setWas(seen());
+    const end = await takeBack(steps, { revision: live.revisions[0]?.id ?? 0, live: pending?.live });
+    if (end === 'late') setWas(seen());
     setBusy(false);
+    return end;
   };
   // One after the other, the newest first, so that nothing is taken away while another change still needs it. Sections come last: a page that went
   // before them still lists them, and has them again when it is put back.
@@ -89,16 +90,13 @@ export function ChangesPanel({ onClose }: { onClose: () => void }) {
     const last = (c: Change) => Number(c.area === 'section'), list = all.filter((c) => may(c) && !goneOf(c)).sort((a, b) => last(a) - last(b));
     return work(list.some((c) => closes(c, 'added', c.patch)), list.map((c) => stepBack(live.revisions, c, c.undo ?? [], c.patch, true, (r) => {
       // What came back along with it, like a section that somebody else had deleted, goes with it again.
-      const by = c.patch ? [] : r.revision && [r.revision, ...[...(r.with ?? []), ...(r.along ?? []).filter((x) => x.change === 'create')].map((x) => x.revision)];
-      if (by) setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]); else toast(t('undo.already'), 'info');
+      const by = c.patch ? [] : [r.revision!, ...[...(r.with ?? []), ...(r.along ?? []).filter((x) => x.change === 'create')].map((x) => x.revision)];
+      setGone((x) => [...x.filter((y) => y.change.key !== c.key), { change: c, by }]);
     })));
   };
-  const putBack = (c: Change) => {
-    const { by } = goneOf(c)!;
-    return work(closes(c, 'removed', c.again), [stepBack(live.revisions, c, by, c.again, false, (r) => {
-      setGone((x) => x.filter((y) => y.change.key !== c.key));
-      if (!c.again && !r.revision) toast(t('undo.back'), 'info');
-    })]);
+  const putBack = async (c: Change) => {
+    const there = () => setGone((x) => x.filter((y) => y.change.key !== c.key));
+    if ((await work(closes(c, 'removed', c.again), [{ ...stepBack(live.revisions, c, goneOf(c)!.by, c.again, false, there), again: true }])) === 'same') there();
   };
   const undone = (c: Change) => (goneOf(c) ? () => void putBack(c) : undefined);
   const since = (c: Change) => !!was && (!was.has(c.key) || was.get(c.key) !== c.at);

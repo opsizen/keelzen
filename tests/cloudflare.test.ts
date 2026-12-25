@@ -276,15 +276,24 @@ describe('keelzen deploy cloudflare (node)', () => {
   });
 
   it('the links in the emails go to a domain of the deploy settings, the canonical links to primaryDomain', async () => {
-    const originOf = async (primaryDomain: string) => {
-      await t.ok('site.update', { patch: { primaryDomain } });
-      await t.ok('publish', { force: true });
+    const built = async () => {
       const r = await t.ok('deploy.cloudflare.publish', { dryRun: true, domains: ['www.salon.example', 'salon.example'], outDir: out, skipWranglerCheck: true });
       const cfg = JSON.parse(fs.readFileSync(path.join(out, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/, ''));
       return [r.origin, JSON.parse(cfg.vars.KZ_NOTIFY).origin];
     };
+    const originOf = async (primaryDomain: string) => {
+      await t.ok('site.update', { patch: { primaryDomain } });
+      await t.ok('publish', { force: true });
+      return built();
+    };
     expect(await originOf('evil.example')).toEqual(['https://evil.example', 'https://www.salon.example']);
-    expect(await originOf('salon.example')).toEqual(['https://salon.example', 'https://salon.example']);
+    // One that was taken off this installation counts only when the copy has it.
+    for (const [domain, origin] of [['old.example', 'https://www.salon.example'], ['salon.example', 'https://salon.example']] as const) {
+      await t.ok('site.domains.add', { domain });
+      expect((await originOf(domain))[0]).toBe(`https://${domain}`);
+      await t.ok('site.domains.remove', { domain });
+      expect(await built()).toEqual([origin, origin]);
+    }
   });
 
   it('dry run writes wrangler.jsonc, a small Worker bundle, schema.sql and public assets without credentials', async () => {

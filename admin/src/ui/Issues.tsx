@@ -1,19 +1,22 @@
 // What the check found, as a list: each thing once in plain words, and under it the way to every place where it is repaired.
 import { useMemo } from 'react';
 import { langName, upper } from '../lib/langs';
-import { notesOf, type Issue, type Noted } from '../lib/issues';
+import { notesOf, type Around, type Issue, type Noted } from '../lib/issues';
+import { shownMenus } from '../lib/menu';
 import { useSite } from '../lib/session';
 import { useI18n, useT } from '../i18n';
 import { Icon, Support } from './kit';
 
 const FEW = 6;
-export function useNotes(list: Issue[]): Noted[] {
-  const { t, lang } = useI18n();
+/** What the address and the name of a place depend on. */
+export function useAround(): Around {
+  const { lang } = useI18n();
   const { slug, types, info } = useSite();
-  return useMemo(() => {
-    const { header, footer, locales } = info!.settings as { header?: { menu?: string }; footer?: { menu?: string }; locales: string[] };
-    return notesOf(list, { slug, types, menus: { top: header?.menu ?? 'main', foot: footer?.menu ?? 'footer' }, language: locales.length > 1 ? (l) => upper(langName(l, lang), lang) : undefined }, t);
-  }, [list, slug, types, info, t, lang]);
+  return useMemo(() => ({ slug, types, menus: shownMenus(info!.settings), language: info!.settings.locales.length > 1 ? (l) => upper(langName(l, lang), lang) : undefined }), [slug, types, info, lang]);
+}
+export function useNotes(list: Issue[]): Noted[] {
+  const t = useT(), around = useAround();
+  return useMemo(() => notesOf(list, around, t), [list, around, t]);
 }
 
 /** `here`: the place is open already, so there is no way to show. `onGo`: closes what lies over the screen. */

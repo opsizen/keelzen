@@ -13,7 +13,7 @@ import { beyondContent } from './settings-scope.js';
 import { patchedSettings, type ComponentRec, type Site, type SiteData } from './site.js';
 import { readStored } from './stored.js';
 import { inLoop } from './urls.js';
-import { keyOf, leftWithout, listingIt, type Named, type UsedBy } from './used-on.js';
+import { keyOf, listingIt, otherwise, type Named, type UsedBy } from './used-on.js';
 import { freeName, stableJson } from './util.js';
 
 export interface RevisionRow { id: number; at: string; actor: string; entity: string; entity_id: string; before: string | null; after: string | null; step: string | null; step_actor: string | null; step_app: string | null; undoes: string | null }
@@ -189,14 +189,16 @@ const takenOff = (site: Site, gone: RevisionRow) => sameStep(site, gone).filter(
  */
 function lostBefore(site: Site, { entity, id }: Named): [string, string[]][] {
   const lost = new Map<string, string[]>();
+  let left = 0;
   for (const r of site.db.all<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE entity=? AND entity_id=? ORDER BY id`, entity, id)) {
     const [was, is] = [r.before, r.after].map((x) => (decode(entity, x) as Listing | undefined)?.sections);
-    if (!is) continue;
+    if (!is) { left = r.id; continue; }
     for (const s of is) lost.delete(s);
     const less = (was ?? []).filter((s) => !is.includes(s) && site.section(s) !== undefined);
     if (less.length) for (const gone of sameStep(site, r)) if (gone.entity === 'section' && gone.after === null && less.includes(gone.entity_id) && !isAnother(site, gone.entity_id, gone)) lost.set(gone.entity_id, was!);
   }
-  return [...lost];
+  // One that was back before the page went away is not on it because somebody took it off, or wanted it so.
+  return [...lost].filter(([s]) => site.db.get(`SELECT 1 FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND before IS NULL AND id>?`, s, left));
 }
 /** The revision that made the section with this id: not one that only brought it back. */
 function making(site: Site, id: string): RevisionRow | undefined {
@@ -261,7 +263,8 @@ function withSections(site: Site, targets: Target[], rows: RevisionRow[]): Targe
     // A page that is there lists a section again as it is by now: only what comes back itself, the page or the section, needs a text of its own.
     const listed = (id: string) => now && (now.includes(id) || (site.section(id) !== undefined && !targets.some((x) => x.entity === 'section' && x.id === id)));
     const sections = value.sections.map((id) => { const gone = listed(id) ? undefined : goneSince(site, id, rowOf(t)); return gone ? nameOf(id, gone) : id; });
-    put(t.entity, t.id, { ...value, sections: (now ? [] : lostBefore(site, t)).reduce((list, [id, was]) => (list.includes(id) ? list : placed(list, was, id)), sections.filter((id) => read('section', id) !== undefined)) });
+    const complete = (now ? [] : lostBefore(site, t)).reduce((list, [id, was]) => (list.includes(id) ? list : placed(list, was, id)), sections);
+    put(t.entity, t.id, { ...value, sections: complete.filter((id) => read('section', id) !== undefined) });
   }
   const away = new Set(targets.filter((t) => t.entity === 'section' && t.value === undefined).map((t) => t.id));
   if (away.size) for (const [entity, x] of [...site.pages().map((p) => ['page', p] as const), ...site.entries().map((e) => ['entry', e] as const)]) {
@@ -296,10 +299,8 @@ function targetsOf(site: Site, rows: RevisionRow[], force: boolean, keep = false
     if (!keep || !listing(target.entity) || !now || !was) return target;
     const after = decode(last.entity, last.after) as Listing | undefined;
     const made = (id: string) => site.db.all<{ id: number; step: string | null }>(`SELECT id, step FROM ${REVISIONS} WHERE entity='section' AND entity_id=? AND (before IS NULL OR after IS NULL) AND (id>? OR step=?)`, id, first.id, first.step);
-    // A section that this change itself put on the page or took off, and that was there all the while, goes back with it, also when it was deleted since;
-    // but force does not bring back what somebody deleted.
-    const itsOwn = (id: string, all: ReturnType<typeof made>) => !!after && was.sections.includes(id) !== after.sections.includes(id) && all.every((x) => x.id > last.id && (!x.step || !steps.has(x.step)))
-      && (!force || site.section(id) !== undefined);
+    // A section that this change itself put on the page or took off, and that was there all the while, goes back with it, also when it was deleted since.
+    const itsOwn = (id: string, all: ReturnType<typeof made>) => !!after && was.sections.includes(id) !== after.sections.includes(id) && all.every((x) => x.id > last.id && (!x.step || !steps.has(x.step)));
     const since = (id: string) => { const all = made(id); return all.length > 0 && !itsOwn(id, all); };
     const old = (v: unknown) => ((v as Listing | undefined)?.sections ?? []).filter((id) => !since(id));
     const moved = stableJson(old(was)) !== stableJson(old(after));
@@ -367,21 +368,32 @@ export function checkUndo(site: Site, by: Actor, ids: number[], patches: Record<
   }));
 }
 /**
- * What still uses something that goes away when `by` takes these revisions back and gives the settings these patches, and stays without it. Not the
- * page on which a section was made, nor one on which nobody but `by` put it, when that goes back too.
+ * What else changes when `by` takes these revisions back, gives the settings these patches and deletes the records `goes`: whatever still uses
+ * something that goes away then, and the other pages of a section that is hidden with it, or that comes back though somebody deleted it since. Not
+ * the page on which a section was made, nor one on which nobody but `by` put it, when that goes back too; nor what is taken back itself.
  */
-export function usesLost(site: Site, by: Actor, ids: number[], patches: Record<string, unknown>[] = []): UsedBy[] {
-  const rows = rowsOf(site, ids), targets = withSections(site, targetsOf(site, rows, true, true).targets, rows);
+export function usesLost(site: Site, by: Actor, ids: number[], patches: Record<string, unknown>[] = [], goes: string[] = []): UsedBy[] {
+  const rows = rowsOf(site, ids), deleted = goes.map((key): Target => { const [entity = '', ...id] = key.split(':'); return { entity, id: id.join(':'), value: undefined }; });
+  const targets = [...withSections(site, targetsOf(site, rows, true, true).targets, rows), ...deleted];
   if (!targets.length && !patches.length) return [];
   const was = site.loadDraft(), left = withTargets(was, targets), is = { ...left, settings: patches.reduce(patchedSettings, left.settings) };
   /** Whether a page goes back to before one of these revisions: a change of it is taken back from its first revision on. */
-  const goes = (puts: RevisionRow[]) => puts.some((p) => rows.some((r) => r.entity === p.entity && r.entity_id === p.entity_id && r.id <= p.id));
-  const known = (x: UsedBy) => {
-    if (x.gone.entity !== 'section') return false;
-    const { id } = x.gone, puts = putsOn(site, x, id), home = firstWith(site, id, listingIt(was, id));
-    return (!!home?.made && keyOf(home.on) === keyOf(x)) || (goes(puts) && puts.every((r) => r.step_actor === by.id));
+  const goesBack = (puts: RevisionRow[]) => puts.some((p) => rows.some((r) => r.entity === p.entity && r.entity_id === p.entity_id && r.id <= p.id));
+  /** Whether one of these revisions deleted the section, or took it off the page that has it again. */
+  const askedFor = (x: UsedBy) => {
+    const id = targets.find((t) => keyOf(t) === keyOf(x.gone))?.copyOf ?? x.gone.id;
+    return rows.some((r) => (r.entity === 'section' ? r.entity_id === id && r.after === null : r.entity === x.entity && r.entity_id === x.id && lists(r, r.before, id) && !lists(r, r.after, id)));
   };
-  return leftWithout(was, is).filter((x) => !known(x)).map((x) => (x.gone.entity === 'section' ? { ...x, gone: { ...x.gone, title: titleIn(was.sections.get(x.gone.id)!) } } : x));
+  const known = (x: UsedBy) => {
+    if (x.gone.entity !== 'section' || goes.includes(keyOf(x.gone))) return false;
+    if (x.as === 'back') return askedFor(x);
+    const { id } = x.gone, puts = putsOn(site, x, id), on = listingIt(was, id);
+    // The only page that has it, and had it when it was shown.
+    if (x.as === 'hidden') return on.length === 1 && rows.some((r) => r.entity === 'section' && r.entity_id === id && puts.every((p) => p.id < r.id));
+    const home = firstWith(site, id, on);
+    return (!!home?.made && keyOf(home.on) === keyOf(x)) || (goesBack(puts) && puts.every((r) => r.step_actor === by.id));
+  };
+  return otherwise(was, is).filter((x) => !known(x)).map((x) => (x.gone.entity === 'section' ? { ...x, gone: { ...x.gone, title: titleIn(was.sections.get(x.gone.id) ?? is.sections.get(x.gone.id)!) } } : x));
 }
 
 /**
@@ -417,7 +429,8 @@ const stepOf = (r: RevisionRow) => r.step ?? `#${r.id}`;
 /** The revisions of the command that wrote `r`, oldest first; a revision from before steps were kept stands alone. */
 export const sameStep = (site: Site, r: RevisionRow): RevisionRow[] => (r.step ? site.db.all<RevisionRow>(`SELECT * FROM ${REVISIONS} WHERE step=? ORDER BY id`, r.step) : [r]);
 
-export interface UndoneStep { at: string; records: Reverted[] }
+/** `uses`: what else changed with it, like a page that lost something that somebody else had put there since (usesLost). */
+export interface UndoneStep { at: string; records: Reverted[]; uses?: UsedBy[] }
 
 /**
  * Take the caller's last commands back, newest first, all or none. Undo itself is no command to undo here: a second call goes
@@ -435,7 +448,9 @@ export function undo(site: Site, actor: Actor, steps: number): UndoneStep[] {
       const rows = sameStep(site, r);
       below = rows[0]!.id;
       const targets = withSections(site, allowed(site, actor, rows, false), rows);
-      if (targets.length) undone.push({ at: r.at, records: site.marked({ ...site.step!, undoes: stepOf(r) }, () => apply(site, actor, targets)) });
+      if (!targets.length) continue;
+      const uses = usesLost(site, actor, rows.map((x) => x.id));
+      undone.push({ at: r.at, records: site.marked({ ...site.step!, undoes: stepOf(r) }, () => apply(site, actor, targets)), ...(uses.length ? { uses } : {}) });
     }
     if (!undone.length) fail('nothing_to_undo', 'There is no change of yours to undo.', 'revisions.list shows the changes of everybody; revisions.revert {id} takes one of them back.');
     return undone;

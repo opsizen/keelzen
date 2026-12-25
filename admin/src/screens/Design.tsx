@@ -71,7 +71,7 @@ function Editor() {
   const [errs, setErrs] = useState<Record<string, string>>({}), [error, setError] = useState<unknown>();
   const [warnings, setWarnings] = useState<string[]>([]);
   const [version, setVersion] = useState(0);
-  const { offer, bar } = useUndoBar(() => { data.reload(); setVersion((n) => n + 1); });
+  const { command, bar } = useUndoBar(() => { data.reload(); setVersion((n) => n + 1); });
   const canEdit = s.can('tokens.update');
 
   const save = async () => {
@@ -97,7 +97,6 @@ function Editor() {
       data.set({ ...stored, tokens: r.tokens, css: newCss ? now.css : css.css ?? '' });
       setVersion((n) => n + 1);
       toast(t('list.saved'));
-      site.reload();
     } catch (e) {
       setErrs(Object.fromEntries(Object.entries(fieldErrors(e, t)).map(([k, v]) => [k.replace(/^patch\.(colors\.)?/, ''), v])));
       setError(e);
@@ -128,8 +127,8 @@ function Editor() {
         <Page look={now} stored={stored} fonts={stored.fonts} version={version} />
       </div>
       <div className="grid g2 design-2">
-        <FontFiles fonts={stored.fonts} used={FONT_ROLES.flatMap((r) => now.tokens.fonts[r]?.family ?? [])} onChange={(fonts) => data.set({ ...stored, fonts })} onGone={offer} />
-        <Scripts version={version} onGone={offer} />
+        <FontFiles fonts={stored.fonts} used={FONT_ROLES.flatMap((r) => now.tokens.fonts[r]?.family ?? [])} onChange={(fonts) => data.set({ ...stored, fonts })} command={command} />
+        <Scripts version={version} command={command} />
       </div>
       <Fold title={t('design.expert')}>
         <div className="box-b stack">

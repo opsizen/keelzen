@@ -4,13 +4,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ended, formOf, kindName, KINDS, lastDayOf, mistakes, overnight, patchOf, quarters, tidy, untilAfter, zoneOf, type BusinessForm } from '../lib/business';
 import { writeContact, writeHours, writeLine, type Contact } from '../lib/chrome';
-import { useSaveKey, useSaveSettings, useTyped, useUnsaved } from '../lib/editing';
+import { useSaveKey, useSettingsForm, useUnsaved } from '../lib/editing';
 import { dayName, span, useSiteFmt, useToday } from '../lib/fmt';
 import { langName, rowOf, rowSign, upper } from '../lib/langs';
 import { hourName, longDay, nowIn } from '../lib/moments';
 import { refused } from '../lib/refused';
 import { replaceRoute, siteHref, useRoute } from '../lib/router';
-import { useSession, useSite } from '../lib/session';
+import { useSession, useSite, type SiteInfo } from '../lib/session';
 import { LANGS, loadDict, useI18n } from '../i18n';
 import { DateInput } from '../ui/DateInput';
 import { FormModal } from '../ui/FormModal';
@@ -36,6 +36,8 @@ type Err = (field: string) => string | undefined;
 /** `locale`: the main language of the site, in which somebody may have named the country. */
 const contactOf = (f: BusinessForm, locale: string): Contact => { const x = tidy(f); return { phone: x.phone, shown: x.phoneDisplay || x.phone, email: x.email, address: postalAddress(x.address, locale) }; };
 
+const read = (info: SiteInfo) => formOf(info.settings), patch = (form: BusinessForm, info: SiteInfo) => patchOf(form, info.settings);
+
 export default function Business() {
   const { t, lang, fmt } = useI18n();
   const s = useSession();
@@ -44,10 +46,8 @@ export default function Business() {
   const st = site.info!.settings;
   const tz = zoneOf(st);
   const targets = useTargets();
-  const stored = formOf(st);
-  const { form: f, set, dirty, clash, saved } = useTyped<BusinessForm>(stored);
+  const { form: f, base, set, dirty, save: send, drop } = useSettingsForm(read, patch);
   useUnsaved(dirty);
-  const update = useSaveSettings(clash);
   const canEdit = s.can('site.update');
   // The settings were read when the site was opened; an assistant may have changed the hours since.
   const { reload } = site;
@@ -68,7 +68,7 @@ export default function Business() {
   const line = useRef<HTMLDivElement>(null);
   // Fourteen lists of a day in quarters of an hour: each text is made once.
   const time = useMemo(() => { const made = new Map<string, string>(); return (hhmm: string) => made.get(hhmm) ?? made.set(hhmm, fmt.clock(hhmm)).get(hhmm)!; }, [fmt]);
-  const found = tried ? mistakes(f, stored, st) : {};
+  const found = tried ? mistakes(f, base, st) : {};
   const err: Err = (field) => (found[field] ? t(found[field], { from: time('00:00'), to: time('23:59') }) : refusal[field]);
   // On a phone the field can be out of sight.
   useLayoutEffect(() => { if (tried) box.current?.querySelector<HTMLElement>('[aria-invalid=true],.has-err input,.has-err select,.note.bad')?.focus(); }, [tried, refusal]);
@@ -77,27 +77,21 @@ export default function Business() {
     if (busy || !canEdit || !dirty) return;
     setRefusal({});
     setTried((n) => n + 1);
-    if (Object.keys(mistakes(f, stored, st)).length) return;
-    const patch = patchOf(f, stored, st);
-    if (!patch) { saved(f); setTried(0); return; }
+    if (Object.keys(mistakes(f, base, st)).length) return;
     setBusy(true);
     try {
-      const r = await update(patch) as { warnings?: string[] } | null;
+      const r = await send();
+      if (r !== null) setTried(0);
       if (!r) return;
-      setTried(0);
-      saved(f);
       setLeads(!!r.warnings?.length);
       toast(t(s.can('publish') ? 'list.saved' : 'business.savedAsk'));
-      site.reload();
     } catch (x) {
       setRefusal(Object.fromEntries(Object.entries(refused(x, t, Object.keys(FIELDS))).map(([k, v]) => [FIELDS[k] ?? k, v])));
     } finally { setBusy(false); }
   };
   useSaveKey(() => void save());
-  const drop = () => { set(stored); setTried(0); setRefusal({}); };
-
-  const moved = !same(f.address, stored.address);
-  const linkHint = (field: 'directionsUrl' | 'mapEmbed') => (moved && f[field] && f[field] === stored[field] ? <span className="warn-t">{t('business.moved')}</span> : t(`business.${field}Hint`));
+  const moved = !same(f.address, base.address);
+  const linkHint = (field: 'directionsUrl' | 'mapEmbed') => (moved && f[field] && f[field] === base[field] ? <span className="warn-t">{t('business.moved')}</span> : t(`business.${field}Hint`));
   const kinds = [...new Set([...KINDS, f.type])].map((k) => ({ k, label: kindName(k, t) })).sort((a, b) => Number(a.k === 'LocalBusiness') - Number(b.k === 'LocalBusiness') || a.label.localeCompare(b.label, lang));
   const now = useToday();
   return (
@@ -106,7 +100,7 @@ export default function Business() {
         <PageHead title={t('nav.business')} sub={now && <Today of={now} />} actions={canEdit && <Btn kind="pri" icon="calendar" onClick={() => setAsking(true)}>{t('business.day')}</Btn>} />
         <fieldset disabled={!canEdit} className="biz" onKeyDown={(e) => { if (e.key === 'Enter' && !e.defaultPrevented && (e.target as HTMLElement).matches('input:not([type=checkbox])')) void save(); }}>
           <Card title={t('business.hours')} actions={<Waiting of={['settings:hours']} />} pad={false}>
-            <Week canEdit={canEdit} days={f.days} was={stored.days} tz={tz} time={time} error={err} onChange={(days) => set({ days })} />
+            <Week canEdit={canEdit} days={f.days} was={base.days} tz={tz} time={time} error={err} onChange={(days) => set({ days })} />
             {err('hours') && <p className="box-b err" role="alert">{err('hours')}</p>}
           </Card>
           <div ref={line}><Line canEdit={canEdit} f={f} set={set} err={err} tz={tz} targets={targets} /></div>
@@ -126,15 +120,15 @@ export default function Business() {
                   {([...addressOrder(country ?? f.address.country, st.defaultLocale), 'country'] as const).map((k) => <Field key={k} wide={k === 'street' || k === 'country'} label={t('business.' + k)} hint={k === 'country' ? t('business.countryHint') : undefined}><input className="inp" autoComplete="off" value={f.address[k]} onFocus={() => setCountry(f.address.country)} onBlur={() => setCountry(undefined)} onChange={(e) => set({ address: { ...f.address, [k]: e.target.value } })} /></Field>)}
                 </div>
                 <Field label={t('business.directionsUrl')} hint={linkHint('directionsUrl')} error={err('directionsUrl')}><input className="inp" type="url" value={f.directionsUrl} onChange={(e) => set({ directionsUrl: e.target.value })} /></Field>
-                {(stored.mapEmbed || f.mapEmbed) && <Field label={t('business.mapEmbed')} hint={linkHint('mapEmbed')} error={err('mapEmbed')}><input className="inp" value={f.mapEmbed} onChange={(e) => set({ mapEmbed: e.target.value })} /></Field>}
+                {(base.mapEmbed || f.mapEmbed) && <Field label={t('business.mapEmbed')} hint={linkHint('mapEmbed')} error={err('mapEmbed')}><input className="inp" value={f.mapEmbed} onChange={(e) => set({ mapEmbed: e.target.value })} /></Field>}
               </div>
             </Card>
           </div>
         </fieldset>
         <Refused errs={refusal} />
-        {dirty && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={drop} onSave={() => void save()} />}
+        {dirty && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={() => { drop(); setTried(0); setRefusal({}); }} onSave={() => void save()} />}
       </div>
-      <Look f={f} stored={stored} version={site.info!.version ?? ''} />
+      <Look f={f} stored={formOf(st)} version={site.info!.version ?? ''} />
       {asking && <OneDay days={f.days} time={time} tz={tz} locales={st.locales} old={ended(f.until) ? undefined : Object.values(f.texts).find((x) => x.trim())} onClose={() => setAsking(false)} onDone={(x) => { set(x); setAsking(false); line.current?.scrollIntoView?.({ block: 'center' }); }} />}
     </div>
   );

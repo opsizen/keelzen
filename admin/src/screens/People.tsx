@@ -130,8 +130,10 @@ function EditPerson({ person: p, sites, onClose, onDone }: { person: Person; sit
   const { form: f, set, dirty } = useTyped({ name: p.name, role: p.role, site: p.site ?? '' });
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const site = f.role === 'admin' ? null : f.site || null;
-    if (await create(() => api.call('people.update', { id: p.id, name: f.name.trim(), role: f.role, site }), t('common.saved'))) onDone();
+    // Only what was changed here: a corrected name must not give back what somebody else took away from this person since.
+    const next = { name: f.name.trim(), role: f.role, site: f.role === 'admin' ? null : f.site || null };
+    const patch = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== p[k as keyof typeof next]));
+    if (await create(() => api.call('people.update', { id: p.id, ...patch }), t('common.saved'))) onDone();
   };
   const signOut = async () => {
     if (await confirm(t('people.confirmSignOut', { name: p.name }), { danger: true, ok: t('people.signOut') }) && await create(() => api.call('people.signOut', { id: p.id }), t('people.signedOut'))) onDone(true);
