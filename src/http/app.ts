@@ -43,7 +43,7 @@ import { t } from '../i18n/access.js';
 import { langTag, languageName, textLocale, uiLocale } from '../i18n/index.js';
 import { LANGUAGES, isLanguage, languageFor } from '../i18n/offered.js';
 import type { Site } from '../core/site.js';
-import { serverUse, shortAddress, withQuery } from '../core/urls.js';
+import { serverUse, withQuery } from '../core/urls.js';
 
 export interface AppOptions {
   /** Client IP for rate limits (the adapter knows the socket and trusted proxies). */
@@ -445,8 +445,8 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const slug = siteOf(c);
     if (c.res.status !== 404 || !slug || !isMediaAddress(c.req.path) || (c.req.query('site') ?? slug) !== slug) return;
     const live = loadPublished(platform.site(slug));
-    const hop = live && urlTableOf(live).redirectOf(c.req.path);
-    if (hop) c.res = hop.to === undefined ? sitePage(c, slug, live) : c.redirect(withQuery(hop.to, queryOf(c, (x) => !/^(?:v|site|ticket)=/.test(x))), hop.code as any);
+    const table = live && urlTableOf(live), hop = table?.redirectOf(c.req.path);
+    if (hop) c.res = hop.to === undefined || table!.backAt(c.req.path, hop.to) ? sitePage(c, slug, live!) : c.redirect(withQuery(hop.to, queryOf(c, (x) => !/^(?:v|site|ticket)=/.test(x))), hop.code as any);
   });
   app.get('/media/_v/:sha/:file', async (c) => {
     const m = /^(\d{2,4})\.(avif|webp)$/.exec(c.req.param('file'));
@@ -563,7 +563,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const main = (serverUse(c.req.path) ? undefined : primaryRedirect(platform, slug, live.settings, c.req.header('host'))) ?? '';
     if (main && out.type !== 'redirect') out = { status: 301, body: '', type: 'redirect', headers: { location: url.pathname } };
     if (out.type === 'redirect') {
-      const to = withQuery(out.headers!.location!, queryOf(c, (x) => shortAddress(`${c.req.path}?${x}`) !== asked));
+      const to = withQuery(out.headers!.location!, queryOf(c, (x) => urlTableOf(live).shortIn(`${c.req.path}?${x}`) !== asked));
       // Asked again each time, like the pages: a browser that kept it would go in a circle after the owner has changed the setting or the redirect.
       c.header('cache-control', 'public, max-age=0, must-revalidate');
       return c.redirect(to.startsWith('/') ? main + to : to, out.status as any);

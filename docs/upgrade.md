@@ -1,5 +1,8 @@
 # Upgrade and way back
 
+Save what is open in the admin before you change the version, and reload its open tabs afterwards. A tab still runs the version that it was
+opened with, and one of 1.0.5 or older cannot say so: it goes blank when it needs a file that is gone, and loses what was not saved.
+
 ## One source for every site
 
 All websites run the same released files. What makes a website its own is its data (pages, design, stylesheet, pictures, menus, forms, keys,

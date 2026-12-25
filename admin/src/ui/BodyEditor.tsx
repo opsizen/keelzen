@@ -1,6 +1,6 @@
 // Editor for a rich text field (lazy chunk): Tiptap with a toolbar, and the HTML view. A text that Tiptap cannot give back as it
 // was opens in the HTML view, with the reason.
-import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Editor } from '@tiptap/core';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable, toggleHeaderRow } from '@tiptap/pm/tables';
@@ -11,12 +11,13 @@ import { cleanPaste, editorHtml, extensions, survives } from '../lib/richText';
 import { useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { FormModal } from './FormModal';
-import { Btn, Field, Icon, Loading } from './kit';
+import { Btn, Field, Icon } from './kit';
 import { LinkInput, useSitePaths } from './LinkInput';
+import { onDemand, Part } from './Part';
 import { MediaPicker } from './Pictures';
 import './BodyEditor.css';
 
-const CodeEditor = lazy(() => import('./CodeEditor'));
+const CodeEditor = onDemand(() => import('./CodeEditor'));
 
 export default function BodyEditor({ value, onChange, label, locale, readOnly }: { value: string; onChange: (html: string) => void; label: string; locale: string; readOnly?: boolean }) {
   const t = useT();
@@ -39,7 +40,7 @@ export default function BodyEditor({ value, onChange, label, locale, readOnly }:
         </div>
       )}
       {html
-        ? <Suspense fallback={<Loading />}><div className="rich-code"><CodeEditor value={value} onChange={onChange} label={`${label} (HTML)`} readOnly={readOnly} /></div></Suspense>
+        ? <Part><div className="rich-code"><CodeEditor value={value} onChange={onChange} label={`${label} (HTML)`} readOnly={readOnly} /></div></Part>
         : <RichText value={value} onChange={onChange} label={label} locale={locale} readOnly={readOnly} />}
     </div>
   );

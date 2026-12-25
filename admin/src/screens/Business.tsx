@@ -285,11 +285,11 @@ function Line({ canEdit, f, set, err, tz, targets }: { canEdit: boolean; f: Busi
 }
 
 // ---- one day that is different ----
-/** A text of the admin in a language of the site, when the admin speaks that language. */
+/** A text of the admin in a language of the site, when the admin speaks that language and its table comes. */
 async function sayIn(locale: string, key: string, vars: Record<string, string>): Promise<string> {
   const id = [locale, locale.split('-')[0]!].find((l) => LANGS.some((x) => x.id === l));
   if (!id) return '';
-  const [dict, en] = await Promise.all([loadDict(id), loadDict('en')]);
+  const en = await loadDict('en'), dict = await loadDict(id).catch(() => en);
   return dict === en && id !== 'en' ? '' : (dict[key] ?? '').replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m);
 }
 

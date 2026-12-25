@@ -34,19 +34,20 @@ any other website: topic \`former-website\`.
 6. **Addresses.** \`import_check\` with \`{"url":"https://www.example.com"}\` says where every old address leads. \`nowhere\` has to be empty before the domain
    moves; each kind comes with the call that answers it. Your judgement: an address that people still look for goes to the page that
    helps them, one without a successor is gone (\`"code":410\`). Never all of them to the home page. \`notKept\` is no work: this server answers there
-   itself, as at \`/admin/…\`, and the new address stands beside the old one. \`elsewhere\` is some: an address leads to something else than what stood
-   there. A redirect, like one for the whole year \`/2019/*\`, goes before articles that are here: take it out. Or nothing but the name fits
-   (\`byName\`), as when the old page /oak is not here and a category is called Oak: make the page, or say with a redirect where its visitors are to go.
+   itself, as at \`/admin/…\`, and the new address stands beside the old one. Nor is \`waits\`: a short address, \`/?p=12\`, goes where you send the
+   article that it meant. \`elsewhere\` is: an address leads to something else than before. A redirect, like one for the year \`/2019/*\`, goes before
+   articles that are here: take it out. Or only the name fits (\`byName\`), as for an old page /oak where a category is called Oak: make the page, or
+   lead its visitors on with a redirect.
    \`formerNames\` stands there when nobody has said which names the articles had before: the API does not. Import the export file too, also after the
    move; the articles stay as they are.
-   No sitemap has what a plugin (Redirection, Yoast, Rank Math) or the \`.htaccess\` of the old website leads on: ask the owner for its export, and take
-   these redirects along with \`redirects_set\`, many in one \`batch\`.
+   No sitemap has what a plugin (Redirection, Yoast, Rank Math) or the \`.htaccess\` there leads on: ask the owner for its export, and take these
+   redirects along with \`redirects_set\`, many in one \`batch\`. Tell the owner what \`notCounted\` names.
 7. **Move the domain.** On the day itself make everything from step 1 once more: new and changed articles come, what was changed here stays and is
    named. Show the owner those in \`changedThereToo\`: \`"replace":["/its/address"]\` takes the text from there after all; and those in \`differentThere\`,
    which the old website has taken offline or given up since: nothing goes away here by itself, each has its call. Then \`validate\`, \`import_check\` with
    \`"fresh":true\`, \`publish\` when the owner says so, and only then the domain. Its main name, with www or without, stays the one of the old website:
    \`mainName\` in that answer has the calls. The old website stays where it is for some weeks: the way back is the old setting of the domain.
-8. **After it.** Send the owner to Google Search Console: the new sitemap is \`/sitemap.xml\`. The redirects stay for good. \`import_check\` still works.
+8. **After it.** Send the owner to Google Search Console: the new sitemap is \`/sitemap.xml\`. The redirects stay for good.
 
 An article is as old as it was: its date, and the day of its last change, which search engines read. A tag, a picture or a link that you change
 gives it no new day; new words do.

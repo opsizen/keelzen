@@ -145,7 +145,7 @@ async function check(run: Run, url: string, fresh: boolean): Promise<number> {
     if (waits > WAITS) throw new Refused(`The old website has not answered ${WAITS} times. Run the same command once more later: it goes on where it stopped.`);
     if (r.wait) await sleep(r.wait * 1000);
   }
-  const states = ['same', 'redirect', 'gone', 'draft', ...['notKept', 'elsewhere'].filter((x) => r[x]), 'missing'], line = (name: string, n: (string | number)[]) => say(name.padEnd(36) + n.map((x) => String(x).padStart(10)).join(''));
+  const states = ['same', 'redirect', 'gone', 'draft', ...['notKept', 'elsewhere'].filter((x) => r[x]), ...(Object.values<Record<string, number>>(r.groups).some((n) => n.waits) ? ['waits'] : []), 'missing'], line = (name: string, n: (string | number)[]) => say(name.padEnd(36) + n.map((x) => String(x).padStart(10)).join(''));
   say(`${many(r.addresses, 'address', 'addresses')} of the old website, read on ${new Date(r.readOn).toLocaleString('sv').slice(0, 16)}`);
   if (r.mainName && !r.mainName.answer) say(`Its main name is ${r.mainName.old}, and so it is here.`);
   say();
@@ -163,11 +163,12 @@ async function check(run: Run, url: string, fresh: boolean): Promise<number> {
   }
   if (r.notRead) { say(`\nNOT READ (${r.notRead.list.length}). ${r.notRead.answer}`); for (const [what, why] of r.notRead.list) print(`  ${what}: ${why}`); }
   if (r.pictures) { say(`\nWITHOUT ALL THEIR PICTURES, ${many(r.pictures.articles, 'article')} (${many(r.pictures.missing, 'file')}). ${r.pictures.answer}`); for (const a of bare) print(`  ${a}`); }
-  for (const [kind, x] of nowhere) { say(`\nMISSING, ${kind} (${x.n}). ${x.answer}`); for (const a of x.addresses) print(`  ${a}`); }
+  for (const [kind, x] of nowhere) { say(`\nMISSING, ${kind} (${x.n}). ${x.answer}`); for (const a of x.addresses) print(`  ${a}`); if (x.n > x.addresses.length) say(`  and ${(x.n - x.addresses.length).toLocaleString('en')} more`); }
   if (elsewhere.length) { say(`\nELSEWHERE (${r.elsewhere.n}). ${r.elsewhere.answer.replace(' (byName)', '')}`); for (const a of elsewhere) print(`  ${a.from} → ${a.to ?? 'gone'}: ${many(a.n, 'address', 'addresses')}${a.like ? `, like ${a.like}` : ', by its name'}${a.now ? `, which is at ${a.now} here` : ''}`); }
   if (drafts.length) { say(`\nDRAFTS (${r.drafts.n}). ${r.drafts.answer}`); for (const a of drafts) print(`  ${a}`); }
   if (notKept.length) { say(`\nNOT KEPT (${r.notKept.n}). ${r.notKept.answer.replace(' (now)', '')}`); for (const a of notKept) print(`  ${a.path}${a.now === null ? '' : ` → ${a.now}`}`); }
   say(`\n${r.hint?.replace(' (mainName)', '') ?? `${r.missing} missing.`}`);
+  say(r.notCounted);
   // Nothing is left to do only where the answer says so, and of a website that is not known at all nobody can.
   return r.hint && (r.addresses || !r.notRead) ? 0 : 1;
 }

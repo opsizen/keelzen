@@ -27,7 +27,7 @@ export async function keepBlog(blob: Blob, site: string, host: string, about: Ab
 }
 export const sourceOf = (blob: Blob, site: string, { blog, api }: About, visits: Visits): Source => (api ? new Rest(visits, api).source(blog) : fileSource(blob, site, blog));
 
-/** 'left': an article that stayed behind because somebody said so. 'refused': one that could not come. */
+/** 'left': an article that stayed behind because somebody said so (Behind). 'refused': one that could not come (Refused). */
 export type Kind = 'blog' | 'author' | 'category' | 'tag' | 'article' | 'left' | 'refused' | 'file' | 'link';
 /** What has become of an article, a category, a tag or an author. */
 export interface Kept {
@@ -67,15 +67,26 @@ export interface KeptLink { status: number; to?: string; run?: number }
  * files: how many in a row, how many breaks they had since the last file, and why they are not asked any more in this run. `slow`: see Visits.
  */
 export interface Run { id: number; next: string; hosts: Record<string, { no: number; breaks: number; rested?: boolean; shut?: string }>; slow?: Record<string, number> }
-/** What did not come. `path`: its address there. `locked`: only visitors with a password can read it. `date`: see oldDays; of an article that was left out it is kept too. */
-export interface Refused { path: string; title: string; why: string; fix: string; locked?: boolean; date?: string }
+/** What is kept of an article that stayed behind: its address there, when it has one of its own, what else led to it (Kept), and its date (oldDays). */
+export interface Behind extends Pick<Kept, 'formerSlugs' | 'slug' | 'also'> { path?: string; date?: string }
+/** What did not come. `path`: its address there, whole where it has none of its own. `locked`: only visitors with a password can read it. */
+export interface Refused extends Behind { path: string; title: string; why: string; fix: string; locked?: boolean }
+/** The articles of the old website that are not here, by their numbers: left out, refused, or deleted here (`here`: the entries that there are). */
+export function stayedBehind(memory: Memory, here: ReadonlySet<string>): Map<string, Behind> {
+  const all = memory.all<Kept>('article'), out = new Map<string, Behind>();
+  for (const [id, { entry, paths, formerSlugs, slug, also }] of all) if (!here.has(entry)) out.set(id, { path: paths?.at(-1), formerSlugs, slug, also });
+  for (const [id, x] of [...memory.all<Behind>('left'), ...memory.all<Refused>('refused')]) if (!here.has(all.get(id)?.entry ?? '')) out.set(id, { ...x, path: x.path?.startsWith('/') ? x.path : undefined });
+  return out;
+}
+/** The names by which the old website finds these today. */
+export const namesOfThose = (behind: Iterable<Behind>): Set<string> => new Set([...behind].flatMap(({ path, slug }) => [...(path === undefined ? [] : namesIn(path)), ...(slug ? [slug] : [])]));
 
 /**
  * Where an article was under the slugs that it had before: at its address with that slug in it, and by the slug alone where that address would not find it by this name
  * (UrlTable.near): it has more in its last part, like "/2019/first-steps.html", or the slug is a number. Not where WordPress has something else under this name, like a feed.
  * `root`: the folder of the blog, "" or "/blog".
  */
-export function formerPaths({ paths = [], formerSlugs = [], slug }: Kept, root: string): string[] {
+export function formerPaths({ paths = [], formerSlugs = [], slug }: Partial<Kept>, root: string): string[] {
   const path = paths.at(-1), last = path?.split('/').pop() ?? '', own = slug && last.includes(slug) ? slug : last.replace(/\.\w+$/, '');
   return path === undefined ? [] : formerSlugs.flatMap((x) => { const at = path.slice(0, -last.length) + last.replace(own, () => x); return (!isName(x) || (/\D/.test(x) && at.endsWith(`/${x}`)) ? [at] : [at, `${root}/${x}`]).filter((p) => !isEnding(p)); });
 }
@@ -94,7 +105,7 @@ export function yearsBelow({ blog }: About, articles: Map<string, Kept>): string
  * one that stayed behind the memory keeps it. An import of before did not, and does it with its next run.
  */
 export function oldDays(memory: Memory, articles: Iterable<Kept>, entries: SiteData['entries']): string[] {
-  const dates = new Map(entries.map((e) => [e.id, e.date])), behind = [...memory.all<{ date?: string }>('left').values(), ...memory.all<Refused>('refused').values()];
+  const dates = new Map(entries.map((e) => [e.id, e.date])), behind = [...memory.all<Behind>('left').values(), ...memory.all<Refused>('refused').values()];
   return [...new Set([...[...articles].map((x) => dates.get(x.entry)), ...behind.map((x) => x.date)].flatMap((x) => /^\d{4}-\d\d-\d\d/.exec(x ?? '')?.[0] ?? []))].sort();
 }
 

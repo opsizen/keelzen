@@ -113,7 +113,10 @@ describe('undo', () => {
     expect(undone[0].records).toMatchObject([{ entity: 'page', entityId: 'old' }]);
     await env.ok('publish');
     expect((await env.get('/old')).status).toBe(200);
-    expect((await env.get('/new')).headers.get('location')).toBe('/old');
+    // Browsers can remember that the old address led to the new one, so the page is shown there too.
+    const between = await env.get('/new');
+    expect(between.status).toBe(200);
+    expect(await between.text()).toContain('<link rel="canonical" href="https://demo.test/old">');
   });
 });
 

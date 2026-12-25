@@ -76,9 +76,9 @@ describe('an entry with an address of its own', () => {
     expect((await env.ok('validate')).errors).toEqual([]);
     await env.ok('publish');
     const headers = async (path: string) => { const { status, headers: h } = await env.get(path); return [status, ...[...h].filter(([name]) => name !== 'etag')]; };
-    for (const path of ['/media', '/media/page/2', '/media/story-1', '/media/story-1?ticket=x']) expect(await headers(path), path).toEqual(await headers('/blog'));
+    for (const path of ['/media', '/media/page/2', '/media/story-1', '/media/story-1/', '/media/story-1?ticket=x']) expect(await headers(path), path).toEqual(await headers('/blog'));
     expect((await env.get('/media/story/photo.png')).headers.get('content-type')).toBe('image/png');
-    for (const [from, to] of [['/media/story-1/', '/media/story-1'], ['/media/2019/story-2?a=1', '/media/story-2?a=1'], ['/media/old-story', '/media/story-1'], ['/media/STORY-3/amp', '/media/story-3']]) expect(await status(from!), from).toEqual([301, to]);
+    for (const [from, to] of [['/media/2019/story-2?a=1', '/media/story-2?a=1'], ['/media/old-story', '/media/story-1'], ['/media/STORY-3/amp', '/media/story-3']]) expect(await status(from!), from).toEqual([301, to]);
     expect((await env.get('/media/2019')).headers.get('cache-control')).toBe((await env.get('/2019')).headers.get('cache-control'));
     // In a preview only files carry what opens them.
     const preview = await (await env.get('/_kz/preview/media/story-1', undefined, { authorization: `Bearer ${env.token(['read'])}` })).text();

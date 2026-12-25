@@ -30,7 +30,7 @@ import type { OldPicture } from '../import/blocks.js';
 import { cleanText, placeNamed, type CleanText, type Lost } from '../import/clean.js';
 import { decodeHtml } from '../import/entities.js';
 import { breath, keepFiles, roomOf, turns } from '../import/files.js';
-import { Memory, articlesByName, callOf, formerPaths, keepBlog, knownBlog, movedAway, namesMissing, oldDays, sourceOf, sumOf, tellsNames, undone, yearsBelow, type About, type Kept, type KeptFile, type KeptLink, type Kind, type Refused } from '../import/memory.js';
+import { Memory, articlesByName, callOf, formerPaths, keepBlog, knownBlog, movedAway, namesMissing, namesOfThose, oldDays, sourceOf, stayedBehind, sumOf, tellsNames, undone, yearsBelow, type About, type Behind, type Kept, type KeptFile, type KeptLink, type Kind, type Refused } from '../import/memory.js';
 import { articleIn, authorOn, headOf, linksOn, type Head } from '../import/page.js';
 import { insteadOf, isCopyOf, isFileAddress, isOwnFile, isSmall, plainAddress, uploadOf } from '../import/pictures.js';
 import { foldersOf, makePages, noPage, planOf, termPath, writtenOn, type Plan } from '../import/survey.js';
@@ -628,8 +628,8 @@ async function prepare(m: Move, a: OldArticle, first: CleanText, library: Librar
   };
 }
 /** The names that an article had before. Only a file says them, so those stay when the API is read after it. And the one of today, where its address does not say it: "/archives/14907". */
-function namesOf({ memory }: Move, a: OldArticle): Partial<Kept> {
-  const had = memory.get<Kept>('article', a.id), formerSlugs = [...new Set([...(had?.formerSlugs ?? []), ...(had?.slug ? [had.slug] : []), ...a.formerSlugs])].filter((x) => x !== a.slug);
+function namesOf({ memory }: Move, a: OldArticle): Pick<Kept, 'formerSlugs' | 'slug'> {
+  const had: Behind | undefined = memory.get<Kept>('article', a.id) ?? memory.get<Behind>('left', a.id) ?? memory.get<Refused>('refused', a.id), formerSlugs = [...new Set([...(had?.formerSlugs ?? []), ...(had?.slug ? [had.slug] : []), ...a.formerSlugs])].filter((x) => x !== a.slug);
   return { ...(formerSlugs.length ? { formerSlugs } : {}), ...(formerSlugs.length || (a.slug && a.path !== undefined && !namesIn(a.path).includes(a.slug)) ? { slug: a.slug } : {}) };
 }
 /** What leads to an article that is here already, also when it stays as it is: names that a file says after the API was read, and the address that it has got there since. */
@@ -696,6 +696,12 @@ function besides({ path, slug, categories, html }: OldArticle, all: Term[]): str
   return [...(own ? folders.flatMap((x) => (x === own ? [] : [`${path!.slice(0, -own.length - slug.length - 1)}${x}/${slug}`])) : []), ...parts];
 }
 
+/** What else led to an article that stays behind. */
+function namesBeside(m: Move, a: OldArticle): Behind {
+  const also = besides(a, m.about.blog.categories);
+  return { ...namesOf(m, a), ...(also.length ? { also } : {}) };
+}
+
 /** The articles that are to come as they are there now, whatever was changed here. */
 const replaced = ({ blog }: About, { replace }: Input): Set<string> | undefined => replace && new Set(replace.map((x) => pathOn(blog.home, x) ?? x));
 
@@ -710,7 +716,7 @@ async function articlesStep(m: Move, input: Input): Promise<object> {
     if (!ten && visits.left > 0) fail('import_closed', `${blog.home} does not give its articles any more.`, `Begin once more, with a key where its API is closed to visitors: ${sayCall('import.wordpress', { source: named(about) })}`, 'source');
     if (!ten) break;
     const behind = again ? [] : ten.filter((a) => staysBehind(about, a));
-    if (behind.length) await ctx.save(() => { for (const a of behind) { memory.set('left', a.id, { path: a.path, date: a.date }); count.add('leftOut', a.path ?? a.address); } });
+    if (behind.length) await ctx.save(() => { for (const a of behind) { memory.set('left', a.id, { path: a.path, date: a.date, ...namesBeside(m, a) }); count.add('leftOut', a.path ?? a.address); } });
     const todo: OldArticle[] = [];
     for (const a of ten) if (again ? a.path !== undefined && again.has(a.path) : !behind.includes(a)) {
       const is = again ? undefined : settled(m, 'article', a.id, a.mark);
@@ -718,9 +724,9 @@ async function articlesStep(m: Move, input: Input): Promise<object> {
     }
     done += ten.length - todo.length;
     await keepNames(m, ten);
-    // What kept one back before may do so no more; else it is noted again below.
+    // What kept one back before may do so no more; else it is noted again below. Its names go along.
     const noted = (again ? todo : ten.filter((a) => !behind.includes(a))).filter((a) => memory.get('left', a.id) || memory.get('refused', a.id));
-    if (noted.length) await ctx.save(() => { for (const a of noted) { memory.drop('left', a.id); memory.drop('refused', a.id); } });
+    if (noted.length) await ctx.save(() => { for (const a of noted) { a.formerSlugs = namesOf(m, a).formerSlugs ?? []; memory.drop('left', a.id); memory.drop('refused', a.id); } });
     const texts: (CleanText | No)[] = [];
     for (const a of todo) { texts.push(textOf(m, a)); await breath(); }
     const numbers = todo.flatMap((a, i) => { const x = texts[i]!; return [...(a.cover ? [a.cover] : []), ...(isNo(x) ? [] : x.pictures.flatMap((p) => p.id ?? []))]; });
@@ -732,7 +738,7 @@ async function articlesStep(m: Move, input: Input): Promise<object> {
       if (further && full()) break portions;
       const before = again ? undefined : await printedBefore(m, a, text, library);
       if (!no) try { do ready = await prepare(m, a, text as CleanText, library, input.pictures); while (!(await ctx.save(() => files.keep()))); } catch (e) { no = whyNot(m, e); }
-      if (no) { await refuse(m, 'article', a.id, { ...name, date: a.date, why: no.message, fix: `${no.fix} Else leave it out: "skip":[${a.id}] in the next call.`, ...(a.locked ? { locked: true } : {}) }); count.add('refused', ''); done++; continue; }
+      if (no) { await refuse(m, 'article', a.id, { ...name, date: a.date, why: no.message, fix: `${no.fix} Else leave it out: "skip":[${a.id}] in the next call.`, ...(a.locked ? { locked: true } : {}) }, namesBeside(m, a)); count.add('refused', ''); done++; continue; }
       // The next call goes on with this one.
       if (!ready) break portions;
       const now = before && await onlyFiles(m, a, before, ready.want), out = now === 'same' ? await related(m, a) : now ?? await store(m, 'article', a.id, a.mark, ready.want, ready.kept, !!again), left = leftOf(before ? memory.get<Kept>('article', a.id)! : ready.kept);
@@ -756,11 +762,12 @@ async function articlesStep(m: Move, input: Input): Promise<object> {
 
 /**
  * From the names that articles had before, unless an article has that name today, and from that of today where nothing here says it: the article at "/archives/14907" is called
- * "はじめに" there, and no slug can be. Below a date or another category they are found without a redirect of their own (UrlTable.near).
+ * "はじめに" there, and no slug can be. Below a date or another category they are found without a redirect of their own (UrlTable.near). `all`: the articles, each with its address
+ * here; one that stayed behind (`behind`) with the one that it has there.
  */
-function fromFormerNames({ memory }: Move, draft: SiteData, root: string, now: (x: Kept) => string | undefined): { from: string; to: string | undefined; auto: true }[] {
-  const today = articlesByName(draft.entries);
-  return [...memory.all<Kept>('article').values()].flatMap((x) => (now(x) === undefined ? [] : formerPaths({ ...x, formerSlugs: [...(x.formerSlugs ?? []), ...(x.slug ? [x.slug] : [])].filter((name) => !today.has(name)) }, root).map((from) => ({ from, to: now(x), auto: true as const }))));
+function fromFormerNames(all: [article: Partial<Kept>, to: string | undefined][], behind: Iterable<Behind>, draft: SiteData, root: string): { from: string; to: string; auto: true }[] {
+  const here = articlesByName(draft.entries), there = namesOfThose(behind);
+  return all.flatMap(([x, to]) => (to === undefined ? [] : formerPaths({ ...x, formerSlugs: [...(x.formerSlugs ?? []).filter((name) => !there.has(name)), ...(x.slug ? [x.slug] : [])].filter((name) => !here.has(name)) }, root).map((from) => ({ from, to, auto: true as const }))));
 }
 
 /** Makes a redirect. One that the website refuses is named and keeps nothing else back. `auto`: from a former address of an article to its present one. */
@@ -794,7 +801,11 @@ async function redirectsStep(m: Move): Promise<object> {
   const { list = '/' } = memory.get<Made>('blog', 'made') ?? {}, feed = [...table.feeds.values()].find((f) => f.type === 'article' && f.locale === L)?.path;
   const short = (name: string, id: string | number, to: string) => [{ from: below(`/?${name}=${id}`), to }];
   const now = (x: Kept) => table.pathOf('entry', x.entry), articles = memory.all<Kept>('article'), pages = new Set(blog.pages.map((p) => p.path)), years = yearsBelow(m.about, articles);
-  const rules: { from: string | undefined; to?: string; code?: number; auto?: boolean }[] = [
+  // An article that stayed behind is found under its other addresses as well, like there: they lead to the one that it had, and with that to whatever somebody says of it, before or after this.
+  const behind = [...stayedBehind(memory, new Set(draft.entries.map((e) => e.id)))].flatMap(([id, { path, ...x }]) => (path === undefined || serverAnswers(path) ? [] : [{ id, path, ...x }])), addresses = new Set(behind.map((x) => x.path));
+  // `waits`: it leads to an address of the old website at which nothing is so far.
+  const waiting = (rules: { from: string; to: string }[]) => rules.flatMap((x) => (serverAnswers(x.to) ? [] : [{ ...x, auto: true, waits: true }]));
+  const rules: { from: string | undefined; to?: string; code?: number; auto?: boolean; waits?: boolean }[] = [
     // Feed readers add "/feed" also to the page that lists the articles.
     ...(feed ? [plan.feed ?? below('/feed'), below('/feed'), ...(plan.list && plan.list !== '/' && readablePath(table.redirectOf(`${plan.list}/feed`)?.to ?? '') !== feed ? [`${plan.list}/feed`] : [])].flatMap((x) => [{ from: x, to: feed }, { from: `${x}/*`, to: feed }]) : []), { from: below('/comments/feed'), code: 410 },
     // Where readers found the feed before WordPress had addresses with words.
@@ -813,12 +824,13 @@ async function redirectsStep(m: Move): Promise<object> {
         // Below another category an address finds the article by its name, unless something else has that name too.
         ...(x.also ?? []).flatMap((from) => (readablePath(table.redirectOf(from)?.to ?? '') === to ? [] : [{ from, to }]))];
     }),
-    ...fromFormerNames(m, draft, below(''), now),
-    ...blog.categories.flatMap((t) => { const had = t.id ? memory.get<Kept>('category', t.slug) : undefined, to = had && now(had); return to === undefined ? [] : short('cat', t.id!, to); }),
+    ...behind.flatMap(({ id, path, also = [] }) => waiting([...short('p', id, path), ...also.filter((x) => x.startsWith(`${path}/`)).map((from) => ({ from, to: path }))])),
+    ...fromFormerNames([...[...articles.values()].map((x): [Kept, string | undefined] => [x, now(x)]), ...behind.map((x): [Partial<Kept>, string] => [{ ...x, paths: [x.path] }, x.path])], behind, draft, below('')),
+    ...blog.categories.flatMap((t) => { const had = memory.get<Kept>('category', t.slug), to = had && now(had); return !t.id ? [] : to === undefined ? waiting(short('cat', t.id, termPath(t, blog.categories, plan.category))) : short('cat', t.id, to); }),
     ...(['category', 'tag', 'author'] as const).flatMap((kind) => [...memory.all<Kept>(kind).values()].flatMap((x) => { const to = now(x); return to === undefined ? [] : (x.paths ?? []).map((from) => ({ from, to })); })),
     ...blog.tags.flatMap((t) => { const [same] = here(m, 'tag', t.slug) === undefined ? namedLike(m, t) : [], to = same && now(memory.get<Kept>('category', same.slug)!); return to === undefined ? [] : [{ from: termPath(t, blog.tags, plan.tag), to }]; }),
-    // The pages that are here by now, or whose old address somebody leads on: the short one goes wherever that goes.
-    ...blog.pages.flatMap((p) => { const hop = table.redirectOf(p.path); return table.route(p.path) || (hop && hop.named !== 'first') ? short('page_id', p.id, p.path) : []; }),
+    // The short address of a page goes wherever its own one goes, also when the page is made, or somebody leads that on, after this.
+    ...blog.pages.flatMap((p) => { const hop = table.redirectOf(p.path), rules = short('page_id', p.id, p.path); return table.route(p.path) || (hop && hop.named !== 'first') ? rules : waiting(rules); }),
     // WordPress had a list for each year and each month, also where all of its articles stayed behind.
     ...[...new Set(oldDays(memory, articles.values(), draft.entries).flatMap((x) => [x.slice(0, 4), x.slice(0, 7)]))].map((x) => ({ from: `${years}/${x.replace('-', '/')}`, to: list })),
   ];
@@ -826,13 +838,16 @@ async function redirectsStep(m: Move): Promise<object> {
   // Each of twenty thousand articles has one: a part at a time, so that nobody waits for all of them.
   for (let i = 0; i < rules.length; i += 500) {
     await breath();
-    await ctx.save(() => { for (const { from, to, code, auto } of rules.slice(i, i + 500)) {
-      // Where the old website has a page by now, nobody finds the article that was there before.
-      if (from === undefined || seen.has(from) || from === to || (!/\?|\/\*$/.test(from) && table.route(from)) || serverAnswers(from) || (auto && pages.has(from))) continue;
+    await ctx.save(() => { for (const { from, to, code, auto, waits } of rules.slice(i, i + 500)) {
+      // Where the old website has a page by now, or an article that stayed behind, nobody finds the article that was there before.
+      if (from === undefined || seen.has(from) || from === to || (!/\?|\/\*$/.test(from) && table.route(from)) || serverAnswers(from) || (auto && (pages.has(from) || addresses.has(from)))) continue;
       seen.add(from);
       const there = site.redirect(redirectStart(from)), at = to && !to.endsWith('/*') ? writtenPath(to, table.slash) : to;
       if (there) {
-        if (there.to !== (at ?? '')) kept.push(`${there.from} → ${there.to || 'gone'}`);
+        // The article has come after all, or has another address now.
+        if (there.to !== (at ?? '') && there.auto && from.includes('?')) site.putRedirect(ctx.actor.name, { ...there, to: at ?? '' });
+        // What somebody has said of a thing that is not here is meant so.
+        else if (there.to !== (at ?? '')) { if (!waits) kept.push(`${there.from} → ${there.to || 'gone'}`); }
         // One of an import that did not tell yet what it was made for.
         else if (auto && !there.auto) site.putRedirect(ctx.actor.name, { ...there, auto });
         continue;
@@ -934,7 +949,9 @@ async function linksStep(m: Move, input: Input): Promise<object> {
   }
 
   const moved = new Map(movedAway(memory, (id) => table.pathOf('entry', id)).map((x) => [x.path, x.now]));
-  const to = new Map<string, string | null>([...dead.keys()].flatMap((x): [string, string][] => { const there = shortAddress(x) ? table.redirectOf(x)?.to : moved.get(readablePath(x)); return there === undefined ? [] : [[x, readablePath(there)]]; }));
+  /** Where a short address leads, when something is there. */
+  const endOf = (x: string) => { const at = table.redirectOf(x)?.to; return at?.startsWith('/') ? (finds(at) ? readablePath(at) : undefined) : at; };
+  const to = new Map<string, string | null>([...dead.keys()].flatMap((x): [string, string][] => { const there = shortAddress(x) ? endOf(x) : moved.get(readablePath(x)); return there === undefined ? [] : [[x, there]]; }));
   // What did not answer the last time is asked once more.
   const asked = await visits.each([...dead.keys()].filter((x) => { const had = memory.get<KeptLink>('link', x); return !to.has(x) && !(had && (had.status === 200 || had.run === run.id)); }), async (x): Promise<[string, KeptLink] | undefined> => {
     const path = readablePath(x), a = await visits.get(shortAddress(x) ? new URL(x, blog.home).href : writtenOn(blog, path));

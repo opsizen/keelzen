@@ -1,5 +1,5 @@
 // One section of a page as plain fields: its texts, links and pictures in the order of the page. Its HTML is the second view.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Issue } from '../lib/issues';
 import { componentName, formName, idAsWords } from '../lib/own';
 import { siteHref } from '../lib/router';
@@ -8,12 +8,13 @@ import { sourcesOf, type Source, type Stored } from '../lib/sections';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
-import { Empty, ErrorBox, Icon, Loading, useLoad } from '../ui/kit';
+import { Empty, ErrorBox, Icon, useLoad } from '../ui/kit';
 import { LinkPick, type Target } from '../ui/LinkPick';
+import { onDemand, Part } from '../ui/Part';
 import { PictureInput } from '../ui/Pictures';
 import { Tile } from '../ui/parts';
 
-const CodeEditor = lazy(() => import('../ui/CodeEditor'));
+const CodeEditor = onDemand(() => import('../ui/CodeEditor'));
 
 /** What is typed in a section, over the version `base` of it. With `code` its HTML is open, else its fields. */
 export interface Work { base: Stored; edits: Record<string, string>; code?: string }
@@ -66,7 +67,7 @@ export function SectionPanel({ id, head, stored, work, readOnly, targets, error,
       {also.length > 0 && <p className="note"><Icon name="layers" /><span>{t('sections.also', { pages: also })}</span></p>}
       {notes.length > 0 && <div className={'note ' + (stops ? 'bad' : 'warn')}><Icon name="warn" /><Notes of={notes} here /></div>}
       {code !== undefined
-        ? <><Suspense fallback={<Loading />}><CodeEditor value={code} onChange={onCode} label={t('sections.htmlLabel')} readOnly={readOnly} /></Suspense><p className="hint"><code>{id}</code> {t('sections.help')}</p></>
+        ? <><Part><CodeEditor value={code} onChange={onCode} label={t('sections.htmlLabel')} readOnly={readOnly} /></Part><p className="hint"><code>{id}</code> {t('sections.help')}</p></>
         : (
           <div ref={box} className="stack fields" onFocus={(e) => onField((e.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key)} onBlur={() => onField(undefined)}>
             {groups.map((g, i) => <Group key={g.key} group={g} first={groups[i - 1]?.kind !== g.kind} edits={work?.edits ?? {}} targets={targets} readOnly={readOnly} set={onEdit} />)}

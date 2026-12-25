@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import { createSite } from '../src/commands/site.js';
 import { execute } from '../src/commands/index.js';
+import { cssForFrames } from '../src/core/frames.js';
 import { siteMedia } from '../src/core/media.js';
 import { previewMedia } from '../src/render/preview-media.js';
 import { ADMIN, makeEnv, whenMade, type Env } from './helpers.js';
@@ -144,6 +145,11 @@ describe('previewMedia', () => {
 });
 
 describe('a frame of another website', () => {
+  it('has the rules for frames in a preview, wherever they stand in the stylesheet, and none for a name that only looks like it', () => {
+    for (const css of ['@{}', '@.wide{}', '@#map[src]{}', 'IFRAME{}', '@ @{}', '@+@{}', 'a,@,.x>@,b{}', '.a:has(@){}', '/* c */@{}', '}\n@:hover{}']) expect(cssForFrames(css.replaceAll('@', 'iframe')), css).toBe(css.replace(/@|IFRAME/g, ':is(iframe,kz-frame)'));
+    for (const css of ['.iframe{}', '#iframe{}', 'my-iframe{}', '.x_iframe{}', 'iframe-box{}', 'iframes{}', 'a{background:url(/media/iframe/iframe.png)}']) expect(cssForFrames(css), css).toBe(css);
+  });
+
   it('says in a preview what it is, with the size of the frame, and opens by itself from a tab; visitors get the frame', async () => {
     env = await makeEnv();
     const video = '<iframe class="film" src="https://www.video.example/embed/7?a=1&amp;b=2" title="How we work" width="560" height="50%" allowfullscreen=""></iframe>';

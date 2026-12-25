@@ -55,7 +55,7 @@ function endOf(text: string, from: number): number {
 }
 /**
  * A text for agents as somebody needs it here: redirects.set {"from":"/a","code":410} → keelzen cmd redirects.set from=/a code:=410, on a line of its own, so that
- * nobody copies the full stop of the sentence with it; options instead of the fields of import.wordpress; and without the names of the fields of an answer.
+ * nobody copies the full stop of the sentence with it; options instead of the fields of a whole import.wordpress; and without the names of the fields of an answer.
  * `more`: options that each command needs. `about`: what stands before the text and is no part of it.
  */
 export function typed(text: string, more = '', about = ''): string {
@@ -67,7 +67,7 @@ export function typed(text: string, more = '', about = ''): string {
     if (!calls.has(shown(text.slice(index, end)))) continue;
     const input = JSON.parse(text.slice(from, end));
     say(text.slice(at, index));
-    lines.push(`${margin}    ${name === 'import.wordpress ' && input.source?.url ? `keelzen import wordpress ${addressWord(input.source.url)}${more}` : [`keelzen cmd ${name.trim()}${more}`, ...words(input)].join(' ')}`);
+    lines.push(`${margin}    ${name === 'import.wordpress ' && input.source?.url && !input.step ? `keelzen import wordpress ${addressWord(input.source.url)}${more}` : [`keelzen cmd ${name.trim()}${more}`, ...words(input)].join(' ')}`);
     at = end;
   }
   say(text.slice(at));

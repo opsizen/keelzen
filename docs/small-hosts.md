@@ -86,6 +86,9 @@ host calls persistent. Without one, every deploy deletes your site.
 
 ## Upgrade
 
+Save what is open in the admin before you begin, and reload its open tabs at the end: one of 1.0.5 or older goes blank when it needs a file
+that is gone, and loses what was not saved.
+
 1. Make a [backup](#backup) and stop the application.
 2. In the folder `keelzen` delete `dist`, `admin`, `assets`, `docs` and `scripts`. **Do not delete the data**: if there is a folder
    `.data` in `keelzen`, move it out first, as above.

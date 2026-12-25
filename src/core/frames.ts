@@ -8,7 +8,7 @@ export const FRAME_CSS = ':where(kz-frame){display:block;overflow:hidden;width:v
   + 'kz-frame>span{box-sizing:border-box;display:grid;place-content:safe center;justify-items:center;height:100%;padding:.75rem 1.25rem;border:1px solid var(--kz-border);border-radius:inherit;background:var(--kz-surface-alt);color:var(--kz-muted);font-size:var(--kz-fs-s);line-height:1.4;text-align:center}'
   + 'kz-frame b{color:var(--kz-ink)}kz-frame a{padding:.6rem;color:var(--kz-accent-text)}';
 /** A stylesheet in which the rules for frames hold for what stands in their place, with the same weight. A class or a file can have that name too. */
-export const cssForFrames = (css: string): string => css.replace(/(?<![\w.#-]|[^*]\/)iframe(?![\w-])/gi, ':is(iframe,kz-frame)');
+export const cssForFrames = (css: string): string => css.replace(/iframe(?![\w-])/gi, (name, at: number) => (/(?:[\w.#-]|[^*]\/)$/.test(css.slice(Math.max(0, at - 2), at)) ? name : ':is(iframe,kz-frame)'));
 
 /**
  * `attrs`: those in the tag of the frame. `alone`: the address that shows it by itself, for a preview that is no frame itself; the link opens it in the same

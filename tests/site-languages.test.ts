@@ -424,8 +424,9 @@ describe('each address and each link names its page, whatever the languages beco
     await env.ok('publish');
     await env.ok('site.update', { patch: { locales: ['vi', 'en'] } });
     await env.ok('publish');
-    // "/about" is the Vietnamese page now.
-    expect(await lead('/about', '/about-us', '/vi/gioi-thieu')).toEqual([200, '/en/about-us', '/about']);
+    // "/about" is the Vietnamese page now. Browsers may remember that it led away, so its former address shows it too.
+    expect(await lead('/about', '/about-us', '/vi/gioi-thieu')).toEqual([200, '/en/about-us', 200]);
+    expect(await (await env.get('/vi/gioi-thieu')).text()).toBe(await (await env.get('/about')).text());
     expect(site().section('about-1')).toContain('<a href="/en/about-us">About</a> <a href="/about/?a=1#gio">Giới thiệu</a>');
   });
 

@@ -1,6 +1,6 @@
 // The frame of every screen: the menu at the side, the bar at the top, and on a phone the bar at the bottom. `Shell` is the one of a site, with
 // its state and the way to the live page; `InstanceShell` the one of the installation, with its websites and people.
-import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { mainDomain } from '../../../src/core/domain';
 import { siteMedia } from '../../../src/core/media';
 import { domainOf, liveUrl } from '../lib/address';
@@ -13,12 +13,13 @@ import { href, mayLeave, siteHref, useRoute } from '../lib/router';
 import { saveTheme, theme, type Theme } from '../lib/theme';
 import { useI18n, useT } from '../i18n';
 import { Foot, Icon, LangSelect, Logo, UnderHead, UnsavedIn, useOpenDialog } from '../ui/kit';
+import { onDemand, Part } from '../ui/Part';
 import { Drop, Face, Pic } from '../ui/parts';
 import { ChangesPanel } from './Changes';
 import { StateControl } from './State';
 
-const Palette = lazy(() => import('../screens/Palette'));
-const Account = lazy(() => import('../screens/Account'));
+const Palette = onDemand(() => import('../screens/Palette'));
+const Account = onDemand(() => import('../screens/Account'));
 
 function useNav() {
   const s = useSession();
@@ -133,8 +134,8 @@ function Frame({ head, menu, group, title, of, actions, dock, sheets, children }
       </div>
       <div className="dock">{dock({ sheet, open: (id) => setSheet((x) => (x === id ? null : id)) })}</div>
       {sheet && <Sheet onClose={() => setSheet(null)}>{sheets[sheet]}{sheet === 'more' && <div className="sheet-me"><MeMenu onAccount={() => { setSheet(null); setAccount(true); }} /></div>}</Sheet>}
-      {account && <Suspense fallback={null}><Account onClose={() => setAccount(false)} /></Suspense>}
-      {search && <Suspense fallback={null}><Palette site={ctx?.slug} types={ctx?.types} onClose={() => setSearch(false)} onAccount={s.me.email ? () => setAccount(true) : undefined} /></Suspense>}
+      {account && <Part onClose={() => setAccount(false)}><Account onClose={() => setAccount(false)} /></Part>}
+      {search && <Part onClose={() => setSearch(false)}><Palette site={ctx?.slug} types={ctx?.types} onClose={() => setSearch(false)} onAccount={s.me.email ? () => setAccount(true) : undefined} /></Part>}
     </div>
   );
 }

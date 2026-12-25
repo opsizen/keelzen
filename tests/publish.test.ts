@@ -403,7 +403,7 @@ describe('redirects', () => {
     expect((await env.ok('publish', {})).redirectsAdded).toMatchObject([{ from: '/about', to: '/team' }]);
   });
 
-  it('manual redirects; trailing slash goes to the canonical path; unknown paths 404', async () => {
+  it('manual redirects; a slash at the end shows the same page; unknown paths 404', async () => {
     env = await makeEnv();
     await env.ok('pages.create', { slug: 'about', title: 'About' });
     await env.ok('redirects.set', { from: '/old-about', to: '/about' });
@@ -412,8 +412,8 @@ describe('redirects', () => {
     expect(r.status).toBe(301);
     expect(r.headers.get('location')).toBe('/about');
     const t = await env.get('/about/');
-    expect(t.status).toBe(301);
-    expect(t.headers.get('location')).toBe('/about');
+    expect(t.status).toBe(200);
+    expect(await t.text()).toBe(await (await env.get('/about')).text());
     expect((await env.get('/nope')).status).toBe(404);
   });
 

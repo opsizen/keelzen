@@ -205,8 +205,9 @@ An article uses its cover. Without any of these a page shows its first picture t
 You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the page,
 and what you do not touch stays as it is. The second view has the HTML. Beside it you see the page with its drafts; **As a
 visitor** above it leaves them out and shows what a publish makes public. On the screen **Blog** you set up a blog, write articles with
-headings, lists, tables, links, pictures and videos, save them or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not
-save is not lost by accident: the admin asks before you leave a form or close a dialog. When somebody else saved the
+headings, lists, tables, links, pictures and videos, save them or publish them ([docs/blog.md](docs/blog.md)). The admin asks before
+you leave a form or close a dialog with text that you did not save, and a tab that was open during an upgrade keeps such text and
+says when you have to reload it. When somebody else saved the
 same section, page, article or settings while you were writing, the admin never replaces their version unasked. A publish takes the whole draft
 live, so the admin first lists everything else that is waiting. Only what the list shows goes live: when somebody saves something while
 you look at it, in the admin, through an agent or in the shell, nothing is published yet, and you get the fresh list with that change

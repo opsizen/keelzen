@@ -3,7 +3,7 @@
 // A screen with unsaved text sets a guard; the address then changes only after the person agreed to leave.
 // Each step in the history of the tab carries its number, so a new step, which has none yet, can be told from Back and Forward, and the way
 // back to the open screen leaves no second copy of it behind.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export interface Route { parts: string[]; query: URLSearchParams }
 
@@ -26,6 +26,9 @@ export const go = (to: string) => { if (location.hash !== to) location.hash = to
 interface Guard { ask: () => Promise<boolean>; keeps?: (to: string) => boolean }
 /** One for each form with unsaved text that is open; the last one lies on top, like a dialog over a page. */
 let guards: Guard[] = [];
+/** Who shows whether something is not saved (useHasUnsaved). */
+const watching = new Set<() => void>();
+const guard = (now: Guard[]) => { guards = now; for (const f of watching) f(); };
 let asking = false;
 let shown = location.hash;
 const numberOf = (): number | undefined => (history.state as { step?: number } | null)?.step;
@@ -39,12 +42,15 @@ const show = (hash: string) => { shown = hash; for (const f of listeners) f(); }
 /** Ask before the address changes. Returns the function that removes the guard. */
 export function setGuard(ask: Guard['ask'], keeps?: Guard['keeps']): () => void {
   const g = { ask, keeps };
-  guards.push(g);
-  return () => { guards = guards.filter((x) => x !== g); };
+  guard([...guards, g]);
+  return () => guard(guards.filter((x) => x !== g));
 }
 
 /** Whether a form with unsaved text is open. */
 export const hasUnsaved = () => guards.length > 0;
+const watch = (f: () => void) => { watching.add(f); return () => { watching.delete(f); }; };
+/** The same for what is drawn: it changes with the first letter, and again once everything is saved. */
+export const useHasUnsaved = () => useSyncExternalStore(watch, hasUnsaved);
 
 /** True when nothing is unsaved, or the person agreed to lose it. */
 export async function mayLeave(): Promise<boolean> {
@@ -54,9 +60,22 @@ export async function mayLeave(): Promise<boolean> {
   asking = true;
   try {
     const ok = await top.ask();
-    if (ok) guards = [];
+    if (ok) guard([]);
     return ok;
   } finally { asking = false; }
+}
+
+/** The person has just agreed to lose what is not saved: the forms do not let the browser ask the same once more. */
+let agreed = false;
+// Here, before any form: Chromium calls the listeners of this event in the order in which they came, also one with `capture`.
+window.addEventListener('beforeunload', (e) => { if (agreed) e.stopImmediatePropagation(); agreed = false; });
+
+/** Loads the whole page again, once the person agreed to lose what is not saved. */
+export async function reload(): Promise<void> {
+  const asks = hasUnsaved();
+  if (!(await mayLeave())) return;
+  agreed = asks;
+  location.reload();
 }
 
 /** Where somebody wanted to go from a screen with unsaved text, until the address is that of the screen again and the question can come. */
@@ -93,7 +112,7 @@ async function leaveFor({ to, had }: NonNullable<typeof wish>) {
 
 /** Open another screen after the work of this one is stored: there is nothing left to ask. */
 export function goSaved(to: string) {
-  guards = [];
+  guard([]);
   go(to);
 }
 

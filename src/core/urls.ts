@@ -14,8 +14,11 @@ export type RouteKind = 'page' | 'entry';
 export type Part = 'page' | 'article' | 'category' | 'tag' | 'author' | 'item';
 /** `names`: what the last part of an address says that stands for it (UrlTable.near). */
 export interface Route { kind: RouteKind; is: Part; id: string; locale: string; path: string; group: string; title: string; names: string[] }
-/** A page or an entry by one of its names. `path`: its address, or for a name that an article had before (`former`) the one from which a redirect leads to it. */
-interface Named { page: Route; path: string; former: boolean }
+/**
+ * A page or an entry by one of its names, or, without a `page`, an article of a former website that is not here. `at`: its address. `was`: 0 for a name that it has here today, 1 for the one
+ * that such an article had there, 2 for one before that; `path` is then the address from which a redirect leads to it.
+ */
+interface Named { page?: Route; at: string; path: string; was: 0 | 1 | 2 }
 
 export const localePrefix = (locale: string, def: string) => (locale === def ? '' : '/' + locale);
 
@@ -270,9 +273,9 @@ export class UrlTable {
    * The address with a page or a redirect that one with neither stands for. WordPress answers in capital letters too, with one of its ENDINGS (`off`) behind it, and with
    * "/index.php" before it, which can be a part of the address here too. And it finds an article by the last part alone, so links from outside have its date before that, a
    * former category or nothing at all. Of several with that name the one goes first that the address itself says: a category in "/category/guides", and in "/guides" where
-   * articles stand below their categories; an article below a date. Then a page, an article or a product, also an article that had the name before, then a category, then a
-   * tag or an author. Of those the one with the same part before the name, who has the name today, and the language that the address starts with; between two that are left
-   * nothing is guessed. A day is no name, but goes where its month leads. `ends`: how many endings can still be taken off; "/page/2/amp" has two. `named`: nothing but the
+   * articles stand below their categories; an article below a date. Then a page, an article or a product, also an article that had the name before or stayed behind (named), then a
+   * category, then a tag or an author. Of those the one with the same part before the name, who has the name today, and the language that the address starts with; between two that are
+   * left nothing is guessed. A day is no name, but goes where its month leads. `ends`: how many endings can still be taken off; "/page/2/amp" has two. `named`: nothing but the
    * name has told it.
    */
   private near(path: string, ends = 2): { path: string; off?: string; named?: true } | undefined {
@@ -289,9 +292,9 @@ export class UrlTable {
     const name = lastPart(small), above = small.slice(0, -name.length - 1), all = (isName(name) && this.named().get(name)) || [];
     const folder = above.split('/').map((x) => this.folders.get(x)).find((x) => x), alone = !folder && this.categoriesAt.has(above);
     const said: Part[] = folder ? [folder, 'category', 'tag', 'author'] : alone ? ['category'] : DATED.test(small) ? ['article'] : [];
-    const rank = ({ page: { is, locale }, path: at, former }: Named) => {
-      const first = said.indexOf(is), place = first >= 0 ? first : is === 'category' ? 5 : is === 'tag' || is === 'author' ? 6 : alone && former ? 7 : 4;
-      return Number(`${place}${at.toLowerCase().endsWith(`/${lastPart(above)}/${name}`) ? 0 : 1}${former ? 1 : 0}${locale === this.defaultLocale ? 1 : small.startsWith(`/${locale.toLowerCase()}/`) ? 0 : 2}`);
+    const rank = ({ page, path: at, was }: Named) => {
+      const is = page?.is ?? 'article', locale = page?.locale ?? this.defaultLocale, first = said.indexOf(is), place = first >= 0 ? first : is === 'category' ? 5 : is === 'tag' || is === 'author' ? 6 : alone && was === 2 ? 7 : 4;
+      return Number(`${place}${at.toLowerCase().endsWith(`/${lastPart(above)}/${name}`) ? 0 : 1}${was}${locale === this.defaultLocale ? 1 : small.startsWith(`/${locale.toLowerCase()}/`) ? 0 : 2}`);
     };
     const [first, second] = [...all].sort((a, b) => rank(a) - rank(b));
     if (first && (!second || rank(first) < rank(second))) return { path: first.path, named: true };
@@ -302,24 +305,38 @@ export class UrlTable {
    * one of its former names on an imported website, says that it was there. What somebody leads on by hand counts for that address alone, and so does what a page was called:
    * after "/spring/registration" nobody knows what "/autumn/registration" was. "index.php" and the ENDINGS are names of nothing. Nor is a number with something before it: an
    * address like "/archives/14907" ends with the number of the article.
+   * An article that stayed behind on a former website has its names too, as soon as somebody has said what becomes of its address: that it is gone, or where to go instead. Its short
+   * address, "/?p=14907", leads to that one, which tells that it was an article. Until then, and where an article here has the name today, nothing speaks for it.
    */
   private named(): Map<string, Named[]> {
     if (this.names) return this.names;
-    const names = (this.names = new Map<string, Named[]>()), add = (name: string, x: Named) => { const all = names.get(name.toLowerCase()); if (!all) names.set(name.toLowerCase(), [x]); else if (all.every((y) => y.page !== x.page)) all.push(x); };
-    for (const page of this.byPath.values()) for (const name of page.names) add(name, { page, path: page.path, former: false });
+    const names = (this.names = new Map<string, Named[]>()), add = (name: string, x: Named) => { const all = names.get(name.toLowerCase()); if (!all) names.set(name.toLowerCase(), [x]); else if (all.every((y) => y.at !== x.at)) all.push(x); };
+    for (const page of this.byPath.values()) for (const name of page.names) add(name, { page, at: page.path, path: page.path, was: 0 });
+    const behind = new Set<string>();
+    for (const [path, { to }] of this.redirects) {
+      const at = /\?p=\d+$/.test(path) ? this.inside(to)?.path : undefined;
+      if (at === undefined || behind.has(at) || this.has(at, false) || !this.isSaid(at)) continue;
+      behind.add(at);
+      for (const name of namesIn(at)) if (!names.get(name.toLowerCase())?.some((x) => x.page?.is === 'article')) add(name, { at, path: at, was: 1 });
+    }
     for (const [path, { to, auto }] of this.redirects) {
-      const name = lastPart(path), page = auto && to && !/[?*]|\/index\.\w+$/i.test(path) && !ENDING.test(path) && (/\D/.test(name) || path === `/${name}`) ? this.byPath.get(this.inside(to)?.path ?? '') : undefined;
-      if (page?.is === 'article') add(name, { page, path, former: true });
+      const name = lastPart(path), at = (auto && to && !/[?*]|\/index\.\w+$/i.test(path) && !ENDING.test(path) && (/\D/.test(name) || path === `/${name}`) && this.inside(to)?.path) || '', page = this.byPath.get(at);
+      if (page?.is === 'article' || behind.has(at)) add(name, { ...(page ? { page } : {}), at, path, was: 2 });
     }
     const articles = [...this.byPath.values()].filter((r) => r.is === 'article'), tops = articles.flatMap(({ path }) => {
       const parts = path.split('/').slice(0, -1), at = (n: number) => parts.slice(0, n).join('/');
       let n = parts.length;
       // A page above the articles, like the list of the blog, is no category, also when one has its name.
-      while (n > 1 && names.get(parts[n - 1]!.toLowerCase())?.some((x) => x.page.is === 'category') && this.byPath.get(at(n))?.is !== 'page') n--;
+      while (n > 1 && names.get(parts[n - 1]!.toLowerCase())?.some((x) => x.page?.is === 'category') && this.byPath.get(at(n))?.is !== 'page') n--;
       return n < parts.length ? [at(n).toLowerCase()] : [];
     });
     if (tops.length * 2 > articles.length) this.categoriesAt = new Set(tops);
     return names;
+  }
+  /** Whether a redirect says what becomes of an address without a page: that it is gone, or another one, which is there and need not be guessed by its name. */
+  private isSaid(path: string): boolean {
+    const rule = this.ruleOf(path), hop = rule && this.follow(rule, path), end = hop?.to === undefined ? undefined : this.inside(hop.to);
+    return !!hop && !hop.named && (!end || this.has(end.path) || (end.path.startsWith(MEDIA) && this.media.has(end.path.slice(MEDIA.length))));
   }
   /** What stands at the address of a page with an ending behind it: the further page of its list or the feed of its blog, when there is one, else the page itself. */
   private within(path: string, off: string): string {
@@ -327,6 +344,15 @@ export class UrlTable {
     if (r && n > 1 && n <= this.pagesOf(r)) return pagedPath(path, n);
     const home = r && path === normPath(localePrefix(r.locale, this.defaultLocale));
     return (r && off === '/feed' && [...this.feeds.values()].find((f) => f.page === r || (home && f.locale === r.locale))?.path) || path;
+  }
+  /**
+   * The page to show at the address of a request itself, in place of leading there (`to`): one that was away from its own address for a time, and is back. Browsers may have kept the redirect
+   * from that time for good. They go from the page's address to another one, whichever it had by then, and led back from there they would go in a circle.
+   * What leads to a part of the page, like "/prices#fees", goes on doing so, unless it is where that redirect leads now.
+   */
+  backAt(asked: string, to: string): Route | undefined {
+    const at = this.inside(to), page = at && this.byPath.get(at.path), away = page && this.redirects.get(page.path);
+    return away?.to && (away.code === 301 || away.code === 308) && (!at!.rest || startOf(away.to) === startOf(asked)) ? page : undefined;
   }
   /** The address of a page or entry as visitors get it; undefined when it has none. */
   hrefOf(kind: RouteKind, id: string): string | undefined {
@@ -342,10 +368,13 @@ export class UrlTable {
     this.redirects.set(from, r);
     if (from.endsWith('/*')) this.deepest = Math.max(this.deepest, from.split('/').length - 1);
   }
-  /** The short address in a request, "/?p=14907", also with more behind the "?", when it has a redirect. */
+  /**
+   * The start of the redirect for the short address in a request, "/?p=14907", also with more behind the "?"; undefined when it has none. WordPress counts articles and pages in one
+   * row and opens either of them by p and by page_id, so the redirect of the one is that of the other too.
+   */
   shortIn(asked: string): string | undefined {
     const [, path, all] = /^([^?#]*)\?([^#]*)/.exec(asked) ?? [];
-    return all?.split('&').map((x) => shortAddress(`${path}?${x}`)).find((x) => x && this.redirects.has(x));
+    return all?.split('&').flatMap((x) => { const at = shortAddress(`${path}?${x}`); return at ? [at, at.replace(/\?(?:p|page_id)=/, (name) => (name === '?p=' ? '?page_id=' : '?p='))] : []; }).find((x) => this.redirects.has(x));
   }
   /**
    * The redirect for a path: that of this address, else that of the longest folder around it; "/old/*" is also for /old. As with the address itself, a folder gives way
@@ -388,7 +417,7 @@ export class UrlTable {
       } else {
         if (met.includes(rule)) return null;
         met.push(rule);
-        if (rule.code === 410) return { rule: met[0], code: 410 };
+        if (rule.code === 410) return { rule: met[0], ...(named ? { named } : {}), code: 410 };
         const carried = rule.from.endsWith('/*') && rule.to.endsWith('/*'), asked = path;
         to = carried ? rule.to.slice(0, -2) + path.slice(startOf(rule.from).length - 2) + end || '/' : rule.to;
         const short = this.shortIn(to), at = short ? { start: '', path: short, rest: '' } : this.inside(to);

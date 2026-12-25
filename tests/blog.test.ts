@@ -634,8 +634,7 @@ describe('pages of a list', () => {
     expect(p3).not.toContain('rel="next"');
     expect(p3).toContain('<span aria-current="page">3</span>');
     expect(await text('/sitemap.xml')).not.toContain('/page/');
-    const slash = await env.get('/blog/page/2/');
-    expect([slash.status, slash.headers.get('location')]).toEqual([301, '/blog/page/2']);
+    expect(await text('/blog/page/2/')).toBe(p2);
   });
 
   it('validate accepts links to existing pages and the feed, and reports others', async () => {

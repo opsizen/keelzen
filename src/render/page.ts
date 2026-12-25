@@ -39,8 +39,8 @@ export interface RenderOpts {
 }
 
 export type RenderResult =
-  /** `pages`: how many pages the lists on it have (1 without paging). */
-  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; route: Route | null; pages: number }
+  /** `pages`: how many pages the lists on it have (1 without paging). `own`: its own address, where it is shown at another one (UrlTable.backAt). */
+  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; route: Route | null; pages: number; own?: string }
   /** A feed. */
   | { type: 'file'; status: 200; body: string; contentType: string }
   /** What stood behind the "?" of the request goes along, which whoever answers it adds. */
@@ -338,21 +338,23 @@ export function* everyPage(d: SiteData, opts: RenderOpts): Generator<RenderResul
 
 /**
  * Resolve and render a request path: route, further page of a list or feed → 200, or 301 to the way the site writes its address; a redirect, or an address that stands
- * for one page (UrlTable.near) → where it leads, or 410 when the redirect says that the address is gone; else 404. `rawPath` can also be a short address, "/?p=14907".
+ * for one page (UrlTable.near) → where it leads, or the page itself (UrlTable.backAt), or 410 when the redirect says that the address is gone; else 404. `rawPath` can also
+ * be a short address, "/?p=14907".
  */
 export function renderPath(d: SiteData, rawPath: string, opts: RenderOpts): RenderResult {
   const table = urlTableOf(d, !!opts.preview);
   const path = readablePath(rawPath);
   if (!table.shortIn(rawPath) && table.has(path)) {
-    // Where addresses end with a slash, one without it shows the page too, and its canonical link has the slash. Releases that did not know the setting led "/about/" to "/about",
+    const route = table.route(path), feed = route ? undefined : table.feeds.get(path), own = writtenPath(path);
+    // With a slash at its end and without, an address shows the same page, whose canonical link has the form of the site. Many a former website led one of the two to the other,
     // which browsers keep for good: led back from there, they would go in a circle.
-    if (![table.href(path), writtenPath(path)].some((x) => askedAs(rawPath, x))) return { type: 'redirect', status: 301, location: table.href(path) };
-    const route = table.route(path), feed = table.feeds.get(path);
-    if (!route && feed) return { type: 'file', status: 200, body: feedXml(d, table, feed, opts.origin), contentType: 'application/rss+xml; charset=utf-8' };
+    if (!(feed || path === '/' ? [own] : [own, `${own}/`]).some((x) => askedAs(rawPath, x))) return { type: 'redirect', status: 301, location: table.href(path) };
+    if (feed) return { type: 'file', status: 200, body: feedXml(d, table, feed, opts.origin), contentType: 'application/rss+xml; charset=utf-8' };
     const { base, n } = (!route && parsePaged(path)) || { base: path, n: 1 };
     return renderRoute(d, table, table.route(base)!, opts, n);
   }
-  const hop = table.redirectOf(rawPath);
+  const hop = table.redirectOf(rawPath), back = hop?.to === undefined ? undefined : table.backAt(rawPath, hop.to);
+  if (back) return { ...renderRoute(d, table, back, opts), own: hop!.to! };
   if (hop?.to !== undefined) return { type: 'redirect', status: hop.code, location: hop.to };
   return renderNotFound(d, table, path, opts, hop ? 410 : 404);
 }

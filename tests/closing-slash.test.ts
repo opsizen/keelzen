@@ -51,7 +51,7 @@ describe('with the slash at the end', () => {
     expect((await get('/about/')).html).toContain('name="_kz_page" value="/about/"');
   });
 
-  // Releases before this setting led "/about/" to "/about" and did not say for how long, so browsers keep that for good. Led back there, such a visitor would go in a circle.
+  // Many a website led one of the two forms to the other and did not say for how long, so browsers keep that for good. Led back there, such a visitor would go in a circle.
   it('an address without it shows the same page, which names the one with it as its own', async () => {
     await start();
     for (const at of ['/about', '/about/team', '/ja', '/blog', '/blog/page/2', '/blog/article-1', '/blog/category/news', encodeURI('/old/ガイド/last'), encodeURI('/ja/ガイド/最初')]) {
@@ -71,7 +71,7 @@ describe('with the slash at the end', () => {
 
   it('leads everything else there in one step, with its query, and finds nothing where nothing is', async () => {
     await start();
-    for (const [from, to] of [['//about//', '/about/'], ['//about', '/about/'], ['/About', '/about/'], ['/x/article-1', '/blog/article-1/'], [encodeURI('/JA/ガイド/最初'), encodeURI('/ja/ガイド/最初/')], ['/blog/feed.xml/', '/blog/feed.xml'], [encodeURI('/old/ガイド/first.html/'), encodeURI('/old/ガイド/first.html')]])
+    for (const [from, to] of [['//about//', '/about/'], ['//about', '/about/'], ['/About', '/about/'], ['/x/article-1', '/blog/article-1/'], [encodeURI('/JA/ガイド/最初'), encodeURI('/ja/ガイド/最初/')], ['/blog/feed.xml/', '/blog/feed.xml']])
       for (const query of ['', '?utm_source=x&b=%2F']) expect(await answer(from! + query), from).toEqual([301, to! + query]);
     for (const at of ['/nothing', '/nothing/', '/nothing/page/9/']) expect(await answer(at), at).toEqual([404, null]);
     for (const at of ['/blog/page/9', '/blog/page/9/']) expect(await answer(at), at).toEqual([301, '/blog/']);
@@ -99,10 +99,20 @@ describe('with the slash at the end', () => {
   });
 });
 
-it('without the setting everything is as before, only that the query goes along here too', async () => {
+it('without the setting an address with it shows the same page as well, which names the one without it as its own', async () => {
   await start({});
-  expect(await answer('/about/')).toEqual([301, '/about']);
-  expect(await answer('/about/?utm_source=x&b=%2F')).toEqual([301, '/about?utm_source=x&b=%2F']);
+  const own = ['/about', '/about/team', '/ja', '/blog', '/blog/page/2', '/blog/article-1', '/blog/category/news', '/old/ガイド/last', '/old/ガイド/first.html', '/ja/ガイド/最初'].map((x) => encodeURI(x));
+  for (const at of own) {
+    const { status, html } = await get(`${at}/?utm_source=x`);
+    expect([at, status]).toEqual([at, 200]);
+    expect(html, at).toBe((await get(at)).html);
+    for (const x of ['<link rel="canonical" href', 'property="og:url" content']) expect(html, at).toContain(`${x}="https://demo.test${at}"`);
+  }
+  // Nothing that the site writes has it.
+  const locs = [...(await get('/sitemap.xml')).html.matchAll(/<loc>https:\/\/demo\.test([^<]*)</g)].map((m) => m[1]!);
+  expect(locs).toEqual(expect.arrayContaining(own.filter((x) => !x.includes('/page/'))));
+  expect([...locs, ...inside((await get('/blog/')).html), ...inside((await get('/blog/feed.xml')).html), ...inside((await get('/llms.txt')).html)].filter((x) => x !== '/' && x.endsWith('/') && x !== '/about/team/')).toEqual([]);
+  for (const [from, to] of [['//about/', '/about'], ['/About/', '/about'], ['/x/article-1/', '/blog/article-1'], ['/blog/feed.xml/', '/blog/feed.xml'], ['/index.php/about/', '/about']]) expect(await answer(`${from}?utm_source=x&b=%2F`), from).toEqual([301, `${to}?utm_source=x&b=%2F`]);
   const { html } = await get('/about/team');
   expect(html).toContain('<link rel="canonical" href="https://demo.test/about/team">');
   // What somebody wrote stays as it was written.

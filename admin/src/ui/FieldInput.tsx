@@ -1,15 +1,16 @@
 // The input for one field of an entry, by the type that the field has. The form of articles and the form of every other list use it.
-import { lazy, Suspense, useState, type InputHTMLAttributes } from 'react';
+import { useState, type InputHTMLAttributes } from 'react';
 import { siteMedia } from '../../../src/core/media';
 import { useSiteFmt } from '../lib/fmt';
 import { useSite } from '../lib/session';
 import { coerceField, loc, type TypeField } from '../screens/shared';
 import { DateInput } from './DateInput';
-import { Field, FieldGroup, Loading } from './kit';
+import { Field, FieldGroup } from './kit';
+import { onDemand, Part } from './Part';
 import { PictureInput } from './Pictures';
 import { RefPicker } from './RefPicker';
 
-const BodyEditor = lazy(() => import('./BodyEditor'));
+const BodyEditor = onDemand(() => import('./BodyEditor'));
 
 /** What was typed as a price, as the text of a number where it is one: "15,50" is 15.5. */
 const numberText = (s: string) => String(coerceField({ name: '', label: '', type: 'money' }, s) ?? '');
@@ -28,7 +29,7 @@ export function FieldInput({ field: f, label: name = f.label, value: v, onChange
   const text = String(v ?? '');
   const on = (e: { target: { value: string } }) => onChange(e.target.value);
   switch (f.type) {
-    case 'richtext': return <FieldGroup label={label} error={error}><Suspense fallback={<Loading />}><BodyEditor key={version} value={text} onChange={onChange} label={label} locale={locale} readOnly={readOnly} /></Suspense></FieldGroup>;
+    case 'richtext': return <FieldGroup label={label} error={error}><Part><BodyEditor key={version} value={text} onChange={onChange} label={label} locale={locale} readOnly={readOnly} /></Part></FieldGroup>;
     case 'image': return <FieldGroup label={label} error={error}>{big && text && <span className="mid cover"><img src={siteMedia(text, site.slug)} alt="" /></span>}<PictureInput value={text} label={label} readOnly={readOnly} onChange={onChange} /></FieldGroup>;
     case 'ref': return <FieldGroup label={label} error={error}><RefPicker field={f} label={label} locale={locale} readOnly={readOnly} below={below} value={v as string[]} onChange={onChange} /></FieldGroup>;
     case 'bool': return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => onChange(e.target.checked)} />{label}</label>;

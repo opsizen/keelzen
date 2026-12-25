@@ -239,13 +239,16 @@ An agent calls `import_check`. Keelzen reads all sitemaps of the old website and
 - **elsewhere**: it leads to something else than what stood there. Mostly a redirect of yours for a whole folder, like `/2019/*`, takes articles away that
   are here: take it out, and they are found by their names. Or an old page is not here, but a category or an article has its name: make the page, or say
   with a redirect where its visitors are to go, also when they are right there
-- **MISSING**: a visitor would read "Page not found"
+- **waits**: the short address, like `/?p=123`, of an article or a page that is not here. It goes wherever the address goes that this one had, so what you
+  say of that one counts for both
+- **MISSING**: a visitor would read "Page not found", or at a short address see the home page
 - **NOT READ**: a sitemap, or the list of the articles, did not answer, and nobody knows which addresses stand in it. Look at it in a browser,
   and run the check with `--fresh`. The list of a blog that you moved with an application password opens to nobody else: import the
   [export file](#when-the-old-website-lets-nobody-read) too, which names all articles, then run the check with `--fresh`
 
 For missing ones it says how to answer them, a whole folder at once where that is possible. Lead an address to the page that helps the same visitor.
-When there is none, say that it is gone (`"code":410`). Do not lead all of them to the home page: search engines take that for a missing page.
+When there is none, say that it is gone (`"code":410`). Do not lead all of them to the home page: search engines take that for a missing page. Short
+addresses that are missing need one call for all of them, which the check names.
 More about redirects: [When the blog comes from another website](blog.md#when-the-blog-comes-from-another-website).
 
 The answer is about a running Keelzen. A static copy [does less of this](deploy-cloudflare.md#redirects).
@@ -260,15 +263,24 @@ export file does, and so does the file of [`old-blog.php`](#when-the-old-website
 import one of these files too. The articles that are here stay as they are, only a picture that was missing is asked for again, and from then on a former name leads to its article, whatever stands
 before it: a date, another category or nothing.
 
+**Articles that stayed behind.** Each had further addresses there: the short one, and its name below a date or alone. What you say of its address, that it is
+gone or where to go instead, counts for all of them, whether you say it before the import or after it. A name that an article here has stays with that one.
+
 **Addresses that this server needs itself.** At `/admin`, `/mcp` and `/healthz` it answers whatever you write, and below `/api/` it takes commands. An
 article or a category that stood there comes to another address, and the report of the import names both. Links to an old address below `/api/` go
 on working. Those to one below `/admin/` do not: change the ones that are in your hands. Below `/media/` only pictures and files have their addresses,
 so an article or a category called "media" stays where it was.
 
-**What has no place here.** There is one feed, that of the blog, and whoever reads it at an old address, `/feed/`, `/?feed=rss2` or `/wp-rss2.php`,
-gets there. After the move their program shows the newest articles, up to twenty, once more as new, because WordPress had marked them in its own way.
-The feeds of a single category, tag or author are not here, and neither is that of the comments: `/category/guides/feed/` leads to the page
-of the category. The short addresses of tags and authors, `/?tag=winter` and `/?author=1`, show the home page. Change those that are in your hands.
+**What has no place here.** The check does not count the first two of these, and says so at its end:
+
+- Pictures and files that no article here uses. Visitors read "Page not found" there. Upload those that people still open, like a price list, and lead the
+  old address to the new file.
+- The short addresses of pictures, tags and authors, `/?attachment_id=12`, `/?tag=winter` and `/?author=1`, and the search of the old website, `/?s=bike`.
+  They show the home page. Change the links that are in your hands.
+- Whole articles in the feed: it carries the summary or the beginning of each, where WordPress may have sent the whole text. Whoever reads the feed at an old
+  address, `/feed/`, `/?feed=rss2` or `/wp-rss2.php`, gets to it. After the move their program shows the newest articles, up to twenty, once more as new,
+  because WordPress had marked them in its own way.
+- The feeds of a single category, tag or author, and that of the comments: `/category/guides/feed/` leads to the page of the category.
 
 The list of old addresses is kept. You can ask again after each change, and also when the old website is gone; if it was gone before the first check, that goes
 by what the import has read. `--fresh` reads the list once more.

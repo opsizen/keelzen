@@ -142,7 +142,9 @@ export async function planOf(visits: Visits, blog: OldBlog, front: { head?: Page
     // An article beside the list can be the next in it. The second page shows where that one begins.
     const first = new Set(linksOn(html!, blog.home).map((l) => l.path)), next = count < blog.articles ? await page(`${path === '/' ? '' : path}/page/2`) : undefined;
     const there = next ? new Set(linksOn(next, blog.home).map((l) => l.path)) : undefined, second = there ? blog.newest.findIndex((x) => there.has(x) && !first.has(x)) : -1;
-    Object.assign(plan, { list: path, perPage: second > 0 ? second : count });
+    // One that stands on both pages, there in the list and here beside it, does not show it. But a full second page ends at twice as many.
+    const end = second < 0 ? 0 : blog.newest.findIndex((x, i) => i > second && !there!.has(x)), half = end / 2, full = half < second && blog.newest.slice(half, second).every((x) => there!.has(x));
+    Object.assign(plan, { list: path, perPage: end > 0 && Number.isInteger(half) && full ? half : second > 0 ? second : count });
     break;
   }
   // WordPress says itself which page it is, also where nobody sees that page any more, or its articles come with a script.

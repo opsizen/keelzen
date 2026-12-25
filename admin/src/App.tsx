@@ -1,11 +1,12 @@
 // The app: who is in (sign in, or open an invitation), and which screen the address shows. The frame around it is in shell/.
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, forgetMe, people, setUnauthorizedHandler, signedInAs, tokenStore, type Me } from './lib/api';
 import { Said } from './lib/refused';
 import { makeSession, SessionCtx, SiteProvider, useSession, useSite, type Session } from './lib/session';
 import { hasUnsaved, href, mayLeave, replaceRoute, siteHref, useRoute } from './lib/router';
 import { I18nCtx, initialLang, loadDict, makeFmt, saveLang, tagOf, translate, useT, type I18n } from './i18n';
 import { ConfirmProvider, ErrorBox, Icon, Loading, ToastProvider, useAction, useOpenDialog } from './ui/kit';
+import { NotThere, onDemand, Part } from './ui/Part';
 import { Login } from './screens/Login';
 import { Invited } from './screens/Invited';
 import { Home } from './screens/Home';
@@ -13,30 +14,32 @@ import { LiveProvider } from './lib/live';
 import { needFor } from './lib/nav';
 import { InstanceShell, Shell } from './shell/Shell';
 
-const Sites = lazy(() => import('./screens/Sites'));
-const Business = lazy(() => import('./screens/Business'));
-const Pages = lazy(() => import('./screens/Pages'));
-const PageEdit = lazy(() => import('./screens/PageEdit'));
-const Blog = lazy(() => import('./screens/Blog'));
-const ArticleEditor = lazy(() => import('./screens/ArticleEditor'));
-const Design = lazy(() => import('./screens/Design'));
-const Media = lazy(() => import('./screens/Media'));
-const Menus = lazy(() => import('./screens/Menus'));
-const Redirects = lazy(() => import('./screens/Redirects'));
-const Seo = lazy(() => import('./screens/Seo'));
-const Lists = lazy(() => import('./screens/Lists'));
-const Records = lazy(() => import('./screens/Records'));
-const Requests = lazy(() => import('./screens/Requests'));
-const Forms = lazy(() => import('./screens/Forms'));
-const History = lazy(() => import('./screens/History'));
-const People = lazy(() => import('./screens/People'));
-const Agents = lazy(() => import('./screens/Agents'));
-const Settings = lazy(() => import('./screens/Settings'));
+const Sites = onDemand(() => import('./screens/Sites'));
+const Business = onDemand(() => import('./screens/Business'));
+const Pages = onDemand(() => import('./screens/Pages'));
+const PageEdit = onDemand(() => import('./screens/PageEdit'));
+const Blog = onDemand(() => import('./screens/Blog'));
+const ArticleEditor = onDemand(() => import('./screens/ArticleEditor'));
+const Design = onDemand(() => import('./screens/Design'));
+const Media = onDemand(() => import('./screens/Media'));
+const Menus = onDemand(() => import('./screens/Menus'));
+const Redirects = onDemand(() => import('./screens/Redirects'));
+const Seo = onDemand(() => import('./screens/Seo'));
+const Lists = onDemand(() => import('./screens/Lists'));
+const Records = onDemand(() => import('./screens/Records'));
+const Requests = onDemand(() => import('./screens/Requests'));
+const Forms = onDemand(() => import('./screens/Forms'));
+const History = onDemand(() => import('./screens/History'));
+const People = onDemand(() => import('./screens/People'));
+const Agents = onDemand(() => import('./screens/Agents'));
+const Settings = onDemand(() => import('./screens/Settings'));
 
 export function App() {
   // `lang` switches only after its table has loaded, so the UI never flashes untranslated keys.
   const [lang, setLangState] = useState('en');
-  const choose = useCallback((id: string) => { void loadDict(id).then(() => setLangState(id)); }, []);
+  /** The language that was chosen last, when its table did not come. */
+  const [missing, setMissing] = useState<string>();
+  const choose = useCallback((id: string) => { setMissing(undefined); void loadDict(id).then(() => setLangState(id), () => setMissing(id)); }, []);
   useEffect(() => { const first = initialLang(); if (first !== 'en') choose(first); }, [choose]);
   const i18n = useMemo<I18n>(() => ({
     lang,
@@ -49,7 +52,8 @@ export function App() {
     <I18nCtx.Provider value={i18n}>
       <ToastProvider>
         <ConfirmProvider>
-          <Gate />
+          <Part><Gate /></Part>
+          {missing && <NotThere onAgain={() => choose(missing)} onClose={() => setMissing(undefined)} />}
         </ConfirmProvider>
       </ToastProvider>
     </I18nCtx.Provider>
@@ -142,7 +146,7 @@ function Screens() {
   if (!site) {
     return (
       <InstanceShell>
-        <Suspense fallback={<Loading />}>{route.parts[0] === 'people' && s.can('people.list') ? <People /> : <Sites />}</Suspense>
+        <Part>{route.parts[0] === 'people' && s.can('people.list') ? <People /> : <Sites />}</Part>
       </InstanceShell>
     );
   }
@@ -192,5 +196,5 @@ function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams 
   // The menu leaves out what somebody may not change; an address of it, from a link or a bookmark, still shows it, and says who can.
   const need = needFor(screen);
   const command = need && !s.can(need) ? s.commands.get(need) : undefined;
-  return <>{command && <p className="note"><Icon name="eye" /><span>{t('shell.readOnly', { role: t('role.' + command.scope) })}</span></p>}<Suspense fallback={<Loading />}><Fragment key={site.epoch}>{el}</Fragment></Suspense></>;
+  return <>{command && <p className="note"><Icon name="eye" /><span>{t('shell.readOnly', { role: t('role.' + command.scope) })}</span></p>}<Part key={site.epoch}>{el}</Part></>;
 }

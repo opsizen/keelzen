@@ -26,7 +26,7 @@ redirects that it has itself, from a plugin like Redirection, Yoast or Rank Math
    - a folder, each address to the same one in another folder: \`${redirect('/news/*', '/blog/*')}\`; or all of it to one page, with a
      \`to\` without \`/*\`
    - gone for good, nothing takes its place: \`${redirect('/summer-sale')}\`. Search engines forget it, so ask the owner first.
-   - a short address of WordPress (\`p\`, \`page_id\` or \`cat\` with a number, or \`/?feed=rss2\`; of a blog in a folder \`/blog/?p=14907\`): \`${redirect('/?p=14907', '/about')}\`
+   - a short address of WordPress (\`p\`, which is for \`page_id\` too, or \`cat\` with a number, or \`/?feed=rss2\`; of a blog in a folder \`/blog/?p=14907\`): \`${redirect('/?p=14907', '/about')}\`
    - its pictures, when you upload them under their old folders (\`"path":"2019/02/photo.jpg"\`): \`${redirect('/wp-content/uploads/*', '/media/*')}\`.
      Upload only the big one: smaller copies, like photo-300x200.jpg, lead to it.
 

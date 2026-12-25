@@ -38,6 +38,7 @@ describe('printed commands', () => {
       .toBe('Lead it on:\n    keelzen cmd redirects.set --site x from=/a to=/b\nPages go before it. Or say so:\n    keelzen cmd redirects.set --site x from=/a code:=410');
     expect(typed('Make this call again with "list":"/its-address"; else leave it out: "skip":[7,"old-news"] in the next call.')).toBe('Make this call again with --list /its-address; else leave it out: --skip "7,old-news".');
     expect(typed(`Begin once more: ${sayCall('import.wordpress', { source: { url: 'https://example.com' } })}`, ' --site x')).toBe('Begin once more:\n    keelzen import wordpress https://example.com --site x');
+    expect(typed(`One call does it: ${sayCall('import.wordpress', { source: { url: 'https://example.com' }, step: 'redirects' })}. Then publish.`, ' --site x')).toBe('One call does it:\n    keelzen cmd import.wordpress --site x source.url=https://example.com step=redirects\nThen publish.');
     // Nobody makes a call of something that is none.
     expect(typed('site.update {"patch":')).toBe('site.update {"patch":');
   });

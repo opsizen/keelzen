@@ -10,7 +10,7 @@ import type { Site, SiteData } from '../core/site.js';
 import { buildUrlTable, entryPath } from '../core/urls.js';
 import { cut } from '../core/util.js';
 import { breath, encoded, keptAt, readKept } from '../import/files.js';
-import { movedAway, namesMissing, undone, type About, type Kept, type KeptFile, type Kind, type Memory, type Refused, type Run } from '../import/memory.js';
+import { movedAway, namesMissing, undone, type About, type Behind, type Kept, type KeptFile, type Kind, type Memory, type Refused, type Run } from '../import/memory.js';
 import { termPath } from '../import/survey.js';
 import { hostOf, pathOn, type Visits } from '../import/visits.js';
 import type { Name, OldBlog, Source, Term } from '../import/wordpress.js';
@@ -51,10 +51,10 @@ export function answer(m: Move, step: string, says: object, next: { step: string
 }
 export const callFor = (about: About, input: { step: string; [field: string]: unknown }): Next => ({ cmd: 'import.wordpress', input: { source: named(about), ...input } });
 
-/** Something that does not come, with the reason. An article is remembered, so that the report names it too until it has come. */
-export async function refuse(m: Move, kind: Kind, id: string | number, x: Partial<Refused>): Promise<void> {
+/** Something that does not come, with the reason. An article is remembered, so that the report names it too until it has come, with what else led to it there (`more`). */
+export async function refuse(m: Move, kind: Kind, id: string | number, x: Partial<Refused>, more: Behind = {}): Promise<void> {
   m.refused.push(x);
-  if (kind === 'article') await m.ctx.save(() => m.memory.set('refused', id, x));
+  if (kind === 'article') await m.ctx.save(() => m.memory.set('refused', id, { ...x, ...more }));
 }
 
 /**
@@ -70,6 +70,13 @@ export function whyNot({ ctx }: Move, e: unknown): Pick<KzError, 'message' | 'fi
 }
 
 // ---------- report ----------
+
+/** A refused article as somebody reads of it. */
+function withoutNames(x: Refused | undefined): Partial<Refused> | undefined {
+  if (!x) return undefined;
+  const { formerSlugs: _, slug: __, also: ___, ...rest } = x;
+  return rest;
+}
 
 /** What to do about files that did not come. */
 export const FILES_AGAIN = 'Make import.wordpress once more from the step "look": each run asks for them again. "HTTP 403" and "is a page and no file" mean that a firewall, or a guard against pictures on other websites, keeps them back: let this server in there for the time of the move. What answers with 404 is missing on the old website too, or hidden by such a guard.';
@@ -129,7 +136,7 @@ export async function report(m: Move, page: number): Promise<object> {
     if (here(id)) { if (!all.get(id)!.sum) alreadyThere.push(x.path); continue; }
     if (left.has(id)) leftOut++;
     else if (all.has(id) && !refused.has(id) && !undone(site, all.get(id)!.entry)) deletedHere.push(x.path);
-    else notHere.push({ ...x, ...(refused.get(id) ?? { why: 'It did not come. It may be new there since this import began.', fix: 'Make import.wordpress once more from the step "articles".' }) });
+    else notHere.push({ ...x, ...(withoutNames(refused.get(id)) ?? { why: 'It did not come. It may be new there since this import began.', fix: 'Make import.wordpress once more from the step "articles".' }) });
   }
   for (const [id, x] of all) {
     const e = here(id), no = refused.get(id), gone = no?.locked ? 'There only visitors with a password can read it now.' : names.whole && !there.has(id) ? `${api ? 'The old website shows it no more.' : 'It is not in the file that was read.'}` : undefined;

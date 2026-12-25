@@ -263,8 +263,8 @@ describe('an address with something of WordPress behind it, or in other letters'
 
   it('/page/2 leads to that page of the list when it is there, else to the list', async () => {
     await moved();
-    expect(await answer(`${CATEGORY}/page/2`)).toEqual([200, null]);
-    await leads(`${CATEGORY}/page/2`, `${CATEGORY}/page/2/`, '/category/news/page/2/', '/2018/news/page/2', '/Topics/News/Page/2', `${CATEGORY}/page/2/amp`);
+    for (const at of [`${CATEGORY}/page/2`, `${CATEGORY}/page/2/`]) expect(await answer(at), at).toEqual([200, null]);
+    await leads(`${CATEGORY}/page/2`, '/category/news/page/2/', '/2018/news/page/2', '/Topics/News/Page/2', `${CATEGORY}/page/2/amp`);
     await leads(CATEGORY, `${CATEGORY}/page/3`, `${CATEGORY}/page/3/`, `${CATEGORY}/page/1/`, '/category/news/page/99999999999');
     await leads('/', '/page/2');
     await set('/old-list', `${CATEGORY}/page/9`);
@@ -338,12 +338,13 @@ describe('the short addresses of WordPress', () => {
     await set('/?p=7', '/?p=14907');
     await set('/?feed=rss2', '/blog/feed.xml');
     await live({ trailingSlash: true });
-    for (const at of ['/?p=14907', '/?p=7', '/index.php?p=14907', '/index.php/?p=7', '/Index.php?p=7']) expect(await answer(at), at).toEqual([301, '/blog/first-steps/']);
+    // WordPress counts articles and pages in one row, and opens each of them by p and by page_id.
+    for (const at of ['/?p=14907', '/?page_id=14907', '/?p=7', '/index.php?p=14907', '/index.php/?p=7', '/Index.php?page_id=7']) expect(await answer(at), at).toEqual([301, '/blog/first-steps/']);
     expect(await answer('/?utm_source=a%20b&p=14907&utm_medium=mail')).toEqual([301, '/blog/first-steps/?utm_source=a%20b&utm_medium=mail']);
-    expect(await answer('/?page_id=12&q=1')).toEqual([301, '/prices/?q=1#top']);
+    for (const at of ['/?page_id=12&q=1', '/?p=12&q=1']) expect(await answer(at), at).toEqual([301, '/prices/?q=1#top']);
     expect(await answer('/?cat=3')).toEqual([410, null]);
     expect(await answer('/?feed=rss2')).toEqual([301, '/blog/feed.xml']);
-    for (const at of ['/', '/?feed=atom', '/?p=1', '/?p=149070', '/?p=', '/?q=14907', '/?page_id=14907', '/prices/?p=14907', '/?x=1&?p=14907']) expect((await answer(at))[0], at).toBe(200);
+    for (const at of ['/', '/?feed=atom', '/?p=1', '/?p=149070', '/?p=', '/?q=14907', '/?cat=14907', '/prices/?p=14907', '/?x=1&?p=14907']) expect((await answer(at))[0], at).toBe(200);
     expect((await env.ok('redirects.delete', { from: '/?p=14907' })).deleted).toBe('/?p=14907');
     await live();
     expect((await answer('/?p=14907'))[0]).toBe(200);

@@ -186,15 +186,16 @@ usual address. An agent sends it as `path` with `entries.create` or `entries.upd
 - The whole website uses the address, also the sitemap, the feed and `hreflang`. It stays when you change the title or the slug. When you change the
   address itself, the old one leads to the new one.
 
-**The slash at the end.** For search engines `/about` and `/about/` are two addresses. If those of the old website ended with a slash, switch on
-**Addresses end with a slash** in **Settings**, **Address of the website**, or send `site.update {"patch":{"trailingSlash":true}}`. All links on the
-website have it then, however you write them. Whoever comes without it sees the same page, which tells search engines that its address has the slash.
-Files such as `/blog/feed.xml` have none.
+**The slash at the end.** For search engines `/about` and `/about/` are two addresses. Both show the same page, which tells search engines which of the
+two is its address. If those of the old website ended with a slash, switch on **Addresses end with a slash** in **Settings**, **Address of the
+website**, or send `site.update {"patch":{"trailingSlash":true}}`. The address of every page has it then, and so have all links on the website,
+however you write them. Files such as `/blog/feed.xml` have none.
 
 **What leads on by itself**, in one step and without a redirect:
 
 - An address that you changed in Keelzen. An article is also found by the name that it had there, below a date or in another folder. A page, a
-  category and a redirect that you made yourself count for their own old address only.
+  category and a redirect that you made yourself count for their own old address only. When you give a page its former address back, it opens at the
+  one that it had in between too: browsers remember for good that the former one led there, and would go in a circle if that one led back.
 - An old address that still ends with the slug of an article or page: `/2018/09/first-steps/`, `/news/first-steps` and `/first-steps` all lead to the
   article `first-steps`. `/category/news/` leads to the category `news` and `/tag/news/` to the tag, whatever else has that slug. `/news/` leads to
   the category too, unless an article or page has that slug; when your articles stand below their categories, like `/news/first-steps`, it is the
@@ -220,6 +221,7 @@ Files such as `/blog/feed.xml` have none.
   in it, like `/feed/`.
 - Everybody gets to the last address in one step, with what stands behind the `?`, such as the name of a campaign.
 - For what is gone for good visitors read "Page not found", and search engines forget the address (status 410).
+- WordPress opens an article and a page by `p` and by `page_id`, so a redirect for one of the two counts for the other too.
 - WordPress keeps each picture in several sizes, such as `photo-300x200.jpg` beside `photo.jpg`. Bring only `photo.jpg`: Keelzen makes the sizes it
   needs, and the old addresses of the others lead to it.
 

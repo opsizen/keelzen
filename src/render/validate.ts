@@ -337,7 +337,9 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   for (const c of checkContrast(d.tokens)) warnings.push({ code: 'low_contrast', message: `Contrast ${c.pair} is ${c.ratio}:1 (needs ${c.min}:1).`, fix: c.fix, where: 'tokens' });
   // Of a whole folder, "/new/*", there has to be something below.
   const there = (to: string) => !!linkTo(d, table, to.replace(/\/\*$/, '') || '/') || (to.endsWith('/*') && [...table.byPath.keys(), ...[...d.media.keys()].map((m) => `/media/${m}`)].some((p) => p.startsWith(to.slice(0, -1))));
-  const waits = (r: Redirect) => [...off].some((L) => `${r.from}/`.startsWith(`${localePrefix(L, s.defaultLocale)}/`)) || (r.auto && !!table.unseen?.has(readablePath(r.to), false));
+  // An import keeps for what stayed behind on the old website where its short address and its former ones led there: what somebody says of that one counts for them too, and nobody has to.
+  const behind = new Set([...table.redirects].flatMap(([from, r]) => (r.auto && from.includes('?') ? [readablePath(r.to)] : [])));
+  const waits = (r: Redirect) => [...off].some((L) => `${r.from}/`.startsWith(`${localePrefix(L, s.defaultLocale)}/`)) || (r.auto && (behind.has(readablePath(r.to)) || !!table.unseen?.has(readablePath(r.to), false)));
   for (const r of table.redirects.values()) if (r.to.startsWith('/') && !there(r.to) && !waits(r)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from, data: { from: r.from, to: r.to } });
 
   const main = strangeMain(opts.domains ?? [], s);

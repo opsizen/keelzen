@@ -81,7 +81,7 @@ define({
 
 define({
   name: 'preview.render', title: 'Render a page of the draft or the live site', scope: 'read',
-  description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; as:"visitor" (or asVisitor:true) leaves these out and shows what visitors get after a publish, and as:"live" shows the published version, to compare with (not_published before the first publish). Returns status, warnings and the HTML of <main> (full:true for the whole document). Use to check work before publishing; the live site is unchanged.',
+  description: 'Renders a path from the DRAFT, with the pages and entries that have status draft; as:"visitor" (or asVisitor:true) leaves these out and shows what visitors get after a publish, and as:"live" shows the published version, to compare with (not_published before the first publish). Returns status, warnings and the HTML of <main> (full:true for the whole document); location: where it leads, or for a page that is shown at another address too, its own. Use to check work before publishing; the live site is unchanged.',
   input: o({ path: z.string().startsWith('/').default('/'), full: z.boolean().default(false), as: z.enum(PREVIEWS).optional().describe('Default: draft'), asVisitor: z.boolean().default(false).describe('The same as as:"visitor"'),
     uncut: z.boolean().default(false).describe('For programs that show the page. Without it, HTML of more than 60,000 characters ends there with <!-- truncated -->'),
     entry: o({ id: idStr, ...ENTRY_CHANGE }).optional().describe('An entry with changes as for entries.update, to see its page before they are saved. Nothing is stored') }),
@@ -99,7 +99,7 @@ define({
     if (res.type === 'redirect') return { status: res.status, location: res.location };
     if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };
     const html = input.full ? res.html : (/<main id="main">([\s\S]*)<\/main>/.exec(res.html)?.[1] ?? '');
-    return { status: res.status, warnings: res.warnings, bytes: res.html.length, html: html.length > 60_000 && !input.uncut ? html.slice(0, 60_000) + '\n<!-- truncated -->' : html };
+    return { status: res.status, ...(res.own === undefined ? {} : { location: res.own }), warnings: res.warnings, bytes: res.html.length, html: html.length > 60_000 && !input.uncut ? html.slice(0, 60_000) + '\n<!-- truncated -->' : html };
   },
 });
 

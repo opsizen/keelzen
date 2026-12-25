@@ -443,9 +443,12 @@ describe('import.wordpress', () => {
     await moveIn(e, { file: new URL(at).host });
     await e.ok('publish');
     const leads = async (x: string) => { const r = await e.get(x); return [r.status, r.headers.get('location')]; };
-    expect(await Promise.all(pages.map((_, i) => leads(`/?page_id=${50 + i}`)))).toEqual([[301, '/ride/'], [301, '/ride/'], [301, 'https://shop.example.com/all?sort=new'], [410, null], [200, null]]);
+    for (const name of ['page_id', 'p']) expect(await Promise.all(pages.map((_, i) => leads(`/?${name}=${50 + i}`))), name).toEqual([[301, '/ride/'], [301, '/ride/'], [301, 'https://shop.example.com/all?sort=new'], [410, null], [301, '/unknown/']]);
     // As the list shows it, so that whoever leads the page to another one later has led both.
-    expect((await e.ok('redirects.list')).redirects.filter((r: any) => /page_id/.test(r.from)).map((r: any) => [r.from, r.to])).toEqual([['/?page_id=50', '/contact/'], ['/?page_id=51', '/courses/autumn/'], ['/?page_id=52', '/shop/'], ['/?page_id=53', '/cart/']]);
+    expect((await e.ok('redirects.list')).redirects.filter((r: any) => /page_id/.test(r.from)).map((r: any) => [r.from, r.to])).toEqual([['/?page_id=50', '/contact/'], ['/?page_id=51', '/courses/autumn/'], ['/?page_id=52', '/shop/'], ['/?page_id=53', '/cart/'], ['/?page_id=54', '/unknown/']]);
+    await e.ok('redirects.set', { from: '/unknown', to: '/ride' });
+    await e.ok('publish');
+    expect(await leads('/?page_id=54')).toEqual([301, '/ride/']);
   });
 
   it('leads to the feed from the page that lists the articles, also where they stand right below the domain', async () => {
@@ -463,7 +466,7 @@ describe('import.wordpress', () => {
     expect(articles(e).get('/blog/2019/01/ride-1')!.fields.body).toBe('<p><a href="/blog/2019/01/ride-2">2</a> 99</p>');
     await e.ok('publish', { force: true });
     for (const [from, to] of [['/blog/?p=1', '/blog/2019/01/ride-1/'], ['/blog/?cat=5', '/blog/category/trips/']]) expect((await e.get(from!)).headers.get('location')).toBe(to);
-    expect((await e.ok('import.check', { url: home })).groups['short addresses']).toEqual({ redirect: 1 });
+    expect((await e.ok('import.check', { url: home })).groups['short addresses']).toEqual({ redirect: 4 });
   });
 
   it('leads an address on that the old website led on by itself, once a link has shown it and its target is here', async () => {
@@ -624,6 +627,8 @@ describe('import.wordpress', () => {
     await e.ok('redirects.set', { from: '/2024/*', to: '/journal' });
     const missing = await shell('check', slug);
     expect(missing).toMatchObject({ status: 1 });
+    expect(missing.stdout).toMatch(/\n {36} +same +redirect +gone +draft +elsewhere +waits +MISSING\n[\s\S]*\nshort addresses +0 +29 +0 +0 +0 +4 +0\n/);
+    expect(missing.stdout).toMatch(/\n\d+ missing\.\nNot counted: pictures and files .*\n$/);
     expect(missing.stdout).toMatch(/ELSEWHERE \(25\)\. .* unless it is meant so:\n {4}keelzen cmd redirects\.delete --site demo "from=\/2024\/\*"\n  \/2024\/\* → \/journal: 25 addresses, like \/2024\/\d\d\//);
     await e.ok('redirects.delete', { from: '/2024/*' });
     expect(missing.stdout).toContain('MISSING, products (2). Lead them to the page that shows what you sell. All of them at once:\n    keelzen cmd redirects.set --site demo "from=/shop/*" "to=/…"\nPages that are here go before it. When nothing here stands for it, say so:\n    keelzen cmd redirects.set --site demo "from=/shop/*" code:=410\n  /shop/bell\n');
@@ -639,7 +644,7 @@ describe('import.wordpress', () => {
     const r = await e.ok('import.check', { url: at });
     const answered = { redirect: 25 };
     expect(r.groups).toMatchObject({ 'further addresses of articles': { redirect: 1 }, 'articles below their date': answered, 'categories by their name alone': { redirect: 3 }, 'articles in capitals': answered, 'articles with /feed': answered, 'articles with /embed': answered, 'articles with /amp': answered, 'articles with /page/2': answered });
-    expect(r).toMatchObject({ missing: 4, groups: { articles: { same: 25, missing: 1 }, pages: { same: 2, missing: 1 }, categories: { same: 3 }, tags: { same: 2 }, authors: { same: 2 }, products: { missing: 2 }, files: { redirect: 63 }, 'short addresses': { redirect: 1 } } });
+    expect(r).toMatchObject({ missing: 4, groups: { articles: { same: 25, missing: 1 }, pages: { same: 2, missing: 1 }, categories: { same: 3 }, tags: { same: 2 }, authors: { same: 2 }, products: { missing: 2 }, files: { redirect: 63 }, 'short addresses': { redirect: 30, waits: 3 } } });
     expect(r.nowhere.map((x: any) => [x.kind, x.addresses])).toEqual([['pages', ['/about']], ['articles', ['/stories/secret']], ['products', ['/shop/bell', '/shop/lock']]]);
     expect(r.redirects).toEqual(expect.arrayContaining([['/feed', '/journal/feed.xml'], ['/product-sitemap.xml', '/sitemap.xml']]));
     // The old website still answers there, but not when its name is that of this one.

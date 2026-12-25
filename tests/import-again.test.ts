@@ -28,8 +28,9 @@ describe('import.wordpress once more', () => {
     expect(settingsOf(e)).toEqual(EMPTY);
     await e.ok('publish', { force: true });
     expect((await e.get('/services')).status).toBe(200);
-    expect((await e.get('/stories/lamp/')).headers.get('location')).toBe('/stories/lamp');
-    expect((await e.ok('import.check', { url: at })).slash).toMatch(/end with "\/", those here do not: each is redirected once more\.[\s\S]*"trailingSlash":true/);
+    const lamp = await e.get('/stories/lamp/');
+    expect([lamp.status, await lamp.text()]).toEqual([200, expect.stringContaining('/stories/lamp">')]);
+    expect((await e.ok('import.check', { url: at })).slash).toMatch(/end with "\/", those here do not: each shows its page, but names the other one to search engines\.[\s\S]*"trailingSlash":true/);
 
     // Until somebody thinks better of it. From then on the import does not touch them any more.
     expect((await look({ keepSettings: false })).changesHere).toEqual(AS_THERE);
