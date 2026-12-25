@@ -154,6 +154,11 @@ describe('import.wordpress', () => {
     expect(site.entries('author').map((x) => x.title).sort()).toEqual(['Jon Berg', 'Mia Holt']);
     expect(old.asked.filter((x) => x.user && !/wp-json|rest_route/.test(x.url))).toEqual([]);
     expect(site.secret(`import:${new URL(at).host}`)).toBeUndefined();
+    // With the key gone nobody gives the check the list of the articles, but the export file has it.
+    const check = () => e.ok('import.check', { url: at, fresh: true });
+    expect((await check()).notRead).toEqual({ answer: expect.stringMatching(/ Where http\S+\/wp-json\/ opens only with a key, .* import the export file of WordPress too before that/), list: [[`${at}/wp-json/`, 'does not give its articles']] });
+    await moveIn(e, { file: (await e.ok('media.uploadChunk', { index: 0, data: gzipSync(old.xml()).toString('base64') })).upload });
+    expect(await check()).not.toHaveProperty('notRead');
   });
 
   it('comes from the export file just as from the API, and no address of an author with it', async () => {
@@ -735,6 +740,9 @@ describe('import.wordpress', () => {
     const { groups, missing, elsewhere } = await e.ok('import.check', { url: at });
     expect(groups).toMatchObject({ articles: { same: 5, redirect: 1 }, 'articles below their date': { redirect: 3 }, 'former addresses of articles': { redirect: 3 } });
     expect([missing, elsewhere]).toEqual([0, undefined]);
+    // They end without a slash.
+    await e.ok('site.update', { patch: { trailingSlash: true } });
+    expect(await e.ok('import.check', { url: at })).toMatchObject({ groups: { articles: { same: 5, redirect: 1 } }, slash: expect.stringMatching(/end without "\/", those here with it: each shows its page[\s\S]*"trailingSlash":false/) });
   });
 
   it('finds an article by the name that it has there also where its address says only its number, in letters that no slug has too, and by the one before', async () => {

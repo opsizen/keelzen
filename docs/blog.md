@@ -188,7 +188,8 @@ usual address. An agent sends it as `path` with `entries.create` or `entries.upd
 
 **The slash at the end.** For search engines `/about` and `/about/` are two addresses. If those of the old website ended with a slash, switch on
 **Addresses end with a slash** in **Settings**, **Address of the website**, or send `site.update {"patch":{"trailingSlash":true}}`. All links on the
-website have it then, however you write them, and whoever comes without it is led on. Files such as `/blog/feed.xml` have none.
+website have it then, however you write them. Whoever comes without it sees the same page, which tells search engines that its address has the slash.
+Files such as `/blog/feed.xml` have none.
 
 **What leads on by itself**, in one step and without a redirect:
 

@@ -365,6 +365,28 @@ describe('import.wordpress in trouble', () => {
     expect((await moveIn(e, { url: at })).report).toMatchObject({ articles: { there: 26, here: 24, notHere: 2 }, notHere: [{ path: '/guides/xe-đạp', title: 'Xe đạp', why: expect.stringContaining('512 elements stand inside each other'), fix: expect.stringContaining('"skip":[104]') }, { path: '/stories/secret' }] });
   });
 
+  it('leads the year, month and day pages of articles that stay behind on like all others, and names those that nobody leads on', async () => {
+    const { e, old, at } = await start(), source = { url: at }, site = e.platform.site('demo')!, days = new Map([[104, '2016-05-03'], [106, '2017-12-04'], [108, '2018-02-09'], [205, '2019-03-01']]);
+    for (const p of old.posts) if (days.has(p.id)) p.date = `${days.get(p.id)}T00:30:00`;
+    // One is left out, one has a password, the old server does not give the third, and nobody can read the last.
+    old.posts.find((p) => p.id === 205)!.html = '<div>'.repeat(600);
+    instead(old, (u) => (/^(?:10\/1|1\/7)$/.test(listOf(u) ?? '') && u.search.includes('content') ? { status: 500 } : undefined));
+    const lists = [...days.values()].flatMap((day) => [day.slice(0, 4), day.slice(0, 7), day].map((x) => `/${x.replaceAll('-', '/')}`)), leads = async (path: string) => (await e.get(`${path}/`)).headers.get('location');
+    const missing = async () => (await e.ok('import.check', { url: at })).nowhere.find((x: any) => x.kind === 'dates')?.addresses;
+    expect((await moveIn(e, source, { skip: [104] })).report.articles).toEqual({ there: 26, here: 22, leftOut: 1, notHere: 3 });
+    await e.ok('publish', { force: true });
+    for (const path of lists) expect(await leads(path), path).toBe('/journal/');
+    expect(await missing()).toBeUndefined();
+    for (const from of ['/2016/05', '/2017']) await e.ok('redirects.delete', { from });
+    expect((await missing()).sort()).toEqual(['/2016/05', '/2016/05/03', '/2017']);
+    // An import of before did not keep these days. Nothing asks for them then, and the next run fills them in.
+    for (const { key, value } of site.db.all<{ key: string; value: string }>("SELECT key, value FROM meta WHERE key LIKE 'import:%:left:%' OR key LIKE 'import:%:refused:%'")) { const { date, ...was } = JSON.parse(value); expect(date, key).toMatch(/^201\d-/); site.setMeta(key, JSON.stringify(was)); }
+    expect(await missing()).toBeUndefined();
+    await moveIn(e, source);
+    expect(await missing()).toBeUndefined();
+    expect(site.redirect('/2016/05')).toMatchObject({ to: '/journal/', code: 301 });
+  });
+
   it('keeps the links to an article that could not come yet, when somebody takes out those to pages that are not here', async () => {
     const { e, old, at } = await start(), source = { url: at }, tires = old.posts.find((p) => p.id === 102)!, { html } = tires, text = () => (articles(e).get('/guides/repairs/chain')!.fields.body as string).split('</figure>')[1];
     tires.html = '<div>'.repeat(600);

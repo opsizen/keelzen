@@ -152,7 +152,7 @@ describe('an address whose last part names one page', () => {
     await live();
     expect(await answer('/2019/03/7132/')).toEqual([301, '/blog/7132/']);
     // With "index.php" in it an address is the one without.
-    for (const [from, to] of [['/index.php/archives/14907', '/archives/14907/'], ['/index.php/archives/14907/feed/', '/archives/14907/'], ['/index.php/2019/first-steps/', '/blog/first-steps/'], ['/index.php/2018/09/x', '/prices/'], ['/prices/index.php', '/prices/']]) expect(await answer(from!), from).toEqual([301, to]);
+    for (const [from, to] of [['/index.php/archives/14907', '/archives/14907/'], ['/index.php/archives/14907/feed/', '/archives/14907/'], ['/index.php/2019/first-steps/', '/blog/first-steps/'], ['/index.php/2018/09/x', '/prices/'], ['/prices/index.php', '/prices/'], ['/index.php', '/'], ['/Index.php/', '/']]) expect(await answer(from!), from).toEqual([301, to]);
     // Unless the address here has it itself.
     for (const at of ['/index.php/archives/14909/feed/', '/index.php/archives/14909/page/2/', '/INDEX.PHP/Archives/14909']) expect(await answer(at), at).toEqual([301, '/index.php/archives/14909/']);
     expect(await answer('/index.php/2017/05/03/')).toEqual([301, '/blog/']);
@@ -362,18 +362,18 @@ describe('the short addresses of WordPress', () => {
   });
 });
 
-it('one name of the site and one form of its addresses answer, everything else leads there in one step', async () => {
+it('one name of the site answers, and every other one leads there in one step', async () => {
   await start();
   await set('/old/*', '/prices/*');
   await set('/?p=5', '/blog/first-steps');
   await live({ primaryDomain: 'example.com', redirectToPrimary: true, trailingSlash: true });
   const home = 'https://example.com';
   for (const [at, to] of [
-    ['/', '/'], ['/prices/', '/prices/'], ['/prices', '/prices/'], ['/prices?a=1&b=%2F', '/prices/?a=1&b=%2F'], ['/prices/team/?a=1', '/prices/team/?a=1'], ['/old/team', '/prices/team/'],
+    ['/', '/'], ['/prices/', '/prices/'], ['/prices', '/prices'], ['/prices?a=1&b=%2F', '/prices?a=1&b=%2F'], ['/Prices?a=1', '/prices/?a=1'], ['/prices/team/?a=1', '/prices/team/?a=1'], ['/old/team', '/prices/team/'],
     ['/2018/first-steps?a=1', '/blog/first-steps/?a=1'], ['/2018/First-Steps/amp?a=1', '/blog/first-steps/?a=1'], ['/?p=5&a=1', '/blog/first-steps/?a=1'], ['/nothing/?a=1', '/nothing/?a=1'],
   ]) expect(await answer(at!, 'www.example.com'), at).toEqual([301, home + to]);
   // The page cache holds an answer for each form, so none of them gets the page of the other.
-  for (const [at, expected] of [['/prices/', [200, null]], ['/prices', [301, '/prices/']], ['/prices/', [200, null]], ['/prices', [301, '/prices/']]] as const) expect(await answer(at, 'example.com'), at).toEqual(expected);
+  for (const [at, expected] of [['/prices/', [200, null]], ['/Prices', [301, '/prices/']], ['/prices/', [200, null]], ['/Prices', [301, '/prices/']], ['/prices', [200, null]]] as const) expect(await answer(at, 'example.com'), at).toEqual(expected);
   expect((await answer('/api/nothing', 'www.example.com'))[0]).toBe(404);
   // The admin, the commands, AI agents and health checks answer under every name; so do pages where an installation is set up.
   for (const at of ['/admin/', '/healthz', '/_kz/agent/SKILL.md', '/sitemap.xml']) expect((await answer(at, 'www.example.com'))[0], at).toBe(200);

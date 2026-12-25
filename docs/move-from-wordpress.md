@@ -43,12 +43,13 @@ out of sight it names as "hidden text": look at the old page whether visitors co
 
 - **A website on Keelzen in the language of the blog.** Without a prefix the addresses belong to the main language of a website, so that has to be
   the one of the old blog. When it is another one, the first call says what to do. It also says when the same language is written otherwise there: a
-  British blog has "29 April 2023" where a website in `en` has "April 29, 2023", and one in `en-GB` keeps the days as they were.
+  British blog has "29 April 2023" where a website in `en` has "April 29, 2023", and one in `en-GB` keeps the days as they were. The setup page has
+  no `en-GB`: take English there, and the first answer of the import, in a shell that of `--look`, brings the command that keeps the days.
 - **One language.** The import is made for a blog in one language, and does not know which article is the translation of another one.
 - **The old website is online.** The pictures come from there.
 - **A website that people visit already.** The import sets two things for all of it: whether addresses end with `/`, as those of the old blog do, and the
-  time zone where you have chosen none. The first call says so before anything changes. Your own pages then lead on from the addresses that they had
-  until now. To leave both as they are, add `--keep-settings`; an agent sends `"keepSettings":true`. The old addresses then lead on instead.
+  time zone where you have chosen none. The first call says so before anything changes. The addresses that your own pages had until now go on working.
+  To leave both as they are, add `--keep-settings`; an agent sends `"keepSettings":true`. The old addresses find their pages then too.
 - **Room for the pictures.** They take the most space, some hundred megabytes for a few hundred articles, and their
   [smaller sizes](docker.md#pictures) as much again. A container needs [some memory](docker.md#a-blog-moves-in) too while the blog moves in.
   On Cloudflare Workers one installation has [1 GB](workers.md#limits-of-the-free-plan), and gets [smaller sizes for phones](workers.md#pictures)
@@ -190,10 +191,11 @@ The export file of WordPress (XML) holds the email addresses of your authors. Ke
 
 ## Look through the articles
 
-Open **Blog** in the admin. The report names every article in which something could not come over, with the words that it stood behind. Put something
-in its place: a form of this website, a link to the map, one good picture for a slider. A short line that announced it, like "Here is the map:", went too
-where nothing else stands below it. The report has its words, so that you can write it again. It also names a title that was too long and got shorter, and
-a date that no calendar has, and a picture of which the old website has only a small copy left ("bike-300x200.jpg in place of bike.jpg").
+The import ends with a report: in a shell the command prints it last, and your agent gets it with the last answer. Each further run brings it again.
+It names every article in which something could not come over, with the words that it stood behind. Open these articles under **Blog** in the admin and
+put something in its place: a form of this website, a link to the map, one good picture for a slider. A short line that announced it, like "Here is the
+map:", went too where nothing else stands below it. The report has its words, so that you can write it again. It also names a title that was too long and
+got shorter, and a date that no calendar has, and a picture of which the old website has only a small copy left ("bike-300x200.jpg in place of bike.jpg").
 
 An old editor had no button for a caption, a list or a heading, so people used what there was. The import reads what they meant: a short line in the
 middle below a picture is its caption, and lines that begin with the same sign or with numbers are a list, but not what people say to each other. A
@@ -239,7 +241,8 @@ An agent calls `import_check`. Keelzen reads all sitemaps of the old website and
   with a redirect where its visitors are to go, also when they are right there
 - **MISSING**: a visitor would read "Page not found"
 - **NOT READ**: a sitemap, or the list of the articles, did not answer, and nobody knows which addresses stand in it. Look at it in a browser,
-  and run the check with `--fresh`
+  and run the check with `--fresh`. The list of a blog that you moved with an application password opens to nobody else: import the
+  [export file](#when-the-old-website-lets-nobody-read) too, which names all articles, then run the check with `--fresh`
 
 For missing ones it says how to answer them, a whole folder at once where that is possible. Lead an address to the page that helps the same visitor.
 When there is none, say that it is gone (`"code":410`). Do not lead all of them to the home page: search engines take that for a missing page.
@@ -263,7 +266,8 @@ on working. Those to one below `/admin/` do not: change the ones that are in you
 so an article or a category called "media" stays where it was.
 
 **What has no place here.** There is one feed, that of the blog, and whoever reads it at an old address, `/feed/`, `/?feed=rss2` or `/wp-rss2.php`,
-gets there. The feeds of a single category, tag or author are not here, and neither is that of the comments: `/category/guides/feed/` leads to the page
+gets there. After the move their program shows the newest articles, up to twenty, once more as new, because WordPress had marked them in its own way.
+The feeds of a single category, tag or author are not here, and neither is that of the comments: `/category/guides/feed/` leads to the page
 of the category. The short addresses of tags and authors, `/?tag=winter` and `/?author=1`, show the home page. Change those that are in your hands.
 
 The list of old addresses is kept. You can ask again after each change, and also when the old website is gone; if it was gone before the first check, that goes

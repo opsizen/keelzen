@@ -112,7 +112,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const reload = useCallback((whole = false) => (newest.current = readAll(whole)), [readAll]);
   const look = useCallback(() => { if (Date.now() - read.current > 1000) void reload(); }, [reload]);
   const openPanel = useCallback((open: boolean, first?: string) => { setPanel(open && { first }); if (open) look(); }, [look]);
-  useEffect(() => { look(); return () => { read.current = 0; }; }, [look]);
+  // Whoever goes away waits for nothing any more: the last reading counts as overtaken, though none comes after it, and its check is given up.
+  useEffect(() => { look(); return () => { read.current = 0; turn.current++; newest.current = undefined; asked.current?.abort(); }; }, [look]);
   useFresh(useCallback((wrote) => { const done = reload(); if (wrote) byWrite.current = done; }, [reload]));
   const written = useCallback(() => { const done = byWrite.current ?? reload(); byWrite.current = undefined; return done; }, [reload]);
   const live = data.snapshots.find((x) => x.published);

@@ -11,7 +11,7 @@ import type { Redirect } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { ENDINGS, blogRoute, isEnding, isName, serverAnswers, shortAddress, type Part } from '../core/urls.js';
 import { breath, encoded, keptAt, readKept, roomOf, turns } from '../import/files.js';
-import { Memory, articlesByName, formerPaths, knownBlog, movedAway, namesMissing, sourceOf, yearsBelow, type About, type Kept, type KeptFile } from '../import/memory.js';
+import { Memory, articlesByName, formerPaths, knownBlog, movedAway, namesMissing, oldDays, sourceOf, yearsBelow, type About, type Kept, type KeptFile } from '../import/memory.js';
 import { MAPS, kindOf, readSitemap, sitemapsOf, unreadFor } from '../import/sitemaps.js';
 import { foldersOf, makePages, termPath } from '../import/survey.js';
 import { Visits, homeOf, hostOf, mainNameOf, pathOn, textIn } from '../import/visits.js';
@@ -118,14 +118,14 @@ const ownOf = (all: Iterable<Kept>): Owned[] => [...all].flatMap(({ paths, entry
 /**
  * What WordPress answers for its articles, by their numbers, beside the address of each, and no sitemap says; links from outside have these too. It finds each name below a
  * date, and a former one with nothing before it as well, unless an article has that name today. The number of an article is no name, and neither is one of the ENDINGS.
- * `root`: the folder of the blog, "" or "/blog", `years`: that of its years. Where two say the same address, the first is right.
+ * `root`: the folder of the blog, "" or "/blog", `years`: that of its years, `days`: those on which it has an article. Where two say the same address, the first is right.
  */
-function alsoAnswered(numbered: Map<string, Kept>, categories: Owned[], root: string, years: string, { entries }: SiteData): [kind: string, addresses: Owned[]][] {
+function alsoAnswered(numbered: Map<string, Kept>, categories: Owned[], root: string, years: string, days: string[], { entries }: SiteData): [kind: string, addresses: Owned[]][] {
   const articles = [...numbered.values()], own = ownOf(articles), ours = own.filter(([x]) => !serverAnswers(x)), dates = new Map(entries.map((e) => [e.id, e.date])), today = articlesByName(entries);
   const finds = (name: string) => isName(name) && !isEnding(`/${name}`), dated = ({ entry }: Kept, name: string): string[] => { const at = /^(\d{4})-(\d\d)/.exec(dates.get(entry) ?? ''); return at && finds(name) ? [`${root}/${at[1]}/${at[2]}/${name}`] : []; };
   const of = (entry: string, paths: string[]) => paths.map((path): Owned => [path, entry]);
   return [
-    ['dates', articles.flatMap(({ entry }) => { const [day, month, year] = /^((\d{4})-\d\d)-\d\d/.exec(dates.get(entry) ?? '') ?? []; return [year, month, day].flatMap((x): Owned[] => (x ? [[`${years}/${x.replace(/-/g, '/')}`, undefined]] : [])); })],
+    ['dates', days.flatMap((x) => [x.slice(0, 4), x.slice(0, 7), x]).map((x): Owned => [`${years}/${x.replace(/-/g, '/')}`, undefined])],
     ['further addresses of articles', articles.flatMap((x) => of(x.entry, x.also ?? []))],
     ['articles below their date', [...numbered].flatMap(([id, x]) => { const said = x.paths?.at(-1)?.split('/').pop()?.replace(/\.\w+$/, ''), name = said && (x.slug ?? said); return !name || name === id ? [] : of(x.entry, dated(x, name)); })],
     // The folder of articles that have their category in their address.
@@ -238,7 +238,7 @@ define({
     await breath();
     const kinds = (['article', 'category', 'tag', 'author'] as const).map((kind) => memory.all<Kept>(kind)), articles = [...kinds[0]!.values()], bare = articles.filter((x) => x.missing && ids.has(x.entry)), terms = about?.blog.categories ?? [], alone = terms.flatMap((t): Owned[] => { const had = kinds[1]!.get(t.slug); return had ? [[`${root}/${termPath({ ...t, path: undefined }, terms, '{slug}')}`, had.entry]] : []; });
     await breath();
-    const also = alsoAnswered(kinds[0]!, alone, root, about ? yearsBelow(about, kinds[0]!) : '', draft), derived = new Map(also.flatMap(([, x]) => x).reverse());
+    const also = alsoAnswered(kinds[0]!, alone, root, about ? yearsBelow(about, kinds[0]!) : '', oldDays(memory, articles, draft.entries), draft), derived = new Map(also.flatMap(([, x]) => x).reverse());
     await breath();
     const own = new Map([...kinds.flatMap((x) => ownOf(x.values())), ...[...kinds[0]!].map(([id, x]): Owned => [`${root}/?p=${id}`, x.entry]), ...terms.flatMap(({ id, slug }): Owned[] => { const had = kinds[1]!.get(slug); return had && id ? [[`${root}/?cat=${id}`, had.entry]] : []; })]);
     // With what has come since they were read.
@@ -275,9 +275,9 @@ define({
       ...(input.page < pages ? { page: input.page, pages, next: { cmd: 'import.check', input: { url: input.url, ...(input.perPage === 20 ? {} : { perPage: input.perPage }), page: input.page + 1 } } } : {}),
       ...(!listed.length ? { hint: `No address of this website is known: ${unread.length ? 'its sitemaps did not answer' : 'it has no sitemap'}, and import.wordpress has not read it.` } : n || drafts.length || elsewhere || (unread.length && !old.gone) ? {} : { hint: `Every old address that is known here leads to what stood there, or where you have said, on a running Keelzen. Redirects that the old website makes itself, in a plugin (Redirection, Yoast, Rank Math) or its .htaccess, stand in no sitemap: take them along with redirects.set, many in one batch or with "Paste many" on the screen Redirects. ${name?.answer ? 'Set its names as said (mainName) and publish, then' : 'After publish'} the domain can move here.` }),
       ...(name ? { mainName: name } : {}),
-      ...(old.slash !== undefined && old.slash !== !!draft.settings.trailingSlash ? { slash: `The old addresses end ${old.slash ? 'with' : 'without'} "/", those here do not match: each is redirected once more. ${sayCall('site.update', { patch: { trailingSlash: old.slash } })} keeps them as they were.` } : {}),
+      ...(old.slash !== undefined && old.slash !== !!draft.settings.trailingSlash ? { slash: `The old addresses end ${old.slash ? 'with "/", those here do not: each is redirected once more' : 'without "/", those here with it: each shows its page, but names the other one to search engines'}. ${sayCall('site.update', { patch: { trailingSlash: old.slash } })} keeps them as they were.` } : {}),
       ...(names ? { formerNames: names } : {}),
-      ...(unread.length ? { notRead: { answer: old.gone ? `${old.home} does not answer. These are the addresses that import.wordpress has read; its sitemaps can have more. When it answers again, make this call with "fresh":true.` : `What these list is not known here${about ? ', beside what import.wordpress has read' : ''}, so nothing says whether it leads somewhere. Look what they show in a browser, and make this call again with "fresh":true.`, list: unread } } : {}),
+      ...(unread.length ? { notRead: { answer: old.gone ? `${old.home} does not answer. These are the addresses that import.wordpress has read; its sitemaps can have more. When it answers again, make this call with "fresh":true.` : `What these list is not known here${about ? ', beside what import.wordpress has read' : ''}, so nothing says whether it leads somewhere. Look what they show in a browser, and make this call again with "fresh":true.${about?.api && old.unread?.[about.api] ? ` Where ${about.api} opens only with a key, which the check does not have, import the export file of WordPress too before that: it names all articles.` : ''}`, list: unread } } : {}),
       ...(n ? { nowhere: Object.entries(missing).map(([kind, paths]) => ({ kind, n: paths.length, answer: adviceFor(kind, paths, list, [...all.byPath.values()].flatMap((r) => (r.is === 'article' || r.is === 'item' ? [r.path] : []))), addresses: part(paths) })) } : {}),
       ...(elsewhere ? { elsewhere: { n: elsewhere, answer: answerFor(...away), ...(led.size ? { redirects: part(away[0]) } : {}), ...(byName.size ? { byName: part(away[1]) } : {}) } } : {}),
       ...(drafts.length ? { drafts: { n: drafts.length, answer: 'They are here, but a draft: publish leaves them out until their status is "published".', addresses: part(drafts) } } : {}),

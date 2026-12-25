@@ -51,20 +51,36 @@ describe('with the slash at the end', () => {
     expect((await get('/about/')).html).toContain('name="_kz_page" value="/about/"');
   });
 
-  it('leads a request without it there in one step, with its query, and finds nothing where nothing is', async () => {
+  // Releases before this setting led "/about/" to "/about" and did not say for how long, so browsers keep that for good. Led back there, such a visitor would go in a circle.
+  it('an address without it shows the same page, which names the one with it as its own', async () => {
     await start();
-    for (const [from, to] of [['/about', '/about/'], ['/ja', '/ja/'], ['//about//', '/about/'], ['/blog/page/2', '/blog/page/2/'], [encodeURI('/ja/ガイド/最初').toLowerCase(), encodeURI('/ja/ガイド/最初/')], ['/blog/feed.xml/', '/blog/feed.xml'], [encodeURI('/old/ガイド/first.html/'), encodeURI('/old/ガイド/first.html')]])
+    for (const at of ['/about', '/about/team', '/ja', '/blog', '/blog/page/2', '/blog/article-1', '/blog/category/news', encodeURI('/old/ガイド/last'), encodeURI('/ja/ガイド/最初')]) {
+      const { status, html } = await get(`${at}?utm_source=x`);
+      expect([at, status]).toEqual([at, 200]);
+      expect(html, at).toBe((await get(`${at}/`)).html);
+      for (const own of ['<link rel="canonical" href', 'property="og:url" content']) expect(html, at).toContain(`${own}="https://demo.test${at}/"`);
+    }
+    // Another name of the website leads to its main one first.
+    await env.ok('site.domains.add', { domain: 'www.salon.example' });
+    await env.ok('site.update', { patch: { primaryDomain: 'salon.example', redirectToPrimary: true } });
+    await env.ok('publish', { force: true });
+    expect((await env.get('/about?x=1', 'www.salon.example')).headers.get('location')).toBe('https://salon.example/about?x=1');
+    const there = await env.get('/about?x=1', 'salon.example');
+    expect([there.status, await there.text()]).toEqual([200, expect.stringContaining('<link rel="canonical" href="https://salon.example/about/">')]);
+  });
+
+  it('leads everything else there in one step, with its query, and finds nothing where nothing is', async () => {
+    await start();
+    for (const [from, to] of [['//about//', '/about/'], ['//about', '/about/'], ['/About', '/about/'], ['/x/article-1', '/blog/article-1/'], [encodeURI('/JA/ガイド/最初'), encodeURI('/ja/ガイド/最初/')], ['/blog/feed.xml/', '/blog/feed.xml'], [encodeURI('/old/ガイド/first.html/'), encodeURI('/old/ガイド/first.html')]])
       for (const query of ['', '?utm_source=x&b=%2F']) expect(await answer(from! + query), from).toEqual([301, to! + query]);
     for (const at of ['/nothing', '/nothing/', '/nothing/page/9/']) expect(await answer(at), at).toEqual([404, null]);
     for (const at of ['/blog/page/9', '/blog/page/9/']) expect(await answer(at), at).toEqual([301, '/blog/']);
-    // A browser that kept the answer would go in a circle when the setting is changed.
-    expect((await get('/about')).cache).toBe('public, max-age=0, must-revalidate');
-    // From another domain of the site in one step as well, and by a link that somebody copied with the main one.
-    await env.ok('site.domains.add', { domain: 'www.salon.example' });
-    await env.ok('site.update', { patch: { primaryDomain: 'salon.example', redirectToPrimary: true } });
+    // A browser that kept the answer would go in a circle when a redirect is changed.
+    expect((await get('/About')).cache).toBe('public, max-age=0, must-revalidate');
+    // By a link that somebody copied with the main name as well.
+    await env.ok('site.update', { patch: { primaryDomain: 'salon.example' } });
     await env.ok('redirects.set', { from: '/who', to: 'https://salon.example/about' });
     await env.ok('publish', { force: true });
-    expect((await env.get('/about?x=1', 'www.salon.example')).headers.get('location')).toBe('https://salon.example/about/?x=1');
     expect(await answer('/who')).toEqual([301, '/about/']);
     const { html } = await get('/about/team/');
     for (const to of ['https://salon.example/about/#top', 'https://example.com/about']) expect(html).toContain(`<a href="${to}">`);

@@ -68,6 +68,9 @@ npm start
 
 This works in every checkout. `git pull` works only on the branch `main`: at a version tag git answers that you are not on a branch.
 
+`npm start` builds the new version first, and nobody can open the website meanwhile: for half a minute, on a busy computer for up to two minutes. The
+ready-made package and the image for Docker are built already and answer a few seconds after their start.
+
 With Docker, with the same `-p`, `-v` and `-e` as before:
 
 ```sh
@@ -100,6 +103,8 @@ docker rm -f keelzen
 docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data --restart unless-stopped ghcr.io/opsizen/keelzen:X.Y.Z
 ```
 
+With the ready-made package you take the older zip: [docs/small-hosts.md](small-hosts.md#the-way-back).
+
 **The data is not turned back**, and what the older version does with it stands [below](#what-an-older-release-does-with-new-things).
 
 ## What an older release does with new things
@@ -130,6 +135,8 @@ In between, a release before 1.0.6
 - writes and answers addresses without the slash at the end;
 - leaves out the tags that show Google and others that the website is yours;
 - has no search: its place on a page stays empty, what stands under it is there, and the header is without the field;
+- shows the newest articles in place of the `related` ones, without the heading of that list, and the cover of an article twice where the text begins
+  with the same picture;
 - shows the standard text or your own at wrong addresses, and the page that stands there now has its address back for the time.
 
 A release before 1.0.4

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { api, ApiError } from '../src/lib/api';
-import { LiveProvider, useLive, useViewed } from '../src/lib/live';
+import { LiveProvider, useLive, useViewed, type Live } from '../src/lib/live';
 import { changesOf, madeBy, sayTold, stories, tell, untouched, type Revision } from '../src/lib/log';
 import { replaceRoute, setGuard } from '../src/lib/router';
 import { directory } from '../src/lib/who';
@@ -139,7 +139,7 @@ describe('in words', () => {
 });
 
 /** A server with a draft: it answers what the state of the site is read from, and takes back and publishes. */
-function open(ui: React.ReactNode, o: { me?: string; list?: any; revisions?: Revision[]; article?: Entry; scopes?: any[]; renew?: () => Promise<void>; answer?: (name: string, input: any, now: { list: any }, signal?: AbortSignal) => any } = {}) {
+function open(ui: React.ReactNode, o: { me?: string; list?: any; revisions?: Revision[]; article?: Entry; scopes?: any[]; strict?: boolean; renew?: () => Promise<void>; answer?: (name: string, input: any, now: { list: any }, signal?: AbortSignal) => any } = {}) {
   const calls: [string, any][] = [];
   const now = { list: o.list ?? pending() };
   let stored = o.article;
@@ -164,10 +164,11 @@ function open(ui: React.ReactNode, o: { me?: string; list?: any; revisions?: Rev
   const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: [], published: 1 }, types: [prices, article], error: undefined, reload: () => {}, renew: o.renew ?? (async () => {}), epoch: 0, locale: 'en', setLocale: () => {}, call };
   const reads = ['publish.pending', 'revisions.list', 'history.list', 'validate', 'journal.list'].map((name) => ({ name, title: '', scope: 'read' as const, write: false }));
   const writes = [['entries.create', 'content'], ['entries.update', 'content'], ['revisions.revert', 'content'], ['site.update', 'content'], ['publish', 'publish']].map(([name, scope]) => ({ name: name!, title: '', scope: scope as any, write: true }));
-  const session = makeSession({ id: o.me ?? 'per_sam', name: 'Dana', scopes: o.scopes ?? ['publish'], site: 'demo' }, [...reads, ...writes], () => {});
   const Panel = () => { const live = useLive(); return live.panel ? <ChangesPanel onClose={() => live.openPanel(false)} /> : null; };
-  render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><LiveProvider><StateControl />{ui}<Panel /></LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
-  return { sent: (name: string) => calls.filter(([x]) => x === name).map(([, input]) => input), now };
+  /** Whoever signs in anew over a screen that stays has another session. */
+  const tree = () => <ToastProvider><ConfirmProvider><SessionCtx.Provider value={makeSession({ id: o.me ?? 'per_sam', name: 'Dana', scopes: o.scopes ?? ['publish'], site: 'demo' }, [...reads, ...writes], () => {})}><SiteCtx.Provider value={site}><LiveProvider><StateControl />{ui}<Panel /></LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
+  const { rerender } = render(tree(), { reactStrictMode: o.strict });
+  return { sent: (name: string) => calls.filter(([x]) => x === name).map(([, input]) => input), now, signInAnew: () => rerender(tree()) };
 }
 const press = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
 const panel = async () => within(await screen.findByRole('dialog'));
@@ -535,6 +536,36 @@ describe('the panel', () => {
       await press('Retry');
       await screen.findByText('Does not stop the publish, but needs a look');
       expect([screen.queryByRole('alert'), sent('validate').length]).toEqual([null, 3]);
+    });
+  });
+  describe('what is still read when the admin is closed', () => {
+    const at: { live?: Live } = {}, Here = () => { at.live = useLive(); return null; };
+    it.each(['publish.pending', 'validate'])('is not shown any more, and whoever waited for it goes on: %s', async (slow) => {
+      const asked: { signal?: AbortSignal; come: () => void }[] = [];
+      open(<Here />, { answer: (name, _input, { list }, signal) => (name === slow ? new Promise((yes) => { asked.push({ signal, come: () => yes(slow === 'validate' ? { errors: [], warnings: [] } : list) }); }) : undefined) });
+      await waitFor(() => expect(asked).toHaveLength(1));
+      const read = at.live!.reload(true);
+      await waitFor(() => expect(asked).toHaveLength(2));
+      cleanup();
+      // At the end of a test the window goes too, and then nothing can be shown any more.
+      vi.stubGlobal('window', undefined);
+      for (const x of asked) x.come();
+      const end = await read.then(() => 'done', String);
+      vi.unstubAllGlobals();
+      expect([end, asked.map((x) => x.signal?.aborted)]).toEqual(['done', slow === 'validate' ? [true, true] : [undefined, undefined]]);
+    });
+    it('whoever stays and signs in anew has it read again, also where React opens everything twice', async () => {
+      const checks: { signal?: AbortSignal; find: (message: string) => Promise<void> }[] = [];
+      const { sent, signInAnew } = open(null, { strict: true, list: pending({ changed: [gel] }), revisions, answer: (name, _input, _now, signal) => (name === 'validate' ? new Promise((yes) => { checks.push({ signal, find: (message) => act(async () => yes({ errors: [{ code: 'x', message, fix: '', where: 'page:a' }], warnings: [] })) }); }) : undefined) });
+      await waitFor(() => expect(checks).toHaveLength(1));
+      signInAnew();
+      await waitFor(() => expect(checks).toHaveLength(2));
+      expect([sent('publish.pending').length, checks.map((x) => x.signal!.aborted)]).toEqual([3, [true, false]]);
+      await checks[0]!.find('Old.');
+      await checks[1]!.find('New.');
+      await press('Publish');
+      await screen.findByText(/New\./);
+      expect(screen.queryByText(/Old\./)).toBeNull();
     });
   });
   it('what was taken back stays in its place and can be put back; the screen behind reads again, and a second tap takes nothing else', async () => {

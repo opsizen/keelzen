@@ -7,7 +7,7 @@ it, install a few packages and start. It is for hosting with a Node panel (cPane
 2. [Install with a panel](#install-with-a-panel)
 3. [Install in a shell](#install-in-a-shell)
 4. [Where the data is](#where-the-data-is)
-5. [Upgrade](#upgrade)
+5. [Upgrade](#upgrade) and [the way back](#the-way-back)
 6. [Backup](#backup)
 7. [When something does not work](#when-something-does-not-work)
 
@@ -93,6 +93,12 @@ host calls persistent. Without one, every deploy deletes your site.
 4. Install the packages again (*Run NPM Install*, or `npm install --omit=dev`) and start the application.
 
 Sites, pictures, tokens and settings are as before. `CHANGELOG.md` in the package says what is new.
+
+### The way back
+
+Take the same four steps with the zip of the version from before; the [list of releases](https://github.com/opsizen/keelzen/releases) has it.
+**The data is not turned back**: pages, requests and keys of today stay. What the older version does with them stands in
+[docs/upgrade.md](upgrade.md#what-an-older-release-does-with-new-things).
 
 ## Backup
 

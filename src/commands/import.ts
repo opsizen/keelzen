@@ -30,7 +30,7 @@ import type { OldPicture } from '../import/blocks.js';
 import { cleanText, placeNamed, type CleanText, type Lost } from '../import/clean.js';
 import { decodeHtml } from '../import/entities.js';
 import { breath, keepFiles, roomOf, turns } from '../import/files.js';
-import { Memory, articlesByName, callOf, formerPaths, keepBlog, knownBlog, movedAway, namesMissing, sourceOf, sumOf, tellsNames, undone, yearsBelow, type About, type Kept, type KeptFile, type KeptLink, type Kind, type Refused } from '../import/memory.js';
+import { Memory, articlesByName, callOf, formerPaths, keepBlog, knownBlog, movedAway, namesMissing, oldDays, sourceOf, sumOf, tellsNames, undone, yearsBelow, type About, type Kept, type KeptFile, type KeptLink, type Kind, type Refused } from '../import/memory.js';
 import { articleIn, authorOn, headOf, linksOn, type Head } from '../import/page.js';
 import { insteadOf, isCopyOf, isFileAddress, isOwnFile, isSmall, plainAddress, uploadOf } from '../import/pictures.js';
 import { foldersOf, makePages, noPage, planOf, termPath, writtenOn, type Plan } from '../import/survey.js';
@@ -182,7 +182,7 @@ function settingsFor(site: Site, memory: Memory, { blog, keepSettings }: About):
 /** What becomes of the addresses that visitors of this website know already. */
 function movesHere(site: Site, slash: boolean | undefined): string[] {
   const live = slash === undefined ? null : loadPublished(site), all = live ? routesOf(live).map((r) => [writtenPath(r.path, !slash), writtenPath(r.path, slash)]).filter(([was, is]) => was !== is) : [];
-  return all.length ? [`This website is online, and the step "blog" gives its own addresses the form of the old ones: ${all[0]!.join(' becomes ')}${all.length > 1 ? `, and ${all.length - 1} more change in the same way` : ''}. The former ones lead on by themselves. To keep them as they are, make the next call with "keepSettings":true; then the old addresses lead on to their form here.`] : [];
+  return all.length ? [`This website is online, and the step "blog" gives its own addresses the form of the old ones: ${all[0]!.join(' becomes ')}${all.length > 1 ? `, and ${all.length - 1} more change in the same way` : ''}. The former ones go on working. To keep them as they are, make the next call with "keepSettings":true; the old addresses find their pages then too.`] : [];
 }
 /** A category or a tag with another slug is still the same one while it has its number there: what is known of it goes on under the new slug. */
 function sameTerms(memory: Memory, before: OldBlog | undefined, now: OldBlog): void {
@@ -315,7 +315,7 @@ function put(m: Move, kind: Kind, id: string | number, mark: string, want: Want,
 async function store(m: Move, kind: Kind, id: string | number, mark: string, want: Want, more?: Partial<Kept>, over?: boolean): Promise<Outcome | 'refused'> {
   try { return await m.ctx.save(() => put(m, kind, id, mark, want, more, over)); } catch (e) {
     const no = whyNot(m, e);
-    await refuse(m, kind, id, { ...(want.path ? { path: want.path } : {}), title: want.title, why: no.message, fix: no.fix });
+    await refuse(m, kind, id, { ...(want.path ? { path: want.path } : {}), title: want.title, date: want.date, why: no.message, fix: no.fix });
     return 'refused';
   }
 }
@@ -710,7 +710,7 @@ async function articlesStep(m: Move, input: Input): Promise<object> {
     if (!ten && visits.left > 0) fail('import_closed', `${blog.home} does not give its articles any more.`, `Begin once more, with a key where its API is closed to visitors: ${sayCall('import.wordpress', { source: named(about) })}`, 'source');
     if (!ten) break;
     const behind = again ? [] : ten.filter((a) => staysBehind(about, a));
-    if (behind.length) await ctx.save(() => { for (const a of behind) { memory.set('left', a.id, { path: a.path }); count.add('leftOut', a.path ?? a.address); } });
+    if (behind.length) await ctx.save(() => { for (const a of behind) { memory.set('left', a.id, { path: a.path, date: a.date }); count.add('leftOut', a.path ?? a.address); } });
     const todo: OldArticle[] = [];
     for (const a of ten) if (again ? a.path !== undefined && again.has(a.path) : !behind.includes(a)) {
       const is = again ? undefined : settled(m, 'article', a.id, a.mark);
@@ -732,7 +732,7 @@ async function articlesStep(m: Move, input: Input): Promise<object> {
       if (further && full()) break portions;
       const before = again ? undefined : await printedBefore(m, a, text, library);
       if (!no) try { do ready = await prepare(m, a, text as CleanText, library, input.pictures); while (!(await ctx.save(() => files.keep()))); } catch (e) { no = whyNot(m, e); }
-      if (no) { await refuse(m, 'article', a.id, { ...name, why: no.message, fix: `${no.fix} Else leave it out: "skip":[${a.id}] in the next call.`, ...(a.locked ? { locked: true } : {}) }); count.add('refused', ''); done++; continue; }
+      if (no) { await refuse(m, 'article', a.id, { ...name, date: a.date, why: no.message, fix: `${no.fix} Else leave it out: "skip":[${a.id}] in the next call.`, ...(a.locked ? { locked: true } : {}) }); count.add('refused', ''); done++; continue; }
       // The next call goes on with this one.
       if (!ready) break portions;
       const now = before && await onlyFiles(m, a, before, ready.want), out = now === 'same' ? await related(m, a) : now ?? await store(m, 'article', a.id, a.mark, ready.want, ready.kept, !!again), left = leftOf(before ? memory.get<Kept>('article', a.id)! : ready.kept);
@@ -793,7 +793,7 @@ async function redirectsStep(m: Move): Promise<object> {
   if (copies.length) await ctx.save(() => { for (const from of copies) site.deleteRedirect(ctx.actor.name, from); });
   const { list = '/' } = memory.get<Made>('blog', 'made') ?? {}, feed = [...table.feeds.values()].find((f) => f.type === 'article' && f.locale === L)?.path;
   const short = (name: string, id: string | number, to: string) => [{ from: below(`/?${name}=${id}`), to }];
-  const now = (x: Kept) => table.pathOf('entry', x.entry), ours = new Set([...memory.all<Kept>('article').values()].map((x) => x.entry)), pages = new Set(blog.pages.map((p) => p.path)), years = yearsBelow(m.about, memory.all<Kept>('article'));
+  const now = (x: Kept) => table.pathOf('entry', x.entry), articles = memory.all<Kept>('article'), pages = new Set(blog.pages.map((p) => p.path)), years = yearsBelow(m.about, articles);
   const rules: { from: string | undefined; to?: string; code?: number; auto?: boolean }[] = [
     // Feed readers add "/feed" also to the page that lists the articles.
     ...(feed ? [plan.feed ?? below('/feed'), below('/feed'), ...(plan.list && plan.list !== '/' && readablePath(table.redirectOf(`${plan.list}/feed`)?.to ?? '') !== feed ? [`${plan.list}/feed`] : [])].flatMap((x) => [{ from: x, to: feed }, { from: `${x}/*`, to: feed }]) : []), { from: below('/comments/feed'), code: 410 },
@@ -819,8 +819,8 @@ async function redirectsStep(m: Move): Promise<object> {
     ...blog.tags.flatMap((t) => { const [same] = here(m, 'tag', t.slug) === undefined ? namedLike(m, t) : [], to = same && now(memory.get<Kept>('category', same.slug)!); return to === undefined ? [] : [{ from: termPath(t, blog.tags, plan.tag), to }]; }),
     // The pages that are here by now, or whose old address somebody leads on: the short one goes wherever that goes.
     ...blog.pages.flatMap((p) => { const hop = table.redirectOf(p.path); return table.route(p.path) || (hop && hop.named !== 'first') ? short('page_id', p.id, p.path) : []; }),
-    // WordPress had a list for each year and each month.
-    ...[...new Set(draft.entries.flatMap((e) => (ours.has(e.id) && /^\d{4}-\d\d/.test(e.date ?? '') ? [e.date!.slice(0, 4), e.date!.slice(0, 7)] : [])))].sort().map((x) => ({ from: `${years}/${x.replace('-', '/')}`, to: list })),
+    // WordPress had a list for each year and each month, also where all of its articles stayed behind.
+    ...[...new Set(oldDays(memory, articles.values(), draft.entries).flatMap((x) => [x.slice(0, 4), x.slice(0, 7)]))].map((x) => ({ from: `${years}/${x.replace('-', '/')}`, to: list })),
   ];
   const made: object[] = [], kept: string[] = [], seen = new Set<string>();
   // Each of twenty thousand articles has one: a part at a time, so that nobody waits for all of them.

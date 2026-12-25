@@ -344,8 +344,9 @@ export function renderPath(d: SiteData, rawPath: string, opts: RenderOpts): Rend
   const table = urlTableOf(d, !!opts.preview);
   const path = readablePath(rawPath);
   if (!table.shortIn(rawPath) && table.has(path)) {
-    // The admin and agents ask for a preview by the path of the code, which has no slash at its end.
-    if (!askedAs(rawPath, table.href(path)) && !(opts.preview && askedAs(rawPath, writtenPath(path)))) return { type: 'redirect', status: 301, location: table.href(path) };
+    // Where addresses end with a slash, one without it shows the page too, and its canonical link has the slash. Releases that did not know the setting led "/about/" to "/about",
+    // which browsers keep for good: led back from there, they would go in a circle.
+    if (![table.href(path), writtenPath(path)].some((x) => askedAs(rawPath, x))) return { type: 'redirect', status: 301, location: table.href(path) };
     const route = table.route(path), feed = table.feeds.get(path);
     if (!route && feed) return { type: 'file', status: 200, body: feedXml(d, table, feed, opts.origin), contentType: 'application/rss+xml; charset=utf-8' };
     const { base, n } = (!route && parsePaged(path)) || { base: path, n: 1 };

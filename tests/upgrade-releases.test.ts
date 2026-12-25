@@ -72,6 +72,16 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
   const again = await state(url, token, reader);
   expect(sent(again)).toEqual(['Kim New', 'Lee Back', 'Sam Before']);
   same({ ...again, leads: [] }, { ...back, leads: [] });
+
+  // An older release takes the slash at the end without a word, and leads "/about/" to "/about" all the same, which browsers keep for good. Here nobody may be led back from there.
+  const older = commands(await run('old'), token);
+  await older('site.update', { patch: { trailingSlash: true } });
+  await older('publish', { force: true });
+  url = await run('new');
+  for (const at of ['/about', '/about/']) {
+    const r = await fetch(url + at, { redirect: 'manual' });
+    expect([r.status, /<a href="(\/about[^"]*)"/.exec(await r.text())?.[1]], at).toEqual([200, '/about/']);
+  }
 }
 /** Right after a publish, in the version of today: neither list names anything. */
 const nothingWaits = async (on: On) => expect([await waiting(on.cmd), (await on.cmd('revisions.list', { since: 'live' })).revisions]).toEqual([[], []]);

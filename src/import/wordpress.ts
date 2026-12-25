@@ -434,7 +434,7 @@ export class Rest {
   }
 
   source(blog: OldBlog): Source {
-    const names = 'id,link,slug,title', fields = `${names},date,date_gmt,modified_gmt,content,excerpt,author,featured_media,categories,tags,yoast_head_json,aioseo_head_json`;
+    const names = 'id,link,slug,title,date,date_gmt', fields = `${names},modified_gmt,content,excerpt,author,featured_media,categories,tags,yoast_head_json,aioseo_head_json`;
     return {
       articles: async (n) => {
         const ten = await this.posts(n, PORTION, fields), before = (n - 1) * PORTION;

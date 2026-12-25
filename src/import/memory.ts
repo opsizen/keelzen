@@ -67,8 +67,8 @@ export interface KeptLink { status: number; to?: string; run?: number }
  * files: how many in a row, how many breaks they had since the last file, and why they are not asked any more in this run. `slow`: see Visits.
  */
 export interface Run { id: number; next: string; hosts: Record<string, { no: number; breaks: number; rested?: boolean; shut?: string }>; slow?: Record<string, number> }
-/** What did not come. `path`: its address there. `locked`: only visitors with a password can read it. */
-export interface Refused { path: string; title: string; why: string; fix: string; locked?: boolean }
+/** What did not come. `path`: its address there. `locked`: only visitors with a password can read it. `date`: see oldDays; of an article that was left out it is kept too. */
+export interface Refused { path: string; title: string; why: string; fix: string; locked?: boolean; date?: string }
 
 /**
  * Where an article was under the slugs that it had before: at its address with that slug in it, and by the slug alone where that address would not find it by this name
@@ -87,6 +87,15 @@ export function formerPaths({ paths = [], formerSlugs = [], slug }: Kept, root: 
 export function yearsBelow({ blog }: About, articles: Map<string, Kept>): string {
   const front = frontOf(blog), early = [...articles].filter(([id, { paths }]) => { const before = new RegExp(`^(.*?)(?<!\\d)${id}(?!\\d)`).exec(paths?.at(-1)?.slice(front.length) ?? '')?.[1]; return before !== undefined && before.split('/').filter((x) => x).length < 3; });
   return early.length * 2 > articles.size ? `${front}/date` : front;
+}
+
+/**
+ * The days of all articles there, like "2019-05-03": WordPress has a list for each of them, for its month and for its year. The entries say those of the articles that are here; of
+ * one that stayed behind the memory keeps it. An import of before did not, and does it with its next run.
+ */
+export function oldDays(memory: Memory, articles: Iterable<Kept>, entries: SiteData['entries']): string[] {
+  const dates = new Map(entries.map((e) => [e.id, e.date])), behind = [...memory.all<{ date?: string }>('left').values(), ...memory.all<Refused>('refused').values()];
+  return [...new Set([...[...articles].map((x) => dates.get(x.entry)), ...behind.map((x) => x.date)].flatMap((x) => /^\d{4}-\d\d-\d\d/.exec(x ?? '')?.[0] ?? []))].sort();
 }
 
 /** The articles here by their names today. An address with one of these is theirs, whoever had the name before. */

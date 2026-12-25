@@ -276,7 +276,7 @@ export class UrlTable {
    * name has told it.
    */
   private near(path: string, ends = 2): { path: string; off?: string; named?: true } | undefined {
-    const known = (at: string) => this.has(at) || !!this.ruleOf(at) || this.instead(at) !== undefined, small = path.toLowerCase(), off = (ends && ENDING.exec(small)?.[0]) || '', before = off && path.slice(0, -off.length), plain = path.replace(INDEX, '');
+    const known = (at: string) => this.has(at) || !!this.ruleOf(at) || this.instead(at) !== undefined, small = path.toLowerCase(), off = (ends && ENDING.exec(small)?.[0]) || '', before = off && path.slice(0, -off.length), plain = path.replace(INDEX, '') || '/';
     const instead = this.instead(path);
     if (instead !== undefined) return { path: instead };
     if (small !== path && known(small)) return { path: small };
@@ -284,7 +284,7 @@ export class UrlTable {
     if (there) return { off, ...there };
     const month = /^(.*\/\d{4}\/\d\d)\/\d\d$/.exec(path)?.[1];
     if (month && this.redirects.has(month)) return { path: month };
-    if (plain && plain !== path) return known(plain) ? { path: plain } : this.near(plain, ends);
+    if (plain !== path) return known(plain) ? { path: plain } : this.near(plain, ends);
     if (serverUse(path)) return undefined;
     const name = lastPart(small), above = small.slice(0, -name.length - 1), all = (isName(name) && this.named().get(name)) || [];
     const folder = above.split('/').map((x) => this.folders.get(x)).find((x) => x), alone = !folder && this.categoriesAt.has(above);
