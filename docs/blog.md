@@ -188,14 +188,16 @@ usual address. An agent sends it as `path` with `entries.create` or `entries.upd
 
 **The slash at the end.** For search engines `/about` and `/about/` are two addresses. Both show the same page, which tells search engines which of the
 two is its address. If those of the old website ended with a slash, switch on **Addresses end with a slash** in **Settings**, **Address of the
-website**, or send `site.update {"patch":{"trailingSlash":true}}`. The address of every page has it then, and so have all links on the website,
-however you write them. Files such as `/blog/feed.xml` have none.
+website**, or send `site.update {"patch":{"trailingSlash":true}}`. The address of every page has it then, and so have all links on the website
+that begin with a slash. Write every link in that way, like `/team`: where `team` alone leads depends on the address at which somebody opened the page.
+Files such as `/blog/feed.xml` have none.
 
 **What leads on by itself**, in one step and without a redirect:
 
 - An address that you changed in Keelzen. An article is also found by the name that it had there, below a date or in another folder. A page, a
   category and a redirect that you made yourself count for their own old address only. When you give a page its former address back, it opens at the
-  one that it had in between too: browsers remember for good that the former one led there, and would go in a circle if that one led back.
+  one that it had in between too, and at every other address that leads to it: browsers remember for good that the former one led there, and would go
+  in a circle if that one led back.
 - An old address that still ends with the slug of an article or page: `/2018/09/first-steps/`, `/news/first-steps` and `/first-steps` all lead to the
   article `first-steps`. `/category/news/` leads to the category `news` and `/tag/news/` to the tag, whatever else has that slug. `/news/` leads to
   the category too, unless an article or page has that slug; when your articles stand below their categories, like `/news/first-steps`, it is the
@@ -372,8 +374,10 @@ stand at every address that is not there: [Page not found](../README.md#page-not
 The browser of the visitor searches, in a small file for each language that is made anew with every publish. It is loaded when somebody goes
 into the field, so it slows no page down, and works the same on a server, on Cloudflare and in a static export. For 300 articles of 1,200
 words the browser loads 55 to 65 KB. To stay that small the file holds of each article the title, the start of the summary, all headings
-and the 25 words that tell most about the rest of the text; of a small website it holds every word. So on a big one a word that stands once in
-a long text, and in no heading, can be missed.
+and the 25 words that tell most about the rest of the text; of a small website it holds nearly every word. So on a big one a word that stands once in
+a long text, and in no heading, can be missed. On every website a word that stands on more than ten pages and on more than a quarter of all finds only
+those that have it in the title, the name of the category, the start of the summary or a heading: on a blog about gardening “water” lists fewer
+articles than have the word.
 
 On a website with thousands of articles their headings would weigh most. So the file holds 400,000 letters of headings in all, which is every
 heading of about 2,000 articles. Beyond that it holds the first headings of each article, at least 120 letters, and the browser loads about

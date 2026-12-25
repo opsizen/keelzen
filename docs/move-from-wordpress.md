@@ -98,7 +98,7 @@ folder of Windows out of an address like `/old`.
 
 | Option | What it is for |
 |---|---|
-| `--skip 8147,old-news` | Articles that stay behind, by number, slug or address. It counts for later runs too |
+| `--skip 8147,old-news` | Articles that stay behind, by number, slug or address. It counts for later runs too. A new list replaces the one before, so name again what you have left out already |
 | `--list /our-blog` | The address of the page with all articles, when it was not found |
 | `--keep-settings` | Leaves the time zone of your website, and whether its addresses end with `/`, as they are |
 | `--no-pictures` | Only the texts. A later run without it brings the pictures |
@@ -281,6 +281,8 @@ so an article or a category called "media" stays where it was.
   address, `/feed/`, `/?feed=rss2` or `/wp-rss2.php`, gets to it. After the move their program shows the newest articles, up to twenty, once more as new,
   because WordPress had marked them in its own way.
 - The feeds of a single category, tag or author, and that of the comments: `/category/guides/feed/` leads to the page of the category.
+- A category or a tag that had no article in WordPress either, often "Uncategorized". The report does not name it, and the check only when a sitemap
+  of the old website does. Visitors read "Page not found" at its address: lead it to your blog if links to it are out there.
 
 The list of old addresses is kept. You can ask again after each change, and also when the old website is gone; if it was gone before the first check, that goes
 by what the import has read. `--fresh` reads the list once more.
@@ -329,6 +331,6 @@ everybody sees the old website again. Write nothing on both at the same time.
 | The old website is written in another language | Make a website with that main language, or change this one: the message has the calls |
 | "Changed here and on the old website" | Somebody has edited the article in both places, and the text here stays. To take the other one, an agent sends its address in `"replace"` |
 | Files did not come | Run the import again: each run asks once more for all of them. `HTTP 403`, or a page in place of a file, means that a firewall, or a guard against pictures on other websites, keeps them back: let this server in there for the time of the move. What still answers with `HTTP 404` is missing on the old website too: put another picture in, or leave it |
-| An article is refused, and stands under `MISSING` at the end | The line says why: another page has its address, only visitors with a password can read it, or its text is too odd to be read. All others came. Copy it by hand, or leave it out with `--skip` |
+| An article is refused, and stands under `MISSING` at the end | The line says why: another page has its address, only visitors with a password can read it, or its text is too odd to be read. All others came. Copy it by hand, or leave it out with `--skip`, together with those that you have left out before |
 | The file is cut off | Write it once more. When the old server stops in the middle again, let WP-CLI write it, as [above](#when-the-old-website-lets-nobody-read), or export the articles of one year after the other (**Tools**, **Export**, **Posts**) and name all files together |
 | `AUTHORS WITHOUT A NAME` | The old website does not say what its authors are called. Each has an entry here all the same, with the name of the old website. Write their names under **Blog**, **Authors**, or let the import read them there, for example with an application password, and run it again |

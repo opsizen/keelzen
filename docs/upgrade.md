@@ -136,6 +136,9 @@ In between, a release before 1.0.6
 - tells visitors in its own words that a form could not be sent. A text that you wrote for it is there again after the upgrade and the next publish, unless
   you saved the form there;
 - writes and answers addresses without the slash at the end;
+- leads visitors in a circle who followed a change of an address on 1.0.5 that you took back in 1.0.6: from `/about` to `/about-us`, and now `/about`
+  again. Their browser remembers the first change, and goes on doing so after the next upgrade. So before you go back, give such a page or article the
+  address again that it had when you upgraded, here `/about-us`, and publish;
 - leaves out the tags that show Google and others that the website is yours;
 - has no search: its place on a page stays empty, what stands under it is there, and the header is without the field;
 - shows the newest articles in place of the `related` ones, without the heading of that list, and the cover of an article twice where the text begins

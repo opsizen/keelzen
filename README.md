@@ -196,7 +196,8 @@ Open `http://localhost:8080/admin/` and sign in with email and password, or with
 At the top you see whether everything is live or how many changes are not; on a phone the changes that wait stand at the foot. **Publish**
 beside them lists them by the person who made them, with the old and the new values, and takes them live. **View site** opens what visitors
 have now. The admin speaks English, Spanish, French, German, Norwegian, Japanese, Chinese (simplified), Hindi and Vietnamese; each browser
-picks its own language. Ctrl+K finds a page, a section by its heading, or a price, and does things like publishing.
+picks its own language. Ctrl+K finds a page, a section by its heading, or a price, and does things like publishing. In Safari before 16.4 (March
+2023) the admin opens too, but the page editor, **Design**, **Menus** and **Hours & contact** cannot show your website there.
 
 When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the screen
 **Search engines** (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), and another one there or in the details of any page.
