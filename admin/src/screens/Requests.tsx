@@ -1,5 +1,6 @@
 // Requests from the forms of the site: the list, and beside it (on a phone: over it) the one that is open, with the ways to answer it.
 import { useDeferredValue, useRef, useState } from 'react';
+import { shownPath } from '../lib/address';
 import { saveOver } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { useLive } from '../lib/live';
@@ -128,7 +129,7 @@ function One({ id, known, set, del, spam }: { id: string; known?: Lead; set: (l:
       {more.length > 0 && <dl className="meta">{more.map((r) => <div key={r.name}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>}
       <div className="track" role="group" aria-label={t('common.status')}>{STATUSES.map((x, i) => <button key={x} type="button" disabled={!can} className={(x === l.status ? 'on' : '') + (i < STATUSES.indexOf(l.status as never) ? ' past' : '')} aria-pressed={x === l.status} onClick={() => set(l, { status: x })}><span className="mid track-d">{i < STATUSES.indexOf(l.status as never) ? <Icon name="check" size={12} /> : null}</span>{t('req.s.' + x)}</button>)}</div>
       <Notes id={l.id} known={l.notes ?? ''} can={can} />
-      <p className="hint">{t('req.from', { page: l.page ?? '/' })}{l.source?.utm_source ? ` · ${l.source.utm_source}` : ''}</p>
+      <p className="hint">{t('req.from', { page: shownPath(site.info, l.page ?? '/') })}{l.source?.utm_source ? ` · ${l.source.utm_source}` : ''}</p>
     </article>
   );
 }

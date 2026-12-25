@@ -31,6 +31,8 @@ export class ApiError extends Error {
 
 /** The key does not work any more; the app asks for another one. */
 export const isSignedOut = (e: unknown) => e instanceof ApiError && e.status === 401;
+/** No answer of the server: the line is gone, or whatever stands before the server says that it does not answer. */
+export const isCutOff = (e: unknown) => e instanceof ApiError && (e.code === 'network' || (e.code === 'error' && [502, 503, 504].includes(e.status)));
 
 const KEY = 'kz.token';
 export const tokenStore = {
@@ -87,19 +89,21 @@ export function unwrap<T>(status: number, json: unknown): T {
   return ('data' in j ? j.data : json) as T;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, site?: string, token?: string): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, site?: string, token?: string, signal?: AbortSignal): Promise<T> {
   const who = identity(token);
   const headers: Record<string, string> = { accept: 'application/json', ...who.headers };
   if (site) headers['x-keelzen-site'] = site;
   if (body !== undefined) headers['content-type'] = 'application/json';
-  let res: Response;
+  let res: Response, said: string;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: who.credentials, cache: 'no-store' });
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: who.credentials, cache: 'no-store', signal });
+    // An answer that breaks off, or that nobody waits for any more, is none: it must not look like an empty one.
+    said = await res.text();
   } catch {
     throw new ApiError({ code: 'network', message: 'Could not reach the server.', fix: 'Check the connection and try again.' }, 0);
   }
   let json: unknown = null;
-  try { json = await res.json(); } catch { /* empty or not JSON */ }
+  try { json = JSON.parse(said); } catch { /* empty or not JSON */ }
   try {
     return unwrap<T>(res.status, json);
   } catch (e) {
@@ -154,8 +158,8 @@ export function forgetMe(): void {
 }
 
 export const api = {
-  /** Run a command; `site` targets a site for instance-wide tokens (X-Keelzen-Site). */
-  call: <T = any>(name: string, input: Record<string, unknown> = {}, site?: string) => request<T>('POST', '/api/cmd/' + name, input, site),
+  /** Run a command; `site` targets a site for instance-wide tokens (X-Keelzen-Site). `signal`: gives the answer up. */
+  call: <T = any>(name: string, input: Record<string, unknown> = {}, site?: string, signal?: AbortSignal) => request<T>('POST', '/api/cmd/' + name, input, site, undefined, signal),
   commands: (token?: string) => request<{ commands: CommandInfo[] }>('GET', '/api/commands', undefined, undefined, token),
   whoami: (token?: string) => request<Me>('POST', '/api/cmd/auth.whoami', {}, undefined, token),
   /** The access token this browser is signed in with; null for a person who signed in with a password. */

@@ -42,11 +42,11 @@ const seo = (x: string) => ({ title: `Title ${x}`, description: `About ${x}`, im
 const page = (x: string): Required<Page> => ({ id: 'zz-page', locale: 'nb', slug: `team-${x}`, title: `Team ${x}`, parent: `zz-${x}`, group: `zz-${x}`, status: x === 'b' ? 'draft' : 'published', sections: ['zz-1', 'zz-2', `zz-${x}`], seo: seo(x), navTitle: `Us ${x}`, order: x === 'b' ? 7001 : 7002, updatedAt: `zz-${x}` });
 const RECORDS: Record<string, [id: string, of: (x: string) => object | string]> = {
   page: ['zz-page', page],
-  entry: ['zz-entry', (x): Required<Entry> => ({ ...page(x), type: 'zz-type', date: x === 'b' ? '2027-01-02' : '2027-01-03', fields: { 'zz-price': x === 'b' ? 40 : 45, 'zz-photo': `/media/${x}.jpg`, 'zz-text': `<p>Text ${x}</p>`, 'zz-ref': [`zz-${x}`], 'zz-kind': x === 'b' ? 'zz-b' : 'zz-a', 'zz-day': x === 'b' ? '2020-01-01' : '2021-01-01', 'zz-new': x === 'b' } })],
+  entry: ['zz-entry', (x): Required<Entry> => ({ ...page(x), type: 'zz-type', path: `/guides/${x}`, date: x === 'b' ? '2027-01-02' : '2027-01-03', textAt: `zz-${x}`, changedAt: x === 'b' ? '2020-01-02' : '2020-01-03', fields: { 'zz-price': x === 'b' ? 40 : 45, 'zz-photo': `/media/${x}.jpg`, 'zz-text': `<p>Text ${x}</p>`, 'zz-ref': [`zz-${x}`], 'zz-kind': x === 'b' ? 'zz-b' : 'zz-a', 'zz-day': x === 'b' ? '2020-01-01' : '2021-01-01', 'zz-new': x === 'b' } })],
   section: ['zz-1', (x) => `<section data-kz-section="zz-1" class="zz-${x}"><h2>Hello ${x}</h2><p>Text ${x}</p><a href="/${x}">Book</a><img src="/media/${x}.jpg" alt="Room ${x}"></section>`],
   menu: ['main:nb', (x) => [{ label: 'Team', href: `/team-${x}`, children: [{ label: `Sub ${x}`, href: '/sub' }] }]],
   form: ['zz-form', (x) => ({
-    id: 'zz-form', kind: x === 'b' ? 'contact' : 'custom', submitLabel: { en: `Send ${x}`, nb: 'Send' }, success: `Thanks ${x}`, notify: { to: [`${x}@example.com`], subject: `zz-${x}`, replyToField: `zz-${x}`, autoReply: { field: `zz-${x}`, subject: 'S', body: 'B' } },
+    id: 'zz-form', kind: x === 'b' ? 'contact' : 'custom', submitLabel: { en: `Send ${x}`, nb: 'Send' }, success: `Thanks ${x}`, failure: `Sorry ${x}`, notify: { to: [`${x}@example.com`], subject: `zz-${x}`, replyToField: `zz-${x}`, autoReply: { field: `zz-${x}`, subject: 'S', body: 'B' } },
     fields: [{ name: 'zz-name', type: 'text', label: { en: `Name ${x}`, nb: 'Navn' }, required: x === 'b' }], booking: { timezone: `zz-${x}`, slotMinutes: x === 'b' ? 30 : 15 },
   })],
   type: ['zz-type', (x) => ({ ...type, name: `Treatments ${x}`, kind: x === 'b' ? 'article' : undefined, url: `/zz-${x}/{slug}`, template: `zz-${x}`, card: `zz-${x}`, sort: `zz-${x}`, order: x === 'b' ? 7001 : 7002, fields: type.fields.slice(x === 'b' ? 0 : 1) })],
@@ -75,6 +75,16 @@ describe('every kind of record', () => {
       detailsOf(kind, text(a), text({ ...a, [k]: b[k] }), type).forEach(inWords);
       for (const part of ['fields', 'seo', 'notify']) if (k === part && !Array.isArray(b[k])) for (const x of Object.keys(b[k])) detailsOf(kind, text(a), text({ ...a, [k]: { ...a[k], [x]: b[k][x] } }), type).forEach(inWords);
     }
+  });
+  it('an entry with an address of its own is told by that one, and what is gone by a name', () => {
+    const at = (path?: string) => JSON.stringify({ slug: 'care', path }), told = (a: string | null, b: string) => detailsOf('entry', a, b, type);
+    expect([told(at(), at('/guides/care')), told(at('/guides/care'), at())]).toEqual([[{ key: 'log.address', as: 'text', before: 'care', after: '/guides/care' }], [{ key: 'log.address', as: 'text', before: '/guides/care', after: 'care' }]]);
+    expect(detailsOf('redirect', JSON.stringify({ to: '/a', code: 301 }), JSON.stringify({ to: '', code: 410 }))).toEqual([{ key: 'redirects.gone', as: 'text' }]);
+  });
+  it('a day of the last change that somebody has set is told, and that it is gone only where nothing else changed', () => {
+    const at = (changedAt?: string, title = 'One') => JSON.stringify({ title, changedAt }), told = (a: string, b: string) => detailsOf('entry', a, b, type), day = { key: 'log.changedAt', as: 'day' };
+    expect([told(at(), at('2020-03-05')), told(at('2020-03-05'), at())]).toEqual([[{ ...day, after: '2020-03-05' }], [{ ...day, before: '2020-03-05' }]]);
+    expect(told(at('2020-03-05'), at(undefined, 'Two')).map((d) => d.key)).toEqual(['log.title']);
   });
   const ASKED = KINDS.flatMap(({ kind, id, of }) => ([['comes back', of('a'), null], ['goes away', null, of('b')], ['will be as it was before this change', of('a'), of('b')]] as const).map(([says, before, after]) => ({ kind, says, id, before, after })));
   it.each(ASKED)('the question before an undo: $kind $says', async ({ kind, says, id, before, after }) => {

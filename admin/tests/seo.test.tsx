@@ -126,16 +126,50 @@ describe('for all pages', () => {
     await press('Save');
     await waitFor(() => expect(sent('site.update').map((x) => x.patch)).toEqual([{ seo: { titleTemplate: '%site: %s', image: '/media/b.jpg' }, description: GOOD }]));
   });
-  it('asks before the settings of somebody else are saved over', async () => {
-    let ann = true;
-    const { sent, now } = open({ answers: { 'site.update': () => { if (ann) { ann = false; now.version = 'v2'; throw new ApiError({ code: 'settings_changed', message: 'Changed.', field: 'ifVersion', data: { by: 'ann (t1)', at: '2027-01-31T08:00:00Z' } }); } return { version: 'v3' }; } } });
+  it('takes the code out of a pasted tag, for the service that it is from', async () => {
+    const { sent, now, show } = open({ settings: { seo: { verification: { yandex: 'abc' } } } });
     await cell('Title in search results', 'About');
     await press('For all pages');
-    fireEvent.click(screen.getByLabelText('Hide the whole website from search engines'));
+    const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+    write(field('Google'), '<meta name="google-site-verification" content="AbC-1_2=" />');
+    write(field('Google'), '<meta name="msvalidate.01" content="0123AB" />');
+    write(field('Pinterest'), ' 0a1b ');
+    write(field('Yandex'), '');
+    expect(['Google', 'Bing', 'Facebook'].map((x) => field(x).value)).toEqual(['AbC-1_2=', '0123AB', '']);
     await press('Save');
-    expect((await screen.findByText(/changed the settings on/)).textContent).toMatch(/^ann /);
-    await press('Overwrite');
-    await waitFor(() => expect(sent('site.update').map((x) => x.ifVersion)).toEqual(['v1', 'v2']));
+    await waitFor(() => expect(sent('site.update').map((x) => x.patch.seo.verification)).toEqual([{ google: 'AbC-1_2=', bing: '0123AB', pinterest: '0a1b', yandex: null }]));
+    now.settings.seo = { verification: { bing: '0123AB' } };
+    show();
+    await press('For all pages');
+    write(field('Bing'), '');
+    await press('Save');
+    await waitFor(() => expect(sent('site.update')[1]?.patch.seo.verification).toBe(null));
+  });
+  it('a code that is refused stands at its field with what is wrong, also when somebody closed the part that holds it', async () => {
+    open({ settings: { seo: { verification: { bing: '0123AB' } } }, answers: { 'site.update': () => { throw new ApiError({ code: 'invalid_input', message: 'No.', data: [{ field: 'seo.verification.google', message: 'No.' }] }); } } });
+    await cell('Title in search results', 'About');
+    await press('For all pages');
+    write(screen.getByLabelText('Google'), 'our site');
+    const box = screen.getByText('Codes of Google, Bing and other services').closest('details')!;
+    box.open = false;
+    fireEvent(box, new Event('toggle'));
+    expect(screen.queryByLabelText('Google')).toBe(null);
+    await press('Save');
+    const field = await screen.findByLabelText(/^Google/);
+    expect([field.closest('.has-err') !== null, document.activeElement]).toEqual([true, field]);
+  });
+  it.each<[string, boolean, object]>([['the same text', true, { description: 'By Ann' }], ['another setting', false, { name: 'By Ann' }]])('when somebody else saved %s since, it asks: %s', async (_what, asks, theirs) => {
+    let ann = true;
+    const { sent, now } = open({ answers: { 'site.update': () => { if (ann) { ann = false; now.version = 'v2'; Object.assign(now.settings, theirs); throw new ApiError({ code: 'settings_changed', message: 'Changed.', field: 'ifVersion', data: { by: 'ann (t1)', at: '2027-01-31T08:00:00Z' } }); } return { version: 'v3' }; } } });
+    await cell('Title in search results', 'About');
+    await press('For all pages');
+    write(screen.getByLabelText(/^General text of the website/), 'Mine');
+    await press('Save');
+    if (asks) {
+      expect((await screen.findByText(/changed the settings on/)).textContent).toMatch(/^ann /);
+      await press('Overwrite');
+    }
+    await waitFor(() => expect(sent('site.update')).toEqual(['v1', 'v2'].map((ifVersion) => ({ patch: { description: 'Mine' }, ifVersion }))));
   });
 });
 

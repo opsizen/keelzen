@@ -1,38 +1,23 @@
-// Rich text with Tiptap: which markup it knows, the HTML it gives back, and the check that a stored text survives it.
-// Tiptap drops what it does not know (kz- tags, classes, tables), so a text is only opened in it when nothing gets lost.
+// Rich text with Tiptap: which markup it knows (richNodes.ts has what it does not bring itself), the HTML it gives back, and the check that a stored text survives
+// it. Tiptap drops what it does not know (kz- tags, classes), so a text is only opened in it when nothing gets lost.
 import { Editor, type Extensions } from '@tiptap/core';
-import { Image } from '@tiptap/extension-image';
 import { StarterKit } from '@tiptap/starter-kit';
-import { siteMedia } from '../../../src/core/media';
+import { finish, fragmentOf as parse, richParts, type Screen } from './richNodes';
 
-export const EXTENSIONS: Extensions = [
+export const extensions = (screen?: Screen): Extensions => [
   // No target, rel or class of its own. Without autolink, typing behind a link does not make the link longer.
   StarterKit.configure({ link: { openOnClick: false, autolink: false, defaultProtocol: 'https', HTMLAttributes: { target: null, rel: null, class: null } } }),
-  Image,
+  ...richParts(screen),
 ];
 
-/** The same for the editor on the screen: it loads the pictures of `site`, also on the host of another one. The text keeps their plain address. */
-export const editorExtensions = (site: string): Extensions => EXTENSIONS.map((x) => (x !== Image ? x : Image.extend({
-  addNodeView: () => ({ HTMLAttributes }) => {
-    const dom = document.createElement('img');
-    for (const [name, value] of Object.entries(HTMLAttributes)) if (value != null) dom.setAttribute(name, name === 'src' ? siteMedia(value, site) : value);
-    return { dom };
-  },
-})));
-
-const parse = (html: string): DocumentFragment => {
-  const tpl = document.createElement('template');
-  tpl.innerHTML = html;
-  return tpl.content;
-};
 const isEl = (n: Node | null | undefined): n is Element => n?.nodeType === 1;
 
-/** Take the paragraph out of <li><p>…</p></li> (a nested list may follow it) and, with `quote`, out of a quote that is one paragraph. */
+/** Take the paragraph out of <li><p>…</p></li> and of a cell (a list may follow it) and, with `quote`, out of a quote that is one paragraph. */
 function unwrapParagraphs(root: DocumentFragment, quote = false) {
-  for (const el of root.querySelectorAll(quote ? 'li, blockquote' : 'li')) {
+  for (const el of root.querySelectorAll(quote ? 'li, td, th, blockquote' : 'li, td, th')) {
     const [first, ...rest] = [...el.children];
     if (first?.localName !== 'p' || first.attributes.length || [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue!.trim())) continue;
-    if (rest.every((x) => el.localName === 'li' && /^[uo]l$/.test(x.localName))) first.replaceWith(...first.childNodes);
+    if (rest.every((x) => el.localName !== 'blockquote' && /^[uo]l$/.test(x.localName))) first.replaceWith(...first.childNodes);
   }
 }
 
@@ -71,6 +56,7 @@ export function cleanPaste(html: string): string {
 /** HTML of the editor, "" when it is empty. */
 export function editorHtml(editor: Editor): string {
   const root = parse(editor.getHTML());
+  finish(root);
   unwrapParagraphs(root);
   dropEmptyEnd(root);
   const box = document.createElement('template');
@@ -80,8 +66,10 @@ export function editorHtml(editor: Editor): string {
 
 const SAME: Record<string, string> = { b: 'strong', i: 'em', del: 's', strike: 's' };
 const tagOf = (el: Element) => SAME[el.localName] ?? el.localName;
-const MARKS = new Set(['strong', 'em', 's', 'u', 'code', 'a']);
-const BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'hr', 'img']);
+const MARKS = new Set(['strong', 'em', 's', 'u', 'code', 'a', 'sup', 'sub']);
+const BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'hr', 'img', 'figure', 'figcaption', 'div', 'iframe', 'kz-video', 'table', 'tr', 'td', 'th']);
+/** Parts of a table that say nothing by themselves: its first rows are its head when all of their cells are. */
+const AROUND = new Set(['thead', 'tbody', 'tfoot']);
 const attrsOf = (el: Element) => [...el.attributes].map((a) => ` ${a.name}=${JSON.stringify(a.value)}`).sort().join('');
 
 /** A text form that is equal for two HTML texts that say the same: spaces, <b> for <strong> and the order of nested marks do not count. */
@@ -118,10 +106,12 @@ export function canonical(html: string): string {
     if (n.nodeType === 8) { out.push(`<!--${n.nodeValue}-->`); return; }
     if (!isEl(n)) return;
     const tag = tagOf(n);
+    if (AROUND.has(tag) && !n.attributes.length) { for (const c of n.childNodes) walk(c, marks, pre); return; }
     if (MARKS.has(tag)) { for (const c of n.childNodes) walk(c, [...marks, `<${tag}${attrsOf(n)}>`], pre); return; }
     const block = BLOCKS.has(tag) || tag === 'br';
     if (block) edge();
-    out.push(`<${tag}${attrsOf(n)}>`);
+    // A picture is part of the link around it.
+    out.push(`${tag === 'img' ? marks.join('') : ''}<${tag}${attrsOf(n)}>`);
     for (const c of n.childNodes) walk(c, block ? [] : marks, pre || tag === 'pre');
     if (block) edge();
     out.push(`</${tag}>`);
@@ -154,7 +144,7 @@ function lostParts(a: string, b: string): string[] {
 
 /** Whether the editor gives a stored text back as it was; if not, what it would drop (empty: only the order of things would change). */
 export function survives(html: string): { ok: boolean; lost: string[] } {
-  const editor = new Editor({ element: null, injectCSS: false, extensions: EXTENSIONS, content: html });
+  const editor = new Editor({ element: null, injectCSS: false, extensions: extensions(), content: html });
   const back = editorHtml(editor);
   editor.destroy();
   return canonical(html) === canonical(back) ? { ok: true, lost: [] } : { ok: false, lost: lostParts(html, back) };

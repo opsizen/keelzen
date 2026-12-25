@@ -3,7 +3,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, hasScope } from '../lib/api';
 import { textOf } from '../lib/business';
-import { useSaveKey, useSettingsForm, useUnsaved } from '../lib/editing';
+import { useSaveKey, useSettingsForm, useUnsaved, type SettingsInput, type SettingsSaved } from '../lib/editing';
+import { toMarked } from '../lib/focus';
+import { langName } from '../lib/langs';
 import { useLiveMaybe } from '../lib/live';
 import { currencies, currencyNames, hostOf, isLanguage, languageNames, LANGUAGES, timeIn, timeZones } from '../lib/places';
 import { Said } from '../lib/refused';
@@ -11,17 +13,19 @@ import { goSaved, href, useRoute } from '../lib/router';
 import { cleanHref } from '../lib/sectionText';
 import { useSession, useSite, type SiteInfo } from '../lib/session';
 import { logoGround, pageHtml, stillPage } from '../lib/still';
+import type { UsedBy } from '../lib/usage';
 import { useI18n, useT } from '../i18n';
 import { Fold } from '../ui/Fold';
 import { useCreate } from '../ui/FormModal';
-import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useLoad, useRemarks, useToast } from '../ui/kit';
+import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useRemarks, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
-import { goodHref, leadsNowhere, LinkPick, useTargets } from '../ui/LinkPick';
+import { goodHref, leadsNowhere, LinkPick, targetOf, useTargets } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
 import { Texts } from '../ui/Texts';
 import { useRemoveAddress } from '../ui/useRemoveAddress';
+import { few, useNamed } from '../ui/useTakeBack';
 import { CloudflarePanel } from './CloudflarePanel';
-import { same, typedIn, written, type Localized } from './shared';
+import { same, typedIn, written, type Localized, type PageSummary } from './shared';
 import { pick, t as siteText, textFor } from '../../../src/i18n';
 import './Settings.css';
 
@@ -33,6 +37,8 @@ type Group = (typeof GROUPS)[number];
 interface Link { texts: Record<string, string>; href: string }
 const buttonOf = (x: unknown) => (x as { cta?: { label?: Localized; href?: string } } | undefined)?.cta;
 const linkOf = (x: unknown, locales: string[]): Link => { const cta = buttonOf(x); return { texts: Object.fromEntries(locales.map((l) => [l, textFor(cta?.label, l)])), href: cta?.href ?? '' }; };
+/** Of each page one language: the main one, else the first that it has. */
+const onePerPage = (pages: PageSummary[], main: string): PageSummary[] => [...pages.reduce((all, x) => (all.has(x.group) && x.locale !== main ? all : all.set(x.group, x)), new Map<string, PageSummary>()).values()];
 const FORM = 'settings';
 
 /** Texts hold every language, so that choosing another one keeps what was typed. `note` null: the standard line. `main` '': nobody chose the main address. */
@@ -43,8 +49,9 @@ function formOf({ settings: st }: SiteInfo) {
     name: st.name, tagline: (st.tagline ?? '') as Localized, logo: logo.src ?? '', logoAlt: logo.alt ?? '', logoElement: logo.element ?? '', icon: String(st.icon ?? ''),
     locales: st.locales, defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '',
     note: (st.footer as { note?: Localized } | undefined)?.note ?? null, profiles: ((st.business as { sameAs?: string[] } | undefined)?.sameAs ?? []).join('\n'),
-    notFound: { title, text, button }, pageTransitions: !!st.pageTransitions,
-    main: st.primaryDomain ?? '', redirect: !!st.redirectToPrimary, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
+    notFound: { title, text, button }, notFoundPage: (st.notFoundPage as string | undefined) ?? '', pageTransitions: !!st.pageTransitions,
+    main: st.primaryDomain ?? '', redirect: !!st.redirectToPrimary, slash: !!st.trailingSlash, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
+    search: (st.header as { search?: string } | undefined)?.search ?? '',
   };
 }
 type Form = ReturnType<typeof formOf>;
@@ -63,8 +70,8 @@ function patchOf(x: Form, info: SiteInfo) {
     // An element of a script that draws the logo needs the picture, so it goes with it.
     logo: x.logo ? { src: x.logo, alt: x.logoAlt.trim() || null, element: x.logoElement || null } : { src: null, alt: null, element: null },
     locales: x.locales, defaultLocale: x.defaultLocale, timezone: x.timezone.trim(), currency: x.currency || null,
-    footer: { note: x.note }, business: { sameAs: profiles.length ? profiles : null }, notFound: notFound.some(([, v]) => v !== null) ? Object.fromEntries(notFound) : null, pageTransitions: x.pageTransitions || null,
-    header: button(x.top, st.header), dock: button(x.bar, st.dock),
+    footer: { note: x.note }, business: { sameAs: profiles.length ? profiles : null }, notFound: notFound.some(([, v]) => v !== null) ? Object.fromEntries(notFound) : null, notFoundPage: x.notFoundPage || null, pageTransitions: x.pageTransitions || null,
+    header: { ...button(x.top, st.header), search: x.search || null }, dock: button(x.bar, st.dock), trailingSlash: x.slash || null,
     // Others lead to the main address only when it was chosen.
     primaryDomain: x.main || x.redirect ? mainOf(x, info) || null : null, redirectToPrimary: x.redirect || null,
   };
@@ -78,6 +85,8 @@ export default function Settings() {
   const run = useAction();
   const toast = useToast();
   const remarks = useRemarks();
+  const confirm = useConfirm();
+  const named = useNamed();
   const info = site.info!, { settings: st, domains } = info;
   const canEdit = hasScope(s.me.scopes, 'design');
   const canDelete = s.can('site.delete');
@@ -86,14 +95,31 @@ export default function Settings() {
   const targets = useTargets();
   // A light logo is made for a dark header, and would not be seen on the paper of this screen.
   const ground = useLoad(async () => { const html = s.can('preview.render') ? await pageHtml(site.call, '/') : undefined; return html ? logoGround(stillPage(html, site.slug)) : undefined; }, [site.slug, info.version]);
+  const { data: pages, reload: readPages } = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list').then((r) => r.pages, () => []), [site.slug]);
+  // Of the two that one chooses here each reader gets the translation: the page with the results of the search, and the one for wrong addresses, which no home page can be.
+  const found = onePerPage((pages ?? []).filter((x) => x.search && x.path), st.defaultLocale), lost = onePerPage((pages ?? []).filter((x) => x.slug || x.parent), st.defaultLocale);
   const hasBar = !!(st.dock as { enabled?: boolean } | undefined)?.enabled;
-  const { form: f, base, set, dirty, save: send, drop } = useSettingsForm(formOf, patchOf);
-  const main = mainOf(f, info);
+  const { form: f, base, set, dirty: typed, save: store, drop } = useSettingsForm(formOf, patchOf);
+  const main = mainOf(f, info), twin = main.startsWith('www.') ? main.slice(4) : `www.${main}`;
+  /** What somebody chose for what is written in a language that is not on the list, or not any more. */
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  // When the main language goes and nothing is there in the new one yet, the server takes it that the language was wrong. Otherwise nobody sees it.
+  const inLang = (l: string) => (pages ?? []).filter((x) => x.locale === l);
+  const former = [...new Set((pages ?? []).map((x) => x.locale))].filter((l) => !f.locales.includes(l)).map((l) => {
+    // Not into a language that has a translation of one of these pages.
+    const of = inLang(l), into = f.locales.filter((to) => !inLang(to).some((x) => of.some((y) => y.group === x.group))), to = chosen[l];
+    return { l, of, into, is: to === 'hide' || into.includes(to ?? '') ? to! : l === st.defaultLocale && !inLang(f.defaultLocale).length ? f.defaultLocale : 'hide' };
+  });
+  // What the form says of itself is sent too: the server looks at entries as well, and would ask about something else.
+  const said = Object.fromEntries(former.filter((x) => chosen[x.l] || x.is !== 'hide').map((x) => [x.l, x.is]));
+  /** A language goes of which the form does not say what becomes of its pages; one comes that has none. */
+  const gone = st.locales.some((l) => !f.locales.includes(l) && !former.some((x) => x.l === l)), empty = f.locales.some((l) => !st.locales.includes(l) && !inLang(l).length && !former.some((x) => x.is === l));
+  const dirty = typed || Object.keys(said).length > 0;
   useUnsaved(dirty);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { if (Object.keys(errs).length) box.current?.querySelector<HTMLElement>('.has-err :is(input,textarea,select,button)')?.focus(); }, [errs]);
+  useLayoutEffect(() => { if (Object.keys(errs).length) toMarked(box.current); }, [errs]);
   const err = (...names: string[]) => Object.entries(errs).find(([k]) => names.some((n) => k.replace(/^patch\./, '').startsWith(n)))?.[1];
 
   const change = (v: Localized | null, x: string) => typedIn(v, site.locale, x, st.locales);
@@ -106,20 +132,32 @@ export default function Settings() {
       if (!same(f[k], base[k]) && Object.values(f[k].texts).some((x) => x.trim()) && !goodHref(href)) throw new Said(t(href ? 'business.errHref' : 'menus.errLink'), `${part}.cta.href`);
     }
   };
+  /** Whether nobody shall see what is written in a language that goes. The server knows all of it, the pages are only what is known here. */
+  const send = async (input: SettingsInput): Promise<SettingsSaved | null> => {
+    const update = (formerLocales: Record<string, string>) => site.call<SettingsSaved>('site.update', { ...input, ...(Object.keys(formerLocales).length ? { formerLocales } : {}) });
+    try { return await update(said); } catch (x) {
+      if (!(x instanceof ApiError) || x.code !== 'language_in_use') throw x;
+      const { locales, uses } = x.data as { locales: string[]; uses: UsedBy[] };
+      const text = t('settings.languageUsed', { language: locales.map((l) => langName(l, lang)), where: few(t, uses.map(named)) });
+      return (await confirm(text, { danger: true, ok: t('settings.languageOff') })) ? update({ ...said, ...Object.fromEntries(locales.map((l) => [l, 'hide'])) }) : null;
+    }
+  };
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!dirty || busy) return;
     setBusy(true);
-    const r = await run(async () => { try { check(); return await send(); } catch (x) { setErrs(fieldErrors(x, t)); throw x; } }, '');
+    const r = await run(async () => { try { check(); return await store(send, Object.keys(said).length > 0); } catch (x) { setErrs(fieldErrors(x, t)); throw x; } }, '');
     setBusy(false);
-    if (r) { setErrs({}); toast(t('common.saved')); remarks(r); }
+    if (r) { setErrs({}); setChosen({}); toast(t('common.saved')); remarks(r); readPages(); }
   };
   useSaveKey(() => void save());
+  const searchAt = found.find((x) => x.group === targetOf(f.search, targets)?.group)?.path;
 
   const zones = useMemo(timeZones, []);
   const money = useMemo(() => { const name = currencyNames(lang); return [...new Set([...currencies(), ...(st.currency ? [st.currency] : [])])].map((c) => ({ c, name: name(c) })).sort((a, b) => a.name.localeCompare(b.name, lang)); }, [lang, st.currency]);
   const time = timeIn(f.timezone.trim(), lang);
   const language = languageNames(lang);
+  const offered = useMemo(() => [...new Set([...LANGUAGES, st.defaultLocale])].map((l) => ({ l, name: languageNames(lang)(l) })).sort((a, b) => a.name.localeCompare(b.name, lang)), [lang, st.defaultLocale]);
   const here = language(site.locale);
   const many = st.locales.length > 1;
   const inHere = (label: string) => (many ? t('settings.inLanguage', { label, language: here }) : label);
@@ -155,12 +193,30 @@ export default function Settings() {
                       </div>
                     </FieldGroup>
                   ); })}
+                  <Field label={t('settings.search')} error={err('header.search')} hint={!f.search || searchAt || !targets?.length ? t(pages && !found.length ? 'settings.searchNoPage' : 'settings.searchHint') : <span className="warn-t">{leadsNowhere(f.search, targets) ? t('menus.lost') : t('check.search', { to: f.search })}</span>}>
+                    <select className="inp" disabled={!found.length && !f.search} value={searchAt ?? f.search} onChange={(e) => set({ search: e.target.value })}>
+                      <option value="">{t('settings.searchNone')}</option>
+                      {found.map((x) => <option key={x.id} value={x.path!}>{x.title}</option>)}
+                      {f.search && !searchAt && <option>{f.search}</option>}
+                    </select>
+                  </Field>
                 </fieldset>
               </Part>
               <Part id="languages">
                 <fieldset disabled={!canEdit}>
-                  <Languages value={f.locales} main={f.defaultLocale} was={st.locales} error={err('locales')} readOnly={!canEdit} onChange={(locales) => set({ locales })} />
-                  <Field label={t('settings.defaultLocale')} hint={t('settings.mainHint')} error={err('defaultLocale')}><select className="inp" value={f.defaultLocale} onChange={(e) => set({ defaultLocale: e.target.value })}>{f.locales.map((l) => <option key={l} value={l}>{language(l)}</option>)}</select></Field>
+                  <Languages value={f.locales} main={f.defaultLocale} offered={offered} hint={gone ? <span className="warn-t">{t('settings.languageGone')}</span> : empty ? t('settings.languageNew') : undefined} error={err('locales')} readOnly={!canEdit} onChange={(locales) => set({ locales })} />
+                  <Field label={t('settings.defaultLocale')} hint={t('settings.mainHint')} error={err('defaultLocale')}>
+                    {/* A website with one language gets another one in its place. */}
+                    <select className="inp" value={f.defaultLocale} onChange={({ target: { value } }) => set({ defaultLocale: value, ...(f.locales.length < 2 ? { locales: [value] } : {}) })}>{(f.locales.length < 2 ? offered.map((x) => x.l) : f.locales).map((l) => <option key={l} value={l}>{language(l)}</option>)}</select>
+                  </Field>
+                  {former.map(({ l, of, into, is }) => (
+                    <Field key={l} label={t('settings.former', { language: langName(l, lang) })} error={err(`formerLocales.${l}`)} hint={<>{t('settings.formerPages', { n: of.length, where: few(t, of.map((x) => x.title)) })}{is !== 'hide' && <span className="block">{t('settings.formerStays')}</span>}</>}>
+                      <select className="inp" value={is} onChange={(e) => setChosen((x) => ({ ...x, [l]: e.target.value }))}>
+                        <option value="hide">{t('settings.formerHide')}</option>
+                        {into.map((to) => <option key={to} value={to}>{t('settings.formerIs', { language: langName(to, lang) })}</option>)}
+                      </select>
+                    </Field>
+                  ))}
                   <div className="grid g2">
                     <Field label={t('settings.timezone')} hint={time ? t('settings.timeNow', { time }) : <span className="warn-t">{t('settings.zoneBad')}</span>} error={err('timezone')}>
                       <input className="inp" list="tz-list" value={f.timezone} onChange={(e) => set({ timezone: e.target.value })} />
@@ -186,8 +242,14 @@ export default function Settings() {
               </Part>
               <Part id="pages">
                 <fieldset disabled={!canEdit}>
-                  <FieldGroup label={inHere(t('settings.notFound'))} hint={t('settings.notFoundMore')} error={err('notFound')}>
-                    <div className="stack">{NOT_FOUND.map(([key, standard, label]) => <Field key={key} label={t(label)}><input className="inp" placeholder={siteText(site.locale, standard)} value={textFor(f.notFound[key], site.locale)} onChange={(e) => set({ notFound: { ...f.notFound, [key]: change(f.notFound[key], e.target.value) } })} /></Field>)}</div>
+                  <FieldGroup label={f.notFoundPage ? t('settings.notFound') : inHere(t('settings.notFound'))} hint={t(f.notFoundPage ? 'settings.notFoundPageHint' : 'settings.notFoundMore')} error={err('notFound')}>
+                    <div className="stack"><Field label={t('settings.notFoundPage')} error={err('notFoundPage')}>
+                      <select className="inp" value={f.notFoundPage} onChange={(e) => set({ notFoundPage: e.target.value })}>
+                        <option value="">{t('settings.notFoundTexts')}</option>
+                        {lost.map((x) => <option key={x.id} value={x.group}>{x.title}</option>)}
+                        {f.notFoundPage && !lost.some((x) => x.group === f.notFoundPage) && <option>{f.notFoundPage}</option>}
+                      </select>
+                    </Field>{!f.notFoundPage && NOT_FOUND.map(([key, standard, label]) => <Field key={key} label={t(label)}><input className="inp" placeholder={siteText(site.locale, standard)} value={textFor(f.notFound[key], site.locale)} onChange={(e) => set({ notFound: { ...f.notFound, [key]: change(f.notFound[key], e.target.value) } })} /></Field>)}</div>
                   </FieldGroup>
                   <label className="check"><input type="checkbox" checked={f.pageTransitions} onChange={(e) => set({ pageTransitions: e.target.checked })} /><span>{t('settings.pageTransitions')}<span className="hint block">{t('settings.pageTransitionsHint')}</span></span></label>
                 </fieldset>
@@ -196,19 +258,18 @@ export default function Settings() {
             <button type="submit" hidden />
           </form>
           <div className="stack">
-            <Part id="address">
+            <Part id="address" mark={<NotLive of="settings:domain" />}>
               <Domains main={main} />
-              {(domains.length > 1 || !!st.primaryDomain) && (
-                <fieldset disabled={!canEdit} form={FORM} className="set-main">
-                  <Field label={t('settings.domain')} hint={t('settings.domainMore')} error={err('primaryDomain')}><select className="inp" form={FORM} value={main} onChange={(e) => set({ main: e.target.value })}>{[...new Set([...domains, main])].map((d) => <option key={d}>{d}</option>)}</select></Field>
-                  {domains.length > 1 && <label className="check"><input type="checkbox" form={FORM} checked={f.redirect} onChange={(e) => set({ redirect: e.target.checked })} />{t('settings.redirect')}</label>}
-                </fieldset>
-              )}
+              <fieldset disabled={!canEdit} form={FORM} className="set-main">
+                {(domains.length > 1 || !!st.primaryDomain) && <Field label={t('settings.domain')} hint={t('settings.domainMore')} error={err('primaryDomain')}><select className="inp" form={FORM} value={main} onChange={(e) => set({ main: e.target.value })}>{[...new Set([...domains, main])].map((d) => <option key={d}>{d}</option>)}</select></Field>}
+                {main && <label className="check"><input type="checkbox" form={FORM} checked={f.redirect} onChange={(e) => set({ redirect: e.target.checked })} /><span>{domains.length > 1 ? t('settings.redirect') : t('settings.redirectTwin', { twin, main })}{domains.length < 2 && info.everyName === false && <span className="hint block">{t('settings.twinMissing', { twin })}</span>}</span></label>}
+                <label className="check"><input type="checkbox" form={FORM} checked={f.slash} onChange={(e) => set({ slash: e.target.checked })} /><span>{t('settings.slash')}<span className="hint block">{t('settings.slashHint')}</span></span></label>
+              </fieldset>
             </Part>
             {canDeploy && <Fold id="set-cloudflare" title={t('cf.title')} sub={t('cf.lead')} start={parts[3] === 'cloudflare'}><CloudflarePanel liveSnapshot={live?.live?.id ?? null} /></Fold>}
             {canDelete && <Part id="delete"><Delete /></Part>}
           </div>
-          {dirty && canEdit && <Saver text={t('settings.unsaved')} busy={busy} onDrop={() => { setErrs({}); drop(); }} onSave={() => void save()} />}
+          {dirty && canEdit && <Saver text={t('settings.unsaved')} busy={busy} onDrop={() => { setErrs({}); setChosen({}); drop(); }} onSave={() => void save()} />}
         </div>
       </div>
     </>
@@ -257,16 +318,15 @@ function Menu({ groups }: { groups: Group[] }) {
   return <nav className="set-m stays" aria-label={t('settings.groups')}>{groups.map((g) => <button key={g} type="button" className={at === g ? 'on' : ''} aria-current={at === g ? 'true' : undefined} onClick={() => to(g)}>{t(g === 'cloudflare' ? 'cf.title' : 'settings.group.' + g)}</button>)}</nav>;
 }
 
-/** The languages by name. Leaving one out keeps its pages, but visitors no longer see them. */
-function Languages({ value, main, was, error, readOnly, onChange }: { value: string[]; main: string; was: string[]; error?: string; readOnly: boolean; onChange: (v: string[]) => void }) {
+/** The languages by name. */
+function Languages({ value, main, offered, hint, error, readOnly, onChange }: { value: string[]; main: string; offered: { l: string; name: string }[]; hint?: ReactNode; error?: string; readOnly: boolean; onChange: (v: string[]) => void }) {
   const { t, lang } = useI18n();
-  const name = useMemo(() => languageNames(lang), [lang]);
+  const name = languageNames(lang);
   const [code, setCode] = useState<string>();
-  const offered = useMemo(() => LANGUAGES.map((l) => ({ l, name: name(l) })).sort((a, b) => a.name.localeCompare(b.name, lang)), [name, lang]);
   const add = (l: string) => { if (!value.includes(l)) onChange([...value, l]); setCode(undefined); };
   const typed = code?.trim() ?? '';
   return (
-    <FieldGroup label={t('settings.locales')} error={error} hint={was.some((l) => !value.includes(l)) ? <span className="warn-t">{t('settings.languageGone')}</span> : value.some((l) => !was.includes(l)) ? t('settings.languageNew') : undefined}>
+    <FieldGroup label={t('settings.locales')} error={error} hint={hint}>
       <div className="row wrap">
         {value.map((l) => <Tag key={l}>{name(l)}{l !== main && !readOnly && <button type="button" aria-label={t('common.removeOf', { name: name(l) })} onClick={() => onChange(value.filter((x) => x !== l))}><Icon name="x" size={13} /></button>}</Tag>)}
         {!readOnly && <select className="inp sm" aria-label={t('settings.addLanguage')} value="" onChange={(e) => (e.target.value === '?' ? setCode('') : add(e.target.value))}>
@@ -288,13 +348,14 @@ function Domains({ main }: { main: string }) {
   const toast = useToast();
   const remove = useRemoveAddress();
   const { errs, busy, create } = useCreate(['domain']);
+  const never = useLiveMaybe()?.pending?.live === null;
   const [typed, setTyped] = useState('');
   const { domains } = site.info!;
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     const domain = hostOf(typed);
     if (!domain) return;
-    if (await create(() => site.call('site.domains.add', { domain }), '')) { toast(t('settings.domainAdded', { domain })); setTyped(''); }
+    if (await create(() => site.call('site.domains.add', { domain }), '')) { toast(t(never ? 'settings.domainAddedNew' : 'settings.domainAdded', { domain })); setTyped(''); }
   };
   return (
     <>

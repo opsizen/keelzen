@@ -1,6 +1,7 @@
 // Cloudflare Workers entry: the Worker only forwards requests to the one Durable Object that runs the whole platform, and
-// keeps pictures and videos in the Cache API so that not every view of one reaches the object.
+// keeps pictures, videos and the index of the search in the Cache API so that not every view of one reaches the object.
 import type { ExecutionContext, WorkerEnv } from '../adapters/workers/types.js';
+import { isMediaAddress } from '../core/media.js';
 import { isWhole } from '../http/range.js';
 
 export { KeelzenObject } from '../adapters/workers/object.js';
@@ -9,7 +10,7 @@ export default {
   async fetch(req: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const object = env.KEELZEN.get(env.KEELZEN.idFromName('keelzen'));
     const url = new URL(req.url);
-    if (req.method !== 'GET' || !url.pathname.startsWith('/media/') || url.searchParams.has('ticket')) return object.fetch(req);
+    if (req.method !== 'GET' || !(isMediaAddress(url.pathname) || url.pathname.startsWith('/_kz/search/')) || url.searchParams.has('ticket')) return object.fetch(req);
     // (?ticket=: a file for a preview page, which is in no cache.)
     // The Cache API works on own domains only; on *.workers.dev nothing is kept and every request goes on to the object.
     const cache = (caches as unknown as { default: Cache }).default;

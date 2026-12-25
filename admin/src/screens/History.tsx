@@ -20,7 +20,7 @@ import { UndoDialog } from '../ui/UndoDialog';
 import type { JournalEntry, PageSummary } from './shared';
 import './History.css';
 
-interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string; title?: string } }
+interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; path?: { was: string; now: string | null }; parent?: { was: string; title?: string } }
 interface Restored { restoredFrom: number; kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[]; scriptsKept?: string[]; warnings?: string[] }
 /** `next`: there are versions before the last one in the list. */
 interface Loaded { versions: Version[]; next: boolean; backs: (Omit<Back, 'who'> & { actor: string })[]; pages: PageSummary[]; journal: JournalEntry[] }
@@ -120,7 +120,7 @@ function Stops() {
   const t = useT();
   const { errors, reload } = useLive();
   const [busy, setBusy] = useState(false);
-  const again = async () => { setBusy(true); await reload(); setBusy(false); };
+  const again = async () => { setBusy(true); await reload(true); setBusy(false); };
   const notes = useNotes(errors);
   return <div className="note bad" role="alert"><Icon name="warn" /><div className="grow"><b>{t('panel.stops', { n: notes.length })}</b><Notes of={notes} /></div><Btn small busy={busy} onClick={again}>{t('hist.check')}</Btn></div>;
 }
@@ -277,6 +277,10 @@ function GoBack({ v, only, onClose, onGo }: { v: Version; only: boolean; onClose
 /** What did not come back the way it was. */
 function After({ r, onClose }: { r: Restored; onClose: () => void }) {
   const { t, lang } = useI18n();
+  const moved = ({ path, slug }: RestoredRecord) => {
+    const at = path ?? slug;
+    return at && <span className="block warn-t">{at.now === null ? t('blog.addressNone') : t('hist.newSlug', { was: at.was || '/', now: at.now })}</span>;
+  };
   const nameOf = (x: PendingRecord) => { const kind = t('kind.' + x.kind), title = x.title ?? nameIn(x.kind, x.id, null); return title ? t('common.pair', { label: kind, value: title }) : kind; };
   return (
     <Modal title={t('hist.draftIsBack')} onClose={onClose} footer={<Btn kind="pri" onClick={onClose}>{t('common.ok')}</Btn>}>
@@ -285,7 +289,7 @@ function After({ r, onClose }: { r: Restored; onClose: () => void }) {
         {r.scriptsKept && <p className="note warn">{t('hist.scriptsKept', { names: r.scriptsKept })}</p>}
         {(['kept', 'removed'] as const).map((what) => r[what].length > 0 && (
           <section key={what}><h3 className="lbl">{t('hist.' + what)}</h3>
-            <ul className="rows flush">{r[what].map((x) => <li key={`${x.kind}:${x.id}:${x.locale ?? ''}`}><span className="grow">{nameOf(x)}{x.slug && <span className="block warn-t">{t('hist.newSlug', { was: x.slug.was || '/', now: x.slug.now })}</span>}{x.parent && <span className="block warn-t">{t('hist.newParent', { was: x.parent.title ?? x.parent.was })}</span>}</span></li>)}</ul>
+            <ul className="rows flush">{r[what].map((x) => <li key={`${x.kind}:${x.id}:${x.locale ?? ''}`}><span className="grow">{nameOf(x)}{moved(x)}{x.parent && <span className="block warn-t">{t('hist.newParent', { was: x.parent.title ?? x.parent.was })}</span>}</span></li>)}</ul>
           </section>
         ))}
       </div>

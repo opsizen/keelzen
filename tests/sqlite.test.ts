@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NodeSqlite } from '../src/adapters/node/sqlite.js';
 import { createSite } from '../src/commands/site.js';
 import { publish } from '../src/core/publish.js';
+import { TableWrites } from '../src/core/table-writes.js';
 import { startServer } from '../src/entry/node.js';
 import { makeEnv } from './helpers.js';
 
@@ -48,6 +49,44 @@ describe('site databases on disk', () => {
     expect(logs(dataDir)).toEqual(['instance.db-wal', path.join('sites', 'demo', 'site.db-wal')]);
     await s.close();
     expect(logs(dataDir)).toEqual([]);
+  });
+
+  it('tell of each table whether it is as it was, also after a change that was taken back or that somebody else made', () => {
+    const file = path.join(tempDir(), 'a.db'), db = new NodeSqlite(file);
+    cleaners.push(() => db.close());
+    db.exec('CREATE TABLE a(x INTEGER PRIMARY KEY, y); CREATE TABLE b(x); INSERT INTO a VALUES(1, 1)');
+    const beside = new NodeSqlite(file);
+    cleaners.push(() => beside.close());
+    /** Which of the tables have another version after it, and none that they ever had. */
+    const seen = { a: new Set([db.version('a')]), b: new Set([db.version('b')]) };
+    const changes = (work: () => unknown) => {
+      const was = { a: db.version('a'), b: db.version('b') }, both = db.version('a', 'b');
+      work();
+      const other = (['a', 'b'] as const).filter((t) => db.version(t) !== was[t]);
+      for (const t of other) { expect(seen[t].has(db.version(t))).toBe(false); seen[t].add(db.version(t)); }
+      expect(db.version('a', 'b') !== both).toBe(other.length > 0);
+      return other.join();
+    };
+    expect(changes(() => db.all('SELECT * FROM a, b'))).toBe('');
+    expect(changes(() => db.run('INSERT INTO b VALUES(1)'))).toBe('b');
+    expect(changes(() => db.run('UPDATE a SET y=2 WHERE x=1'))).toBe('a');
+    expect(changes(() => db.get('INSERT INTO a VALUES(2, 1) ON CONFLICT DO UPDATE SET y=3 RETURNING y'))).toBe('a');
+    expect(changes(() => db.all('DELETE FROM b RETURNING x'))).toBe('b');
+    expect(changes(() => db.exec('DELETE FROM b'))).toBe('a,b');
+    expect(changes(() => { try { db.transaction(() => { expect(changes(() => db.run('DELETE FROM a'))).toBe('a'); throw new Error('no'); }); } catch { /* as it should */ } })).toBe('');
+    expect(db.get('SELECT COUNT(*) AS n FROM a')).toEqual({ n: 2 });
+    expect(changes(() => db.run('DELETE FROM a WHERE x=2'))).toBe('a');
+    expect(changes(() => db.transaction(() => { try { db.transaction(() => { db.run('INSERT INTO b VALUES(2)'); throw new Error('no'); }); } catch { /* its rows stay with the others */ } }))).toBe('b');
+    expect(changes(() => beside.run('INSERT INTO b VALUES(3)'))).toBe('a,b');
+  });
+
+  it.each([
+    ['insert into a values(1)', 'a'], ['INSERT OR IGNORE INTO "a"(x) VALUES(1)', 'a'], ['REPLACE INTO [a] VALUES(1)', 'a'], ['  UPDATE OR ROLLBACK `a` SET x=1', 'a'], ['DELETE\nFROM a', 'a'],
+    ['WITH t AS (SELECT 1) INSERT INTO a SELECT * FROM t', 'a,b'], ['DROP TABLE a', 'a,b'], ['CREATE TABLE c(x)', 'a,b'],
+  ])('know the table that a statement writes, or take it for all: %s', (sql, tables) => {
+    const writes = new TableWrites(), was = [writes.of(['a']), writes.of(['b'])];
+    writes.note(sql);
+    expect(['a', 'b'].filter((t, i) => writes.of([t]) !== was[i]).join()).toBe(tables);
   });
 
   it('closing twice is harmless', () => {

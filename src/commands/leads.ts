@@ -6,7 +6,7 @@ import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
 import { normalizeFormDef, resolveFormDef, validTimeZone, type FormDef, type FormField } from '../core/forms.js';
-import { approveBusinessEmail, approveFormRecipients, businessEmail, fallbackRecipient, formEntries, formRecipientRemarks, formsIn, recipientsFor, remarks, type Remark, sameRecipients, unapprovedRecipients } from '../core/form-data.js';
+import { approveBusinessEmail, approveFormRecipients, businessEmail, draftEntries, fallbackRecipient, formRecipientRemarks, formsIn, recipientsFor, remarks, type Remark, sameRecipients, unapprovedRecipients } from '../core/form-data.js';
 import { leadRows } from '../core/notify.js';
 import { bookingHours } from '../core/hours.js';
 import { leadFromRow, LEAD_STATUSES, type LeadRow } from '../core/leads.js';
@@ -104,7 +104,7 @@ function checkFormDef(ctx: RunCtx, def: FormDef): string[] {
   };
   emailField(def.notify?.replyToField, 'notify.replyToField');
   emailField(def.notify?.autoReply?.field, 'notify.autoReply.field');
-  if (def.fields.some((f) => f.optionsFrom)) resolveFormDef(def, formEntries(ctx.site.loadDraft()), warnings);
+  if (def.fields.some((f) => f.optionsFrom)) resolveFormDef(def, draftEntries(ctx.site), warnings);
   return warnings;
 }
 
@@ -138,6 +138,7 @@ const formBody = {
   fields: z.array(FormFieldSchema).min(1).max(40).optional(),
   submitLabel: localized.optional(),
   success: localized.optional(),
+  failure: localized.optional(),
   kind: z.enum(FORM_KINDS).optional(),
   booking: bookingInput.optional(),
   notify: NotifySchema.optional(),
@@ -157,7 +158,7 @@ define({
   run(ctx, input) {
     const def = mustForm(ctx, input.id);
     const warnings: string[] = [];
-    const resolved = resolveFormDef(def, formEntries(ctx.site.loadDraft()), warnings);
+    const resolved = resolveFormDef(def, draftEntries(ctx.site), warnings);
     const options = Object.fromEntries(resolved.fields.filter((f) => f.options).map((f) => [f.name, f.options]));
     return { form: def, resolvedOptions: options, recipients: recipientsFor(def, ctx.site), usedOn: usedOn(ctx, input.id), embed: embed(input.id), warnings };
   },
@@ -165,7 +166,7 @@ define({
 
 define({
   name: 'forms.create', title: 'Create a form', scope: 'content', write: true, additive: true, atomic: true,
-  description: 'Create a form from a preset ("contact": name, phone, email, message; "booking": name, phone, email, service from item type "services", preferred date and time within the opening hours of the site, also when these change later, notes) or from fields. Keys you send override the preset. Field types: text, email, tel, textarea, select, radio, checkbox, date, time, datetime, number, hidden. Labels may be localized {"en":"Name","vi":"Tên"}. booking.timezone defaults to the site time zone. booking.openHours: "business" (follows settings.business.hours) or rows of its own. booking.closedMessage replaces "We are closed on this day" (use it when some days have unknown hours). Place it with <kz-form name="<id>" title="Visible title"></kz-form> (the title is an attribute of the tag) and publish; leads arrive in leads.list and are emailed when notifications are on. Without `success` the visitor reads "Thank you. Your message has been sent."; promise a call or an answer there only when the owner wants it. notify.to (recipients of this form) counts at once from an admin token; from others the leads go to the default recipients until an admin sends it, and the answer warns.',
+  description: 'Create a form from a preset ("contact": name, phone, email, message; "booking": name, phone, email, service from item type "services", preferred date and time within the opening hours of the site, also when these change later, notes) or from fields. Keys you send override the preset. Field types: text, email, tel, textarea, select, radio, checkbox, date, time, datetime, number, hidden. Labels may be localized {"en":"Name","vi":"Tên"}. booking.timezone defaults to the site time zone. booking.openHours: "business" (follows settings.business.hours) or rows of its own. booking.closedMessage replaces "We are closed on this day" (use it when some days have unknown hours). Place it with <kz-form name="<id>" title="Visible title"></kz-form> (the title is an attribute of the tag) and publish; leads arrive in leads.list and are emailed when notifications are on. Without `success` the visitor reads "Thank you. Your message has been sent."; promise a call or an answer there only when the owner wants it. Without `failure`, when it could not be sent, the visitor reads "Something went wrong. Please try again.", and to call only where settings.business.phone is set. notify.to (recipients of this form) counts at once from an admin token; from others the leads go to the default recipients until an admin sends it, and the answer warns.',
   input: o({ preset: z.enum(['booking', 'contact']).optional(), id: idStr.optional(), ...formBody }),
   example: { preset: 'contact', id: 'contact', notify: { to: ['owner@example.com'], replyToField: 'email' } },
   run(ctx, input) {
@@ -276,7 +277,7 @@ define({
     const lead = leadFromRow(mustLead(ctx, input.id));
     const s = ctx.site.settings();
     const def = ctx.site.forms().get(lead.form);
-    const resolved = def ? resolveFormDef(def, formEntries(ctx.site.loadDraft())) : { id: lead.form, fields: [] };
+    const resolved = def ? resolveFormDef(def, draftEntries(ctx.site)) : { id: lead.form, fields: [] };
     return { ...lead, kind: def?.kind ?? null, rows: leadRows(resolved, lead.fields, s.defaultLocale, s) };
   },
 });

@@ -46,8 +46,7 @@ export function rootOf(frag: Node): Node {
 }
 
 /** A section has exactly ONE root: <section data-kz-section="id">. */
-export function assertSectionRoot(html: string, id: string): void {
-  const frag = parse(html);
+export function assertSectionRoot(html: string, id: string, frag: Node = parse(html)): void {
   const els = childEls(frag);
   const stray = (frag.childNodes ?? []).some((n: Node) => n.nodeName === '#text' && n.value.trim());
   const root = els[0];
@@ -253,7 +252,7 @@ export function walk(root: Node, fn: (el: Node, path: number[]) => void, path: n
 }
 
 /** Elements whose text nobody reads as text of the page. */
-const UNREAD = new Set(['svg', 'math', 'script', 'style', 'template', 'noscript', 'iframe', 'textarea', 'select', 'title']);
+export const UNREAD = new Set(['svg', 'math', 'script', 'style', 'template', 'noscript', 'iframe', 'textarea', 'select', 'title']);
 /** What a person calls a section: its first heading, else its first text, else what is said of its picture or its form. Undefined: it has none. The admin names an open section the same way (nameOf). */
 export function titleIn(html: string): string | undefined {
   const text = (n: Node): string => (n.nodeName === '#text' ? n.value : UNREAD.has(n.tagName) ? '' : n.tagName === 'br' ? ' ' : (n.childNodes ?? []).map(text).join(''));

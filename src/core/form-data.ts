@@ -4,6 +4,7 @@ import { resolveFormDef, type EntryCtx, type FormDef, type ResolvedForm } from '
 import { bookingHours } from './hours.js';
 import { loadPublished } from './publish.js';
 import { pick } from '../i18n/index.js';
+import type { Entry } from './schema.js';
 import type { Site, SiteData } from './site.js';
 
 /**
@@ -14,13 +15,13 @@ import type { Site, SiteData } from './site.js';
  * (drafts too in a draft view) in the languages that are on, ordered by order/title with the default-locale record first in each translation group.
  * With them the opening hours of that view, which a form with openHours "business" follows.
  */
-export function formEntries(d: SiteData): EntryCtx {
+export function formEntries(d: Pick<SiteData, 'snapshotId' | 'settings' | 'types'> & { entries: Entry[] | ((type: string) => Entry[]) }): EntryCtx {
   const { defaultLocale: def, locales } = d.settings;
   return {
     hours: bookingHours(d.settings.business),
     entries(type: string) {
       const t = d.types.get(type);
-      const list = d.entries
+      const list = (typeof d.entries === 'function' ? d.entries(type) : d.entries)
         .filter((e) => e.type === type && locales.includes(e.locale) && (d.snapshotId === null || e.status === 'published'))
         .sort((a, b) => (a.locale === def ? 0 : 1) - (b.locale === def ? 0 : 1) || a.order - b.order || a.title.localeCompare(b.title));
       return list.map((e) => {
@@ -40,6 +41,9 @@ export function formEntries(d: SiteData): EntryCtx {
   };
 }
 
+/** The same of the draft, of which a form needs only the types that it names. */
+export const draftEntries = (site: Site): EntryCtx => formEntries({ snapshotId: null, settings: site.settings(), types: site.types(), entries: (type) => site.entries(type) });
+
 /**
  * A form as visitors see it: from the published snapshot, options and opening hours resolved. A form of the draft is none of theirs.
  * `draft`: also one that was never published, for somebody who may see the draft, and for a request that was already taken.
@@ -49,7 +53,7 @@ export function liveForm(site: Site, id: string, { draft: withDraft = false }: {
   const fromLive = live?.forms.get(id);
   if (fromLive && live) return resolveFormDef(fromLive, formEntries(live));
   const draft = withDraft ? site.forms().get(id) : undefined;
-  return draft ? resolveFormDef(draft, formEntries(site.loadDraft())) : undefined;
+  return draft ? resolveFormDef(draft, draftEntries(site)) : undefined;
 }
 
 /** Ids of the forms that a piece of HTML places. */

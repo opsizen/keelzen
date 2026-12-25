@@ -130,9 +130,9 @@ const VECTOR_FIX: Record<Vector['code'], string> = {
   meta_refresh: 'Remove the meta tag. Use redirects.set for redirects.',
 };
 
-/** Human-readable problems for an HTML fragment (empty: safe). */
-export function fragmentProblems(html: string): { code: string; message: string; fix: string }[] {
-  return vectorsInFragment(html).map((v) => ({
+/** Human-readable problems for an HTML fragment (empty: safe). `frag`: it is parsed already. */
+export function fragmentProblems(html: string, frag?: Node): { code: string; message: string; fix: string }[] {
+  return (frag ? findVectors(frag) : vectorsInFragment(html)).map((v) => ({
     code: v.code,
     message: `Unsafe ${v.attr ? `attribute ${v.attr} on <${v.tag}>` : `<${v.tag}>`}${v.value ? ` (${v.value})` : ''}.`,
     fix: VECTOR_FIX[v.code],

@@ -5,6 +5,7 @@ import { isContent } from '../../../src/core/settings-scope';
 import { loc, type ItemType, type TypeField } from '../screens/shared';
 import { changedLines, type Line } from './changes';
 import { inShort } from './own';
+import { shownAddress } from './redirects';
 import { nameOf } from './sections';
 import { sectionTexts } from './sectionText';
 
@@ -27,7 +28,7 @@ export function nameIn(kind: string, id: string, body: string | null | undefined
     case 'page': case 'entry': return text(v.title);
     case 'type': case 'font': return text(v.name);
     case 'component': case 'script': { const d = text(v.description); return d && inShort(d); }
-    case 'redirect': return id;
+    case 'redirect': return shownAddress(id);
     case 'media': return id.split('/').at(-1);
     default: return undefined;
   }
@@ -72,12 +73,16 @@ const SHOWN: Partial<Record<TypeField['type'], Shown>> = { money: 'money', numbe
 /** The value of a field as it is written: a choice by its name, and nothing for another entry, of which only the id stands here. */
 const fieldValue = (f: TypeField, v: unknown, locale: string) => (f.type === 'ref' ? undefined : f.type === 'select' ? loc(f.options?.find((o) => o.slug === v)?.name, locale) || undefined : v);
 function entryDetails(a: Rec, b: Rec, type: ItemType | undefined): Detail[] {
-  const out: Detail[] = named({ title: a.title, status: a.status, slug: a.slug }, { title: b.title, status: b.status, slug: b.slug });
+  // One that has an address of its own is found there, whatever its short name is.
+  const top = (e: Rec) => ({ title: e.title, status: e.status, slug: e.path ?? e.slug });
+  const out: Detail[] = named(top(a), top(b));
   for (const f of type?.fields ?? []) {
     const [x, y] = [a.fields?.[f.name], b.fields?.[f.name]];
     if (!same(x, y)) out.push(...(f.type === 'richtext' ? textDetails(String(x ?? ''), String(y ?? ''), { label: f.label }) : [{ label: f.label, field: f.name, as: SHOWN[f.type] ?? 'text', before: fieldValue(f, x, a.locale), after: fieldValue(f, y, b.locale) }]));
   }
   if (!same(a.date, b.date)) out.push({ key: 'log.date', as: 'day', before: a.date, after: b.date });
+  // The day of the last change, where somebody has set it. That it goes is told only when nothing else changed: other words take it away.
+  if (!same(a.changedAt, b.changedAt) && (b.changedAt || !out.length)) out.push({ key: 'log.changedAt', as: 'day', before: a.changedAt, after: b.changedAt });
   if (!same(a.order, b.order) && !out.length) out.push({ key: 'log.order', as: 'text' });
   return [...out, ...named({ seo: a.seo }, { seo: b.seo })];
 }
@@ -126,7 +131,7 @@ function listed(a: Item[], b: Item[]): Detail[] {
 export function detailsOf(kind: string, before: string | null | undefined, after: string | null | undefined, type?: ItemType): Detail[] {
   const [a, b] = [json(before), json(after)], there = before != null && after != null;
   if (kind === 'media') return [...(b.path && /^image/.test(b.mime) ? [{ as: 'picture' as const, after: `/media/${b.path}` }] : []), ...(there ? [...valuesOf(a.alt, b.alt, { key: 'pic.alt' }), ...valuesOf(a.alts ?? {}, b.alts ?? {}, { key: 'pic.alt' })] : [])];
-  if (kind === 'redirect') return after == null ? [] : [{ key: 'redirects.to', as: 'text', before: a.to, after: b.to }];
+  if (kind === 'redirect') return after == null ? [] : b.to ? [{ key: 'redirects.to', as: 'text', before: a.to ? shownAddress(a.to) : undefined, after: shownAddress(b.to) }] : [{ key: 'redirects.gone', as: 'text' }];
   if (!there) return [];
   switch (kind) {
     case 'page': return [...named(a, b), ...(same(a.parent, b.parent) ? [] : [{ key: 'pages.parent', as: 'text' } as const])];
@@ -134,7 +139,7 @@ export function detailsOf(kind: string, before: string | null | undefined, after
     case 'section': return textDetails(before, after, { key: 'area.section' });
     case 'tokens': return lookDetails(a, b);
     case 'menu': return listed(Object.values(a), Object.values(b));
-    case 'form': return [...listed(a.fields ?? [], b.fields ?? []), ...valuesOf(a.submitLabel, b.submitLabel, { key: 'forms.button' }), ...valuesOf(a.success, b.success, { key: 'forms.success' }), ...valuesOf(a.notify?.to, b.notify?.to, { key: 'mail.to' })];
+    case 'form': return [...listed(a.fields ?? [], b.fields ?? []), ...valuesOf(a.submitLabel, b.submitLabel, { key: 'forms.button' }), ...valuesOf(a.success, b.success, { key: 'forms.success' }), ...valuesOf(a.failure, b.failure, { key: 'forms.failure' }), ...valuesOf(a.notify?.to, b.notify?.to, { key: 'mail.to' })];
     default: return [];
   }
 }
@@ -174,13 +179,14 @@ const PARTS: Record<string, { name?: string; holds: string[]; shows?: Value[] }>
   timezone: { name: 'settings.timezone', holds: ['timezone'], shows: [['timezone']] },
   header: { holds: ['header'], shows: [['header.menu', 'area.menu', 'id'], ['header.sticky', 'area.sticky']] },
   button: { holds: ['header.cta', 'header.ctaOnMobile'], shows: [['header.cta.label'], ['header.cta.href', 'business.link'], ['header.cta.icon', 'area.icon', 'id'], ['header.ctaOnMobile', 'area.onPhones']] },
+  search: { name: 'settings.search', holds: ['header.search'], shows: [['header.search']] },
   dock: { holds: ['dock'], shows: [['dock.enabled'], ['dock.call', 'area.dockCall'], ['dock.cta.label', 'area.dockButton'], ['dock.cta.href', 'business.link'], ['dock.cta.icon', 'area.icon', 'id']] },
   footer: { name: 'settings.group.footer', holds: ['footer'], shows: [['footer.menu', 'area.menu', 'id'], ['footer.text', 'business.text'], ['footer.note', 'settings.closingLine']] },
   home: { holds: ['home'] },
-  notFound: { name: 'settings.notFound', holds: ['notFound'], shows: [['notFound.title', 'settings.notFoundTitle'], ['notFound.text', 'settings.notFoundText'], ['notFound.button', 'settings.notFoundButton']] },
+  notFound: { name: 'settings.notFound', holds: ['notFound', 'notFoundPage'], shows: [['notFoundPage', 'settings.notFoundPage', 'id'], ['notFound.title', 'settings.notFoundTitle'], ['notFound.text', 'settings.notFoundText'], ['notFound.button', 'settings.notFoundButton']] },
   transitions: { name: 'settings.pageTransitions', holds: ['pageTransitions'], shows: [['pageTransitions']] },
-  domain: { name: 'settings.domain', holds: ['primaryDomain', 'redirectToPrimary'], shows: [['primaryDomain'], ['redirectToPrimary', 'settings.redirect']] },
-  seo: { name: 'nav.seo', holds: ['seo', 'description'], shows: [['description', 'seo.textAll'], ['seo.titleTemplate', 'seo.titleTemplate'], ['seo.image', 'seo.image', 'picture'], ['seo.noindex', 'seo.hidden']] },
+  domain: { name: 'settings.domain', holds: ['primaryDomain', 'redirectToPrimary', 'trailingSlash'], shows: [['primaryDomain'], ['redirectToPrimary', 'settings.redirect'], ['trailingSlash', 'settings.slash']] },
+  seo: { name: 'nav.seo', holds: ['seo', 'description'], shows: [['description', 'seo.textAll'], ['seo.titleTemplate', 'seo.titleTemplate'], ['seo.image', 'seo.image', 'picture'], ['seo.noindex', 'seo.hidden'], ['seo.verification', 'seo.codes', 'id']] },
   mail: { name: 'mail.title', holds: ['notifications'], shows: [['notifications.provider', 'mail.via', 'mail'], ['notifications.from', 'mail.from'], ['notifications.to', 'mail.to']] },
   theme: { holds: ['css'] },
 };

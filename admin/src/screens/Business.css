@@ -2,7 +2,7 @@
 .week{--cols:minmax(92px,150px) 54px 262px minmax(60px,1fr) 36px;border-top:1px solid var(--line)}
 .day,.week-f{display:grid;grid-template-columns:var(--cols);gap:0 12px;align-items:center;padding:7px 12px 7px 20px}.day+.day{border-top:1px solid var(--line)}.day.now{background:var(--surface-2)}
 .day-n{gap:2px 8px}.day-o{display:none}.shut-t{color:var(--muted)}
-.periods{display:grid;gap:6px;min-width:0}.period{gap:4px 6px}.period .inp{flex:1;padding-inline:8px 20px;background-position-x:right 4px;font-variant-numeric:tabular-nums}.period .icon-btn{width:26px;margin-inline-end:-4px}.period :is(.err,.hint){flex-basis:100%}.day.moved .inp{background-color:var(--keel-soft)}
+.periods{display:grid;gap:6px;min-width:0}.period{gap:4px 6px}.period .inp{flex:1;padding-inline:8px 20px;background-position-x:right 4px;font-variant-numeric:tabular-nums}.period .icon-btn{width:26px;margin-inline-end:-4px}.period :is(.err,.hint){flex-basis:100%}
 /* the day on a ruler of hours: ink is open, the dashed frame is what is stored, the thin line is now */
 .day-b{position:relative;align-self:stretch;min-height:26px;margin-block:-7px}.day-b>*{position:absolute}.tick{inset-block:0;border-inline-start:1px solid var(--line)}.hrs,.old{top:50%;height:14px;translate:0 -50%;border-radius:4px}.hrs{background:var(--ink-2)}.now .hrs{background:var(--ink)}.old{height:22px;border:1px dashed var(--muted)}.mark{inset-block:4px;border-inline-start:2px solid var(--signal)}
 .week-f{border-top:1px solid var(--line)}.week-f>:first-child{grid-column:1/4}.week-f .day-b{grid-column:4;margin:0}.week-f small{top:3px;padding-inline-start:4px;font-size:11.5px;white-space:nowrap}.week-h{padding:0 20px 14px}
@@ -10,6 +10,6 @@
 .say{gap:4px}.say p{padding:10px 14px;border-radius:var(--r-s);background:var(--ink);color:var(--surface);text-align:center;font-weight:550}
 @container deck (max-width:700px){
   .week{--cols:auto minmax(0,1fr) auto}.day{gap:0 8px;padding:0 16px}.day-n,.day-b,.shut-t,.day:not(.open)>:is(input,.day-o,.periods,.drop-box){display:none}.day.open{padding-bottom:14px}
-  .day .opener{grid-column:1/-1}.opener .tag{margin-inline-start:8px}.shut .opener>:nth-child(2){color:var(--muted)}.moved .opener>:nth-child(2){color:var(--keel-t)}
+  .day .opener{grid-column:1/-1}.opener .tag{margin-inline-start:8px}.shut .opener>:nth-child(2){color:var(--muted)}.moved .opener>:nth-child(2){color:var(--warn)}
   .day-o{display:block}.day>input{margin-inline-start:-8px}.periods{grid-row:3;grid-column:1/-1}.periods:has(.period){margin-top:4px}.period .icon-btn{width:40px}.week-f{display:block;padding:12px 16px}.week-h{padding-inline:16px}
 }

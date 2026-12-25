@@ -10,6 +10,8 @@ import './leads.js';
 import './items.js';
 import './blog.js';
 import './media.js';
+import './import.js';
+import './import-check.js';
 import './publish.js';
 import './deploy.js';
 import '../mcp/skill.js';

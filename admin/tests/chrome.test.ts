@@ -21,7 +21,7 @@ const MENUS: Record<string, MenuItem[]> = {
 /** The parts of a page as the server writes them, in a document of their own. */
 function server(items: MenuItem[], more: Record<string, unknown> = {}, locale = 'en'): Document {
   const settings = SettingsSchema.parse({ name: 'Shop', locales: [locale], defaultLocale: locale, header: { cta: { label: 'Book', href: '/book' } }, business: BUSINESS, ...more });
-  const ctx = { data: { settings, menus: new Map([[`main:${locale}`, items], [`footer:${locale}`, items]]) }, locale: settings.defaultLocale, now: new Date('2026-12-01'), table: { route: () => undefined, alternates: () => [] } } as unknown as Parameters<typeof headerHtml>[0];
+  const ctx = { data: { settings, menus: new Map([[`main:${locale}`, items], [`footer:${locale}`, items]]) }, locale: settings.defaultLocale, now: new Date('2026-12-01'), table: { targetOf: () => undefined, href: (to: string) => to, hrefIn: (to: string) => to } } as unknown as Parameters<typeof headerHtml>[0];
   const doc = document.implementation.createHTMLDocument('');
   doc.body.innerHTML = announcementHtml(ctx) + headerHtml(ctx) + '<main></main>' + footerHtml(ctx);
   return doc;
@@ -37,11 +37,12 @@ const pairs = names.flatMap((a) => names.filter((b) => b !== a).map((b) => [a, b
 
 describe('the picture of a page', () => {
   it.each(pairs)('menus: from "%s" to "%s"', (a, b) => {
-    for (const business of [BUSINESS, { type: 'Store' }, { type: 'Store', hours: HOURS }]) {
-      const doc = server(MENUS[a]!, { business });
+    const store = { type: 'Store' }, search = '/blog', cta = { label: 'Book', href: '/book' };
+    for (const more of [{ business: BUSINESS }, { business: store }, { business: { ...store, hours: HOURS } }, { business: store, header: { search } }, { business: BUSINESS, header: { search, cta } }]) {
+      const doc = server(MENUS[a]!, more);
       writeHeader(doc, MENUS[b]!, 0);
       writeFooter(doc, MENUS[b]!, MENUS[a]!);
-      expect(seen(doc)).toBe(seen(server(MENUS[b]!, { business })));
+      expect(seen(doc)).toBe(seen(server(MENUS[b]!, more)));
     }
   });
 

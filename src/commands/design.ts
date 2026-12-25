@@ -116,7 +116,7 @@ define({
 
 define({
   name: 'components.set', title: 'Create or replace a component', scope: 'design', write: true,
-  description: 'HTML fragment (no single-root rule). Same safety rules as sections: no scripts, no style=, no on* handlers.',
+  description: 'HTML fragment (no single-root rule). Same safety rules as sections: no scripts, no style=, no on* handlers. All languages share it: a link to a page in the main language leads to its translation in the language that is shown, unless the link has hreflang or the component links to that page in another language too.',
   input: o({ name: idStr, html: z.string().min(1).max(200_000), description: z.string().max(300).optional() }),
   example: { name: 'service-card', html: '<kz-link class="kz-card"><kz-field name="photo"></kz-field><h3><kz-field name="title"></kz-field></h3><p class="c-accent fw-700"><kz-field name="price"></kz-field></p></kz-link>', description: 'Card for service entries' },
   run(ctx, input) {

@@ -53,9 +53,13 @@ export const siteMedia = (src: string, site: string): string => fileQuery(src, {
 export function fileQuery(src: string, add: { site?: string; ticket?: string }): string {
   const m = /^(\/(?:media|_kz\/site)\/[^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(src);
   const more = Object.entries(add).flatMap(([k, v]) => (v ? [`${k}=${encodeURIComponent(v)}`] : []));
-  return m && more.length ? `${m[1]}?${[...(m[2] ? [m[2]] : []), ...more].join('&')}${m[3] ?? ''}` : src;
+  return m && more.length && (isMediaAddress(m[1]!) || !m[1]!.startsWith('/media/')) ? `${m[1]}?${[...(m[2] ? [m[2]] : []), ...more].join('&')}${m[3] ?? ''}` : src;
 }
-export const variantKey = (slug: string, sha: string, width: number, fmt: string) => `sites/${slug}/variants/${sha.slice(0, 16)}/${width}.${fmt}`;
+/** Everything that is made from the pictures of a site. */
+export const variantsPrefix = (slug: string) => `sites/${slug}/variants/`;
+/** The sizes of one picture. */
+export const variantsOf = (slug: string, sha: string) => `${variantsPrefix(slug)}${sha.slice(0, 16)}/`;
+export const variantKey = (slug: string, sha: string, width: number, fmt: string) => `${variantsOf(slug, sha)}${width}.${fmt}`;
 /** Public URL of a variant: /media/_v/<sha16>/<width>.<fmt> */
 export const variantUrl = (sha: string, width: number, fmt: string) => `/media/_v/${sha.slice(0, 16)}/${width}.${fmt}`;
 
@@ -66,6 +70,11 @@ export const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', pdf: 'application/pdf', ico: 'image/x-icon', ...VIDEO_TYPES,
 };
 export const extOf = (p: string) => (p.split('.').pop() ?? '').toLowerCase();
+/**
+ * Whether an address is one of the files: below /media/ what ends like a file, and the sizes of the pictures (/media/_v/…). Everything else there is free for pages,
+ * because many a website has an article or a category called "media".
+ */
+export const isMediaAddress = (path: string): boolean => path.startsWith('/media/_v/') || (path.startsWith('/media/') && Object.hasOwn(MIME, extOf(tryDecode(path) ?? path)));
 
 /** Detect the real type from magic bytes. */
 export function sniff(b: Uint8Array): string | undefined {
@@ -132,10 +141,13 @@ export const isShareable = (mime: string) => SHARE_TYPES.includes(mime);
 /** A picture of the page itself is shared from this width on. A smaller one is an icon or a portrait, and is shown small. */
 export const MIN_SHARE_WIDTH = 600;
 
-/** Widths to generate for an original of width `w`. */
-export function variantWidths(w: number | undefined): number[] {
-  if (!w) return [];
-  const out = VARIANT_WIDTHS.filter((x) => x < w);
-  if (w <= 2000) out.push(w);
-  return out;
+/** The widths in which pages name a picture, from the smallest on. No others are made: one of a huge picture in full would take gigabytes of memory. */
+export function variantWidths({ mime, width }: Pick<MediaItem, 'mime' | 'width'>): number[] {
+  if (!width || !isRaster(mime)) return [];
+  return [...VARIANT_WIDTHS.filter((w) => w < width), ...(width <= VARIANT_WIDTHS.at(-1)! ? [width] : [])];
+}
+/** The one of them that stands in best for the others: wide enough for every phone, and a small part of the original. */
+export function middleWidth(item: Pick<MediaItem, 'mime' | 'width'>): number | undefined {
+  const widths = variantWidths(item);
+  return widths.find((w) => w >= 1200) ?? widths.at(-1);
 }

@@ -4,10 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { ApiError, type Scope } from '../src/lib/api';
 import { dayStart, lastDayOf, quarters, untilAfter } from '../src/lib/business';
 import { navGroups } from '../src/lib/nav';
+import { hasUnsaved } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import Business from '../src/screens/Business';
 import Settings from '../src/screens/Settings';
+import { Shell } from '../src/shell/Shell';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { stage } from './stage';
 
 afterEach(cleanup);
 
@@ -347,6 +350,18 @@ describe('the line at the top of every page', () => {
       expect(Date.parse(dayStart(day, tz))).toBeLessThan(Date.parse(until));
     }
   });
+});
+
+it('the preview has the language of the content, which can be chosen on this screen too; nobody is asked, and what is typed stays', async () => {
+  const { now, show, sent } = stage(<Shell><Business /></Shell>, { route: 'business', settings: { locales: ['en', 'ja'], business: BUSINESS }, locale: 'ja' });
+  const chosen = () => within(screen.getByRole('group', { name: 'Language of the content' })).getAllByRole('button', { pressed: true }).map((x) => x.textContent);
+  const shows = () => sent('preview.render').at(-1).path;
+  expect([chosen(), shows()]).toEqual([['Japanese'], '/ja']);
+  put(/^Phone(?! as)/, '+1 555 555 0199');
+  press('English');
+  await waitFor(() => expect(now.locale).toBe('en'));
+  show();
+  expect([chosen(), shows(), field(/^Phone(?! as)/).value, hasUnsaved(), screen.queryByRole('dialog')]).toEqual([['English'], '/', '+1 555 555 0199', true, null]);
 });
 
 describe('a key with the scope "content"', () => {

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { api, ApiError } from '../src/lib/api';
 import { LiveProvider, useLive, useViewed } from '../src/lib/live';
-import { changesOf, madeBy, sayTold, stories, tell, type Revision } from '../src/lib/log';
+import { changesOf, madeBy, sayTold, stories, tell, untouched, type Revision } from '../src/lib/log';
 import { replaceRoute, setGuard } from '../src/lib/router';
 import { directory } from '../src/lib/who';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
@@ -21,7 +21,7 @@ const article = { id: 'article', name: 'Article', kind: 'article', url: '/blog/{
 const LIVE = '2027-01-01T00:00:00Z';
 const entry = (id: string, title: string, price: number) => JSON.stringify({ id, type: 'manicure', title, status: 'published', fields: { price } });
 let n = 0;
-const rev = (r: Partial<Revision>): Revision => ({ id: ++n, at: `2027-01-02T00:00:${String(n % 60).padStart(2, '0')}Z`, actor: 'Dana', by: { id: 'per_dana', kind: 'person', name: 'Dana' }, entity: 'entry', entityId: 'gel', change: 'update', needs: 'content', ...r });
+const rev = (r: Partial<Revision>): Revision => ({ id: ++n, at: new Date(Date.UTC(2027, 0, 2, 0, 0, n)).toISOString(), actor: 'Dana', by: { id: 'per_dana', kind: 'person', name: 'Dana' }, entity: 'entry', entityId: 'gel', change: 'update', needs: 'content', ...r });
 const pending = (o: Record<string, unknown> = {}) => ({ live: 1, added: [], changed: [], removed: [], review: '1-a', ...o });
 
 describe('in words', () => {
@@ -75,6 +75,54 @@ describe('in words', () => {
     const settings = [rev({ entity: 'settings', entityId: 'site', before: line('A'), after: line('B') }), rev({ entity: 'settings', entityId: 'site', before: line('B'), after: line('A') })].reverse();
     expect(tell(changesOf(madeBy(settings.slice(0, 1)), settings.slice(0, 1), undefined, [], settings))).toEqual([{ k: 'log.undidOne', v: { title: '' }, kind: 'site', what: 'area.line' }]);
   });
+  describe('when the website gets other languages', () => {
+    const at = (id: string, locale: string, title: string) => JSON.stringify({ id, locale, slug: id === 'home' ? '' : id, title, status: 'published', sections: [] });
+    const set = (locale: string, tagline: string) => JSON.stringify({ name: 'Demo', defaultLocale: locale, locales: [locale], tagline: { [locale]: tagline } });
+    const menu = '[{"label":"Tiệm","href":"/about"}]', page = (id: string) => ({ entity: 'page', entityId: id }), step = 'turn';
+    const lines = (list: ReturnType<typeof changesOf>) => list.map((c) => [c.key, ...c.details.map((d) => [d.before, d.after]), c.patch ?? c.undo]);
+    it('all that is written goes along on one line, and what somebody changed before or after it has a line of its own', () => {
+      const revs = [
+        rev({ ...page('about'), before: at('about', 'en', 'Giới thiệu'), after: at('about', 'en', 'Về tiệm') }),
+        rev({ ...page('home'), step, before: at('home', 'en', 'Trang chủ'), after: at('home', 'vi', 'Trang chủ') }), rev({ ...page('about'), step, before: at('about', 'en', 'Về tiệm'), after: at('about', 'vi', 'Về tiệm') }),
+        rev({ ...page('team'), step, before: at('team', 'en', 'Đội ngũ'), after: at('team', 'vi', 'Đội ngũ') }),
+        rev({ entity: 'menu', entityId: 'main:en', change: 'delete', step, before: menu, after: null }), rev({ entity: 'menu', entityId: 'main:vi', change: 'create', step, before: null, after: menu }),
+        rev({ entity: 'settings', entityId: 'site', step, before: set('en', 'Tiệm nail'), after: set('vi', 'Tiệm nail') }),
+        rev({ ...page('home'), before: at('home', 'vi', 'Trang chủ'), after: at('home', 'vi', 'Xin chào') }), rev({ entity: 'settings', entityId: 'site', before: set('vi', 'Tiệm nail'), after: set('vi', 'Tiệm nail Hoa Sen') }),
+      ];
+      const list = changesOf(pending({ added: [{ kind: 'menu', id: 'main:vi' }], removed: [{ kind: 'menu', id: 'main:en' }], changed: [{ kind: 'settings', id: 'site' }, ...['home', 'about', 'team'].map((id) => ({ kind: 'page', id, title: id }))] }), [...revs].reverse(), LIVE, []);
+      expect(lines(list)).toEqual([
+        ['settings:tagline', ['Tiệm nail', 'Tiệm nail Hoa Sen'], { tagline: { vi: 'Tiệm nail' } }],
+        ['page:home', ['Trang chủ', 'Xin chào'], [revs[7]!.id]],
+        ['settings:languages', [['en'], ['vi']], ['en', 'vi'], { locales: ['en'], defaultLocale: 'en' }],
+        ['page:about', ['Giới thiệu', 'Về tiệm'], [revs[0]!.id]],
+      ]);
+      expect(list[2]!.also!.sort()).toEqual(['menu:main:en', 'menu:main:vi', 'page:team']);
+    });
+    it('what was taken back is nothing, also when the languages went back and forth meanwhile', () => {
+      const turn = (id: string, from: string, to: string, title: string) => [rev({ ...page('about'), step: id, before: at('about', from, title), after: at('about', to, title) }), rev({ entity: 'settings', entityId: 'site', step: id, before: set(from, 'Tiệm'), after: set(to, 'Tiệm') })];
+      const edit = (locale: string, from: string, to: string) => rev({ ...page('about'), before: at('about', locale, from), after: at('about', locale, to) });
+      const revs = [...turn('a', 'en', 'vi', 'Giới thiệu'), edit('vi', 'Giới thiệu', 'Về tiệm'), ...turn('b', 'vi', 'en', 'Về tiệm'), edit('en', 'Về tiệm', 'Giới thiệu'), ...turn('c', 'en', 'vi', 'Giới thiệu')];
+      const list = changesOf(pending({ changed: [{ kind: 'settings', id: 'site' }, { kind: 'page', id: 'about', title: 'Giới thiệu' }] }), [...revs].reverse(), LIVE, []);
+      expect(list.map((c) => [c.key, c.also])).toEqual([['settings:languages', ['settings:tagline', 'page:about']]]);
+    });
+    it('a picture whose text stands under its own language now too, a menu without what leads nowhere, and the redirect from an address that only begins with another one, go along on that line', () => {
+      const [text, both] = ['{"path":"door.jpg","alt":"A door"}', '{"path":"door.jpg","alt":"A door","alts":{"en":"A door"}}'], swap = (locale: string) => JSON.stringify({ name: 'Demo', locales: ['en', 'vi'], defaultLocale: locale });
+      const revs = [rev({ entity: 'media', entityId: 'door.jpg', step, before: text, after: both }), rev({ entity: 'settings', entityId: 'site', step, before: swap('en'), after: swap('vi') }), rev({ entity: 'menu', entityId: 'main:vi', step, before: menu.replace(']', ',{"label":"Team","href":"/team"}]'), after: menu.replace('/about', '/en/about') })];
+      const moved = Object.entries({ '/about': '/en/about', '/vi/gioi-thieu': '/gioi-thieu', '/vi': '/', '/team': '/en/our-team' });
+      const list = changesOf(pending({ added: moved.map(([id, to]) => ({ kind: 'redirect', id, to })), changed: [{ kind: 'media', id: 'door.jpg' }, { kind: 'settings', id: 'site' }, { kind: 'menu', id: 'main', locale: 'vi' }] }), [...revs].reverse(), LIVE, []);
+      expect(list.map((c) => [c.key, c.also, c.undo])).toEqual([['settings:languages', ['redirect:/about', 'redirect:/vi/gioi-thieu', 'redirect:/vi', 'media:door.jpg', 'menu:main:vi'], [revs[1]!.id, revs[0]!.id, revs[2]!.id]], ['redirect:/team', undefined, undefined]]);
+      // As the history tells it, where Keelzen has written them with the publish.
+      const own = moved.map(([from, to]) => rev({ entity: 'redirect', entityId: from, change: 'create', step: 'p', actor: 'Dana', by: { id: null, kind: 'system', name: 'Keelzen' }, before: null, after: JSON.stringify({ from, to, code: 301, auto: true }) }));
+      const all = [...revs, ...own].reverse();
+      expect(changesOf(madeBy(all), all, undefined, []).map((c) => c.key).sort()).toEqual(['redirect:/team', 'settings:languages']);
+      expect(untouched(all, revs.map((x) => x.id))).toBe(true);
+    });
+    it('where only the pages were in a language that the website does not have, the languages are one line for all of them, which goes back as one', () => {
+      const revs = [...['home', 'about'].map((id) => rev({ ...page(id), step, before: at(id, 'en', id), after: at(id, 'de', id) })), rev({ entity: 'section', entityId: 'home-1', step, needs: 'design', before: '<a href="/en/about">Über uns</a>', after: '<a href="/about">Über uns</a>' })];
+      const list = changesOf(pending({ changed: [...['home', 'about'].map((id) => ({ kind: 'page', id, title: id })), { kind: 'section', id: 'home-1', title: 'home', on: 'page:home' }] }), [...revs].reverse(), LIVE, []);
+      expect(list.map((c) => [c.key, c.details, c.undo, c.whole, c.also, c.needs])).toEqual([['settings:languages', [{ as: 'languages', before: 'en', after: 'de' }], revs.map((x) => x.id), true, ['page:home', 'page:about', 'section:home-1'], 'design']]);
+    });
+  });
   it('people and assistants of the same name stay two', () => {
     const who = directory([{ actor: 'Dana (per_dana)', via: 'http' }, { actor: 'Dana (tok_1)', via: 'mcp' }, { actor: 'Claude (tok_2)', via: 'mcp' }], []);
     expect(who('Dana', { id: 'per_dana', kind: 'person', name: 'Dana' })).toEqual({ id: 'per_dana', name: 'Dana' });
@@ -91,13 +139,13 @@ describe('in words', () => {
 });
 
 /** A server with a draft: it answers what the state of the site is read from, and takes back and publishes. */
-function open(ui: React.ReactNode, o: { me?: string; list?: any; revisions?: Revision[]; article?: Entry; scopes?: any[]; renew?: () => Promise<void>; answer?: (name: string, input: any, now: { list: any }) => any } = {}) {
+function open(ui: React.ReactNode, o: { me?: string; list?: any; revisions?: Revision[]; article?: Entry; scopes?: any[]; renew?: () => Promise<void>; answer?: (name: string, input: any, now: { list: any }, signal?: AbortSignal) => any } = {}) {
   const calls: [string, any][] = [];
   const now = { list: o.list ?? pending() };
   let stored = o.article;
-  const call = async (name: string, input: any = {}): Promise<any> => {
+  const call = async (name: string, input: any = {}, signal?: AbortSignal): Promise<any> => {
     calls.push([name, input]);
-    const own = await o.answer?.(name, input, now);
+    const own = await o.answer?.(name, input, now, signal);
     if (own !== undefined) return own;
     switch (name) {
       case 'publish.pending': return now.list;
@@ -161,6 +209,13 @@ describe('the panel', () => {
     await press('Publish');
     expect((await panel()).getByRole('heading', { name: 'You' })).toBeTruthy();
   });
+  it('before the first publish there is no old version, and nothing that visitors see now', async () => {
+    open(null, { list: pending({ live: null, added: [gel] }), revisions: [rev({ change: 'create', after: entry('gel', 'Gel', 45) })], answer: (name) => (name === 'history.list' ? { snapshots: [] } : undefined) });
+    await press('Publish');
+    const p = await panel();
+    expect(p.getByRole('heading', { name: '1 change is not live yet' }).parentElement!.textContent).toContain('Visitors do not see your website yet.');
+    expect([p.queryByText(/old version/), p.getByRole('button', { name: 'Undo: Gel' }).title]).toEqual([null, 'Undo']);
+  });
   it('takes one change back', async () => {
     const { sent } = open(null, { list: pending({ changed: [gel] }), revisions });
     await press('Publish');
@@ -212,13 +267,27 @@ describe('the panel', () => {
     const { sent } = open(null, { list: pending({ added: [{ kind: 'section', id: 'offer', title: 'Start', on: 'page:home' }, { kind: 'form', id: 'ask' }], changed: [] }), revisions: revs, answer: (name, input) => { if (name === 'batch') refuseUsed(uses, input); } });
     await press('Publish');
     await press('Undo all');
-    const question = await screen.findByText(/^“Contact form” is also used here by now: Start, Menu: .+ and Button at the top\. After the undo it is missing there\. “Winter offer” is also used here by now: Team\. After the undo it is missing there\.$/);
+    const question = await screen.findByText(/^“Contact form” is also used here by now: Start, Menu: .+ and Button at the top\. It will be missing there\. “Winter offer” is also used here by now: Team\. It will be missing there\.$/);
     fireEvent.click(within(question.closest('dialog')!).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect((screen.getByRole('button', { name: 'Undo all' }) as HTMLButtonElement).disabled).toBe(false));
     expect(sent('revisions.revert')).toEqual([]);
     await press('Undo all');
     fireEvent.click(within((await screen.findByText(/used here by now/)).closest('dialog')!).getByRole('button', { name: 'Undo anyway' }));
     await waitFor(() => expect(sent('revisions.revert').map((x) => x.id)).toEqual([revs[1]!.id, revs[0]!.id]));
+  });
+  it('says once of two new sections with the same name where both are used by now', async () => {
+    const made = (id: string) => rev({ entity: 'section', entityId: id, change: 'create', before: null, after: '<section><h2>New section</h2></section>' });
+    const on = (page: string, title: string, ...ids: string[]) => ids.map((id) => ({ entity: 'page', id: page, title, gone: { entity: 'section', id, title: 'New section' } }));
+    for (const [uses, says] of [
+      [on('prices', 'Prices', 'a', 'b'), '“New section” is also used here by now: Prices. It will be missing there.'],
+      [[...on('prices', 'Prices', 'a'), ...on('team', 'Team', 'b')], '“New section” is also used here by now: Team. It will be missing there. “New section” is also used here by now: Prices. It will be missing there.'],
+    ] as const) {
+      open(null, { list: pending({ added: ['a', 'b'].map((id) => ({ kind: 'section', id, title: 'Start', on: 'page:home' })), changed: [] }), revisions: ['a', 'b'].map(made), answer: (name, input) => { if (name === 'batch') refuseUsed([...uses], input); } });
+      await press('Publish');
+      await press('Undo all');
+      expect((await screen.findByText(/used here by now/)).textContent).toBe(says);
+      cleanup();
+    }
   });
   describe('a section that somebody else put on another page', () => {
     const KIM = { actor: 'Kim', by: { id: 'per_kim', kind: 'person' as const, name: 'Kim' } }, page = (id: string, title: string, ...sections: string[]) => JSON.stringify({ id, title, status: 'published', sections });
@@ -234,7 +303,7 @@ describe('the panel', () => {
       await screen.findByRole('button', { name: 'Undo: Gift vouchers' });
       expect(lines()).toEqual([['Kim', 'About us'], ['Dana', 'Gift vouchers']]);
       await press('Undo: Gift vouchers');
-      const question = await screen.findByText(/^“Gift vouchers” is also used here by now: Menu: .+\. After the undo it is missing there\. “Winter offer” is also used here by now: About us\. After the undo it is missing there\.$/);
+      const question = await screen.findByText(/^“Gift vouchers” is also used here by now: Menu: .+\. It will be missing there\. “Winter offer” is also used here by now: About us\. It will be missing there\.$/);
       expect(sent('batch')[0].ifUnchanged).toMatchObject({ undoes: [revs[0]!.id, revs[1]!.id], uses: [] });
       fireEvent.click(within(question.closest('dialog')!).getByRole('button', { name: 'Undo anyway' }));
       await waitFor(() => expect(sent('revisions.revert')).toHaveLength(1));
@@ -245,7 +314,7 @@ describe('the panel', () => {
       await screen.findByRole('button', { name: 'Undo: About us' });
       expect(lines()).toEqual([['Kim', 'About us'], ['Dana', 'Section “Winter offer” on “About us”']]);
       await press('Undo: Section “Winter offer” on “About us”');
-      await screen.findByText('“Winter offer” is also used here by now: About us. After the undo it is missing there.');
+      await screen.findByText('“Winter offer” is also used here by now: About us. It will be missing there.');
       await press('Cancel');
       await waitFor(() => expect((screen.getByRole('button', { name: 'Undo: About us' }) as HTMLButtonElement).disabled).toBe(false));
       // Whoever takes the page back leaves the section to the one who made it.
@@ -272,6 +341,49 @@ describe('the panel', () => {
     fireEvent.click(within(question.closest('dialog')!).getByRole('button', { name: 'Undo anyway' }));
     await waitFor(() => expect(sent('site.update')).toEqual([{ patch: { locales: ['en'] } }]));
   });
+  it('takes a change of the languages back as it was, with all that went along, and puts it back so; by its values where the same command did more', async () => {
+    const set = (more: object) => JSON.stringify({ name: 'Demo', defaultLocale: 'en', locales: ['en', 'nb'], ...more }), step = 'turn', of = { entity: 'page', entityId: 'om' };
+    const at = (locale: string) => JSON.stringify({ id: 'om', locale, slug: 'om', title: 'Om oss', status: 'published', sections: [] });
+    for (const more of [{}, { name: 'New' }]) {
+      const revs = [rev({ ...of, step, before: at('nb'), after: at('en') }), rev({ entity: 'settings', entityId: 'site', step, before: set({}), after: set({ locales: ['en'], ...more }) })], [page, settings] = revs.map((x) => x.id);
+      const list = pending({ changed: [{ kind: 'settings', id: 'site' }, { kind: 'page', id: 'om', title: 'Om oss' }] });
+      const { sent } = open(null, { list, revisions: revs, answer: (name, input, now) => {
+        if (name !== 'revisions.revert') return undefined;
+        now.list = pending();
+        const back = [input.id, ...input.with].map((id: number) => { const { entity, entityId, before, after } = revs.find((x) => x.id === id)!; return rev({ entity, entityId, step: `undo ${input.id}`, before: after, after: before }); });
+        revs.push(...back);
+        return { revision: back[0]!.id, with: back.slice(1).map((x) => ({ revision: x.id })) };
+      } });
+      await press('Publish');
+      await press('Undo: Languages');
+      await waitFor(() => expect(sent('batch')).toHaveLength(1));
+      const { ifUnchanged, ops: [op] } = sent('batch')[0];
+      if ('name' in more) expect([op.input, ifUnchanged.undoes]).toEqual([{ patch: { locales: ['en', 'nb'] } }, []]);
+      else {
+        expect([op, ifUnchanged.undoes, ifUnchanged.records.sort(), ifUnchanged.patches]).toEqual([{ cmd: 'revisions.revert', input: { id: settings, force: true, keepSections: true, with: [page] } }, [settings, page], ['page:om', 'settings:site'], []]);
+        await press('Put it back: Languages');
+        await waitFor(() => expect(sent('batch')).toHaveLength(2));
+        expect(sent('batch')[1].ops[0].input).toEqual({ id: revs[2]!.id, force: false, keepSections: true, with: [revs[3]!.id] });
+      }
+      cleanup();
+    }
+  });
+  it('takes the languages back first, as what is written goes along with them; where only that got another one, last', async () => {
+    const set = (locale: string) => JSON.stringify({ name: 'Demo', defaultLocale: locale, locales: [locale] }), step = 'turn';
+    const at = (locale: string, title: string) => JSON.stringify({ id: 'about', locale, slug: 'about', title, status: 'published', sections: [] }), of = { entity: 'page', entityId: 'about' };
+    const revs = [rev({ ...of, step, before: at('en', 'Tiệm'), after: at('vi', 'Tiệm') }), rev({ ...of, before: at('vi', 'Tiệm'), after: at('vi', 'Về tiệm') }), rev({ entity: 'settings', entityId: 'site', step, before: set('en'), after: set('vi') })];
+    const about = { kind: 'page', id: 'about', title: 'Về tiệm' }, edit = { id: revs[1]!.id, force: true, keepSections: true };
+    for (const [changed, revisions, ops] of [
+      [[{ kind: 'settings', id: 'site' }, about], revs, [{ patch: { locales: ['en'], defaultLocale: 'en' } }, edit]],
+      [[about], revs.slice(0, 2), [edit, { id: revs[0]!.id, force: false, keepSections: true }]],
+    ] as const) {
+      const { sent } = open(null, { list: pending({ changed }), revisions: [...revisions] });
+      await press('Publish');
+      await press('Undo all');
+      await waitFor(() => expect(sent('batch')[0]?.ops.slice(0, -1).map((x: any) => x.input)).toEqual(ops));
+      cleanup();
+    }
+  });
   it('takes many back in several goes, and stops where somebody saved in between', async () => {
     const ids = Array.from({ length: 60 }, (_, i) => `p${i}`), revs = ids.map((id) => rev({ entityId: id, at: '2027-01-02T00:00:00Z', before: entry(id, id, 1), after: entry(id, id, 2) })), refuse = stale(revs);
     const { sent } = open(null, { list: pending({ changed: ids.map((id) => ({ ...gel, id, title: id })) }), revisions: revs, answer: (name, input) => {
@@ -287,6 +399,30 @@ describe('the panel', () => {
     expect(sent('batch').map((x) => [x.ops.length, x.ifUnchanged.records.length])).toEqual([[51, 60], [11, 10]]);
     expect(sent('revisions.revert')).toHaveLength(50);
   });
+  const later = 'Undone. This was changed again afterwards. Undo the later change first.', look = () => act(() => { window.dispatchEvent(new Event('focus')); });
+  it.each([
+    ['a price', gel, { entityId: 'gel' }, (x: string) => entry('gel', 'Gel', Number(x)), 'Gel'],
+    ['a part of the settings', { kind: 'settings', id: 'site' }, { entity: 'settings', entityId: 'site' }, (text: string) => JSON.stringify({ name: 'Demo', announcement: { text } }), 'Line at the top'],
+  ])('%s that was changed again after it was taken back: the line says why it cannot be put back, until that is taken back too', async (_, record, of, body, name) => {
+    const revs = [rev({ ...of, before: body('45'), after: body('48') })];
+    const { now } = open(null, { list: pending({ changed: [record] }), revisions: revs, answer: (cmd, _input, x) => {
+      if (cmd !== 'revisions.revert' && cmd !== 'site.update') return undefined;
+      revs.push(rev({ ...of, before: revs.at(-1)!.after, after: body('45') }));
+      x.list = pending({ review: `${revs.length}-b` });
+      return { revision: revs.at(-1)!.id };
+    } });
+    await press('Publish');
+    await press(`Undo: ${name}`);
+    await waitFor(() => expect((screen.getByRole('button', { name: `Put it back: ${name}` }) as HTMLButtonElement).disabled).toBe(false));
+    revs.push(rev({ ...of, before: body('45'), after: body('60') }));
+    now.list = pending({ changed: [record], review: '3-c' });
+    look();
+    await screen.findByText(later);
+    expect(screen.queryByRole('button', { name: `Put it back: ${name}` })).toBe(null);
+    await press(`Undo: ${name}`);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: `Put it back: ${name}` })).toHaveLength(2));
+    expect(screen.queryByText(later)).toBe(null);
+  });
   it('puts nothing back over what somebody else saved since, and takes a section along that came back with a page', async () => {
     const page = JSON.stringify({ id: 'team', title: 'Team', status: 'published', sections: ['s'] }), of = { entity: 'page', entityId: 'team' };
     const revs = [rev({ ...of, change: 'delete', before: page, after: null })], refuse = stale(revs);
@@ -300,12 +436,15 @@ describe('the panel', () => {
     await press('Undo: Team');
     const again = await screen.findByRole('button', { name: 'Put it back: Team' }) as HTMLButtonElement;
     await waitFor(() => expect(again.disabled).toBe(false));
-    revs.push(rev({ entity: 'section', entityId: 's', before: '<p>Hi</p>', after: '<p>Hello</p>', actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }));
+    const kim = (before: string, after: string) => revs.push(rev({ entity: 'section', entityId: 's', before, after, actor: 'Kim', by: { id: 'per_kim', kind: 'person', name: 'Kim' } }));
+    kim('<p>Hi</p>', '<p>Hello</p>');
     fireEvent.click(again);
     await screen.findByText(/^Kim changed or published this/);
-    expect(sent('revisions.revert')).toHaveLength(1);
-    await waitFor(() => expect(again.disabled).toBe(false));
-    fireEvent.click(again);
+    await screen.findByText(later);
+    expect([sent('revisions.revert').length, screen.queryByRole('button', { name: 'Put it back: Team' })]).toEqual([1, null]);
+    kim('<p>Hello</p>', '<p>Hi</p>');
+    look();
+    await press('Put it back: Team');
     await waitFor(() => expect(sent('revisions.revert')[1]).toEqual({ id: revs[2]!.id, with: [revs[1]!.id], force: false, keepSections: true }));
   });
   it('a part of the settings goes by its own values, and somebody who published meanwhile is named too', async () => {
@@ -342,14 +481,61 @@ describe('the panel', () => {
     done();
     replaceRoute('#/');
   });
-  it('names a link of the settings that leads nowhere, with the way to it, and lets the publish go on', async () => {
+  it('names a link of the settings that leads nowhere and a strange main address, with the way to it, and lets the publish go on', async () => {
     const dead = (where: string) => ({ code: 'broken_link', message: '', fix: '', where, data: { to: '/contact' } });
-    open(null, { list: pending({ changed: [gel] }), revisions, answer: (name) => (name === 'validate' ? { errors: [], warnings: [dead('settings.header.cta'), dead('settings.announcement'), { code: 'icon_not_set', message: '', fix: '', where: 'settings.icon' }] } : undefined) });
+    open(null, { list: pending({ changed: [gel] }), revisions, answer: (name) => (name === 'validate' ? { errors: [], warnings: [dead('settings.header.cta'), dead('settings.announcement'), { code: 'domain_not_mapped', message: '', fix: '', where: 'settings.primaryDomain', data: { to: 'typo.example.org' } }, { code: 'icon_not_set', message: '', fix: '', where: 'settings.icon' }] } : undefined) });
     await press('Publish');
     const note = (await screen.findByText('Does not stop the publish, but needs a look')).closest('.note') as HTMLElement;
-    expect(within(note).getAllByRole('listitem').map((x) => x.textContent)).toEqual([expect.stringContaining('“Button at the top” leads to /contact, but there is no page there.'), expect.stringContaining('“Line at the top” leads to /contact')]);
-    expect(within(note).getAllByRole('link').map((x) => x.getAttribute('href'))).toEqual([expect.stringMatching(/\/settings\/buttons$/), expect.stringMatching(/\/business$/)]);
+    expect(within(note).getAllByRole('listitem').map((x) => x.textContent)).toEqual([expect.stringContaining('“Button at the top” leads to /contact, but there is no page there.'), expect.stringContaining('“Line at the top” leads to /contact'), expect.stringContaining('The main address typo.example.org does not belong to this website')]);
+    expect(within(note).getAllByRole('link').map((x) => x.getAttribute('href'))).toEqual([expect.stringMatching(/\/settings\/buttons$/), expect.stringMatching(/\/business$/), expect.stringMatching(/\/settings\/address$/)]);
     expect((screen.getByRole('button', { name: 'Publish 1 change' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  describe('while the website is still checked', () => {
+    const go = () => screen.getByRole<HTMLButtonElement>('button', { name: /^(Publish \d|Checking)/ }), says = () => [go().textContent, go().disabled];
+    const free = (name: string) => waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(false));
+    it('the list comes after an undo and its buttons work; only the publish waits, says so, and goes by no older check', async () => {
+      const all = ['gel', 'dip', 'wax'].map((id) => ({ ...gel, id, title: id })), revs = all.map(({ id }) => rev({ entityId: id, before: entry(id, id, 45), after: entry(id, id, 48) }));
+      const checks: { signal?: AbortSignal; find: (...errors: string[]) => Promise<void> }[] = [], problem = (message: string) => ({ code: 'x', message, fix: '', where: 'page:a' });
+      const { sent } = open(null, { list: pending({ changed: all }), revisions: revs, answer: (name, input, now, signal) => {
+        if (name === 'validate') return new Promise((yes) => { checks.push({ signal, find: (...errors) => act(async () => yes({ errors: errors.map(problem), warnings: [] })) }); });
+        if (name === 'revisions.revert') { const { list } = now, id = revs.find((r) => r.id === input.id)!.entityId; now.list = pending({ changed: list.changed.filter((x: any) => x.id !== id), review: `after-${id}` }); return { revision: 900 }; }
+      } });
+      await press('Publish');
+      await screen.findByRole('button', { name: 'Checking your website…' });
+      expect(go().disabled).toBe(true);
+      await checks[0]!.find();
+      expect(says()).toEqual(['Publish 3 changes', false]);
+      for (const id of ['gel', 'dip']) { await press(`Undo: ${id}`); await screen.findByRole('button', { name: `Put it back: ${id}` }); await free('Undo: wax'); expect(go().disabled).toBe(true); }
+      expect([sent('revisions.revert').length, checks.map((x) => x.signal!.aborted)]).toEqual([2, [true, true, false]]);
+      await checks[1]!.find('Old.');
+      expect([go().disabled, screen.queryByText(/Old\./)]).toEqual([true, null]);
+      await checks[2]!.find('New.');
+      expect([says(), !!screen.getByText('1 thing stops the publish'), !!screen.getByText(/New\./)]).toEqual([['Publish 1 change', true], true, true]);
+      // What it found stays until the next one is there, and a publish waits for that also when it found nothing.
+      await press('Put it back: dip');
+      await free('Put it back: gel');
+      expect([!!screen.getByText('1 thing stops the publish'), go().disabled]).toEqual([true, true]);
+      await checks[3]!.find();
+      expect([says(), screen.queryByText(/stops the publish/)]).toEqual([['Publish 1 change', false], null]);
+    });
+    it('a check that does not come stops nothing: the panel says why, and the server checks before it publishes', async () => {
+      const dip = { ...gel, id: 'dip', title: 'Dip' };
+      let there = true;
+      const { sent } = open(null, { list: pending({ changed: [gel, dip] }), revisions, answer: (name, _input, now) => {
+        if (name === 'validate' && !there) throw new ApiError({ code: 'network', message: 'no' }, 0);
+        if (name === 'validate') return { errors: [], warnings: [{ code: 'broken_link', message: '', fix: '', where: 'settings.header.cta', data: { to: '/contact' } }] };
+        if (name === 'revisions.revert') { there = false; now.list = pending({ changed: [dip], review: '2-b' }); return { revision: 900 }; }
+      } });
+      await press('Publish');
+      await screen.findByText('Does not stop the publish, but needs a look');
+      await press('Undo: Gel');
+      const why = await screen.findByRole('alert');
+      expect([why.textContent, screen.queryByText('Does not stop the publish, but needs a look'), says()]).toEqual([expect.stringContaining('connection'), null, ['Publish 1 change', false]]);
+      there = true;
+      await press('Retry');
+      await screen.findByText('Does not stop the publish, but needs a look');
+      expect([screen.queryByRole('alert'), sent('validate').length]).toEqual([null, 3]);
+    });
   });
   it('what was taken back stays in its place and can be put back; the screen behind reads again, and a second tap takes nothing else', async () => {
     const dip = { ...gel, id: 'dip', title: 'Dip' };
@@ -470,7 +656,6 @@ describe('Publish on an article', () => {
     await waitFor(() => expect(sent('publish')).toEqual([{ message: '', review: '2-b' }]));
   });
   it('the preview shows what is typed and not saved, and stays as it was while something is half done', async () => {
-    (window as any).happyDOM.settings.disableIframePageLoading = true;
     vi.stubGlobal('ResizeObserver', class { observe() { /* no layout here */ } disconnect() { /* no layout here */ } });
     const { sent } = open(<ArticleEditor id="a" />, { article: { ...draft, path: '/blog/a' }, answer: (name, input) => {
       if (name !== 'preview.render') return undefined;

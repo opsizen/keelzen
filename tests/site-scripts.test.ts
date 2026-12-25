@@ -362,7 +362,7 @@ describe('the preview keeps a script away from the admin', () => {
       const policy = (await env.get(`/_kz/preview${path}`, 'demo.test', { cookie })).headers.get('content-security-policy')!;
       expect(policy).toMatch(/(^|; )sandbox allow-scripts allow-forms allow-popups allow-modals$/);
       expect(policy).toContain("script-src 'self';");
-      expect(policy).toContain("connect-src 'self' http://demo.test/_kz/lead;");
+      expect(policy).toContain("connect-src 'self' http://demo.test/_kz/lead http://demo.test/_kz/search/;");
       // With these two the page would be the admin's neighbour again, or could open a window that is.
       expect(policy).not.toMatch(/allow-same-origin|escape-sandbox|allow-top-navigation/);
     }

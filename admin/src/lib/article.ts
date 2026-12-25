@@ -1,10 +1,13 @@
 // The form of an article: entry → form, form → input of entries.create and entries.update with only what changed.
 import { coerceField, dayIn, mergeTyped, refValues, same, today, type Entry, type ItemType } from '../screens/shared';
+import { statusOf, type Shown } from './records';
 
 export interface ArticleForm {
   title: string;
   slug: string;
-  status: 'draft' | 'published';
+  /** All of its address, for an entry that has one of its own; else empty. */
+  path: string;
+  status: Shown;
   /** YYYY-MM-DD in the time zone of the site. */
   date: string;
   seoTitle: string;
@@ -15,7 +18,7 @@ export interface ArticleForm {
 
 export function articleForm(type: ItemType, e: Entry | null, tz: string): ArticleForm {
   return {
-    title: e?.title ?? '', slug: e?.slug ?? '', status: e?.status ?? 'draft', date: e ? (e.date ? dayIn(e.date, tz) : '') : today(tz),
+    title: e?.title ?? '', slug: e?.slug ?? '', path: (e?.ownPath && e.path) || '', status: e?.status ?? 'draft', date: e ? (e.date ? dayIn(e.date, tz) : '') : today(tz),
     seoTitle: e?.seo?.title ?? '', seoDescription: e?.seo?.description ?? '',
     fields: Object.fromEntries(type.fields.map((f) => {
       const v = e?.fields[f.name];
@@ -32,7 +35,8 @@ export function articleInput(type: ItemType, f: ArticleForm, base: ArticleForm |
   const changed = (k: Exclude<keyof ArticleForm, 'fields'>) => !base || f[k] !== base[k];
   if (changed('title')) out.title = f.title.trim();
   if (changed('slug') && f.slug.trim()) out.slug = f.slug.trim();
-  if (changed('status')) out.status = f.status;
+  if (changed('path') && (f.path.trim() || base)) out.path = f.path.trim() || null;
+  if (!base || statusOf(f.status) !== base.status) out.status = statusOf(f.status);
   // A stored date may hold a time; it stays unless another day is chosen.
   if (changed('date') && (f.date || base)) out.date = f.date || null;
   const seo: Record<string, unknown> = {};
@@ -50,8 +54,6 @@ export function articleInput(type: ItemType, f: ArticleForm, base: ArticleForm |
   return out;
 }
 
-/** After saving `sent`, the form shows what the server stored, except where somebody typed on while it was saved. */
-export function mergeForm(now: ArticleForm, sent: ArticleForm, stored: ArticleForm): ArticleForm {
-  // The status is chosen by the button that saved.
-  return { ...mergeTyped(now, sent, stored), status: stored.status, fields: mergeTyped(now.fields, sent.fields, stored.fields) };
-}
+/** After a save the form shows what the server stored, except where somebody typed on since the button was pressed, when it was `was`. */
+export const mergeForm = (now: ArticleForm, was: ArticleForm, stored: ArticleForm): ArticleForm =>
+  ({ ...mergeTyped(now, was, stored), fields: mergeTyped(now.fields, was.fields, stored.fields) });

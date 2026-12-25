@@ -56,10 +56,26 @@ jobs:
       - run: npm run build
       - name: Drive the admin in the Chrome of this machine
         run: CHROME_PATH="$(command -v google-chrome)" npm run e2e:admin -- "$RUNNER_TEMP/screenshots"
-      - name: WebKit, the engine of Safari, with its system packages
-        run: npx playwright-core install --with-deps webkit
+      # WebKit needs many packages of the system that this machine does not have, and a mirror of Ubuntu can be slow for hours. The image of
+      # Playwright has all of them ready, with the WebKit that fits the playwright-core of the admin. It loads in a step of its own with a
+      # limit of its own: a slow network fails here and says so, and a test that hangs fails in its own step.
+      - name: Load WebKit, the engine of Safari
+        timeout-minutes: 10
+        run: |
+          image="mcr.microsoft.com/playwright:v$(node -p "require('./admin/node_modules/playwright-core/package.json').version")-noble"
+          echo "PLAYWRIGHT_IMAGE=$image" >> "$GITHUB_ENV"
+          for attempt in 1 2 3; do
+            timeout 180 docker pull "$image" && exit
+            echo "::warning::Attempt $attempt did not load $image."
+            sleep 10
+          done
+          echo "::error::$image did not load. The network is slow or down; no test has failed."
+          exit 1
       - name: Drive the article editor in WebKit
-        run: npm run e2e:admin -- "$RUNNER_TEMP/screenshots/webkit" webkit
+        run: >-
+          docker run --rm --init --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp
+          -v "$PWD:$PWD" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD" "$PLAYWRIGHT_IMAGE"
+          npm run e2e:admin -- "$RUNNER_TEMP/screenshots/webkit" webkit
       - name: Keep the screenshots
         if: failure()
         uses: actions/upload-artifact@v7

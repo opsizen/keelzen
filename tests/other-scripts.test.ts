@@ -62,7 +62,7 @@ describe('every command that makes an address takes a title in any script', () =
     for (const [title, slug] of LATIN.slice(0, 7)) expect((await mcp(e, 'pages_create', { title })).path).toBe(`/${slug}`);
     expect((await mcp(e, 'pages_create', { title: 'Über uns' })).path).toBe('/uber-uns-2');
     // An address of the server is none for a page: it takes the next one instead of an error about a word that nobody typed.
-    expect((await mcp(e, 'pages_create', { title: 'Media' })).path).toBe('/media-2');
+    expect((await mcp(e, 'pages_create', { title: 'Admin' })).path).toBe('/admin-2');
     // Only who says so gets the home page.
     expect((await e.run('pages.create', { title: '首页', slug: '' })).error?.code).toBe('slug_taken');
     expect((await e.run('pages.create', { title: '团队', parent: 'nobody' })).error?.code).toBe('page_not_found');

@@ -29,10 +29,20 @@ describe('sample_text', () => {
   it('is reported for the section the admin inserts, for both of its texts', async () => {
     env = await makeEnv();
     await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Shoes') });
-    await env.ok('sections.create', { id: 'home-2', page: 'home', html: newSection });
+    await env.ok('sections.create', { id: 'home-2', page: 'home', html: newSection('en') });
     expect((await found(env)).map((w) => [w.where, /"(.*)"/.exec(w.message)![1]])).toEqual([['section:home-2', 'New section'], ['section:home-2', 'Write the content here.']]);
     await env.ok('sections.patch', { id: 'home-2', ops: [{ op: 'setText', path: '0.0', text: 'Repairs' }, { op: 'setText', path: '0.1', text: 'We resole boots.' }] });
     expect(await found(env)).toEqual([]);
+  });
+
+  it('is in the language of the page, English where Keelzen does not speak it, and known in each', async () => {
+    const texts: Record<string, [string, string, string]> = {
+      nb: ['Velkommen.', 'Ny seksjon', 'Skriv innholdet her.'], 'de-CH': ['Willkommen.', 'Neuer Abschnitt', 'Schreiben Sie hier Ihren Text.'],
+      ja: ['ようこそ。', '新しいセクション', 'ここに文章を入力してください。'], 'pt-BR': ['Welcome.', 'New section', 'Write the content here.'],
+    };
+    env = await makeEnv({ locales: Object.keys(texts) });
+    for (const L of Object.keys(texts)) await env.ok('sections.create', { page: L === 'nb' ? 'home' : `home-${L.toLowerCase()}`, html: newSection(L) });
+    expect((await found(env)).map((w) => /"(.*)"/.exec(w.message)![1]).sort()).toEqual(Object.values(texts).flat().sort());
   });
 
   it('knows the starter words from the same words in a sentence', async () => {

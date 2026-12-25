@@ -1,7 +1,8 @@
 // Search engines: how every page looks in search results and as a shared link, what is missing, and the texts of many pages in one table.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { siteMedia, SHARE_TYPES } from '../../../src/core/media';
-import { liveUrl } from '../lib/address';
+import { pastedCode, VERIFIERS, type Verifier } from '../../../src/core/verification';
+import { liveUrl, shownPath } from '../lib/address';
 import { ApiError, hasScope } from '../lib/api';
 import { useSaveKey, useSettingsForm, useUnsaved } from '../lib/editing';
 import { langName } from '../lib/langs';
@@ -14,11 +15,12 @@ import { pageHtml } from '../lib/still';
 import { useI18n, useT } from '../i18n';
 import { Notes, useNotes } from '../ui/Issues';
 import { Btn, Empty, ErrorBox, Field, FieldGroup, Icon, Loading, PageHead, Saver, Switch, Tag, useAction, useConfirm, useLoad, useToast } from '../ui/kit';
-import { FormModal } from '../ui/FormModal';
+import { Fold } from '../ui/Fold';
+import { FormModal, useCreate } from '../ui/FormModal';
 import { NotLive, SidePanel, Tile } from '../ui/parts';
 import { PictureInput } from '../ui/Pictures';
 import { Serp } from '../ui/Serp';
-import { loc, typedIn, written, type Entry, type Localized, type PageSummary } from './shared';
+import { loc, typedIn, typesWithPages, written, type Entry, type Localized, type PageSummary } from './shared';
 import './Seo.css';
 
 type OpResult = { ok: true } | { ok: false; error: ConstructorParameters<typeof ApiError>[0] };
@@ -31,8 +33,8 @@ function useRows(max: number) {
   const site = useSite();
   return useLoad(async (): Promise<{ rows: SeoRow[]; total: number }> => {
     const [pages, ...lists] = await Promise.all([
-      site.call<{ pages: PageSummary[] }>('pages.list', { locale: site.locale }).then((r) => r.pages),
-      ...(site.types ?? []).filter((x) => x.url).map((x) => site.call<{ entries: Entry[] }>('entries.list', { type: x.id, locale: site.locale, limit: 1000 }).then((r) => r.entries)),
+      site.call<{ pages: PageSummary[] }>('pages.list', { locale: site.locale }).then((r) => r.pages.filter((p) => !p.notFound)),
+      ...typesWithPages(site.types).map((x) => site.call<{ entries: Entry[] }>('entries.list', { type: x.id, locale: site.locale, limit: 1000 }).then((r) => r.entries)),
     ]);
     const all = [...pages.map((p) => ({ kind: 'page' as const, x: p })), ...lists.flat().map((x) => ({ kind: 'entry' as const, x }))].filter(({ x }) => x.path);
     const rows: SeoRow[] = [];
@@ -161,7 +163,7 @@ export default function SeoScreen() {
                     const seo = withEdits(r, edits);
                     return (
                       <tr key={r.key} className={(current?.key === r.key ? 'on' : '') + (seo.noindex ? ' off' : '')} onClick={() => setActive(r.key)}>
-                        <td className="s-page"><button type="button" onClick={() => { setActive(r.key); if (window.innerWidth <= 760) setPanel(true); }}><b>{r.title}</b><small>{r.path}</small></button><span className="row wrap">{r.draft && <Tag>{t('status.draft')}</Tag>}<NotLive of={r.key} />{lacks.get(r.key)!.map((x) => x !== 'hidden' && <span key={x} className="only-phone"><Tag kind="warn">{t('seo.only.' + x)}</Tag></span>)}</span></td>
+                        <td className="s-page"><button type="button" onClick={() => { setActive(r.key); if (window.innerWidth <= 760) setPanel(true); }}><b>{r.title}</b><small>{shownPath(site.info, r.path)}</small></button><span className="row wrap">{r.draft && <Tag>{t('status.draft')}</Tag>}<NotLive of={r.key} />{lacks.get(r.key)!.map((x) => x !== 'hidden' && <span key={x} className="only-phone"><Tag kind="warn">{t('seo.only.' + x)}</Tag></span>)}</span></td>
                         {cell(r, 'title', plainTitle(r, st))}
                         {cell(r, 'description', plainText(r, st, site.locale))}
                         <td className="s-on"><Switch label={t('common.pair', { label: t('seo.shown'), value: r.title })} disabled={!can} on={!seo.noindex} onChange={(on) => put(r, 'noindex', !on)} /></td>
@@ -178,7 +180,7 @@ export default function SeoScreen() {
           {current && <aside className="side-c no-phone"><One key={current.key} r={current} seo={withEdits(current, edits)} put={can ? put : undefined} version={version} /></aside>}
         </div>
       )}
-      {panel && current && <SidePanel title={current.title} sub={current.path} onClose={() => setPanel(false)} footer={n > 0 && <Btn kind="pri" busy={busy} onClick={() => { void save(); setPanel(false); }}>{t('common.save')}</Btn>}><One r={current} seo={withEdits(current, edits)} put={can ? put : undefined} version={version} texts /></SidePanel>}
+      {panel && current && <SidePanel title={current.title} sub={shownPath(site.info, current.path)} onClose={() => setPanel(false)} footer={n > 0 && <Btn kind="pri" busy={busy} onClick={() => { void save(); setPanel(false); }}>{t('common.save')}</Btn>}><One r={current} seo={withEdits(current, edits)} put={can ? put : undefined} version={version} texts /></SidePanel>}
       {defaults && <Defaults example={rows.find((r) => !r.home)?.title ?? t('seo.example')} onClose={() => setDefaults(false)} />}
     </>
   );
@@ -242,42 +244,52 @@ function One({ r, seo, put, version, texts }: { r: SeoRow; seo: Seo; put?: (r: S
   );
 }
 
-type ForAll = { titleTemplate: string; image: string; noindex: boolean; description: Localized };
+/** The services that look for a code on the home page, by their names. */
+const SERVICES: Record<Verifier, string> = { google: 'Google', bing: 'Bing', pinterest: 'Pinterest', yandex: 'Yandex', facebook: 'Facebook' };
+const SERVICE_IDS = Object.keys(VERIFIERS) as Verifier[];
+
+type ForAll = { titleTemplate: string; image: string; noindex: boolean; description: Localized; codes: Record<string, string> };
 const forAll = ({ settings: st }: SiteInfo): ForAll => {
-  const seo = (st.seo ?? {}) as Partial<ForAll>;
-  return { titleTemplate: seo.titleTemplate ?? '%s | %site', image: seo.image ?? '', noindex: !!seo.noindex, description: (st.description ?? '') as Localized };
+  const seo = (st.seo ?? {}) as Partial<ForAll> & { verification?: Partial<Record<Verifier, string>> };
+  return { titleTemplate: seo.titleTemplate ?? '%s | %site', image: seo.image ?? '', noindex: !!seo.noindex, description: (st.description ?? '') as Localized, codes: Object.fromEntries(SERVICE_IDS.map((x) => [x, seo.verification?.[x] ?? ''])) };
 };
-const patchForAll = (x: ForAll) => ({
-  seo: { titleTemplate: x.titleTemplate.trim() || null, image: x.image || null, noindex: x.noindex },
-  description: written(x.description),
-});
-/** What counts for every page without texts and a picture of its own. */
+function patchForAll(x: ForAll) {
+  const codes = Object.entries(x.codes).map(([who, code]) => [who, code.trim() || null] as const);
+  return {
+    seo: { titleTemplate: x.titleTemplate.trim() || null, image: x.image || null, noindex: x.noindex, verification: codes.some(([, code]) => code) ? Object.fromEntries(codes) : null },
+    description: written(x.description),
+  };
+}
+/** What counts for every page without texts and a picture of its own, and the codes that show whose website it is. */
 function Defaults({ example, onClose }: { example: string; onClose: () => void }) {
   const { t, lang } = useI18n();
   const s = useSession();
   const site = useSite();
-  const run = useAction();
   const toast = useToast();
   const st = site.info!.settings;
   const { form: f, set, dirty, save: send } = useSettingsForm(forAll, patchForAll);
-  const [busy, setBusy] = useState(false);
+  const { errs, busy, create } = useCreate(SERVICE_IDS.map((x) => `seo.verification.${x}`));
+  /** Of a whole tag only its code stays, in the field of the service that it is from. */
+  const paste = (field: Verifier, text: string) => { const { code, of } = pastedCode(text); set({ codes: { ...f.codes, ...(of && code ? { [of]: code } : { [field]: text }) } }); };
+  const wrong = SERVICE_IDS.map((x) => errs[`seo.verification.${x}`]).find(Boolean);
   const can = hasScope(s.me.scopes, 'design');
   const many = st.locales.length > 1;
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    setBusy(true);
-    const r = await run(async () => ({ sent: await send() }), '');
-    setBusy(false);
+    const r = await create(async () => ({ sent: await send() }), '');
     if (r?.sent) toast(t('common.saved'));
     if (r && r.sent !== null) onClose();
   };
   return (
-    <FormModal dirty={dirty} title={t('seo.forAll')} onClose={onClose} footer={can && <Btn kind="pri" busy={busy} disabled={!dirty} onClick={() => save()}>{t('common.save')}</Btn>}>
+    <FormModal dirty={dirty} title={t('seo.forAll')} errs={errs} onClose={onClose} footer={can && <Btn kind="pri" busy={busy} disabled={!dirty} onClick={() => save()}>{t('common.save')}</Btn>}>
       <form onSubmit={save}><fieldset disabled={!can}>
         <Field label={many ? t('seo.textAllIn', { locale: langName(site.locale, lang) }) : t('seo.textAll')} hint={t('seo.textAllHint')}><textarea className="inp grows" rows={3} value={loc(f.description, site.locale)} onChange={(e) => set({ description: typedIn(f.description, site.locale, e.target.value, st.locales) })} /></Field>
         <FieldGroup label={t('seo.pictureAll')} hint={t('seo.pictureAllHint')}><PictureInput url types={SHARE_TYPES} label={t('seo.pictureAll')} readOnly={!can} value={f.image} onChange={(image) => set({ image })} /></FieldGroup>
         <Field label={t('seo.pattern')} hint={t('seo.patternHint', { title: titleBy(f.titleTemplate || '%s | %site', example, st.name) })}><input className="inp mono" value={f.titleTemplate} onChange={(e) => set({ titleTemplate: e.target.value })} /></Field>
         <label className="check"><input type="checkbox" checked={f.noindex} onChange={(e) => set({ noindex: e.target.checked })} />{t('seo.hideAll')}</label>
+        <Fold title={t('seo.codes')} sub={t('seo.codesHint')} start={wrong ?? SERVICE_IDS.some((x) => f.codes[x])}>
+          <div className="box-b grid g2">{SERVICE_IDS.map((x) => <Field key={x} label={SERVICES[x]} error={errs[`seo.verification.${x}`]}><input className="inp mono" spellCheck={false} autoComplete="off" value={f.codes[x]} onChange={(e) => paste(x, e.target.value)} /></Field>)}</div>
+        </Fold>
         <button type="submit" hidden />
       </fieldset></form>
     </FormModal>

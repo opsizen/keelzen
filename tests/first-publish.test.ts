@@ -80,6 +80,9 @@ describe('a site that was never published', () => {
     expect(init.status, init.out).toBe(0);
     const get = await cli('cmd', 'site.get', '{}', '--site', 'demo');
     expect(get.stdout, get.out).toMatch(/"published": ?null/);
+    // What the shell refuses is said in words, not with the lines of the source.
+    const copy = await cli('export', '--site', 'demo', '--out', path.join(data, 'copy'));
+    expect([copy.status, copy.out]).toEqual([1, expect.stringMatching(/nothing published yet\. Publish first [^\n]*\n$/)]);
     fs.rmSync(data, { recursive: true, force: true });
   });
 });

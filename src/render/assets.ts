@@ -8,6 +8,7 @@
 // Tabs (<kz-tabs>): switching a tab keeps the scroll position and marks the chip aria-current; the CSS works without it.
 import { sha256Hex } from '../core/sha256.js';
 import { MOTION_JS, VIDEO_JS } from './motion-js.js';
+import { SEARCH_JS } from './search-js.js';
 
 
 export const SITE_JS = `(()=>{
@@ -83,6 +84,128 @@ if(tabs.length){addEventListener('hashchange',syncTabs);syncTabs()}
 })();
 ${VIDEO_JS}${MOTION_JS}`;
 
-/** Content-hashed URL of SITE_JS (cached for a year, immutable); the old fixed URL still answers for pages cached earlier. */
-export const SITE_JS_PATH = `/_kz/js/site.${sha256Hex(SITE_JS).slice(0, 12)}.js`;
+/**
+ * On pages with the contents of a text (.kz-toc): marks the part being read, the last heading that went past the bar at the top, and keeps it in view
+ * where the contents scroll; before the first heading they stand at their beginning. The links work without it. Beside the text the contents stand
+ * open; it opens them where the CSS cannot. With the button that leads to them (.kz-toc-go): shows it while the text is read and its contents are out
+ * of sight, and opens them in the sheet behind it, at the part being read. The sheet closes on a choice, whose heading then has the focus, and on a
+ * touch beside it.
+ */
+const TOC_JS = `for(const nav of document.querySelectorAll('nav.kz-toc')){
+const at=a=>document.getElementById(a.getAttribute('href').slice(1)),fold=nav.querySelector('details'),box=nav.querySelector('ol'),links=[...nav.querySelectorAll('a')],parts=links.map(at);
+if(!CSS.supports('selector(::details-content)')&&getComputedStyle(nav).position==='sticky')fold.open=true;
+const go=nav.id&&document.querySelector('.kz-toc-go'),sheet=go&&go.nextElementSibling,text=parts[parts.length-1]?.parentElement||nav;
+let on,wait,copy;
+const mark=()=>{wait=0;
+if(go)go.toggleAttribute('data-on',nav.getBoundingClientRect().bottom<0&&text.getBoundingClientRect().bottom>innerHeight/2);
+const page=document.documentElement,end=scrollY+innerHeight>=page.scrollHeight-2,line=end?innerHeight:(parseFloat(getComputedStyle(page).scrollPaddingTop)||0)+32;
+const a=links[parts.findLastIndex(x=>x&&x.getBoundingClientRect().top<=line)];
+if(a===on)return;
+if(on)on.removeAttribute('aria-current');
+on=a;if(!a){box.scrollTop=0;return}
+a.setAttribute('aria-current','true');
+const r=a.getBoundingClientRect(),b=box.getBoundingClientRect();
+if(r.top<b.top||r.bottom>b.bottom-20)box.scrollTop+=r.top-b.top-b.height/2;
+};
+for(const e of ['scroll','resize'])addEventListener(e,()=>{wait=wait||requestAnimationFrame(mark)},{passive:true});
+mark();
+if(!sheet||!sheet.showModal)continue;
+go.addEventListener('click',e=>{e.preventDefault();
+if(!copy)sheet.append(copy=box.cloneNode(true));
+const all=[...copy.querySelectorAll('a')],here=links.indexOf(on);
+all.forEach((a,i)=>{if(i===here)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')});
+sheet.showModal();
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches)sheet.animate({translate:['0 3rem','0 0'],opacity:[0,1]},{duration:180,easing:'ease-out'});
+const a=all[Math.max(here,0)];
+a.scrollIntoView({block:'center'});a.focus({preventScroll:true});
+});
+sheet.addEventListener('click',e=>{const a=e.target.closest('a');
+if(a||e.target===sheet)sheet.close();
+if(a&&at(a))at(a).tabIndex=-1;
+});
+}`;
+
+/** So many times larger than a page shows it the file of a picture has to be. */
+export const LARGER = 1.3;
+/** A picture that stands smaller than this both ways is a sign in a line or a list. */
+const SIGN = 80;
+/**
+ * On pages with pictures that open large (data-large, zoom.ts): shows the file in the window for it (.kz-large), whole and clear of the button that
+ * closes it, but never smaller than the page does: a picture that is taller than the window scrolls. A click on it, or Enter, shows every pixel, once
+ * more the whole of it. Closes with its button, Escape and a click beside the picture. The one of the page stands in its place until the file is there.
+ * The picture itself is the button, as long as its file is clearly larger than it stands there: asked once for each width of the window, so that a
+ * design that draws what opens (.kz-zoom, the class of its <picture>) in another size cannot make it change for ever. Of two pictures, one of them for
+ * phones, the one that is shown opens. A link that the text puts around a picture opens what it leads to; when that is the same picture, in another
+ * format too, it is a link only where the file shows more. The name is the alt text, or the caption, or the number of the picture and the heading above
+ * it. The empty listener is for Safari on a phone, which sends a click only to what listens to it.
+ */
+const ZOOM_JS = `(()=>{
+const box=document.querySelector('.kz-large');
+if(!box||!box.showModal)return;
+const hold=box.lastElementChild,name=box.getAttribute('aria-label'),heads=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')],all=new Map();
+const words=x=>x?x.textContent.replace(/\\s+/g,' ').trim():'',from=x=>x.srcset||x.src,file=u=>new URL(u,location).pathname,bare=u=>file(u).replace(/\\.\\w+$/,'');
+for(const img of new Set([...document.querySelectorAll('[data-large]')].map(x=>x.tagName==='IMG'?x:(x.tagName==='A'?x:x.parentNode).querySelector('img')))){
+if(!img)continue;
+const a=img.closest('a[data-large]'),el=a||img,to=a&&a.href,pic=img.closest('picture'),own=x=>el.getAttribute(x),n=all.size+1;
+const fig=img.closest('figure'),caption=words(fig&&fig.querySelector('figcaption')),place=caption||words(heads.findLast(x=>x.compareDocumentPosition(img)&4));
+const label=img.alt||[a,img].some(x=>x&&['aria-label','aria-labelledby','title'].some(y=>x.getAttribute(y)))?own('aria-label')
+:caption&&fig.querySelectorAll('img').length<2?caption:place?box.dataset.name.replace(/\\{(n|name)\\}/g,(_,x)=>x==='n'?n:place):hold.getAttribute('aria-label')+' '+n;
+const states=[['aria-label',label,own('aria-label')],...a?[['href',own('href'),null]]:[['role','button'],['tabindex','0'],['aria-haspopup','dialog']].map(([x,v])=>[x,v,own(x)])];
+const shown=()=>pic&&[...pic.children].find(x=>x.media&&!x.type&&matchMedia(x.media).matches)||img;
+const it={img,pic,to,shown,on:false,size:()=>(a||shown()).dataset.large,title:img.alt||place||name};
+all.set(el,it);
+let at;
+new ResizeObserver(([{contentRect:r}])=>{
+if(!r.width||at===innerWidth)return;
+at=innerWidth;
+const s=shown(),[w,h]=(it.size()||'0 0').split(' '),more=Math.max(w/r.width,h/r.height)>=${LARGER};
+const same=a&&(file(to)===file(from(s))||bare(to)===bare(from(s))&&it.size()===s.getAttribute('width')+' '+s.getAttribute('height'));
+it.on=a?more||!same:more&&Math.max(r.width,r.height)>=${SIGN};
+(a||pic||img).classList.toggle('kz-zoom',it.on);
+for(const [x,yes,no] of states){const v=it.on?yes:no;if(v===null)el.removeAttribute(x);else el.setAttribute(x,v)}
+}).observe(img);
+if(a)continue;
+img.addEventListener('click',()=>{});
+img.addEventListener('keydown',e=>{if(it.on&&!e.repeat&&(e.key==='Enter'||e.key===' ')){e.preventDefault();img.click()}});
+}
+let img,w,h,least,full;
+const draw=()=>{
+const gap=innerWidth<768?0:48,fit=(x,y)=>Math.min(1,(innerWidth-x)/w,(innerHeight-y)/h),whole=Math.max(fit(gap,128),fit(128,gap)),k=full?1:w*whole<least?Math.min(1,(innerWidth-gap)/w):whole;
+img.style.width=img.sizes=w*k+'px';
+hold.disabled=!full&&k>.9;hold.setAttribute('aria-pressed',String(full));
+};
+document.addEventListener('click',e=>{
+const it=e.target.closest&&all.get(e.target.closest('a[data-large]')||e.target);
+if(!it||!it.on||!it.size()||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+e.preventDefault();
+const {img:small,pic,to}=it,s=it.shown();
+[w,h]=it.size().split(' ').map(Number);
+least=small.getBoundingClientRect().width;full=false;
+img=new Image(w,h);img.alt=small.alt;
+img.style.background='0 0/100% 100% url("'+small.currentSrc+'")';
+img.onload=()=>{img.style.background=''};
+draw();
+const own=pic&&[...pic.children].find(x=>x.type==='image/webp'&&x.media===(s.media||''));
+if(own&&(!to||file(to)===file(from(s))))img.srcset=own.srcset;
+img.src=to||from(s);
+hold.replaceChildren(img);
+box.setAttribute('aria-label',it.title);
+box.showModal();
+box.scrollTo(0,0);
+});
+hold.addEventListener('click',e=>{
+const r=img.getBoundingClientRect(),[x,y]=e.detail?[e.clientX,e.clientY]:[innerWidth/2,innerHeight/2],px=(x-r.left)/r.width,py=(y-r.top)/r.height;
+full=!full;draw();
+box.scrollTo(px*img.offsetWidth-x,py*img.offsetHeight-y);
+});
+box.addEventListener('click',e=>{if(e.target===box)box.close()});
+box.addEventListener('close',()=>hold.replaceChildren());
+addEventListener('resize',()=>{if(box.open)draw()});
+})();`;
+
+/** Content-hashed URLs (cached for a year, immutable); the old fixed URL of SITE_JS still answers for pages cached earlier. */
+const jsPath = (name: string, js: string) => `/_kz/js/${name}.${sha256Hex(js).slice(0, 12)}.js`;
+export const SITE_JS_PATH = jsPath('site', SITE_JS), TOC_JS_PATH = jsPath('toc', TOC_JS), ZOOM_JS_PATH = jsPath('zoom', ZOOM_JS), SEARCH_JS_PATH = jsPath('search', SEARCH_JS);
 export const LEGACY_SITE_JS_PATH = '/_kz/site.js';
+/** Every script by its address. */
+export const PLATFORM_JS: Record<string, string> = { [SITE_JS_PATH]: SITE_JS, [TOC_JS_PATH]: TOC_JS, [ZOOM_JS_PATH]: ZOOM_JS, [SEARCH_JS_PATH]: SEARCH_JS, [LEGACY_SITE_JS_PATH]: SITE_JS };

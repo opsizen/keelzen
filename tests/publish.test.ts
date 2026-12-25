@@ -144,7 +144,7 @@ describe('publish.pending', () => {
     expect(p.removed).toEqual([{ kind: 'page', id: 'old', title: 'Old page', locale: 'en' }]);
     expect(p.added).toContainEqual({ kind: 'entry', id: 'article-hello', title: 'Hello', locale: 'en', type: 'article' });
     expect(p.added).toContainEqual({ kind: 'media', id: 'dot.svg' });
-    expect(p.added).toContainEqual({ kind: 'redirect', id: '/services' });
+    expect(p.added).toContainEqual({ kind: 'redirect', id: '/services', to: '/nail-services' });
     expect(p.added).toContainEqual({ kind: 'type', id: 'article', title: 'Article' });
     expect(short(p.added)).not.toContain('page:secret');
     await env.ok('publish', {});
@@ -322,12 +322,13 @@ describe('a second process on the same database', () => {
   }, 60_000);
 
   it('cannot save between the check of the review and the snapshot (Publish screen)', async () => {
-    const saves = await atEachMoment(unseen, (e, _id, review) => e.run('publish', { review }), async (e, r) => {
-      expect(r).toMatchObject({ ok: true, data: { snapshot: 2 } });
-      expect(await text(e, '/')).toContain('Seen headline');
+    const saves = await atEachMoment(unseen, (e, _id, review) => e.run('publish', { review }), async (e, r, saved) => {
+      // What comes before that, while the website is checked, stops the publish.
+      expect(r).toMatchObject(saved ? { ok: false, error: { code: 'draft_changed' } } : { ok: true, data: { snapshot: 2 } });
+      expect((await text(e, '/')).includes('Seen headline')).toBe(!saved);
+      expect(await text(e, '/')).not.toContain('Unseen headline');
     });
-    expect(saves.length).toBeGreaterThan(1);
-    expect(saves).not.toContain(true);
+    expect(saves).toEqual([true, false]);
   }, 60_000);
 
   const batch = (id: string, review: string) => ({ ops: [{ cmd: 'publish.pending', input: { review } }, { cmd: 'entries.update', input: { id, status: 'published' } }, { cmd: 'publish' }] });
@@ -389,6 +390,19 @@ describe('redirects', () => {
     expect((await env.get('/menu')).status).toBe(200);
   });
 
+  it('a link to the address that a page had does not stop the publish that leads it on', async () => {
+    env = await makeEnv();
+    await env.ok('pages.create', { slug: 'about', title: 'About' });
+    await env.ok('menus.set', { name: 'main', items: [{ label: 'About', href: '/about' }] });
+    await env.ok('publish', {});
+    const errors = async () => (await env!.ok('validate')).errors.map((e: any) => e.data.to);
+    await env.ok('pages.update', { id: 'about', status: 'draft' });
+    expect(await errors()).toEqual(['/about']);
+    await env.ok('pages.update', { id: 'about', status: 'published', slug: 'team' });
+    expect(await errors()).toEqual([]);
+    expect((await env.ok('publish', {})).redirectsAdded).toMatchObject([{ from: '/about', to: '/team' }]);
+  });
+
   it('manual redirects; trailing slash goes to the canonical path; unknown paths 404', async () => {
     env = await makeEnv();
     await env.ok('pages.create', { slug: 'about', title: 'About' });
@@ -419,13 +433,14 @@ describe('redirects', () => {
     // A link of the site to such an address is no broken one.
     await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Hi', '<a href="/old%20price.html">Prices</a>') });
     await env.ok('publish', {});
-    for (const path of ['/old%20price.html', '/old%20price.html/', '/old%20price.html?x=1']) expect(await at(path), path).toEqual([301, '/#prices']);
+    for (const [path, query] of [['/old%20price.html', ''], ['/old%20price.html/', ''], ['/old%20price.html?x=1', '?x=1']]) expect(await at(path!), path).toEqual([301, `/${query}#prices`]);
     expect(await at('/files/Gi%C3%A1%20list.pdf')).toEqual([301, '/']);
     for (const path of ['/media/menu%20(1).pdf', '/media/menu%20%281%29.pdf', "/Tom%20&%20Kim's,%2050+.html"]) expect(await at(path), path).toEqual([301, '/']);
     for (const path of ['/old', '/old%2520price.html', '/old+price.html']) expect((await at(path))[0], path).toBe(404);
     let lines: string[] = [];
-    await exportSite(env.platform, 'demo', async (p, body) => { if (p === '_redirects') lines = String(body).trim().split('\n'); }, { origin: 'https://demo.test' });
-    expect(lines).toHaveLength(4);
+    await exportSite(env.platform, 'demo', async (p, body) => { if (p === '_redirects') lines = String(body).split('\n').filter((x) => x && !/^\/(?:\*|feed|embed|amp|trackback)/.test(x)); }, { origin: 'https://demo.test' });
+    // One line each, beside those for the endings of WordPress; "á" is written with small letters in the code too, as WordPress does.
+    expect(lines).toHaveLength(5);
     for (const line of lines) expect(line.split(' '), line).toHaveLength(3);
 
     expect((await env.ok('redirects.delete', { from: '/old price.html' })).deleted).toBe('/old%20price.html');

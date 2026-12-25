@@ -283,7 +283,7 @@ describe('G9 G14 site icon and primary domain', () => {
     const main = async () => { const { primaryDomain, redirectToPrimary } = (await env!.ok('site.get')).settings; return [primaryDomain, redirectToPrimary]; };
     expect([(await env.get('/', a)).status, await told(b), await main()]).toEqual([301, [200, b, b, b, b], [b, true]]);
 
-    expect(await env.ok('site.domains.remove', { domain: `HTTPS://${b.toUpperCase()}/` })).toEqual({ domains: [a] });
+    expect(await env.ok('site.domains.remove', { domain: `HTTPS://${b.toUpperCase()}/` })).toEqual({ domains: [a], primaryDomain: a });
     expect([await told(a), await main()]).toEqual([[200, a, a, a, a], [undefined, false]]);
     // It stays so after another change, for which nobody needs to be allowed more than before, and after publishing it.
     await env.ok('site.update', { patch: { business: { phone: '+15555550123' } } }, writer);
@@ -301,9 +301,23 @@ describe('G9 G14 site icon and primary domain', () => {
     expect([await told(a), await main()]).toEqual([[200, a, a, a, a], [undefined, false]]);
     await env.ok('site.domains.add', { domain: c });
     expect([await told(a), await main()]).toEqual([[200, c, c, c, c], [c, false]]);
-    // One that the site never had is served there from elsewhere.
-    expect((await env.ok('site.update', { patch: { primaryDomain: 'elsewhere.example' } })).notes).toBeUndefined();
+    // One that the site never had stays: it may be served there from elsewhere. It is said all the same, because it can be a slip.
+    expect((await env.ok('site.update', { patch: { primaryDomain: 'elsewhere.example' } })).notes).toEqual([{ code: 'domain_not_mapped', to: 'elsewhere.example' }]);
     expect(await main()).toEqual(['elsewhere.example', false]);
+  });
+
+  it('a main address that is none of the domains is said when it is set and by validate, not while the site has only local ones', async () => {
+    env = await makeEnv();
+    const said = async (patch: object) => [(await env!.ok('site.update', { patch })).notes, (await env!.ok('validate')).warnings.find((x: any) => x.code === 'domain_not_mapped')?.message];
+    expect(await said({ primaryDomain: 'typo.example.org' })).toEqual([undefined, undefined]);
+    await env.ok('site.domains.add', { domain: 'salon.example' });
+    expect(await said({ redirectToPrimary: true })).toEqual([[{ code: 'domain_not_mapped', to: 'typo.example.org' }], expect.stringMatching(/typo\.example\.org .*\(salon\.example\)\. After publish visitors of all of them are sent there/)]);
+    expect(await said({ redirectToPrimary: false })).toEqual([expect.anything(), expect.stringContaining('canonical links')]);
+    expect(await said({ tagline: 'New' })).toEqual([undefined, expect.anything()]);
+    expect(await said({ primaryDomain: 'www.salon.example' })).toEqual([undefined, undefined]);
+    // Under this one stands its copy at Cloudflare.
+    await env.ok('deploy.cloudflare.set', { domains: ['copy.example'] });
+    expect(await said({ primaryDomain: 'copy.example' })).toEqual([undefined, undefined]);
   });
 });
 
@@ -344,6 +358,14 @@ describe('G11 G12 serving performance and digits', () => {
     expect(zlib.gunzipSync(Buffer.from(await gz.arrayBuffer())).toString()).toBe(html);
     expect((await req('identity')).headers.get('content-encoding')).toBeNull();
     expect(pickEncoding('br;q=0, gzip')).toBe('gzip');
+    // The page for a wrong address, or for one that is gone, is as large as any other.
+    await env.ok('redirects.set', { from: '/old', code: 410 });
+    await env.ok('publish', { message: 'p' });
+    for (const [path, status] of [['/nowhere', 404], ['/old', 410]] as const) {
+      const res = await fetch(new Request(`http://demo.test${path}`, { headers: { host: 'demo.test', 'accept-encoding': 'br' } }));
+      expect([res.status, ...['content-encoding', 'vary', 'cache-control'].map((x) => res.headers.get(x))]).toEqual([status, 'br', 'Accept-Encoding', 'public, max-age=0, must-revalidate']);
+      expect(zlib.brotliDecompressSync(Buffer.from(await res.arrayBuffer())).toString()).toContain('<h1>Page not found</h1>');
+    }
   });
 
   it('site.js has a hashed immutable URL; export _headers mirror the cache policy; inline CSS keeps only used rules', async () => {

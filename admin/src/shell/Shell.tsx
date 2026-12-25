@@ -4,6 +4,7 @@ import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type 
 import { mainDomain } from '../../../src/core/domain';
 import { siteMedia } from '../../../src/core/media';
 import { domainOf, liveUrl } from '../lib/address';
+import { uncover } from '../lib/focus';
 import { langName, upper } from '../lib/langs';
 import { useLive } from '../lib/live';
 import { navAt, navGroups, type NavItem } from '../lib/nav';
@@ -11,8 +12,8 @@ import { SiteCtx, useSession, useSite, useSites } from '../lib/session';
 import { href, mayLeave, siteHref, useRoute } from '../lib/router';
 import { saveTheme, theme, type Theme } from '../lib/theme';
 import { useI18n, useT } from '../i18n';
-import { Foot, Icon, LangSelect, Logo, UnderHead, useOpenDialog } from '../ui/kit';
-import { Drop, Face } from '../ui/parts';
+import { Foot, Icon, LangSelect, Logo, UnderHead, UnsavedIn, useOpenDialog } from '../ui/kit';
+import { Drop, Face, Pic } from '../ui/parts';
 import { ChangesPanel } from './Changes';
 import { StateControl } from './State';
 
@@ -28,7 +29,7 @@ function useNav() {
 function SiteMark({ size = 36 }: { size?: number }) {
   const { slug, info } = useSite();
   const icon = info?.settings.icon as string | undefined;
-  return <span className="site-mark" style={{ width: size, height: size }}>{icon ? <img src={siteMedia(icon, slug)} alt="" /> : (info?.settings.name ?? slug).slice(0, 1).toUpperCase()}</span>;
+  return <span className="site-mark" style={{ width: size, height: size }}>{icon ? <Pic src={siteMedia(icon, slug)} alt="" /> : (info?.settings.name ?? slug).slice(0, 1).toUpperCase()}</span>;
 }
 
 /** The site that is open, and the way to another one. */
@@ -128,7 +129,7 @@ function Frame({ head, menu, group, title, of, actions, dock, sheets, children }
           {actions}
           <div className="no-phone"><Drop className="me-btn" label={<><Face name={s.me.name} size={36} /><span className="vh">{s.me.name}</span></>}>{(close) => <MeMenu onAccount={() => { close(); setAccount(true); }} />}</Drop></div>
         </header>
-        <main ref={main} id="main" className="deck" tabIndex={-1}>{children}</main>
+        <main ref={main} id="main" className="deck" tabIndex={-1} onKeyUp={(e) => { if (e.key === 'Tab') uncover(e.target as Element); }}>{children}</main>
       </div>
       <div className="dock">{dock({ sheet, open: (id) => setSheet((x) => (x === id ? null : id)) })}</div>
       {sheet && <Sheet onClose={() => setSheet(null)}>{sheets[sheet]}{sheet === 'more' && <div className="sheet-me"><MeMenu onAccount={() => { setSheet(null); setAccount(true); }} /></div>}</Sheet>}
@@ -180,13 +181,23 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 /** Screens that show the content of one language, when the site has several. An article is written in one, and says so itself. */
-const BY_LANG = new Set(['pages', 'blog', 'items', 'menus', 'seo']);
+const BY_LANG = new Set(['pages', 'blog', 'items', 'menus', 'seo', 'business']);
 function ContentLang({ parts: [screen = '', open] }: { parts: string[] }) {
   const { t, lang } = useI18n();
   const site = useSite();
+  const unsaved = useContext(UnsavedIn);
   const all = site.info?.settings.locales ?? [];
+  // On a phone the row scrolls. The one that shows is in sight, also when the screen itself went there, like after a step back.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current, on = el?.querySelector('.on')?.getBoundingClientRect(), box = el?.getBoundingClientRect();
+    if (on && box && (on.left < box.left || on.right > box.right)) el!.scrollLeft += (on.left + on.right - box.left - box.right) / 2;
+  }, [site.locale]);
   if (all.length < 2 || !BY_LANG.has(screen) || (screen === 'blog' && open)) return null;
-  return <div className="picks" role="group" aria-label={t('shell.contentLang')}>{all.map((l) => <button key={l} type="button" className={l === site.locale ? 'on' : ''} aria-pressed={l === site.locale} onClick={async () => { if (l !== site.locale && await mayLeave()) site.setLocale(l); }}>{upper(langName(l, lang), lang)}</button>)}</div>;
+  return <div ref={row} className="picks" role="group" aria-label={t('shell.contentLang')}>{all.map((l) => {
+    const on = l === site.locale, waits = !on && unsaved?.includes(l);
+    return <button key={l} type="button" className={on ? 'on' : ''} aria-pressed={on} title={waits ? t('sections.unsaved') : undefined} onClick={async () => { if (!on && (unsaved || await mayLeave())) site.setLocale(l); }}>{upper(langName(l, lang), lang)}{waits && <i />}</button>;
+  })}</div>;
 }
 
 /** The installation: its websites and the people of all of them. */

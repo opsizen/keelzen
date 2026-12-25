@@ -1,4 +1,5 @@
 // The two ways to get a page: a new one, and a page in another language, which starts with the texts of the one that is there. And how one goes.
+import { shownPath } from '../lib/address';
 import { useTyped } from '../lib/editing';
 import { langName, upper } from '../lib/langs';
 import { slugOfNew, slugOfTranslation } from '../lib/pageTree';
@@ -37,7 +38,7 @@ export function CreatePage({ under, onClose, onDone }: { under?: PageSummary; on
     <FormModal dirty={dirty} title={t('pages.new')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form="create-page" busy={busy} disabled={!f.title}>{t('common.create')}</Btn>}>
       <form id="create-page" className="form" onSubmit={submit}>
         <Field label={t('pages.title')} error={errs.title}><input className="inp" required autoFocus maxLength={200} value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label={t('pages.address')} hint={t('pages.addressNew', { address: before + slugOfNew(pages, f.title, f.locale, f.parent) })} error={errs.slug}><span className="addr"><span>{before}</span><input className="inp" spellCheck={false} autoCapitalize="off" value={f.slug} onChange={(e) => set({ slug: e.target.value })} /></span></Field>
+        <Field label={t('pages.address')} hint={t('pages.addressNew', { address: shownPath(site.info, before + slugOfNew(pages, f.title, f.locale, f.parent)) })} error={errs.slug}><span className="addr"><span>{before}</span><input className="inp" spellCheck={false} autoCapitalize="off" value={f.slug} onChange={(e) => set({ slug: e.target.value })} /></span></Field>
         {locales.length > 1 && <Field label={t('common.language')} error={errs.locale}><select className="inp" value={f.locale} onChange={(e) => set({ locale: e.target.value, parent: '' })}>{locales.map((l) => <option key={l} value={l}>{upper(langName(l, lang), lang)}</option>)}</select></Field>}
         {(parents.length > 0 || parent) && <Field label={t('pages.parent')} error={errs.parent}><select className="inp" value={f.parent} onChange={(e) => set({ parent: e.target.value })}><option value="">{t('pages.parentNone')}</option>{parents.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select></Field>}
         <label className="check on-site"><span className="grow"><b>{t('pages.onSite')}</b><span className="hint">{t(f.on ? 'pages.onSiteYes' : 'pages.onSiteNo')}</span></span><Switch on={f.on} onChange={(on) => set({ on })} /></label>
@@ -64,7 +65,7 @@ export function TranslatePage({ page, locale, onClose, onDone }: { page: Pick<Pa
       <form id="tr-page" className="form" onSubmit={submit}>
         <p className="hint">{t('pages.translateHint')}</p>
         <Field label={t('pages.title')} error={errs.title}><input className="inp" autoFocus lang={locale} value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label={t('pages.address')} hint={page.slug ? t('pages.addressNew', { address: before + made.slug }) : t('pages.addressHome')} error={errs.slug}><span className="addr"><span>{before}</span><input className="inp" spellCheck={false} autoCapitalize="off" value={f.slug} onChange={(e) => set({ slug: e.target.value })} /></span></Field>
+        <Field label={t('pages.address')} hint={page.slug ? t('pages.addressNew', { address: shownPath(site.info, before + made.slug) }) : t('pages.addressHome')} error={errs.slug}><span className="addr"><span>{before}</span><input className="inp" spellCheck={false} autoCapitalize="off" value={f.slug} onChange={(e) => set({ slug: e.target.value })} /></span></Field>
       </form>
     </FormModal>
   );

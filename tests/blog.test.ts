@@ -5,9 +5,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { entryDay, entryInstant, isEntryDate, isoWithOffset } from '../src/core/dates.js';
 import { exportSite } from '../src/export/static.js';
+import { startOf } from '../src/render/blog.js';
 import en from '../src/i18n/locales/en.json' with { type: 'json' };
 import vi from '../src/i18n/locales/vi.json' with { type: 'json' };
-import { hero, makeEnv, type Env } from './helpers.js';
+import { hero, makeEnv, whenMade, type Env } from './helpers.js';
 
 let env: Env | undefined;
 afterEach(() => { env?.close(); env = undefined; });
@@ -188,6 +189,97 @@ describe('blog.setup', () => {
     expect(r.next[0]).toContain('pages.update {"id":"blog","status":"published"}');
   });
 
+  it('takes the addresses of a former blog and its number of articles per page, and keeps them when it runs again', async () => {
+    env = await makeEnv();
+    const paths = { list: '/news', article: '/{slug}', category: '/topic/{slug}' };
+    expect((await env.ok('blog.setup', { paths, perPage: 2 })).pages).toEqual([{ locale: 'en', path: '/news' }]);
+    expect((await env.ok('blog.setup', { categories: ['Guides'] })).pages).toEqual([{ locale: 'en', path: '/news' }]);
+    for (const title of ['One', 'Two', 'Three']) await article(title, { fields: { categories: ['guides'] } });
+    await env.ok('publish');
+    expect(await Promise.all(['/news', '/news/page/2', '/news/page/3', '/one', '/topic/guides/page/2', '/blog'].map(status))).toEqual([200, 200, 301, 200, 200, 404]);
+    // What has entries keeps its addresses.
+    expect((await env.ok('blog.setup', { paths: { ...paths, article: '/stories/{slug}', author: '/people/{slug}' } })).created).toEqual(['url /people/{slug} of type author']);
+  });
+
+  it.each([['/blog', { article: '/guides/web/{slug}' }], ['/', { list: '/' }]])('puts the list at %s when no page stands above the articles yet', async (path, paths) => {
+    env = await makeEnv({ locales: ['en', 'vi'] });
+    for (const id of ['home', 'home-vi']) await env.ok('pages.delete', { id });
+    const pages = [{ locale: 'en', path }, { locale: 'vi', path: path === '/' ? '/vi' : `/vi${path}` }];
+    expect((await env.ok('blog.setup', { paths })).pages).toEqual(pages);
+    expect(await env.ok('blog.setup', { paths })).toMatchObject({ pages, created: [] });
+  });
+
+  it('the cards of a new blog show the start of a text that has no summary; those of an older blog stay as they are', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup', {});
+    const text = '<h2>What you need</h2><p>A bucket of warm water and an old brush. Nothing else has to be bought.</p><h2>How to clean</h2><p>Begin at the top.</p>';
+    await article('Bare', { fields: { body: text } });
+    await article('Told', { fields: { body: text, summary: 'In ten minutes.' } });
+    const cards = async () => Object.fromEntries([...main(await (await env!.get('/blog')).text()).matchAll(/<h2[^>]*>.*?>(\w+)<\/a><\/h2>\s*<p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]));
+    await env.ok('publish');
+    expect(await cards()).toEqual({ Bare: 'A bucket of warm water and an old brush. Nothing else has to be bought.', Told: 'In ten minutes.' });
+    // Above the text itself its own beginning would stand twice.
+    expect(main(await (await env.get('/blog/bare')).text()).match(/A bucket/g)).toHaveLength(1);
+
+    const card = (await env.ok('components.get', { name: 'blog-article-card' })).html as string, older = card.replace(' else="body"', '');
+    expect(older).not.toBe(card);
+    await env.ok('components.set', { name: 'blog-article-card', html: older });
+    expect((await env.ok('blog.setup', { tags: ['Winter'] })).kept).toContain('component blog-article-card');
+    expect((await env.ok('components.get', { name: 'blog-article-card' })).html).toBe(older);
+    await env.ok('publish');
+    expect(await cards()).toEqual({ Bare: '', Told: 'In ten minutes.' });
+
+    await env.ok('components.set', { name: 'blog-article-card', html: card.replace('else="body"', 'else="text"') });
+    expect((await env.ok('validate')).errors.map((x: any) => x.message)).toContainEqual(expect.stringContaining('type "article" has no richtext field "text"'));
+  });
+
+  it('the page of an article shows a cover that its text begins with once, in a new blog; an older one stays as it is', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup', {});
+    await upload('red.png'); await upload('blue.png', 900);
+    const red = '<figure><a href="/media/red.png"><img src="/media/red.png" alt="The door" width="300"></a><figcaption>Our door</figcaption></figure>', blue = '<p><img src="/media/blue.png" alt="A tile"></p>';
+    const texts = { Begins: `<p>We are open.</p>${red}<h2>Come in</h2>${blue}`, Other: `${blue}${red}`, Below: `<h2>The door</h2>${red}`, Words: '<p>We are open.</p>' };
+    for (const [title, body] of Object.entries(texts)) await article(title, { fields: { body, cover: '/media/red.png' } });
+    const covers = async () => Object.fromEntries(await Promise.all(Object.keys(texts).map(async (x) => [x, /<div class="kz-media">(.*?)<\/div>/s.exec(main(await text(`/blog/${x.toLowerCase()}`)))![1] !== ''])));
+    await env.ok('publish');
+    expect(await covers()).toEqual({ Begins: false, Other: true, Below: true, Words: true });
+    // Everywhere else it is the picture of the article as before.
+    const page = await text('/blog/begins');
+    expect(page).toMatch(/<meta property="og:image" content="[^"]+\/media\/red\.png">/);
+    expect(jsonLd(page).find((x) => x['@type'] === 'BlogPosting').image).toEqual([expect.stringMatching(/\/media\/red\.png$/)]);
+    expect(main(await text('/blog')).match(/<img src="\/media\/red\.png"/g)).toHaveLength(4);
+    expect((await text('/blog/feed.xml')).match(/<enclosure url="[^"]*red\.png"/g)).toHaveLength(4);
+
+    // Above the text it says what is on it, on a card what the link opens.
+    const says = async (path: string) => [...main(await text(path)).matchAll(/<img src="\/media\/red\.png"[^>]* alt="([^"]*)"/g)].map((m) => m[1]!);
+    expect([(await says('/blog/words'))[0], (await says('/blog')).sort()]).toEqual(['A picture', Object.keys(texts).sort()]);
+    await env.ok('media.update', { path: 'red.png', alt: '' });
+    await env.ok('publish');
+    expect((await says('/blog/words'))[0]).toBe('Words');
+    await env.ok('media.update', { path: 'red.png', alt: 'A picture' });
+
+    const { html } = await env.ok('components.get', { name: 'blog-article' }), older = html.replace(' unless="body"', '');
+    expect(older).not.toBe(html);
+    await env.ok('components.set', { name: 'blog-article', html: older });
+    expect((await env.ok('blog.setup', { tags: ['Winter'] })).kept).toContain('component blog-article');
+    expect((await env.ok('components.get', { name: 'blog-article' })).html).toBe(older);
+    await env.ok('publish');
+    expect([await covers(), (await says('/blog/words'))[0]]).toEqual([{ Begins: true, Other: true, Below: true, Words: true }, 'Words']);
+
+    await env.ok('components.set', { name: 'blog-article', html: html.replace('unless="body"', 'unless="text"') });
+    expect((await env.ok('validate')).errors.map((x: any) => x.message)).toContainEqual(expect.stringContaining('type "article" has no richtext field "text"'));
+  });
+
+  it('puts the list on the page that a language has at that address already, also when the main language came later', async () => {
+    env = await makeEnv();
+    await env.ok('site.update', { patch: { locales: ['de', 'en'], defaultLocale: 'de' } });
+    const pages = [{ locale: 'de', path: '/' }, { locale: 'en', path: '/en' }];
+    expect(await env.ok('blog.setup', { paths: { list: '/' } })).toMatchObject({ pages, kept: expect.arrayContaining(['page home']) });
+    // The new home page is known as the translation of the one that was there.
+    expect(env.platform.site('demo')!.pages().map((p) => [p.locale, p.slug, p.group])).toEqual([['de', '', 'home'], ['en', '', 'home']]);
+    expect(await env.ok('blog.setup', { paths: { list: '/' } })).toMatchObject({ pages, created: [] });
+  });
+
   it('never overwrites a type with another definition: it fails with a fix and changes nothing', async () => {
     env = await makeEnv();
     const def = { name: 'Magazine article', fields: [{ name: 'price', label: 'Price', type: 'money' }] };
@@ -208,6 +300,28 @@ describe('blog.setup', () => {
   });
 });
 
+describe('the start of a text', () => {
+  const long = 'We looked at every kind of lamp that is sold for a kitchen, at the warm ones and at the cold ones, by day and in the evening, and asked the people who cook there what they would buy again without thinking twice about it, and why.';
+  it.each([
+    ['is two sentences of its paragraphs, without headings and captions', 'en', '<h2>Light</h2><figure><img src="/media/a.png"><figcaption>The room at noon</figcaption></figure><p>A room begins with its light. Look at it <b>twice</b> a day. Then choose.</p>', 'A room begins with its light. Look at it twice a day.'],
+    ['holds nothing from below the next heading', 'en', '<p>A room begins with its light, and so do we.</p><h2>Morning</h2><p>It comes from the east.</p>', 'A room begins with its light, and so do we.'],
+    ['leaves out what a step is called', 'en', '<h2>Water</h2><p><strong>Step 1:</strong> Close the valve under the sink by hand.</p><p><strong>Step 2:</strong> Open the tap until it is dry.</p><p>Step 3: Wait.</p>', 'Close the valve under the sink by hand. Open the tap until it is dry.'],
+    ['leaves that out in another language too', 'vi', '<p>Bước 1: Vào trang quản trị rồi chọn Sản phẩm.</p><p>Bước 2: Bấm Lưu.</p>', 'Vào trang quản trị rồi chọn Sản phẩm. Bấm Lưu.'],
+    ['leaves it out where the number stands in the middle', 'zh', '<p>第一步：关上水槽下面的阀门，再把水龙头打开，直到里面的水全部流完为止。</p><p>第2步：用扳手松开旧的水龙头，把它小心地拿下来。</p>', '关上水槽下面的阀门，再把水龙头打开，直到里面的水全部流完为止。 用扳手松开旧的水龙头，把它小心地拿下来。'],
+    ['keeps a name with a number', 'en', '<p>PHP 8: faster than PHP 7, and stricter with old themes.</p><h2>PHP 7</h2><p>It is no longer looked after.</p>', 'PHP 8: faster than PHP 7, and stricter with old themes.'],
+    ['keeps what kinds are called', 'en', '<p>Type 1: the body makes no insulin of its own.</p><p>Type 2: it makes too little.</p>', 'Type 1: the body makes no insulin of its own. Type 2: it makes too little.'],
+    ['keeps a sentence about a step', 'en', '<p>Step 1 is the hardest of them all, so take your time.</p>', 'Step 1 is the hardest of them all, so take your time.'],
+    ['keeps a date, which is no step', 'de', '<p>Am 5. Mai haben wir den neuen Laden am Markt eröffnet.</p>', 'Am 5. Mai haben wir den neuen Laden am Markt eröffnet.'],
+    ['does not announce a list that is not there', 'en', '<p>Before you begin you need three things from the shop:</p><ul><li>Soil</li></ul><p>Now begin.</p>', 'Before you begin you need three things from the shop…'],
+    ['ends a long sentence with a whole word', 'en', `<p>${long}</p>`, `${long.slice(0, long.lastIndexOf(' ', 199))}…`],
+    ['goes on after a greeting', 'en', '<p>Hello!</p><p>Today we paint a door.</p><p>It takes an hour.</p>', 'Hello! Today we paint a door. It takes an hour.'],
+    ['takes more than two that say little', 'en', '<p>Cut. Boil. Stir. Salt it well. Then wait for an hour. Serve it warm.</p>', 'Cut. Boil. Stir. Salt it well. Then wait for an hour.'],
+    ['counts the sentences of Japanese', 'ja', '<h2>土</h2><p>手順1：鉢の底に小さな石を敷いて、水が流れるようにします。</p><p>手順2：新しい土を鉢の縁から二センチ下まで入れます。軽く押さえてください。</p>', '鉢の底に小さな石を敷いて、水が流れるようにします。 新しい土を鉢の縁から二センチ下まで入れます。'],
+    ['is there without paragraphs', 'en', 'Just <b>a line</b> that somebody typed in a hurry, nothing more.', 'Just a line that somebody typed in a hurry, nothing more.'],
+    ['is empty where no sentence is', 'en', '<h2>Prices</h2><table><tr><td>Oil</td></tr></table>', ''],
+  ])('%s', (_, locale, html, start) => expect(startOf({ locale, fields: { body: html } } as any, 'body')).toBe(start));
+});
+
 describe('refs', () => {
   it('take slug or id, store the group, refuse what is not there, and show only targets of the language', async () => {
     env = await makeEnv({ locales: ['en', 'vi'] });
@@ -223,7 +337,7 @@ describe('refs', () => {
     expect((await env.run('entries.create', { type: 'article', title: 'X', fields: { body, categories: [3] } })).error.code).toBe('field_invalid');
     await env.ok('publish', {});
     const enPage = main(await text('/blog/one'));
-    expect(enPage).toContain('<a href="/blog/category/news">News</a>, <a href="/blog/category/guides">Guides</a>');
+    expect(enPage).toContain('<div class="kz-chips"><a href="/blog/category/news">News</a><a href="/blog/category/guides">Guides</a></div>');
     expect(enPage).toContain('<a href="/blog/author/robin-example">Robin Example</a>');
     const viPage = main(await text('/vi/blog/mot'));
     expect(viPage).toContain('<a href="/vi/blog/category/tin-tuc">Tin tức</a>');
@@ -367,6 +481,7 @@ describe('feed', () => {
     const size = await upload('blog/cover.png');
     const a = await article('Salt & <Pepper>', { slug: 'salt', date: '2027-01-31', fields: { summary: 'Is 1 < 2 & 3?', cover: '/media/blog/cover.png', categories: ['tips-tricks', 'news'], author: 'robin-example' } });
     await article('Plain', { date: '2027-01-30T22:15:00+07:00', fields: { body: '<p>First words.</p><p>More.</p>' } });
+    await article('道', { slug: 'road', date: '2027-01-29', fields: { body: `<h2>はじめに</h2><p>${'ゆっくり走る。'.repeat(40)}</p>` } });
     await env.ok('publish', {});
     const xml = await text('/blog/feed.xml');
     const rss = parseXml(xml);
@@ -380,8 +495,8 @@ describe('feed', () => {
     const known = ['title', 'link', 'guid', 'description', 'pubDate', 'dc:creator', 'category', 'enclosure'];
     const RFC822 = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
     expect(one(ch, 'lastBuildDate').text).toMatch(RFC822);
-    const [salt, plain] = all(ch, 'item') as [Xml, Xml];
-    for (const i of [salt, plain]) {
+    const [salt, plain, road] = all(ch, 'item') as [Xml, Xml, Xml];
+    for (const i of [salt, plain, road]) {
       for (const c of i.children) expect(known).toContain(c.name);
       expect(one(i, 'link').text).toMatch(/^https:\/\/demo\.test\/blog\/\w+$/);
       expect(one(i, 'pubDate').text).toMatch(RFC822);
@@ -394,7 +509,8 @@ describe('feed', () => {
     expect(all(salt, 'category').map((c) => c.text)).toEqual(['Tips & Tricks', 'News']);
     expect(one(salt, 'enclosure').attrs).toEqual({ url: 'https://demo.test/media/blog/cover.png', length: String(size), type: 'image/png' });
     expect(one(plain, 'pubDate').text).toBe('Sat, 30 Jan 2027 15:15:00 GMT');
-    expect(one(plain, 'description').text).toBe('First words.More.');
+    expect(one(plain, 'description').text).toBe('First words. More.');
+    expect(one(road, 'description').text).toMatch(/^はじめに ゆっくり走る。.{180,}…$/); // no spaces between the words
 
     const guid = one(salt, 'guid').text;
     await env.ok('entries.update', { id: a.id, slug: 'pepper' });
@@ -435,8 +551,7 @@ describe('structured data', () => {
       author: [{ '@type': 'Person', name: 'Robin Example', url: 'https://demo.test/blog/author/robin-example' }],
       publisher: { '@type': 'Organization', name: 'Demo Salon' }, mainEntityOfPage: 'https://demo.test/blog/big-news',
     });
-    expect(post.dateModified).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
-    expect(Date.parse(post.dateModified)).toBeGreaterThan(Date.parse(post.datePublished));
+    expect(post.dateModified).toBe(post.datePublished); // an older text that somebody brings in
     expect(html).toContain('<meta property="og:type" content="article">');
     expect(html).toContain('<meta property="article:published_time" content="2020-05-01T00:00:00-05:00">');
     expect(html).toContain('<meta property="article:author" content="https://demo.test/blog/author/robin-example">');
@@ -444,12 +559,17 @@ describe('structured data', () => {
     expect(html).toContain('<meta property="og:image" content="https://demo.test/media/blog/cover.png">');
     expect(html).toContain('<meta name="description" content="It is big.">');
     const crumbs = jsonLd(html).find((x) => x['@type'] === 'BreadcrumbList').itemListElement.map((i: any) => i.item);
-    expect(crumbs).toEqual(['https://demo.test/', 'https://demo.test/blog', 'https://demo.test/blog/big-news']);
+    expect(crumbs).toEqual(['https://demo.test/', 'https://demo.test/blog', 'https://demo.test/blog/category/news', 'https://demo.test/blog/big-news']);
     expect(main(html)).toContain('<a href="/blog">Blog</a>');
 
     const bare = jsonLd(await text('/blog/bare')).find((x) => x['@type'] === 'BlogPosting');
     expect(bare.author).toMatchObject([{ '@type': 'Organization', name: 'Demo Salon' }]);
     expect(bare.dateModified).toBe(bare.datePublished); // never modified before it was published
+    await env.ok('entries.update', { id: 'article-big-news', title: 'Bigger news' });
+    await env.ok('publish', {});
+    const changed = jsonLd(await text('/blog/big-news')).find((x) => x['@type'] === 'BlogPosting');
+    expect(changed.dateModified).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(Date.parse(changed.dateModified)).toBeGreaterThan(Date.parse(changed.datePublished));
 
     const service = await text('/services/gel');
     expect(service).not.toContain('BlogPosting');
@@ -473,6 +593,17 @@ describe('structured data', () => {
     for (const p of ['guides', 'drafts', 'tin-tuc']) expect(locs.join(' '), p).not.toContain(p);
     expect(await status('/blog/category/guides')).toBe(200);
   });
+
+  it('what names another address as the right one is not in the sitemap', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup', {});
+    const names: Record<string, string> = { One: '/blog/two', Two: '/blog/two/', Three: 'https://www.demo.test/blog/three', Four: 'https://example.org/blog/four' };
+    for (const [title, canonical] of Object.entries(names)) await env.ok('seo.set', { entry: (await article(title)).id, patch: { canonical } });
+    await env.ok('pages.create', { title: 'About', slug: 'about' });
+    await env.ok('seo.set', { page: 'about', patch: { canonical: '/' } });
+    await env.ok('publish', { force: true });
+    expect([...(await text('/sitemap.xml')).matchAll(/<loc>https:\/\/demo\.test([^<]*)/g)].map((m) => m[1])).toEqual(['/', '/blog', '/blog/three', '/blog/two']);
+  });
 });
 
 describe('pages of a list', () => {
@@ -492,7 +623,8 @@ describe('pages of a list', () => {
     expect(cards(p1)[0]).toBe('item-25');
     expect(cards(p2)).toHaveLength(10);
     expect(cards(p3)).toEqual(['item-5', 'item-4', 'item-3', 'item-2', 'item-1']);
-    for (const p of ['/blog/page/4', '/blog/page/1', '/blog/page/0', '/blog/page/02', '/blog/page/x', '/page/2', '/blog/item-1/page/2']) expect(await status(p), p).toBe(404);
+    for (const [p, to] of [['/blog/page/4', '/blog'], ['/blog/page/1', '/blog'], ['/blog/page/0', '/blog'], ['/blog/page/02', '/blog/page/2'], ['/page/2', '/'], ['/blog/item-1/page/2', '/blog/item-1']]) { const r = await env.get(p!); expect([r.status, r.headers.get('location')], p).toEqual([301, to]); }
+    expect(await status('/blog/page/x')).toBe(404);
     expect(cards(await text('/blog/category/news/page/3'))).toHaveLength(5);
 
     expect(p3).toContain('<link rel="canonical" href="https://demo.test/blog/page/3">');
@@ -512,7 +644,7 @@ describe('pages of a list', () => {
     await many(11);
     await env.ok('menus.set', { name: 'main', items: [{ label: 'Older', href: '/blog/page/2' }, { label: 'RSS', href: '/blog/feed.xml' }] });
     expect((await env.ok('validate')).errors).toEqual([]);
-    await env.ok('menus.set', { name: 'main', items: [{ label: 'Older', href: '/blog/page/3' }] });
+    await env.ok('menus.set', { name: 'main', items: [{ label: 'Older', href: '/blog/page/x' }] });
     expect((await env.ok('validate')).errors.map((e: any) => e.code)).toEqual(['broken_link']);
   });
 
@@ -606,7 +738,7 @@ describe('pictures of a draft', () => {
     for (const u of [...urls, '/media/blog/cover.png']) {
       const visitor = await env.get(u.replace(/[?&]ticket=[\w.-]+/, ''));
       expect([u, visitor.status, visitor.headers.get('cache-control')]).toEqual([u, 404, 'no-store']);
-      const r = await owner(u);
+      const r = await whenMade(() => owner(u));
       expect([u, r.status, r.headers.get('cache-control')]).toEqual([u, 200, 'no-store']);
       expect((await sharp(await bytes(r)).metadata()).width, u).toBeGreaterThan(0);
     }
@@ -637,7 +769,7 @@ describe('pictures of a draft', () => {
     }
     for (const get of [await signIn('demo'), withToken('demo')]) {
       expect((await bytes(get(at))).equals(next)).toBe(true);
-      expect((await get(size)).status).toBe(200);
+      expect((await whenMade(() => get(size))).status).toBe(200);
       expect((await bytes(get('/media/blog/cover.png'))).equals(old)).toBe(true);
     }
   });
@@ -655,7 +787,7 @@ describe('text of an article', () => {
     expect(html).toMatch(/<img src="\/media\/blog\/inside\.png"[^>]* width="1000" height="600"/);
     expect(html).toContain('Look, {title}:');
     const variant = /\/media\/_v\/[a-f0-9]{16}\/800\.webp/.exec(html)![0];
-    expect(await status(variant)).toBe(200);
+    expect((await whenMade(() => env!.get(variant))).status).toBe(200);
 
     await env.ok('entries.update', { id: a.id, fields: { body: '<img src="/media/blog/gone.png" alt="">' } });
     const r = await env.run('publish', {});

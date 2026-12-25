@@ -43,8 +43,8 @@ npm run start:workers
 ```
 
 The first start writes a random setup key to `.dev.vars` and prints an address like
-`http://localhost:8787/_kz/setup?key=...`. Open it, name your site, choose your email and password, and keep the **admin key** it shows: it is
-shown once. Then:
+`http://localhost:8787/_kz/setup?key=...`. Open it, name your site, choose its language, your email and password, and keep the **admin key**
+it shows: it is shown once. Then:
 
 - the site is on `http://localhost:8787/`; visitors see only that it is not published yet, until its first publish
 - the admin UI is on `http://localhost:8787/admin/` (sign in with email and password, or with the admin key)
@@ -83,9 +83,9 @@ npm run deploy:workers -- --name my-site
 - `deploy:workers` builds Keelzen and uploads it. At your first Worker, Cloudflare asks you to choose a `workers.dev` subdomain. At
   the end it prints the address, like `https://my-site.<your subdomain>.workers.dev`.
 
-Open that address with `/_kz/setup` behind it, enter the setup key, name your site and keep the **admin key** it shows. The admin UI is at
-`/admin/`, agents connect to `/mcp`, ChatGPT and Claude [by signing in](assistants.md). Visitors and search engines see only that the
-website is not published yet, until you or an agent publish it for the first time.
+Open that address with `/_kz/setup` behind it, enter the setup key, name your site, choose its language and keep the **admin key** it shows.
+The admin UI is at `/admin/`, agents connect to `/mcp`, ChatGPT and Claude [by signing in](assistants.md). Visitors and search engines see
+only that the website is not published yet, until you or an agent publish it for the first time.
 
 Your name, key, domain and choices are in no file of the download, so `git status` stays clean and an upgrade never meets a conflict. Keep it
 that way: [one source for every site](upgrade.md#one-source-for-every-site).
@@ -101,8 +101,9 @@ servers it shows at the company where you bought the domain.
    record already, delete that record first under **DNS**.
 3. Do the same for `www.example.com` if you want it.
 4. Tell Keelzen: in its admin open **Settings**, **Address of the website**, and add the same domains. With more than one, choose
-   the **Main address** there, so that canonical links and the sitemap use it, save and publish. Agents call `site.update` with
-   `{"patch":{"primaryDomain":"example.com"}}`.
+   the **Main address** there, so that canonical links and the sitemap use it, and tick **Send visitors of the other addresses there**.
+   If your website was online before, the main address [stays the one that it had](docker.md#go-live). Save and publish.
+   Agents call `site.update` with `{"patch":{"primaryDomain":"example.com","redirectToPrimary":true}}`.
 
 A later deploy leaves domains that you added in the dashboard alone. Do not pass `--domain` or `--route` to wrangler and do not write
 `routes` into `wrangler.jsonc`: then wrangler replaces the domains of the Worker with that list.
@@ -219,8 +220,10 @@ one folder. Make a [backup](#backup) first.
   and Node). A file up to 5 MB fits in one `media.upload`; bigger ones go in parts of at most 4 MB with `media.uploadChunk`. The admin
   UI does this by itself, and the guide for agents states the limits of the installation that serves it.
 - **Smaller sizes for phones.** [Cloudflare Images](https://developers.cloudflare.com/images/pricing/) makes AVIF and WebP pictures in
-  up to five widths. Every account has its free plan, with 5,000 new sizes a month; Keelzen stores each size, so it is made once. When
-  the quota is used up, or Cloudflare Images fails, visitors get the original picture and nothing is charged.
+  up to five widths: one of the middle as soon as you upload a picture, each of the others when the browser of a visitor asks for it the first
+  time. Nobody waits for that: the size that is there stands in, or the original. Every account has its free plan, with 5,000 new sizes a month;
+  Keelzen stores each size, so it is made once. When the quota is used up, or Cloudflare Images fails, visitors get the original picture and
+  nothing is charged.
 - **Cache.** The Worker keeps pictures in Cloudflare's cache, so most views do not reach your database. This works on your own domain
   only; on `workers.dev` addresses that cache does nothing. A picture that you replace under the same name gets a new address on your
   pages, in the stylesheet of the site, as share image and in the feed, so visitors see it right after the publish, and the old one right
@@ -277,7 +280,9 @@ The CPU time Keelzen needs per request has not been measured on Cloudflare. The 
 second on a computer of 2018, in the local simulator too. It runs in the Durable Object, which may use
 [30 seconds](https://developers.cloudflare.com/durable-objects/platform/limits/) for one request; the 10 milliseconds of the free plan are for
 the Worker in front of it. Other requests wait meanwhile, so [no more than 200 passwords in ten minutes](people.md#what-keeps-others-out) are
-looked at.
+looked at. The first [search](blog.md#search) after a publish makes the file that visitors search in: about a second for 300 articles, in small
+steps, so that others are answered in between. The check of a large website before a publish works in small steps too: on a server with one
+processor it takes seven seconds for 400 pages, and three after a small change.
 
 ## Backup
 

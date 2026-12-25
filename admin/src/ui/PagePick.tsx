@@ -1,8 +1,9 @@
 // Choose a page by its name or its address; any other address can be typed. For a redirect, where the new page has to be found among many.
 import { useId, useRef, useState } from 'react';
+import { shownPath } from '../lib/address';
 import { useSite } from '../lib/session';
 import type { Address } from '../lib/redirects';
-import type { Entry, PageSummary } from '../screens/shared';
+import { typesWithPages, type Entry, type PageSummary } from '../screens/shared';
 import { useLoad } from './kit';
 
 /** Every address of the draft: pages, and entries that have a page of their own. */
@@ -11,14 +12,15 @@ export function useAddresses() {
   return useLoad(async (): Promise<Address[]> => {
     const [pages, ...lists] = await Promise.all([
       site.call<{ pages: PageSummary[] }>('pages.list').then((r) => r.pages),
-      ...(site.types ?? []).filter((x) => x.url).map((x) => site.call<{ entries: Entry[] }>('entries.list', { type: x.id, limit: 1000 }).then((r) => r.entries)),
+      ...typesWithPages(site.types).map((x) => site.call<{ entries: Entry[] }>('entries.list', { type: x.id, limit: 1000 }).then((r) => r.entries)),
     ]);
-    return [...pages, ...lists.flat()].flatMap((p) => (p.path ? [{ path: p.path, title: p.title, draft: p.status === 'draft' }] : []));
+    return [...pages.filter((p) => !p.notFound), ...lists.flat()].flatMap((p) => (p.path ? [{ path: p.path, title: p.title, draft: p.status === 'draft' }] : []));
   }, [site.slug, site.types]);
 }
 
 export function PagePick({ value, onChange, addresses, ...rest }: { value: string; onChange: (v: string) => void; addresses: Address[] } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const id = useId();
+  const { info } = useSite();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(-1);
   const list = useRef<HTMLUListElement>(null);
@@ -37,7 +39,7 @@ export function PagePick({ value, onChange, addresses, ...rest }: { value: strin
       <input {...rest} className="inp" role="combobox" autoComplete="off" spellCheck={false} aria-expanded={shown.length > 0} aria-controls={id} aria-autocomplete="list" aria-activedescendant={shown[at] ? `${id}-${at}` : undefined}
         value={value} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => { setOpen(false); setAt(-1); }} onKeyDown={key} onChange={(e) => { onChange(e.target.value); setOpen(true); setAt(-1); }} />
       <ul ref={list} id={id} role="listbox" className="drop-menu start pages-m" hidden={!shown.length}>
-        {shown.map((a, i) => <li key={a.path} id={`${id}-${i}`} role="option" aria-selected={i === at} className={'drop-i' + (i === at ? ' at' : '')} onPointerDown={(e) => { e.preventDefault(); pick(a); }}><span className="grow">{a.title}<small className="wrap-any">{a.path}</small></span></li>)}
+        {shown.map((a, i) => <li key={a.path} id={`${id}-${i}`} role="option" aria-selected={i === at} className={'drop-i' + (i === at ? ' at' : '')} onPointerDown={(e) => { e.preventDefault(); pick(a); }}><span className="grow">{a.title}<small className="wrap-any">{shownPath(info, a.path)}</small></span></li>)}
       </ul>
     </span>
   );

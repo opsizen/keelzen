@@ -54,6 +54,51 @@ describe('the host of a request in cached pages', () => {
   });
 });
 
+describe('the main address while nobody has chosen one', () => {
+  /** What the live pages, the sitemap and robots.txt name, asked for under a name that is none of its own. */
+  const main = async (e: Env) => {
+    const [home, sitemap, robots] = await Promise.all(['/', '/sitemap.xml', '/robots.txt'].map(async (path) => (await e.get(path, 'localhost:8080')).text())) as [string, string, string];
+    const said = [canonical(home), /property="og:url" content="([^"]*)"/.exec(home)?.[1], /<loc>([^<]*)</.exec(sitemap)?.[1], /^Sitemap: (.*)sitemap\.xml$/m.exec(robots)?.[1]];
+    expect(new Set(said).size, said.join(' ')).toBe(1);
+    return said[0];
+  };
+
+  it('stays the same when others come and go, until somebody chooses another one and publishes', async () => {
+    const e = await withoutDomain();
+    expect(await e.ok('site.domains.add', { domain: 'salon.example' })).toEqual({ domain: 'salon.example', domains: ['salon.example'], primaryDomain: 'salon.example' });
+    await e.ok('site.domains.add', { domain: 'bergen.example' });
+    expect(await e.ok('site.domains.add', { domain: 'aaa.example' })).toEqual({ domain: 'aaa.example', domains: ['salon.example', 'aaa.example', 'bergen.example'], primaryDomain: 'salon.example' });
+    expect(await main(e)).toBe('https://salon.example/');
+    await e.ok('site.domains.remove', { domain: 'aaa.example' });
+    expect(await main(e)).toBe('https://salon.example/');
+    await e.ok('site.update', { patch: { primaryDomain: 'bergen.example' } });
+    expect(await main(e)).toBe('https://salon.example/');
+    await e.ok('publish', {});
+    expect(await main(e)).toBe('https://bergen.example/');
+  });
+
+  it('is the first of the others when it goes, and stays that one', async () => {
+    const e = await withoutDomain();
+    for (const domain of ['salon.example', 'bergen.example', 'oslo.example']) await e.ok('site.domains.add', { domain });
+    expect(await e.ok('site.domains.remove', { domain: 'salon.example' })).toEqual({ domains: ['bergen.example', 'oslo.example'], primaryDomain: 'bergen.example' });
+    for (const domain of ['aaa.example', 'salon.example']) await e.ok('site.domains.add', { domain });
+    expect(await main(e)).toBe('https://bergen.example/');
+    // Nothing of it stays behind for the next website of that name.
+    await e.ok('site.delete', { slug: 'demo', confirm: 'demo' });
+    createSite(e.platform, 'test', { slug: 'demo', name: 'Demo Studio', domains: ['oslo.example', 'aaa.example'] });
+    expect((await e.ok('site.domains.add', { domain: 'bergen.example' })).primaryDomain).toBe('oslo.example');
+  });
+
+  it('is the first in the alphabet for a website that has several from before, and stays it too', async () => {
+    const e = await withoutDomain();
+    for (const host of ['salon.example', 'bergen.example']) e.platform.instance.db.run('INSERT INTO domains(host, site, created_at) VALUES(?,?,?)', host, 'demo', '2026-01-01T00:00:00.000Z');
+    expect(await main(e)).toBe('https://bergen.example/');
+    await e.ok('site.domains.add', { domain: 'aaa.example' });
+    await e.ok('site.domains.remove', { domain: 'salon.example' });
+    expect(await main(e)).toBe('https://bergen.example/');
+  });
+});
+
 describe('broken percent codes', () => {
   const BROKEN = '%E0%A4%A';
 

@@ -3,14 +3,14 @@
 import type { ItemType } from '../screens/shared';
 
 const PARTS: Record<string, string> = {
-  Article: 'blog.tab.article', Category: 'blog.tab.category', Author: 'blog.tab.author',
+  Article: 'blog.tab.article', Category: 'blog.tab.category', Tag: 'blog.tab.tag', Author: 'blog.tab.author',
   'Card of an article in a list': 'part.articleCard', 'Page of an article': 'part.article',
-  'Card of a category in a list': 'part.categoryCard', 'Page of a category with its articles': 'part.category',
+  'Card of a category in a list': 'part.categoryCard', 'Page of a category with its articles': 'part.category', 'Page of a tag with its articles': 'part.tag',
   'Card of an author in a list': 'part.authorCard', 'Page of an author with their articles': 'part.author',
 };
 const FIELDS: Record<string, string> = {
-  Summary: 'blog.field.summary', 'Cover picture': 'blog.field.cover', Text: 'blog.field.body', Categories: 'blog.field.categories', Author: 'blog.field.author',
-  Description: 'blog.field.description', Photo: 'blog.field.photo', 'Short bio': 'blog.field.bio',
+  Summary: 'blog.field.summary', 'Cover picture': 'blog.field.cover', Text: 'blog.field.body', Categories: 'blog.field.categories', Tags: 'blog.tab.tag', Author: 'blog.field.author',
+  'Parent category': 'blog.field.parent', Description: 'blog.field.description', Photo: 'blog.field.photo', 'Short bio': 'blog.field.bio',
 };
 type T = (key: string) => string;
 

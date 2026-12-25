@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { DAY_CODES } from './hours.js';
 import { EXAMPLES } from './starter.js';
 import { EASE } from './motion.js';
+import { VERIFIERS, pastedCode, type Verifier } from './verification.js';
 
 export const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color must be a 6-digit hex code, for example "#8a6624".');
 export const idStr = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/, 'Lowercase letters, digits and hyphens, starting with a letter or digit.');
@@ -111,6 +112,7 @@ export const FormDefSchema = z.object({
   fields: z.array(FormFieldSchema).min(1).max(40),
   submitLabel: localized.optional(),
   success: localized.optional(),
+  failure: localized.optional(),
   kind: z.enum(FORM_KINDS).optional(),
   booking: BookingSchema.optional(),
   notify: NotifySchema.optional(),
@@ -156,8 +158,17 @@ export const NotFoundSchema = z.looseObject({
   button: localized.optional().describe('Label of the button, which leads to the home page.'),
 });
 
-const ctaRef = z.object({ label: localized, href: safeHref, icon: z.string().optional() });
+/** Written out by UrlTable.hrefIn. */
+const sharedHref = safeHref.describe('One link for all languages: to a page or an entry it leads to the translation in the language that is shown. To lead everybody to a language that is not the main one, link to its home page, like "/vi", or to a page in it under one text for all languages.');
+const ctaRef = z.object({ label: localized, href: sharedHref, icon: z.string().optional() });
 const hostStr = z.string().max(253).regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/, 'A host name like "example.com" or "www.example.com" (no https://, no path).');
+
+const siteCode = (who: Verifier) => z.string().max(2000).transform((text, ctx) => {
+  const { code, of } = pastedCode(text);
+  if (of && of !== who) ctx.addIssue(`This is the tag for ${of}, not for ${who}. Send it as seo.verification.${of}.`);
+  if (!code) ctx.addIssue(`A code of letters, digits, "-", "_" and "=", or the whole tag: <meta name="${VERIFIERS[who]}" content="…">.`);
+  return code ?? '';
+}).optional();
 
 export const SettingsSchema = z.looseObject({
   name: z.string().min(1).max(120),
@@ -168,8 +179,9 @@ export const SettingsSchema = z.looseObject({
   currency: z.string().regex(/^[A-Z]{3}$/, 'A currency code of three capital letters, like "USD" or "EUR".').optional().describe('ISO 4217 code of the prices, for example "EUR"; without it they are shown in USD. It is stated as the accepted currency in the schema.org data: set it only when the owner named it.'),
   timezone: z.string().default('UTC').describe('IANA time zone of the business, for example "America/Chicago".'),
   home: z.string().optional().describe('Page translation group shown at "/" (defaults to the page with slug "").'),
-  primaryDomain: hostStr.optional().describe('The one public host name (for example "example.com"): canonical URLs, og:url, JSON-LD, sitemap, robots, llms.txt and the static export use https://<primaryDomain>. Default: the first mapped domain.'),
-  redirectToPrimary: z.boolean().default(false).describe('Node server: 301-redirect page requests on other mapped domains (www, old domains) to primaryDomain. Never applies to localhost, IP addresses, /mcp, /api or /_kz.'),
+  primaryDomain: hostStr.optional().describe('The one public host name (for example "example.com"): canonical URLs, og:url, JSON-LD, sitemap, robots, llms.txt and the static export use https://<primaryDomain>. Default: the domain that the site had first; those that come later change nothing.'),
+  redirectToPrimary: z.boolean().default(false).describe('true: page requests on other mapped domains (old domains), and on the same name with "www." or without it, are led to primaryDomain (301). Beside other sites of the server that second name has to be mapped too (site.domains.add); the only site, or the default one, answers there anyway. Never for localhost, IP addresses, /admin, /mcp, /api or /_kz, and not in a static export.'),
+  trailingSlash: z.boolean().optional().describe('true: every address that the site writes ends with "/", like /about/, and one without it is led there (301). For a website whose former addresses did. Files like feed.xml have none, and commands take and give paths without it. Default: off.'),
   icon: z.string().regex(/^\/media\/[^\s"<>?#]+\.(png|svg)$/, 'icon must be a /media/… path to a PNG or SVG file (media.upload).').optional().describe('Site icon: a square PNG (at least 512×512) or SVG from media.upload. Serves /favicon.ico, /apple-touch-icon.png, /_kz/icon-192.png, /_kz/icon-512.png and /site.webmanifest, and adds the <link> tags.'),
   logo: z.looseObject({
     src: z.string().optional(), alt: z.string().optional(), text: z.string().optional(),
@@ -179,8 +191,9 @@ export const SettingsSchema = z.looseObject({
   header: z.looseObject({
     menu: z.string().default('main'),
     sticky: z.boolean().default(true),
+    search: z.string().max(300).regex(/^\/(?!\/)[^\s"<>?#]*$/, 'The address of a page of the site, like "/blog".').optional().describe('Address of the page with <kz-slot name="search">, like "/blog": every page then has a search field in the header, on phones an icon that opens it, and the words are searched on that page, in the language of the reader. Default: none.'),
     cta: ctaRef.optional(),
-    ctaOnMobile: z.boolean().default(true).describe('Show the header CTA on phones (compact). false = hide it below 768 px (the dock can carry it).'),
+    ctaOnMobile: z.boolean().default(true).describe('Show the header CTA on phones (compact), beside a search only where there is room. false = hide it below 768 px (the dock can carry it).'),
   }).default({ menu: 'main', sticky: true, ctaOnMobile: true }),
   footer: z.looseObject({
     menu: z.string().default('footer'),
@@ -188,6 +201,7 @@ export const SettingsSchema = z.looseObject({
     note: localized.optional().describe('Closing line, printed instead of "© <year> <name>. All rights reserved.": {year} is the current year, "" prints no line.'),
   }).default({ menu: 'footer' }),
   notFound: NotFoundSchema.optional().describe('Texts of the 404 page, for all locales or each its own. A text that is left out or empty is the standard one in the language of the page.'),
+  notFoundPage: idStr.optional().describe('Page translation group whose sections stand at every address that is not there, in place of the texts of notFound, each translation in its language. No visitor gets to such a page by an address of its own: it is in no sitemap and no search. Default: none.'),
   dock: z.looseObject({
     enabled: z.boolean().default(false),
     call: z.boolean().default(true),
@@ -195,13 +209,15 @@ export const SettingsSchema = z.looseObject({
   }).default({ enabled: false, call: true }).describe('Fixed bottom bar on phones (call button + main action).'),
   announcement: z.looseObject({
     text: localized,
-    href: safeHref.optional(),
+    href: sharedHref.optional(),
     until: z.string().datetime({ offset: true }).optional().describe('ISO time with offset; the bar hides itself after this.'),
   }).optional(),
   seo: z.looseObject({
     titleTemplate: z.string().default('%s | %site'),
     image: z.string().optional().describe('Share picture of every page without its own (seo.image, or the cover of an article): /media/… or https, PNG, JPEG, WebP or GIF, best 1200×630 pixels.'),
     noindex: z.boolean().default(false),
+    verification: z.looseObject({ google: siteCode('google'), bing: siteCode('bing'), pinterest: siteCode('pinterest'), yandex: siteCode('yandex'), facebook: siteCode('facebook') }).optional()
+      .describe('Shows search engines and networks whose website it is: the code that each of them gives for a <meta> tag, or the whole tag, of which the code is kept. It stands on the home page.'),
   }).default({ titleTemplate: '%s | %site', noindex: false }),
   pageTransitions: z.boolean().optional().describe('true: pages change with a short cross-fade in browsers that can (view transitions between pages), not with reduced motion. Default: off.'),
   css: z.string().max(200_000).default('').describe('Site stylesheet (theme.setCss).'),
@@ -233,7 +249,7 @@ export const FIELD_TYPES = ['text', 'richtext', 'number', 'money', 'bool', 'date
 export const ITEM_KINDS = ['article', 'category', 'author'] as const;
 export const ItemTypeSchema = z.object({
   name: z.string().min(1),
-  kind: z.enum(ITEM_KINDS).optional().describe('What the entries are in a blog: "article" gets a feed, BlogPosting data and newest-first lists; "category" and "author" are what articles refer to. blog.setup creates all three. Omit for services, team, prices.'),
+  kind: z.enum(ITEM_KINDS).optional().describe('What the entries are in a blog: "article" gets a feed, BlogPosting data and newest-first lists; "category" and "author" are what articles refer to. Categories can stand below others when their type has a ref field "parent" to itself; a second type of categories serves as tags, in the field "tags" of articles. blog.setup creates them all. Omit for services, team, prices.'),
   fields: z.array(z.object({
     name: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/),
     label: z.string().min(1),
@@ -271,6 +287,8 @@ export interface Entry {
   type: string;
   locale: string;
   slug: string;
+  /** The whole address of its page when it has one of its own, like "/guides/web/first-steps"; else the url of its type makes it. */
+  path?: string;
   title: string;
   group: string;
   status: 'draft' | 'published';
@@ -280,7 +298,13 @@ export interface Entry {
   date?: string;
   order: number;
   updatedAt: string;
+  /** When its words changed last, where something else was saved since (words.ts). Whoever writes other words leaves it out. */
+  textAt?: string;
+  /** The same moment, where somebody has set it. It counts as content, and goes when somebody writes other words. */
+  changedAt?: string;
 }
+/** An entry without what is long to read. */
+export type EntryOutline = Omit<Entry, 'fields' | 'date'>;
 
 export interface MediaItem {
   path: string;
@@ -298,4 +322,5 @@ export interface MediaItem {
   createdAt: string;
 }
 
+/** `from`: one address, a short one of WordPress, "/?p=14907", or a whole folder, "/old/*"; with "/new/*" as `to` its rest is carried over. Code 410: gone for good, `to` is empty then. */
 export interface Redirect { from: string; to: string; code: number; auto: boolean }

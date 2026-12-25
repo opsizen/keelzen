@@ -69,7 +69,8 @@ export class SqliteBlob implements Blob {
     this.db.run(`DELETE FROM ${this.table} WHERE key=?`, key);
   }
   async list(prefix: string): Promise<string[]> {
-    return this.db.all<{ key: string }>(`SELECT key FROM ${this.table} WHERE part=0 AND substr(key, 1, length(?))=? ORDER BY key`, prefix, prefix).map((r) => r.key);
+    // Up to the last character there is. With a condition on the start of the key every row would be read, and counted by Cloudflare.
+    return this.db.all<{ key: string }>(`SELECT key FROM ${this.table} WHERE key BETWEEN ? AND ? AND part=0 ORDER BY key`, prefix, `${prefix}\u{10ffff}`).map((r) => r.key);
   }
   /** Remove every file under a prefix (part of deleting a site, inside its transaction). */
   deleteAll(prefix: string): void {

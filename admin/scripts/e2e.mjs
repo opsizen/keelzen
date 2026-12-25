@@ -4,8 +4,8 @@
 // long article with the mouse, writes an article without HTML, undoes a change, rolls back and restores the draft, changes the opening
 // hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, signs in
 // as a person for every website at two addresses, and takes screenshots at 1440 and 390 px, of the tables also at the widths of a tablet (failed.png:
-// the moment when a step failed). It measures every screen at 1440, 1920 and 2560 px, and in every language the names in the search and, on a phone,
-// the screens that say what waits for a publish while much does.
+// the moment when a step failed). It measures every screen at 1440, 1920 and 2560 px, at five sizes whether something lies over the field that a refused
+// save marked, and in every language the names in the search and, on a phone, the screens that say what waits for a publish while much does.
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
 // npx playwright-core install webkit. Exits non-zero on the first failed step. E2E_SLOW=6 slows the browser six times (Chromium) and
@@ -454,7 +454,7 @@ try {
     await page.goto(`${base}/admin/#/s/demo/settings`);
     await page.reload();
   });
-  await inChromium('saving the settings asks before it overwrites what somebody else saved, and says who', async () => {
+  await inChromium('saving the settings asks before it overwrites what somebody else saved, and says who; another setting of theirs stays without a question', async () => {
     const asked = dialog.getByText(/ changed the settings on .+, after you opened them/);
     for (const [width, height] of [[390, 844], [1440, 900]]) {
       await page.setViewportSize({ width, height });
@@ -475,6 +475,16 @@ try {
         await page.waitForTimeout(100);
       }
     }
+    const { currency = null } = (await apiCall('site.get')).settings, money = page.getByLabel(/^Currency/);
+    await page.getByLabel(/^Tagline/).fill('Mine beside theirs');
+    await apiCall('site.update', { patch: { currency: 'CHF' } });
+    await button('Save').click();
+    for (let i = 0; (await money.inputValue()) !== 'CHF'; i++) {
+      check(!(await dialog.count()) && i < 50, 'it asks, or does not show what they saved');
+      await page.waitForTimeout(100);
+    }
+    check((await tagline()) === 'Mine beside theirs' && (await apiCall('site.get')).settings.currency === 'CHF', 'one of the two is not stored');
+    await apiCall('site.update', { patch: { currency } });
   });
   await inChromium('agent adds a contact form (API)', async () => {
     await apiCall('forms.set', { id: 'contact', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'phone', label: 'Phone', type: 'tel', required: true }, { name: 'message', label: 'Message', type: 'textarea' }] });
@@ -1035,6 +1045,81 @@ try {
     check(!/style=|Word|color/.test(html.replace('Soft colors first', '')), html);
     await button('Undo').click();
   });
+  await step('the preview of an article: its sentence stands above the page, both are there on a slow line without a title and back from "As a visitor", it names a lost connection, and the place stays', async () => {
+    const end = 'The last words of all', { id } = await apiCall('entries.create', { type: 'article', title: 'Winter care', slug: 'winter-care', fields: { body: `${Array.from({ length: 40 }, (_, i) => `<h2>Part ${i + 1}</h2><p>${'Hands and feet in good care. '.repeat(20)}</p>`).join('')}<p>${end}</p>` } });
+    const words = page.locator('.write .ProseMirror'), title = page.getByRole('textbox', { name: 'Title', exact: true }), says = page.locator('.pv-says'), shown = page.frameLocator('.preview-box iframe');
+    const turn = () => page.locator('.write-h').getByRole('button', { name: /^(Preview|Edit)$/ }).click();
+    const open = async (width, height) => { await page.setViewportSize({ width, height }); await page.goto(`${base}/admin/#/s/demo/blog`); await page.goto(`${base}/admin/#/s/demo/blog/edit/${id}`); await words.waitFor(); };
+    const stands = (text) => shown.getByText(text).first().waitFor({ state: 'attached' });
+    const late = async (r) => { await new Promise((x) => setTimeout(x, 900)); await r.continue().catch(() => undefined); };
+    /** The sentence is there and does not cover the page, which begins at the top of its box and can be read down to its foot. */
+    const whole = async (where, text) => {
+      await says.filter({ hasText: text }).waitFor();
+      await stands(end);
+      // The sentence makes the box lower, and the page takes its new height a moment later.
+      await page.waitForFunction(() => { const [box, frame] = ['.preview-box', '.preview-box iframe'].map((x) => document.querySelector(x).getBoundingClientRect().bottom); return frame <= box + 1; }, null, { timeout: 5000 }).catch(() => undefined);
+      const [bar, sentence, box, frame] = await page.evaluate(() => ['.pv-bar', '.pv-says', '.preview-box', '.preview-box iframe'].map((x) => { const r = document.querySelector(x).getBoundingClientRect(); return [r.top, r.bottom].map(Math.round); }));
+      check(sentence[0] >= bar[1] && box[0] >= sentence[1] && frame[0] === box[0], `${where}: the bar ${bar}, the sentence ${sentence}, the box ${box}, the page ${frame}`);
+      const [from, foot] = await shown.locator('.kzf').evaluate((el) => { scrollTo({ top: 0, behavior: 'instant' }); const from = document.body.getBoundingClientRect().top; scrollTo({ top: 1e6, behavior: 'instant' }); return [from, el.getBoundingClientRect().bottom - innerHeight].map(Math.round); });
+      check(from >= 0 && foot <= 1 && frame[1] <= box[1] + 1, `${where}: the page begins at ${from}, its foot ends ${foot} below the frame, the frame ${frame[1] - box[1]} below the box`);
+    };
+    for (const [width, height] of [[390, 844], [1440, 900], [1920, 1080]]) {
+      await open(width, height);
+      await title.fill('');
+      await page.evaluate(() => { window.red = 0; new MutationObserver(() => { if (document.querySelector('.pv-in [role=alert]')) window.red++; }).observe(document.body, { childList: true, subtree: true }); });
+      await page.route('**/api/cmd/**', late);
+      await turn();
+      await whole(`typed at ${width}`, /^The preview waits/);
+      await shot(`19e-preview-${width}`);
+      await button('As a visitor').click();
+      await whole(`as a visitor at ${width}`, 'Your changes show here after you save');
+      await button('As a visitor').click();
+      await whole(`back at ${width}`, /^The preview waits/);
+      check(await page.evaluate(() => !window.red), `an error stood in place of the page at ${width}`);
+      await page.unroute('**/api/cmd/**', late);
+      if (width < 700) await turn();
+      await title.fill('Winter care');
+    }
+    await stands('Winter care');
+    const known = consoleErrors.length;
+    await ctx.setOffline(true);
+    await title.fill('Typed without a line');
+    await whole('without a connection', /^No connection to your website/);
+    await ctx.setOffline(false);
+    await stands('Typed without a line');
+    await says.waitFor({ state: 'detached' });
+    // On a phone nothing stands there yet when the preview is opened without a connection.
+    await title.fill('Winter care');
+    await open(390, 844);
+    await ctx.setOffline(true);
+    await title.fill('Typed on a phone');
+    await turn();
+    await says.filter({ hasText: /^No connection to your website/ }).waitFor();
+    await shot('19e-preview-offline-390');
+    await button('As a visitor').click();
+    check(/^No connection/.test(await says.innerText()) && !(await page.locator('.pv-in [role=alert]').count()), 'as a visitor the lost connection is not named');
+    await ctx.setOffline(false);
+    await whole('as a visitor when the connection is back', 'Your changes show here after you save');
+    await button('As a visitor').click();
+    await stands('Typed on a phone');
+    await turn();
+    consoleErrors.push(...consoleErrors.splice(known).filter((x) => !/Failed to load resource/.test(x))); // the browser names each question that found no line
+    await title.fill('Winter care');
+    for (const [width, height] of [[844, 390], [820, 1180], [1100, 800], [1440, 900]]) {
+      await open(width, height);
+      await page.evaluate(() => scrollTo({ top: 2000, behavior: 'instant' }));
+      const at = await page.evaluate(() => scrollY);
+      await turn();
+      await stands(end);
+      const alone = !(await words.isVisible()), [top, during] = await page.evaluate(() => [document.querySelector('.pv-bar').getBoundingClientRect().top, scrollY]);
+      check(alone === width < 1440 && (alone ? top >= 0 && top < height / 2 : during === at), `at ${width} the preview ${alone ? `alone begins at ${top}` : `beside the sheet moved it from ${at} to ${during}`}`);
+      await turn();
+      const now = await page.evaluate(() => scrollY);
+      check(at > 1500 && Math.abs(now - at) <= 10, `at ${width} the sheet stands at ${now} and not at ${at}`);
+    }
+    await page.goto(`${base}/admin/#/s/demo/blog`);
+    await apiCall('entries.delete', { id });
+  });
   await inChromium('take back a change in the history; the other changes stay', async () => {
     const html = (await apiCall('sections.get', { id: 'services-1' })).html;
     await apiCall('sections.patch', { id: 'services-1', ops: [{ op: 'setText', path: '0.0', text: 'A mistake' }] });
@@ -1187,6 +1272,34 @@ try {
     await page.locator('.bar').getByRole('button', { name: 'Everything is live' }).waitFor();
     await shot('21c-live-390');
   });
+  await inChromium('a refused save leads to the marked field, and nothing lies over it or its message, in a window of any size', async () => {
+    const [article] = (await apiCall('entries.list', { type: 'article' })).entries;
+    const wrong = { settings: ['Your pages on social networks', 'our page'], business: ['Map link', 'our map'], design: ['Main color: color code', 'gold'], [`blog/edit/${article.id}`]: ['Address', 'our article'] };
+    for (const [width, height] of [[1920, 1080], [1440, 900], [820, 1180], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const [hash, [name, text]] of Object.entries(wrong)) {
+        await page.goto(`${base}/admin/#/s/demo/${hash}`);
+        await page.reload(); // the messages of the step before stay until somebody closes them
+        const field = page.getByRole('textbox', { name }), stored = await field.inputValue();
+        await field.fill(text);
+        await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
+        await button('Save').dispatchEvent('click'); // at once: click() waits until the bar has come in
+        const message = page.locator('.err').first();
+        await message.waitFor();
+        await atRest();
+        check(await focused(field), `${hash} at ${width}: the focus is not in the marked field`);
+        const over = await message.evaluate((err) => [document.activeElement, err].flatMap((el) => {
+          const r = el.getBoundingClientRect();
+          return [r.top + 2, r.bottom - 2].map((y) => document.elementFromPoint(r.left + r.width / 2, y)).filter((x) => !el.contains(x)).map((x) => x?.className ?? 'the edge of the window');
+        }));
+        check(!over.length, `${hash} at ${width}: over the marked field or its message lies ${over.join(', ')}`);
+        if (await button('Discard').count()) {
+          await button('Discard').click();
+          await button('Discard').waitFor({ state: 'detached' });
+        } else await field.fill(stored); // the article editor has no such button
+      }
+    }
+  });
   await inChromium('old addresses get a page from the list, many come in by paste, and the check says what works', async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${base}/admin/#/s/demo/redirects`);
@@ -1328,6 +1441,9 @@ try {
     await desk.keyboard.type('call us');
     await desk.keyboard.press('Enter');
     await desk.getByText('A number has digits, spaces').waitFor();
+    // What is typed and not saved yet is yellow, not red like a mistake.
+    const [r, g, b] = (await field('Sunday: closes').evaluate((el) => getComputedStyle(el).backgroundColor)).match(/\d+/g).map(Number);
+    check(r - g < g - b, `the ground of a changed day is rgb(${r}, ${g}, ${b})`);
     check(await focused(field(/^Phone(?! as)/)), 'the focus is not in the wrong field');
     await desk.screenshot({ path: path.join(out, '31-business-wrong-390.png') });
     await desk.keyboard.press('Control+A');
@@ -1411,6 +1527,29 @@ try {
       await shot(`38-home-${width}`);
     }
   });
+  await inChromium('on a phone the menu of a price hides it and shows it again, and the line says that it is hidden', async () => {
+    const more = button('More for Dip powder with long almond tips'), hidden = page.locator('.c-title').getByText('Hidden', { exact: true }), shows = page.getByRole('switch', { name: /^Shown/ });
+    const choose = async (what) => { await more.click(); await button(what).click(); await button('Save').click(); await page.getByText(/^Unsaved changes/).waitFor({ state: 'detached' }); };
+    const status = async () => (await apiCall('entries.list', { type: 'extra' })).entries[0].status;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/admin/#/s/demo/items/extra`);
+    await choose('Hide');
+    check((await status()) === 'draft', 'the price is still shown to visitors');
+    await page.reload();
+    await hidden.waitFor();
+    await shot('38-extra-hidden-390');
+    await more.click();
+    await button('Show').waitFor();
+    await shot('38-extra-menu-390');
+    // Where the switch stands in the line, it says all of this.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await shows.waitFor();
+    check(!(await hidden.isVisible()) && !(await button('Show').isVisible()), 'at 1440 px the line says it twice');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await choose('Show');
+    check((await status()) === 'published' && !(await hidden.count()), 'the price is not shown again');
+  });
   await inChromium('every screen fills its width at 1440, 1920 and 2560 px, with nothing left empty at one side', async () => {
     await apiCall('types.set', { id: 'staff', def: { name: 'Staff', fields: [{ name: 'photo', label: 'Photo', type: 'image' }] } });
     await apiCall('entries.create', { type: 'staff', title: 'Robin Example', status: 'published' });
@@ -1475,10 +1614,10 @@ try {
     await door.context().close();
     await page.setViewportSize({ width: 1440, height: 900 });
   });
-  await inChromium('in every language the search names each action and screen in full on a phone, and the headings of the search texts stay in their card', async () => {
+  await inChromium('in every language the search names each action and screen in full on a phone, and the headings of the search texts and the buttons above a preview stay in their card', async () => {
     const speak = (id) => page.evaluate((x) => localStorage.setItem('kz.lang', x), id);
     const ids = fs.readdirSync(path.join(root, 'admin', 'src', 'i18n')).filter((f) => f.endsWith('.json')).map((f) => path.basename(f, '.json'));
-    const bad = [];
+    const bad = [], article = (await apiCall('entries.list', { type: 'article' })).entries.find((e) => e.path).id;
     for (const id of ids) {
       await speak(id);
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -1494,6 +1633,14 @@ try {
       bad.push(...await found.evaluateAll((list, lang) => list.flatMap((li) => [...li.querySelectorAll('span')]).filter((x) => x.scrollWidth > x.clientWidth || x.scrollHeight > x.clientHeight + 4).map((x) => `${lang}: ${x.textContent}`), id));
       if (['nb', 'ja', 'hi'].includes(id)) await page.screenshot({ path: path.join(out, `40-search-${id}-390.png`) });
       await page.keyboard.press('Escape');
+      await page.goto(`${base}/admin/#/s/demo/blog/edit/${article}`);
+      await page.locator('.write-h .only-phone button').click();
+      await page.locator('.pv-bar a').waitFor();
+      bad.push(...await page.evaluate((lang) => {
+        const card = document.querySelector('.pv-bar').closest('.look').getBoundingClientRect();
+        return [...document.querySelectorAll('.pv-bar :is(a, button)')].map((el) => [el.getAttribute('aria-label') ?? el.textContent, el.getBoundingClientRect()]).filter(([, r]) => r.left < card.left || r.right > card.right).map(([name, r]) => `${lang}: ${name} goes from ${r.left} to ${r.right}, its card from ${card.left} to ${card.right}`);
+      }, id));
+      if (['nb', 'ja'].includes(id)) await page.screenshot({ path: path.join(out, `40-preview-${id}-390.png`) });
     }
     await speak('en');
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1591,13 +1738,17 @@ try {
     const { id: story } = await apiCall('entries.create', { type: 'article', title: 'The long story', slug: 'long-story', fields: { body: `<p>${'Hands and feet in good care. '.repeat(3000)}</p><p>Here ends the long story</p>` } });
     const [own, all] = [(await apiCall('theme.getCss')).css.length, (await apiCall('preview.render', { path: '/', full: true, uncut: true })).html.length];
     check(own > 80_000 && all > 200_000, `the stylesheet has ${own} characters and the page ${all}`);
-    /** The last words of the page and its foot stand in the frame, in the look of the last rule of the stylesheet, and what was typed too. */
+    // The last words of the page and its foot stand in the frame, in the look of the last rule of the stylesheet, and what was typed too. All in one look: a preview
+    // that reads its page again puts a new body in place of the old one, and an element found a moment before has no look any more.
     const whole = async (where, frame, { end = true, typed } = {}) => {
       await frame.locator('.kzf').waitFor({ state: 'attached' });
       if (typed) await frame.getByText(typed).first().waitFor({ state: 'attached' });
-      const last = frame.getByText('Here ends the long story');
-      check(await last.count() === 1 && (await frame.locator('.kzf').innerText()).includes('Demo Nails'), `${where}: the page is not whole`);
-      if (end) check(await last.evaluate((el) => getComputedStyle(el).letterSpacing) === '3px', `${where}: the stylesheet is not whole`);
+      const [ends, foot, spacing] = await frame.locator('html').evaluate((html) => {
+        const last = [...html.querySelectorAll('p')].filter((p) => p.textContent.includes('Here ends the long story'));
+        return [last.length, html.querySelector('.kzf')?.innerText ?? '', last[0] && getComputedStyle(last[0]).letterSpacing];
+      });
+      check(ends === 1 && foot.includes('Demo Nails'), `${where}: the page is not whole`);
+      if (end) check(spacing === '3px', `${where}: the stylesheet is not whole`);
     };
     const framed = (title) => page.frameLocator(`iframe[title="${title}"]`).first();
     for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -1698,8 +1849,8 @@ try {
   await inChromium('of several domains the main one is the address of the website everywhere, and a light logo stands on the dark header that it is made for', async () => {
     const { css } = await apiCall('theme.getCss'), { settings: was, domains: had } = await apiCall('site.get');
     for (const domain of ['old.example.com', 'www.example.com']) await apiCall('site.domains.add', { domain });
-    await apiCall('media.upload', { path: 'light.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 30"><path fill="#fff" d="M5 5h80v20H5z"/></svg>').toString('base64'), alt: 'Demo Nails' });
-    await apiCall('site.update', { patch: { primaryDomain: 'www.example.com', logo: { src: '/media/light.svg' } } });
+    for (const [name, tone] of [['light', '#fff'], ['red', '#c23c20'], ['yellow', '#f2b437']]) await apiCall('media.upload', { path: `${name}.svg`, data: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 30"><path fill="${tone}" d="M5 5h80v20H5z"/></svg>`).toString('base64'), alt: 'Demo Nails' });
+    await apiCall('site.update', { patch: { primaryDomain: 'www.example.com', logo: { src: '/media/light.svg' }, icon: '/media/yellow.svg' } });
     await apiCall('theme.setCss', { css: `${css}\n.kzh{background:#0b1f33}` });
     await page.goto(`${base}/admin/#/s/demo`);
     await page.reload();
@@ -1721,15 +1872,21 @@ try {
       await ground('dialog .file-c>img', 'rgb(11, 31, 51)');
       await shot(`43-logo-choose-${theme}-${width}`);
       await page.keyboard.press('Escape');
+      // One of a middle tone reads on neither of the greys behind the pictures, a yellow mark not on the light ground in the menu.
+      await page.goto(`${base}/admin/#/s/demo/media`);
+      for (const [at, plate] of [['.file-c img[src*="red.svg"]', 'rgb(247, 244, 238)'], ['.site-mark img', 'rgb(23, 50, 71)']]) await ground(at, plate);
+      check(await page.locator('.file-c img[src*="light.svg"]').evaluate((el) => getComputedStyle(el).backgroundImage.startsWith('conic-gradient')), 'the white logo does not stand on the greys');
+      await shot(`43-logo-files-${theme}-${width}`);
     }
     await page.evaluate(() => localStorage.removeItem('kz.theme'));
     await page.setViewportSize({ width: 1440, height: 900 });
     // A header that lets the picture behind it through: its white writing tells that this is dark.
     await apiCall('theme.setCss', { css: `${css}\n.kzh{position:absolute;inset:0 0 auto;background:none}.kzh :is(a,summary){color:#fff}:root{--kz-surface-dark:#102030}` });
+    await page.goto(`${base}/admin/#/s/demo/settings`);
     await page.reload();
     await ground('#set-name .pic-thumb', 'rgb(16, 32, 48)');
     await apiCall('theme.setCss', { css });
-    await apiCall('site.update', { patch: { primaryDomain: was.primaryDomain ?? null, logo: { src: null, ...was.logo } } });
+    await apiCall('site.update', { patch: { primaryDomain: was.primaryDomain ?? null, logo: { src: null, ...was.logo }, icon: was.icon ?? null } });
     for (const domain of ['old.example.com', 'www.example.com']) if (!had.includes(domain)) await apiCall('site.domains.remove', { domain });
     await page.reload();
   });
@@ -1740,22 +1897,7 @@ try {
     await apiCall('pages.update', { id: 'tulips-there', sections: ['tulip'] });
     const on = async () => (await Promise.all(['tulips-here', 'tulips-there'].map((id) => apiCall('pages.get', { id })))).map((p) => p.sections.map((s) => s.id ?? s).includes('tulip'));
     const both = async (want) => { for (let i = 0, is; (is = await on()).some((x) => x !== want); i++) { check(i < 100, `on the two pages: ${is}`); await page.waitForTimeout(100); } };
-    const back = panel.getByRole('button', { name: /^Put it back/ }), asks = dialog.getByText(/comes back on these pages too: tulips-/);
-    /** Puts a line back. When the other page has the section again with it, a question names that page before anything happens. */
-    const putBack = async (line, called) => {
-      const left = await back.count();
-      await line.click();
-      for (let i = 0; await back.count() >= left; i++) {
-        check(i < 100, 'the line is still undone');
-        if (await asks.count()) {
-          await shot(`44-put-back-asks-${called}-1440`);
-          check((await on()).every((x) => !x), 'a page changed before the question was answered');
-          await button('Put it back', dialog.last()).click();
-          await asks.waitFor({ state: 'detached' });
-        }
-        await page.waitForTimeout(100);
-      }
-    };
+    const back = panel.getByRole('button', { name: /^Put it back/ });
     for (const first of ['top', 'bottom']) {
       await page.reload();
       await openPanel();
@@ -1764,10 +1906,11 @@ try {
       await back.nth(1).waitFor();
       await both(false);
       await shot(`44-both-undone-${first}-1440`);
-      await putBack(first === 'top' ? back.first() : back.last(), first);
-      // The second line may be back with the first one: then there is nothing left to put back.
-      await page.waitForTimeout(500);
-      if (await back.count()) await putBack(back.first(), `${first}-second`);
+      await (first === 'top' ? back.first() : back.last()).click();
+      // The other page stays as it is, without a question, until its own line is put back.
+      await back.nth(1).waitFor({ state: 'detached' });
+      check((await on()).filter(Boolean).length === 1, 'one line put back is not one page with the section');
+      await back.click();
       await both(true);
       await back.waitFor({ state: 'detached' });
       await shot(`44-both-back-${first}-1440`);
@@ -1775,6 +1918,38 @@ try {
     }
     for (const id of ['tulips-here', 'tulips-there']) await apiCall('pages.delete', { id });
     await apiCall('publish', { message: 'Without them' });
+    await page.reload();
+  });
+  await inChromium('while the website is still checked, the panel shows what an undo left and takes the next one; only the publish waits, and says so', async () => {
+    const ids = ['slow-a', 'slow-b', 'slow-c'], at = '**/api/cmd/validate';
+    let come, held;
+    await page.route(at, async (r) => { await held; await r.continue().catch(() => undefined); }); // most are given up by then
+    for (const id of ids) await apiCall('pages.create', { id, slug: id, title: id });
+    for (const [width, height, open] of [[390, 844, '.in-dock .state-n'], [1440, 900, '.bar .state-n']]) {
+      const waits = button('Checking your website…', panel);
+      held = new Promise((r) => { come = r; });
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await page.locator(open).click();
+      for (const id of ids.slice(0, 2)) {
+        await button(`Undo: ${id}`, panel).click();
+        await button(`Put it back: ${id}`, panel).waitFor();
+        await waits.waitFor();
+        check(await waits.isDisabled(), 'a publish does not wait for the check');
+      }
+      await shot(`45-checking-${width}`);
+      await button('Put it back: slow-a', panel).click();
+      await button('Undo: slow-a', panel).waitFor();
+      check(!(await goLive.count()), 'a publish does not wait for the check');
+      come();
+      await panel.getByRole('button', { name: 'Publish 2 changes' }).and(panel.locator(':enabled')).waitFor();
+      await shot(`45-checked-${width}`);
+      await button('Put it back: slow-b', panel).click();
+      await button('Undo: slow-b', panel).waitFor();
+      await closePanel();
+    }
+    await page.unroute(at);
+    for (const id of ids) await apiCall('pages.delete', { id });
     await page.reload();
   });
   // Last, because the steps before count on the only site there is.

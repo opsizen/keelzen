@@ -19,8 +19,10 @@ function subjects(checks: Check[]): { what: 'access' | 'data' | 'domain' | 'emai
   }
   return [...out.values()];
 }
-interface DryRun { dryRun: true; worker: string; files: number; bytes: number; bundleBytes: number; unchanged: boolean; snapshot: number; wranglerCheck?: { ok: boolean; output?: string } }
-interface Deployed { deployed: true; worker: string; versionId: string | null; urls: string[]; snapshot: number }
+/** What the copy does not have: redirects that work here and not at Cloudflare, by the reason, and the smaller sizes of pictures with a damaged file. */
+interface Left { redirectsLeft?: { why: string; from: string[] }[]; picturesLeft?: { path: string; why: string }[] }
+interface DryRun extends Left { dryRun: true; worker: string; files: number; bytes: number; bundleBytes: number; unchanged: boolean; snapshot: number; wranglerCheck?: { ok: boolean; output?: string } }
+interface Deployed extends Left { deployed: true; worker: string; versionId: string | null; urls: string[]; snapshot: number }
 
 export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null }) {
   const { t, lang } = useI18n();
@@ -34,6 +36,7 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
   const cfg = useLoad(() => site.call<CfSettings>('deploy.cloudflare.get'), [site.slug]);
   const [checks, setChecks] = useState<{ ok: boolean; checks: Check[] } | null>(null);
   const [dry, setDry] = useState<DryRun | null>(null);
+  const [left, setLeft] = useState<Left>({});
   const [busy, setBusy] = useState<'' | 'preflight' | 'dry' | 'deploy'>('');
   const [error, setError] = useState<unknown>();
   const go = async <T,>(kind: 'preflight' | 'dry' | 'deploy', fn: () => Promise<T>): Promise<T | undefined> => {
@@ -42,11 +45,11 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
     try { return await fn(); } catch (e) { setError(e); refusal(e); return undefined; } finally { setBusy(''); }
   };
   const preflight = async () => { const r = await go('preflight', () => site.call<{ ok: boolean; checks: Check[] }>('deploy.cloudflare.preflight')); if (r) setChecks(r); };
-  const dryRun = async () => { const r = await go('dry', () => site.call<DryRun>('deploy.cloudflare.publish', { dryRun: true })); if (r) setDry(r); };
+  const dryRun = async () => { const r = await go('dry', () => site.call<DryRun>('deploy.cloudflare.publish', { dryRun: true })); if (r) { setDry(r); setLeft(r); } };
   const deploy = async () => {
     if (!(await confirm(t('cf.confirmDeploy', { id: liveSnapshot ?? '—' }), { ok: t('cf.deploy') }))) return;
     const r = await go('deploy', () => site.call<Deployed>('deploy.cloudflare.publish', {}));
-    if (r) { toast(t('cf.deployed', { worker: r.worker })); cfg.reload(); }
+    if (r) { toast(t('cf.deployed', { worker: r.worker })); setLeft(r); cfg.reload(); }
   };
   const pull = async () => {
     const r = await run(() => site.call<{ pulled: number; inserted: number }>('leads.pull', {}), '');
@@ -85,6 +88,8 @@ export function CloudflarePanel({ liveSnapshot }: { liveSnapshot: number | null 
               {dry.wranglerCheck && !dry.wranglerCheck.ok ? ` ${t('cf.wranglerFailed')}` : ''}
             </p>
           )}
+          {left.redirectsLeft && <div className="note warn"><Icon name="turn" /><div className="grow">{t('cf.redirectsLeft', { n: new Set(left.redirectsLeft.flatMap((x) => x.from)).size })}<Support text={left.redirectsLeft.map((x) => `${x.why} ${x.from.join(' ')}`).join('\n')} /></div></div>}
+          {left.picturesLeft && <div className="note warn"><Icon name="image" /><div className="grow">{t('cf.picturesLeft', { n: left.picturesLeft.length })}<div>{rowOf(left.picturesLeft.map((x) => x.path), lang)}</div><Support text={left.picturesLeft.map((x) => `${x.path}: ${x.why}`).join('\n')} /></div></div>}
           {error ? <ErrorBox error={error} /> : null}
           {!checks && c.prerequisites.length > 0 && (
             <details><summary className="sub">{t('cf.prereq')}</summary><ul lang="en">{c.prerequisites.map((p) => <li key={p}>{p}</li>)}</ul></details>

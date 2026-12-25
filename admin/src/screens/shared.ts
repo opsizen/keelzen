@@ -3,7 +3,7 @@ import { siteMedia } from '../../../src/core/media';
 import { isPlainObject } from '../../../src/core/util';
 
 export interface JournalEntry { id: number; at: string; actor: string; via: string; command: string; args: unknown; ok: boolean; error: string | null }
-export interface PageSummary { id: string; locale: string; slug: string; title: string; status: 'draft' | 'published'; path: string | null; group: string; sections: string[]; parent?: string }
+export interface PageSummary { id: string; locale: string; slug: string; title: string; status: 'draft' | 'published'; path: string | null; group: string; sections: string[]; parent?: string; /** It shows the results of a search. */ search?: true; /** It stands at wrong addresses: no link can lead there. */ notFound?: true }
 /** Address of a file of a site as the draft has it; the plain address shows the live one of the site that this host serves. */
 export const draftSrc = (m: MediaItem, site: string) => siteMedia(`${m.src}?v=${m.sha.slice(0, 16)}`, site);
 export interface MediaItem { path: string; mime: string; size: number; width?: number; height?: number; alt?: string; alts?: Record<string, string>; sha: string; createdAt: string; src: string }
@@ -53,9 +53,11 @@ export function mergeTyped<T>(now: T, was: T, stored: T): T {
   return mine.length ? { ...there, ...partsOf(now, mine) } as T : now;
 }
 
-/** Whether `stored` has another new text for a field that changed in the form too. */
-export const clashes = <T extends object>(now: T, was: T, stored: T): boolean =>
-  (Object.keys(stored) as (keyof T)[]).some((k) => !same(now[k], was[k]) && !same(stored[k], was[k]) && !same(stored[k], now[k]));
+/** Whether `stored` has another new text for something that changed in the form too: then mergeTyped does not keep all of theirs. */
+export function clashes<T>(now: T, was: T, stored: T): boolean {
+  const all = mergeTyped(now, was, stored);
+  return !same(mergeTyped(stored, was, all), all);
+}
 
 /** The source of a revision, cut down to the lines that differ with two lines around them; null: the record was not there. */
 export function changedText(before: string | null, after: string | null): { before: string | null; after: string | null } {
@@ -85,7 +87,7 @@ export function hexToRgb(hex: string): [number, number, number] | null {
   const h = m[1]!.length === 3 ? m[1]!.split('').map((c) => c + c).join('') : m[1]!;
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
-function luminance([r, g, b]: [number, number, number]): number {
+export function luminance([r, g, b]: [number, number, number]): number {
   const f = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
@@ -114,8 +116,13 @@ export interface TypeField { name: string; label: string; type: 'text' | 'richte
 export interface ShownOn { kind: 'page' | 'entry'; id: string; title: string; locale: string; status?: 'published' | 'draft'; path: string | null; form?: boolean }
 export interface ItemType { id: string; name: string; kind?: 'article' | 'category' | 'author'; fields: TypeField[]; url?: string; template?: string; card?: string; sort?: string; order?: number; entries?: number; usedOn?: ShownOn[] }
 
-/** An entry as entries.get returns it; entries.list leaves out seo. */
-export interface Entry { id: string; type: string; locale: string; group: string; slug: string; title: string; status: 'draft' | 'published'; order: number; fields: Record<string, unknown>; path: string | null; date?: string; seo?: { title?: string; description?: string }; updatedAt?: string }
+/** A page or an entry in one of its languages. pages.get and entries.get name all of them, with the one that was asked for. */
+export interface InLanguage { id: string; locale: string; status: 'draft' | 'published' }
+/** An entry as entries.get returns it; entries.list leaves out seo and translations. */
+export interface Entry { id: string; type: string; locale: string; group: string; slug: string; title: string; status: 'draft' | 'published'; order: number; fields: Record<string, unknown>; path: string | null; /** The path is not the one of the type. */ ownPath?: boolean; date?: string; seo?: { title?: string; description?: string }; updatedAt?: string; translations?: InLanguage[] }
+
+/** Item types whose entries can have a page: with an address of the type, or with one of their own. */
+export const typesWithPages = (types: ItemType[] | undefined): ItemType[] => (types ?? []).filter((x) => x.url || x.template);
 
 /** Item types that make a blog. */
 export const articleTypes = (types: ItemType[] | undefined): ItemType[] => (types ?? []).filter((x) => x.kind === 'article');

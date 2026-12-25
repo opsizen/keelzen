@@ -68,9 +68,9 @@ export function writeHeader(d: Document, items: MenuItem[], open?: number): void
   const head = d.querySelector('.kzh-in');
   if (!head) return;
   head.querySelector(':scope>nav')?.remove();
-  const cta = head.querySelector('.kzh-cta');
+  const find = head.querySelector('.kzh-find'), cta = head.querySelector('.kzh-cta');
   // The menu stands at the end of the header, so the sub-items of its last ones open towards the start (chrome.ts, kzh-end).
-  const after = (cta?.querySelector(':scope>.kzh-nav,:scope>nav') ? 1 : 0) + (cta?.querySelector('.kz-btn.ghost') ? 2 : 0) + (cta?.querySelector('.kz-btn.primary') ? 1 : 0);
+  const after = (find ? 2 : 0) + (cta?.querySelector(':scope>.kzh-nav,:scope>nav') ? 1 : 0) + (cta?.querySelector('.kz-btn.ghost') ? 2 : 0) + (cta?.querySelector('.kz-btn.primary') ? 1 : 0);
   const nav = items.map((it, i) => (it.children?.length ? make(d, 'li', { class: 'kzh-sub' + (items.length - 1 - i + after < 3 ? ' kzh-end' : '') + (i === open ? ' is-open' : '') }, link(d, it), make(d, 'ul', {}, ...list(d, it.children))) : make(d, 'li', {}, link(d, it))));
   if (items.length) head.querySelector('.kzh-brand')?.after(make(d, 'nav', {}, make(d, 'ul', { class: 'kzh-nav' }, ...nav)));
   let phone = d.querySelector('.kzh-menu');
@@ -78,7 +78,7 @@ export function writeHeader(d: Document, items: MenuItem[], open?: number): void
   if (!phone) {
     phone = make(d, 'details', { class: 'kzh-menu' }, make(d, 'summary', {}), make(d, 'nav', {}, make(d, 'ul', {})));
     phone.firstElementChild!.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
-    cta?.append(phone);
+    (find ? head : cta)?.append(phone); // beside a search the icon stands for itself
   }
   phone.querySelector('nav>ul')!.replaceChildren(...list(d, items, 'kzh-sub'));
 }

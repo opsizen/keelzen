@@ -11,7 +11,7 @@ import type { ItemType } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 
 type Answers = Record<string, unknown>;
-interface Stage { settings?: Record<string, unknown>; domains?: string[]; types?: ItemType[]; answers?: Answers; scopes?: any[]; without?: string[]; route?: string; locale?: string }
+interface Stage { settings?: Record<string, unknown>; domains?: string[]; everyName?: boolean; types?: ItemType[]; answers?: Answers; scopes?: any[]; without?: string[]; route?: string; locale?: string }
 
 const NONE: Answers = {
   'publish.pending': { live: 1, added: [], changed: [], removed: [], review: '1-a' }, 'revisions.list': { revisions: [], next: null }, 'history.list': { snapshots: [] },
@@ -37,10 +37,10 @@ export function refuseUsed(uses: UsedBy[], { ifUnchanged: seen }: any): void {
   if (unknown(uses, seen.uses).length) throw new ApiError({ code: 'used_elsewhere', message: 'no', data: { uses } });
 }
 
-/** An answer that is a function gets the input. An answer that a command changes: write to `answers`, which is this very object. */
-export function stage(ui: React.ReactNode, { settings = {}, domains = [], types = [], answers = {}, scopes = ['admin'], without = [], route = '', locale = 'en' }: Stage = {}) {
+/** An answer that is a function gets the input. An answer that a command changes: write to `answers`, which is this very object. Another language that the screen chooses is there after `show()`. */
+export function stage(ui: React.ReactNode, { settings = {}, domains = [], everyName = true, types = [], answers = {}, scopes = ['admin'], without = [], route = '', locale = 'en' }: Stage = {}) {
   const calls: [string, any][] = [];
-  const now = { settings: { name: 'Demo', locales: ['en'], defaultLocale: 'en', timezone: 'UTC', ...settings } as any, version: 'v1', domains, locale };
+  const now = { settings: { name: 'Demo', locales: ['en'], defaultLocale: 'en', timezone: 'UTC', ...settings } as any, version: 'v1', domains, everyName, locale };
   const all: Answers = { ...NONE, ...answers };
   const call = async (name: string, input: any = {}): Promise<any> => {
     calls.push([name, input]);
@@ -53,12 +53,13 @@ export function stage(ui: React.ReactNode, { settings = {}, domains = [], types 
   const names = [...new Set([...Object.keys(NONE), ...Object.keys(SCOPES), ...Object.keys(answers)])].filter((n) => !without.includes(n));
   const session = makeSession({ id: 'per_sam', name: 'Sam', scopes, site: 'demo' }, names.map((name) => ({ name, title: '', scope: (SCOPES[name] ?? 'read') as any, write: name in SCOPES })), () => {});
   replaceRoute(`#/s/demo/${route}`);
+  let view: ReturnType<typeof render> | undefined; // some screens read the settings again as soon as they open
+  const show = () => { if (view) act(() => view!.rerender(tree())); };
   const tree = () => {
-    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(now.settings), version: now.version, domains: [...now.domains], published: 1 }, types, error: undefined, reload: () => show(), renew: async () => show(), epoch: 0, locale: now.locale, setLocale: () => {}, call };
+    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(now.settings), version: now.version, domains: [...now.domains], everyName: now.everyName, published: 1 }, types, error: undefined, reload: () => show(), renew: async () => show(), epoch: 0, locale: now.locale, setLocale: (l) => { now.locale = l; }, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><LiveProvider>{ui}</LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
-  const view = render(tree());
-  const show = () => act(() => view.rerender(tree()));
+  view = render(tree());
   return { now, show, answers: all, calls, sent: (name: string) => calls.filter(([x]) => x === name).map(([, input]) => input) };
 }
 /** The window and every element have this width until `to` gives another one: happy-dom lays nothing out. `undo` at the end. */

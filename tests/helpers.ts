@@ -31,6 +31,15 @@ export async function quickest(work: () => unknown): Promise<number> {
   return best;
 }
 
+/** What the address of a size answers once the size is made: until then it leads to what stands in for it. */
+export async function whenMade(ask: () => Response | Promise<Response>): Promise<Response> {
+  for (;;) {
+    const r = await ask();
+    if (r.status !== 302) return r;
+    await new Promise((go) => setTimeout(go, 50));
+  }
+}
+
 export const ADMIN: Actor = { id: 'test', name: 'test', scopes: ['admin'], site: null, via: 'cli' };
 
 export interface Env {
@@ -44,10 +53,10 @@ export interface Env {
   close: () => void;
 }
 
-/** A fresh instance in a temp dir with one site "demo" (en default). */
-export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]; now?: () => Date; site?: boolean; resolve?: (h: string) => Promise<{ address: string; family: number }[]> } = {}): Promise<Env> {
+/** A fresh instance in a temp dir with one site "demo" (en default). `privateFetch`: it may ask the servers of this computer. */
+export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]; now?: () => Date; site?: boolean; privateFetch?: boolean; resolve?: (h: string) => Promise<{ address: string; family: number }[]> } = {}): Promise<Env> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-test-'));
-  const { platform, runner } = await createNodePlatform({ dataDir: dir, images: o.images ?? 'none', quiet: true, now: o.now, resolve: o.resolve });
+  const { platform, runner } = await createNodePlatform({ dataDir: dir, images: o.images ?? 'none', quiet: true, now: o.now, resolve: o.resolve, allowPrivateFetch: o.privateFetch });
   if (o.site !== false) createSite(platform, 'test', { slug: 'demo', name: 'Demo Salon', locales: o.locales ?? ['en'], domains: ['demo.test'] });
   const app = createApp(platform, { clientIp: (c) => c.req.header('x-test-ip') ?? '203.0.113.9' });
   const run = (cmd: string, input: unknown = {}, actor: Actor = ADMIN) => execute({ platform, actor, siteSlug: 'demo', origin: 'https://demo.test' }, cmd, input);

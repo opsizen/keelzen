@@ -15,7 +15,8 @@ export interface SiteSettings {
   primaryDomain?: string;
   [k: string]: unknown;
 }
-export interface SiteInfo { slug: string; settings: SiteSettings; version?: string; domains: string[]; published: number | null; cssBytes?: number }
+/** `everyName`: the website opens also at names that are not among its `domains`, because the server has no other one or takes it for them. */
+export interface SiteInfo { slug: string; settings: SiteSettings; version?: string; domains: string[]; everyName?: boolean; published: number | null; cssBytes?: number }
 
 export interface Session {
   me: Me;
@@ -68,22 +69,22 @@ export interface SiteState {
   reload(): void;
   /** After something was taken back beside the open screen: reads the site again, and the screen starts anew with it (`epoch` counts that). A screen with
    *  unsaved text stays: a list reads its entries again around the typed cells, the others show after Discard what is stored now, and ask when
-   *  somebody saves over it. */
-  renew(): Promise<void>;
+   *  somebody saves over it. `wrote`: a command of this page has just changed something, so the site is being read already. */
+  renew(wrote?: boolean): Promise<void>;
   epoch: number;
   /** Content language picked in the header (one of the site's locales). */
   locale: string;
   setLocale(l: string): void;
-  call<T = any>(name: string, input?: Record<string, unknown>): Promise<T>;
+  call<T = any>(name: string, input?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
 }
 const writes = new Set<() => void>();
 /** Hear of every command of this page that changed something. */
 export const onWrite = (fn: () => void) => { writes.add(fn); return () => { writes.delete(fn); }; };
-/** Reads again after every command of this page that changed something, when the window gets the focus, and every minute while it is in sight: others change things too. */
-export function useFresh(read: () => unknown): void {
+/** Reads again after every command of this page that changed something (`wrote`), when the window gets the focus, and every minute while it is in sight: others change things too. */
+export function useFresh(read: (wrote: boolean) => unknown): void {
   useEffect(() => {
-    const again = () => void read();
-    const off = onWrite(again), timer = setInterval(() => { if (!document.hidden) again(); }, 60_000);
+    const again = () => void read(false);
+    const off = onWrite(() => void read(true)), timer = setInterval(() => { if (!document.hidden) again(); }, 60_000);
     window.addEventListener('focus', again);
     return () => { off(); clearInterval(timer); window.removeEventListener('focus', again); };
   }, [read]);
@@ -105,14 +106,16 @@ export function SiteProvider({ slug, children }: { slug: string; children: React
   const [epoch, setEpoch] = useState(0);
   const [locale, setLocaleState] = useState<string>('');
   const { commands } = useSession();
-  const call = useCallback(<T,>(name: string, input: Record<string, unknown> = {}) => {
-    const answer = api.call<T>(name, input, slug);
+  const call = useCallback(<T,>(name: string, input: Record<string, unknown> = {}, signal?: AbortSignal) => {
+    const answer = api.call<T>(name, input, slug, signal);
     // A batch writes when one of its commands does; one that only asks changes nothing.
     if ((name === 'batch' ? (input.ops as { cmd: string }[]).map((x) => x.cmd) : [name]).some((x) => commands.get(x)?.write)) answer.then(() => writes.forEach((fn) => fn()), () => {});
     return answer;
   }, [slug, commands]);
   /** The number of the last reading that began, and that of the one which is shown. */
   const turn = useRef({ last: 0, shown: 0 });
+  /** The last reading that began by itself, as after each command that changed something. */
+  const going = useRef<Promise<void>>(undefined);
   /** What is the same as before stays the same for the screens, unless they need all of it `anew`. */
   const read = useCallback(async (anew = false) => {
     const mine = ++turn.current.last;
@@ -128,12 +131,16 @@ export function SiteProvider({ slug, children }: { slug: string; children: React
   // Gives nothing back: screens run it as an effect, and React would take a promise for the way to end that.
   const reload = useCallback(() => {
     setError(undefined);
-    read().catch((e) => { if (!turn.current.shown) setError(e); });
+    going.current = read().catch((e) => { if (!turn.current.shown) setError(e); });
   }, [read]);
   useEffect(reload, [reload]);
   useFresh(reload);
-  const renew = useCallback(async () => {
-    await read(true).catch(() => {});
+  const renew = useCallback(async (wrote = false) => {
+    if (wrote && going.current) {
+      await going.current;
+      setInfo((x) => x && { ...x });
+      setTypes((x) => x && [...x]);
+    } else await read(true).catch(() => {});
     if (!hasUnsaved()) setEpoch((x) => x + 1);
   }, [read]);
   // openPreview renews the cookie only when half of its lifetime has passed.

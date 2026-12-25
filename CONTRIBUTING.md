@@ -1,13 +1,14 @@
 # Contributing
 
 - Write code, comments, commit messages and docs in English.
-- Keep `src/core`, `src/render`, `src/commands`, `src/mcp`, `src/http`, `src/export` and `src/i18n` free of Node APIs; put
+- Keep `src/core`, `src/render`, `src/commands`, `src/import`, `src/mcp`, `src/http`, `src/export` and `src/i18n` free of Node APIs; put
   platform code behind the ports in `src/core/ports.ts` and implement it under `src/adapters/`. `npm run check` enforces this.
 - That code also runs on Cloudflare Workers: no timers, random values or I/O while a module loads, no code generated from strings, and
   SQL without `BEGIN`, with at most 100 bound values and no long `LIKE` patterns. `tests/workers-runtime.test.ts` runs the whole app
   in the Workers simulator.
 - Every new command goes through `define()` in `src/commands/` so it is available on MCP, HTTP and the CLI at once. Errors use
-  `fail(code, message, fix)` with a fix an agent can act on.
+  `fail(code, message, fix)` with a fix an agent can act on. One that waits for other computers for many seconds is `slow`: it runs without the
+  write lock and stores with `ctx.save`.
 - What agents must know about a feature that only some sites need goes into a topic of the guide: one file in `src/mcp/guide/` and one line in
   its `index.ts`. Agents read all of the main guide (`src/mcp/skill.ts`) each time, so it only names the topic where the matter comes up.
 - Interface text goes through `src/i18n/locales/*.json`, that of signing in, invitations and the setup page through `src/i18n/access/*.json`;
@@ -45,7 +46,8 @@ machine. To run the same yourself:
 - **Admin in a browser:** `npm run build`, then `npm run e2e:admin -- <full path of a folder for the screenshots>`. It takes the Chromium
   of Playwright; for another Chrome set `CHROME_PATH` to its program. After a change to a text editor or a dialog, run the steps of the
   article editor in WebKit too, the engine of Safari: `npx playwright-core install webkit` once, then
-  `npm run e2e:admin -- <full path of another folder> webkit`.
+  `npm run e2e:admin -- <full path of another folder> webkit`. The git host takes WebKit from the ready image of Playwright, in the version of
+  the installed `playwright-core`: whoever raises that version raises it at the root and in `admin/`.
 - **Each way to install:** start a Keelzen that has no data yet. In a second terminal run
   `npm run smoke -- http://localhost:8080 --setup-key <key>` with the key from the address that the start prints. It signs in to the
   admin with the same browser as above; without one it only sends the requests of the admin, which does not show a broken screen.

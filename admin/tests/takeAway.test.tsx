@@ -20,7 +20,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); env.cl
 
 const [dana, kim] = [person('Dana'), person('Kim')];
 const text = (id: string) => `<section data-kz-section="${id}" class="kz-section"><h2>${id}</h2></section>`;
-const press = async (name: string | RegExp) => fireEvent.click((await screen.findAllByRole('button', { name })).at(-1)!);
+/** Once it can be pressed: not while the state after the last answer is still read. */
+const press = async (name: string | RegExp) => fireEvent.click(await waitFor(() => { const button = screen.getAllByRole<HTMLButtonElement>('button', { name }).at(-1)!; expect(button.disabled).toBe(false); return button; }));
 /** An entry of the menu of a section or a page. */
 const pick = async (of: string, what: string) => { await press(`More for “${of}”`); await press(what); };
 /** What the open question says, and the answer to it. The panel of changes, below it, is a dialog too. */
@@ -47,14 +48,14 @@ describe('the way back in a message', () => {
     const id = await add();
     await env.ok('pages.update', { id: 'prices', sections: [id] }, kim);
     await press('Undo');
-    expect(await asked()).toBe('“New section” is also used here by now: Prices. After the undo it is missing there.');
+    expect(await asked()).toBe('“New section” is also used here by now: Prices. It will be missing there.');
     const both = [[...HOME, id], [id]];
     expect(await on('home', 'prices')).toEqual(both);
     await answer('Cancel');
     expect(await on('home', 'prices')).toEqual(both);
     await press('Undo');
     await answer('Undo anyway');
-    await screen.findByText('Undone');
+    await screen.findByText('Undone.');
     expect(await on('home', 'prices')).toEqual([HOME, []]);
   });
 
@@ -62,7 +63,7 @@ describe('the way back in a message', () => {
     await editor();
     await add();
     await press('Undo');
-    await screen.findByText('Undone');
+    await screen.findByText('Undone.');
     expect([screen.queryByRole('dialog'), screen.queryByRole('button', { name: 'Undo' }), await on('home')]).toEqual([null, null, [HOME]]);
   });
 
@@ -73,7 +74,7 @@ describe('the way back in a message', () => {
     await screen.findByText('“offer” is deleted.');
     await env.ok('pages.update', { id: 'team', title: 'Our team' }, dana);
     await press('Undo');
-    await screen.findByText('Undone');
+    await screen.findByText('Undone.');
     expect([await on('home'), (await env.ok('pages.get', { id: 'team' })).title]).toEqual([[HOME], 'Our team']);
   });
 
@@ -87,6 +88,23 @@ describe('the way back in a message', () => {
     await press('Undo');
     await screen.findByText(/^Kim changed this while you were looking, so nothing was undone\./);
     expect([await on('home'), (await env.ok('sections.get', { id: 'offer' })).html, (await env.ok('pages.get', { id: 'team' })).title]).toEqual([[HOME], expect.stringContaining('By Kim'), 'Our team']);
+  });
+
+  it('has the website read once for it, and also when somebody was in the way', async () => {
+    const { sent } = await editor(), reads = () => ['publish.pending', 'site.get', 'types.list'].map((x) => sent(x).length);
+    const undo = async (says: string | RegExp) => {
+      const before = reads();
+      await press('Undo');
+      await screen.findByText(says);
+      await waitFor(() => expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'Add section' }).at(-1)!.disabled).toBe(false));
+      return reads().map((n, i) => n - before[i]!);
+    };
+    await add();
+    expect(await undo('Undone.')).toEqual([1, 1, 1]);
+    const id = await add();
+    await env.ok('sections.update', { id, html: text(id).replace('<h2>', '<h2>By Kim ') }, kim);
+    // Nothing of the website is another by this, only the list of what changed.
+    expect(await undo(/^Kim changed this while you were looking/)).toEqual([1, 0, 0]);
   });
 
   it('is not there when somebody else had done it already', async () => {
@@ -108,7 +126,7 @@ describe('taking something back that stands on another page too', () => {
   /** The arrows in the list of all changes, the latest first. */
   const arrows = () => screen.findAllByRole('button', { name: /^Undo: / });
   const history = async () => { await open(env, <History />, { route: 'history/changes' }); await arrows(); return async () => { fireEvent.click((await arrows())[0]!); }; };
-  const hides = '“offer” will be hidden on these pages too: Prices.', comes = '“offer” was deleted since. It comes back on these pages too: Prices.';
+  const hides = '“offer” will be hidden on these pages too: Prices.';
   beforeEach(async () => { await env.ok('pages.update', { id: 'prices', sections: ['offer'] }, kim); });
 
   it.each<[string, () => Promise<() => Promise<unknown>>]>([
@@ -152,26 +170,19 @@ describe('taking something back that stands on another page too', () => {
     await pick('welcome', 'Show');
     await screen.findByText('“welcome” shows again.');
     await press('Undo');
-    await screen.findByText('Undone');
+    await screen.findByText('Undone.');
     expect([screen.queryByRole('dialog'), await isHidden('welcome')]).toEqual([null, true]);
   });
 
   it.each<[string, () => Promise<() => Promise<unknown>>]>([
     ['the message', async () => { await editor(); await pick('offer', 'Take off this page only'); await screen.findByText('“offer” is off this page.'); return () => press('Undo'); }],
-    ['the history', async () => { await env.ok('pages.update', { id: 'home', sections: ['home-hero', 'welcome'] }, dana); return history(); }],
-  ])('names the page to which a section comes back that somebody deleted since: %s', async (_name, begin) => {
+    ['the history', async () => { await env.ok('pages.update', { id: 'home', sections: ['home-hero', 'welcome'] }, dana); const look = await history(); return async () => { await look(); await answer('Undo'); }; }],
+  ])('brings a section that somebody deleted since back to the page alone that it was taken off, and asks nothing: %s', async (_name, begin) => {
     const undo = await begin();
-    const both = [['home-hero', 'welcome'], []];
     await env.ok('sections.delete', { id: 'offer' }, kim);
     await undo();
-    await (await question()).findByText(comes);
-    expect(await on('home', 'prices')).toEqual(both);
-    await answer('Cancel');
-    expect(await on('home', 'prices')).toEqual(both);
-    await undo();
-    await answer('Undo anyway');
     await screen.findByText(/^Undone/);
-    expect(await on('home', 'prices')).toEqual([HOME, ['offer']]);
+    expect([questions().length, await on('home', 'prices')]).toEqual([0, [HOME, []]]);
   });
 
   it('never says that it was undone when nothing changed', async () => {
@@ -202,7 +213,7 @@ describe('the logo that a script draws', () => {
     cleanup();
     await open(env, <ChangesPanel onClose={() => {}} />);
     await press('Undo: Script');
-    expect(await asked()).toBe('“Script” is also used here by now: Logo. After the undo it is missing there.');
+    expect(await asked()).toBe('“Script” is also used here by now: Logo. It will be missing there.');
     await answer('Cancel');
     expect(await drawn()).toEqual([1, 'rose-logo']);
   });
@@ -235,12 +246,13 @@ describe('the question before something goes', () => {
     await screen.findByRole('button', { name: 'More for “Prices”' });
     await env.ok('pages.create', { id: 'nails', slug: 'nails', title: 'Nails', parent: 'prices' }, kim);
     await env.ok('menus.set', { name: 'main', items: [{ label: 'Prices', href: '/prices' }] }, kim);
+    await env.ok('redirects.set', { from: '/old-prices', to: '/prices' }, kim);
     await pick('Prices', 'Delete');
-    expect(await asked()).toBe('Delete the page “Prices”? These link to it, or lie below it and get another address: Nails and Menu: At the top.');
+    expect(await asked()).toBe('Delete the page “Prices”? These link to it, or lie below it and get another address: Nails, Menu: At the top, and Redirect: /old-prices.');
     await answer('Delete');
     await screen.findByText('“Prices” is deleted.');
     await press('Undo');
-    await screen.findByText('Undone');
+    await screen.findByText('Undone.');
     expect((await env.ok('pages.get', { id: 'nails' })).path).toBe('/prices/nails');
   });
 

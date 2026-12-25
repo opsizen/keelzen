@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { KzError, type Result } from '../core/errors.js';
 import { hasScope, type Actor, type Scope } from '../core/instance.js';
+import { withoutPasswords } from '../core/net.js';
 import type { Platform } from '../core/platform.js';
 import { checkSeen, type Pending } from '../core/publish.js';
 import { newStep, type Site } from '../core/site.js';
@@ -14,12 +15,16 @@ export interface Ctx {
   siteSlug?: string;
   /** Request origin ("https://example.com") for absolute URLs in answers. */
   origin?: string;
-  /** Set for the commands of a batch: the steps of all of them so far, and the list whose review publish.pending found up to date. */
-  batch?: { steps: string[]; seen?: Pending };
+  /** Set for the commands of a batch: the steps of all of them so far, the list whose review publish.pending found up to date, and the patches of the settings of which the caller knows what goes with them (ifUnchanged). */
+  batch?: { steps: string[]; seen?: Pending; patches?: Record<string, unknown>[] };
 }
 export interface RunCtx extends Ctx {
   /** Present for site commands. */
   site: Site;
+}
+export interface SlowCtx extends RunCtx {
+  /** What `fn` stores is one transaction under the write lock. All of them are one step of the history. */
+  save<T>(fn: () => T): Promise<T>;
 }
 
 export interface Command<S extends z.ZodType = z.ZodType> {
@@ -37,6 +42,16 @@ export interface Command<S extends z.ZodType = z.ZodType> {
    * (the CLI beside a server), and an error stores nothing.
    */
   atomic?: boolean;
+  /**
+   * run() waits for other computers for many seconds, and nobody who saves something meanwhile should wait with it. So it runs without the write lock and
+   * stores only with ctx.save (SlowCtx). Not in a batch, which holds the lock.
+   */
+  slow?: boolean;
+  /**
+   * For writes: what takes seconds and stores nothing, so nobody who saves something meanwhile should wait with it. It comes before the write lock, but for a
+   * batch, which holds it. run() makes sure of it: somebody may have saved something since, and an error is told only there.
+   */
+  before?(ctx: RunCtx, input: z.infer<S>): Promise<unknown>;
   /** Instance commands do not need a site (site.create, site.list, tokens.*). */
   instance?: boolean;
   /**
@@ -77,23 +92,27 @@ function inputError(e: z.ZodError, cmd: Command): KzError {
     e.issues.slice(0, 8).map((x) => { const { code, maximum: max, minimum: min, format } = x as { code: string; maximum?: number; minimum?: number; format?: string }; return { field: x.path.join('.'), message: x.message, code, ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}), ...(format ? { format } : {}) }; }));
 }
 
-/** Short summary of command input for the journal, which every key may read: without secrets and without the code of a script. */
-export function summarize(v: unknown, depth = 0): unknown {
-  if (typeof v === 'string') return v.length > 200 ? v.slice(0, 200) + `…(${v.length} chars)` : v;
-  if (Array.isArray(v)) return depth > 3 ? `[${v.length} items]` : v.slice(0, 20).map((x) => summarize(x, depth + 1));
+/** A text of the field `name` without the password that somebody has typed into an address, or with a colon behind the name of the user. */
+const told = (name: string, text: string): string => (name === 'user' ? text.replace(/:[^]*$/, ':…') : withoutPasswords(text, /^(?:url|file|list|skip)$/.test(name) || undefined));
+/** Short summary of command input for the journal, which every key may read: without secrets, also those in an address, and without the code of a script. */
+export function summarize(v: unknown, depth = 0, name = ''): unknown {
+  if (typeof v === 'string') { const s = told(name, v.slice(0, 2000)); return v.length > 200 ? s.slice(0, 200) + `…(${v.length} chars)` : s; }
+  if (Array.isArray(v)) return depth > 3 ? `[${v.length} items]` : v.slice(0, 20).map((x) => summarize(x, depth + 1, name));
   if (v && typeof v === 'object') {
     if (depth > 3) return '{…}';
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = /token|secret|password|base64|data|^code$/i.test(k) && typeof x === 'string' ? `[${x.length} chars]` : summarize(x, depth + 1);
+    for (const [k, x] of Object.entries(v)) out[k] = /token|secret|password|base64|data|^(?:code|key)$/i.test(k) && typeof x === 'string' ? `[${x.length} chars]` : summarize(x, depth + 1, k);
     return out;
   }
   return v;
 }
 
-/** The stored summary as it is read. Older releases kept the beginning of a script there. */
+/** The stored summary as it is read. Older releases kept the beginning of a script there, and the passwords in addresses. */
 export function journalArgs(command: string, args: string): unknown {
+  const all = (x: unknown, name = ''): unknown => (typeof x === 'string' ? told(name, x) : Array.isArray(x) ? x.map((y) => all(y, name)) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, all(y, k)])) : x);
   let v: unknown;
-  try { v = JSON.parse(args); } catch { return args; }
+  // One that was too long is cut off and no JSON: each of its texts may be an address.
+  try { v = all(JSON.parse(args)); } catch { return args.replace(/(?<=")(?:[^"\\]|\\.)+/g, (x) => withoutPasswords(x, true)); }
   const code = command === 'scripts.set' ? (v as { code?: unknown }).code : undefined;
   return typeof code === 'string' && !/^\[\d+ chars\]$/.test(code) ? { ...(v as object), code: `[${/…\((\d+) chars\)$/.exec(code)?.[1] ?? code.length} chars]` } : v;
 }
@@ -132,13 +151,12 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
   if (!parsed.success) return failed(inputError(parsed.error, cmd));
   const run = async (): Promise<Result> => {
     let res: Result;
-    const outer = site?.step;
-    if (cmd.write && site) {
-      site.step = newStep(ctx.actor);
-      ctx.batch?.steps.push(site.step.id);
-    }
+    const outer = site?.step, step = cmd.write && site ? newStep(ctx.actor) : undefined, held = step && !cmd.slow;
+    if (step) ctx.batch?.steps.push(step.id);
+    if (held) site!.step = step;
     try {
-      const go = () => cmd.run({ ...ctx, site: site! }, parsed.data);
+      const save: SlowCtx['save'] = (fn) => ctx.platform.withLock(site!.slug, async () => site!.marked(step!, () => site!.db.transaction(fn)));
+      const go = () => cmd.run({ ...ctx, site: site!, ...(cmd.slow ? { save } : {}) }, parsed.data);
       res = { ok: true, data: await (cmd.atomic && site ? site.db.transaction(go) : go()) };
     } catch (e: any) {
       if (e instanceof KzError) res = failed(e);
@@ -148,7 +166,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
         res = failed(new KzError('internal', `Internal error in ${cmd.name}: ${String(e?.message ?? e).slice(0, 300)}`, 'Try again; if it persists, report it with this message.'));
       }
     } finally {
-      if (cmd.write && site) site.step = outer;
+      if (held) site!.step = outer;
     }
     const ops = cmd.name === 'batch' ? (parsed.data as { ops: { cmd: string }[] }).ops.map((op) => op.cmd) : undefined;
     // A batch that only reads is no write, like the one that asks what a delete would take from others.
@@ -162,7 +180,8 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
     }
     return res;
   };
-  return cmd.write && site && !locked ? ctx.platform.withLock(site.slug, run) : run();
+  if (cmd.before && site && !locked) await cmd.before({ ...ctx, site }, parsed.data).catch(() => undefined);
+  return cmd.write && site && !locked && !cmd.slow ? ctx.platform.withLock(site.slug, run) : run();
 }
 
 const named = o({ entity: z.string(), id: z.string(), title: z.string().optional() });
@@ -177,7 +196,7 @@ define({
       records: z.array(z.string().regex(/^[a-z]+:./s)).max(5000).describe('"<entity>:<entityId>" as in revisions.list, like "section:home-hero", or one of the settings, like "settings:business.hours"'),
       live: z.number().int().positive().nullable().optional().describe('live of publish.pending'),
       undoes: z.array(z.number().int().positive()).max(5000).optional().describe('Every revision that ops take back'),
-      patches: z.array(z.record(z.string(), z.unknown())).max(100).optional().describe('Every patch that ops send to site.update, checked like undoes: a language that goes off is named with its pages and entries'),
+      patches: z.array(z.record(z.string(), z.unknown())).max(100).optional().describe('Every patch that ops send to site.update, checked like undoes: a language that goes is named by all that is written in it'),
       goes: z.array(z.string().regex(/^(section|page|entry|media|component|form|type|menu|script|font|redirect):./s)).max(5000).optional().describe('Every record that ops delete or hide, like "media:photos/door.jpg", checked like undoes'),
       uses: z.array(named.extend({ type: z.string().optional(), section: z.string().optional(), gone: named, as: z.enum(['hidden', 'back']).optional() })).max(5000).optional().describe('What may change with them: uses of the error, or of revisions.get'),
     }).optional(),
@@ -187,11 +206,12 @@ define({
     for (const op of input.ops) {
       const child = getCommand(op.cmd);
       if (child?.name === 'batch') throw new KzError('batch_nested', 'Batches cannot be nested.', 'Put all commands in one ops array.', 'ops');
+      if (child?.slow) throw new KzError('batch_slow', `${child.name} takes too long for a batch, which nobody can save beside.`, 'Call it by itself.', 'ops');
       if (child && !hasScope(ctx.actor.scopes, child.scope)) throw new KzError('forbidden', `${child.name} needs scope "${child.scope}".`, ctx.actor.app || ctx.actor.session ? widerScope(ctx.actor, child.scope) : `Use a token with scope "${child.scope}" for the whole batch.`, 'ops');
     }
     if (input.ifUnchanged) checkSeen(ctx.site, ctx.actor, input.ifUnchanged);
     const results: ({ cmd: string } & Result)[] = [];
-    const batch = { steps: [] };
+    const batch = { steps: [], patches: input.ifUnchanged?.patches };
     for (const op of input.ops) {
       const r = await executeInternal({ ...ctx, siteSlug: ctx.site.slug, batch }, op.cmd, op.input, true);
       results.push({ cmd: op.cmd, ...r });

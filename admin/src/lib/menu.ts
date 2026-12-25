@@ -1,6 +1,9 @@
 // A menu as a list of rows, the way somebody moves its items: a row is an item, or a sub-item of the item above it. The site draws two levels;
 // what an assistant wrote deeper stays with its sub-item (`more`).
-import type { MenuItem, PageSummary } from '../screens/shared';
+import { menuLinks, UrlTable, type Shared } from '../../../src/core/urls';
+import { otherTexts, pick } from '../../../src/i18n';
+import type { Localized, MenuItem, PageSummary } from '../screens/shared';
+import type { SiteSettings } from './session';
 
 export interface Row { id: number; label: string; href: string; depth: 0 | 1; more?: MenuItem[] }
 let count = 0;
@@ -49,13 +52,32 @@ export function step(rows: Row[], id: number, way: Way): Row[] {
 }
 export const removeRow = (rows: Row[], id: number): Row[] => { const i = rows.findIndex((r) => r.id === id); return [...rows.slice(0, i), ...rows.slice(endOf(rows, i))]; };
 
-/** The menu of another language as a beginning: where a page is translated, with its title and address in this language. */
-export function inLanguage(items: MenuItem[], pages: Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'>[], locale: string): MenuItem[] {
-  return items.map((it) => {
-    const from = pages.find((p) => p.path && p.path === it.href);
-    const to = from && pages.find((p) => p.group === from.group && p.locale === locale && p.path);
-    return { label: to ? to.title.slice(0, 80) : it.label, ...(it.href ? { href: to ? to.path! : it.href } : {}), ...(it.children ? { children: inLanguage(it.children, pages, locale) } : {}) };
+type Linked = Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'> & { kind?: 'page' | 'item' };
+type Main = Pick<SiteSettings, 'defaultLocale' | 'primaryDomain'>;
+/** The addresses of the site, made of what one can link to (useTargets). */
+function tableOf(pages: Linked[], { defaultLocale, primaryDomain }: Main): UrlTable {
+  const table = new UrlTable(defaultLocale, false, undefined, primaryDomain);
+  for (const { path, title, locale, group, kind } of pages) if (path) table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
+  return table;
+}
+/** Where a link that all languages share leads on a page in `locale`, by the rule of the site (UrlTable.targetIn), as the admin writes addresses. */
+function linkIn(table: UrlTable, href: string, locale: string, shared: Shared): string {
+  const to = table.targetIn(href, locale, shared);
+  return to ? to.start + to.route.path + to.rest : href;
+}
+/** The menu of another language as a beginning, with the links that the site shows there: one that leads to a translation gets the title of that page. */
+export function inLanguage(items: MenuItem[], pages: Linked[], main: Main, locale: string): MenuItem[] {
+  const table = tableOf(pages, main), several = table.inSeveral(menuLinks(items));
+  const begin = (list: MenuItem[]): MenuItem[] => list.map((it) => {
+    const href = it.href && linkIn(table, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) : undefined;
+    return { label: to ? to.title.slice(0, 80) : it.label, ...(href ? { href } : {}), ...(it.children ? { children: begin(it.children) } : {}) };
   });
+  return begin(items);
+}
+/** The button that the site has at its top, as pages in `locale` show it. */
+export function topButton(settings: SiteSettings, pages: Linked[], locale: string): { label: string; href: string } | undefined {
+  const cta = (settings.header as { cta?: { label?: Localized; href?: string } } | undefined)?.cta, label = pick(cta?.label, locale, settings);
+  return label && cta?.href ? { label, href: linkIn(tableOf(pages, settings), cta.href, locale, { texts: otherTexts(cta.label, label, settings) }) } : undefined;
 }
 
 /** The menus that the site shows at the top and at the foot of every page. */

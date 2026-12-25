@@ -6,10 +6,10 @@
 //   anything else    handed back to the assets binding, which answers with 404.html (not_found_handling: 404-page)
 // Bundled by esbuild into one ES module. Keep it light: the free plan allows 10 ms CPU per request.
 import { KzError } from '../../core/errors.js';
-import { forVisitors, pageSent, validateSubmission, visitorLocale, type ResolvedForm } from '../../core/forms.js';
+import { failureText, forVisitors, pageSent, validateSubmission, visitorLocale, type ResolvedForm } from '../../core/forms.js';
 import { parseLeadBody } from '../../core/lead-body.js';
 import { leadEmail, resendMailer, webhookMailer, type MailMessage, type Mailer } from '../../core/notify.js';
-import { t, textLocale } from '../../i18n/index.js';
+import { onPage as t, textLocale } from '../../i18n/index.js';
 import { FORMS_GLOBAL, isoInZone, type FormsFile, type NotifyVar } from './shared.js';
 
 // ---- minimal Workers types (no @cloudflare/workers-types dependency) ----
@@ -170,6 +170,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
   const wantsJson = (req.headers.get('accept') ?? '').includes('application/json');
   let body: Record<string, unknown> = {};
   let locale = 'en';
+  let failure = t(locale, 'form.error');
   try {
     body = await readBody(req);
     const forms = loadForms(deps);
@@ -185,6 +186,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
     // Honeypot filled: pretend success, store nothing.
     if (typeof body._kz_hp === 'string' && body._kz_hp.trim()) return backTo(null);
     const def = forms.byId.get(formId);
+    failure = failureText(def, locale, file.site, file.site.phone);
     if (!def) throw new KzError('lead_unknown_form', t(locale, 'lead.unknown_form'), 'Check the form id in <kz-form name="…">.', '_form');
     const now = deps.now?.() ?? new Date();
     let v: ReturnType<typeof validateSubmission>;
@@ -209,7 +211,7 @@ async function handleLead(req: Request, env: Env, ctx: ExecCtx, deps: Deps): Pro
     if (Math.random() < 0.02) ctx.waitUntil(env.DB.prepare('DELETE FROM rate_limits WHERE until < ?1').bind(now.getTime()).run().catch(() => undefined));
     return backTo(id);
   } catch (e) {
-    const err = e instanceof KzError ? e : new KzError('internal', t(locale, 'form.error'), 'Retry; check Workers logs if it persists.');
+    const err = e instanceof KzError ? e : new KzError('internal', failure, 'Retry; check Workers logs if it persists.');
     if (!(e instanceof KzError)) console.error('lead failed', String((e as Error)?.stack ?? e));
     const status = err.code === 'rate_limited' ? 429 : err.code === 'too_large' ? 413 : err.code === 'internal' || err.code === 'forms_missing' ? 500 : 400;
     if (wantsJson) return json({ ok: false, error: err.toJSON() }, status);

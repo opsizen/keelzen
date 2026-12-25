@@ -19,7 +19,9 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
   [docs/people.md](docs/people.md).
 - **Edit with your own assistant**: connect ChatGPT or Claude by signing in on your site, and decide whether it may publish:
   [docs/assistants.md](docs/assistants.md).
-- **A blog** with categories, authors, paged lists, an RSS feed and structured data, set up with one command: [docs/blog.md](docs/blog.md).
+- **A blog** with categories, authors, paged lists, a search, an RSS feed and structured data, set up with one command: [docs/blog.md](docs/blog.md).
+- **A blog on WordPress moves in** with its articles, pictures and addresses, and a check says whether every old address leads somewhere:
+  [docs/move-from-wordpress.md](docs/move-from-wordpress.md).
 - **Video and motion** without a script of your own: silent loops, parts that come in, scenes that follow the scroll; calm by default,
   and never in the way of people who want less motion: [docs/motion.md](docs/motion.md).
 - **A character of its own** for each site: its typeface, and small scripts that only an admin can set, as data and not as a changed
@@ -61,11 +63,11 @@ The first `npm start` builds Keelzen, then it prints an address like this one:
 http://localhost:8080/_kz/setup?key=...
 ```
 
-Open it, name your site and choose the email and password you sign in with; the page speaks the language of your browser when it is one of
-the [nine](CONTRIBUTING.md#add-a-language), else English. The next page shows your **admin key** once, so store it, and with it the address
-for AI agents and the link to the admin. Your site is at `http://localhost:8080/`. Visitors and search engines see only that it is not
-published yet, until you publish it for the first time: with **Publish** at the top of the admin, on a phone at its foot, or through an
-agent. The admin shows you the pages before that.
+Open it, name your site, choose its language and the email and password you sign in with; the page speaks the language of your browser when
+it is one of the [nine](CONTRIBUTING.md#add-a-language), else English, and your site can be in any other. The next page shows your **admin
+key** once, so store it, and with it the address for AI agents and the link to the admin. Your site is at `http://localhost:8080/`. Visitors
+and search engines see only that it is not published yet, until you publish it for the first time: with **Publish** at the top of the admin,
+on a phone at its foot, or through an agent. The admin shows you the pages before that.
 
 The key in the address keeps strangers from setting up your installation before you do. It is printed at every start until the setup is
 done. On a server, open the same address with the name of your server instead of `localhost`.
@@ -95,7 +97,7 @@ Keelzen has no settings file. It reads environment variables, and works without 
 | `KEELZEN_TRUST_PROXY` | none | IP addresses of your reverse proxies, separated by commas, or `*` for any. Only they may tell the visitor's address (`X-Forwarded-For`), which limits form posts and sign-in tries per visitor. |
 | `KEELZEN_IMAGES` | `sharp` | `none` switches off the smaller AVIF/WebP sizes of pictures. They are also off when the optional package `sharp` is not installed; the server says so at start. |
 | `KEELZEN_ANALYTICS` | `none` | `cloudflare` lets public pages load the counter that [Cloudflare Web Analytics](docs/workers.md#web-analytics) adds when your domain runs through Cloudflare. On Workers this is the default. |
-| `KEELZEN_ALLOW_PRIVATE_FETCH` | off | `1` lets media imports and webhooks reach private network addresses. Leave it off on a public host. |
+| `KEELZEN_ALLOW_PRIVATE_FETCH` | off | `1` lets the import of a blog, media imports and webhooks reach private network addresses, like those of an old website on your own computer. Leave it off on a public host. |
 | `CLOUDFLARE_API_TOKEN` | none | Only for [a static copy on Cloudflare](docs/deploy-cloudflare.md). Never stored. |
 | `CLOUDFLARE_ACCOUNT_ID` | none | Only for a static copy on Cloudflare. |
 
@@ -123,7 +125,10 @@ Many hosts set `NODE_ENV=production`. npm then leaves out the tools that build K
 ### Go live
 
 Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front of the port and let it pass on the `Host` header and
-`X-Forwarded-Proto`. Then point your domain at the server and add it in the admin: **Settings**, **Address of the website**.
+`X-Forwarded-Proto`. An nginx refuses most photos until you allow requests above 1 MB: `client_max_body_size 25m;`. Then point your domain at
+the server and add it in the admin: **Settings**, **Address of the website**. Point `www.example.com` there too, and tick **Send visitors of
+www.example.com to example.com**. When this Keelzen has several websites, add `www.example.com` as well. If your website was online before,
+the main address [stays the one that it had](docs/docker.md#go-live).
 
 ## Connect an agent
 
@@ -161,13 +166,21 @@ MCP: over HTTP (`POST /api/cmd/<name>`, list at `GET /api/commands`) and in the 
 ```sh
 npm run keelzen -- commands
 npm run keelzen -- cmd pages.list --site my-site
+npm run keelzen -- cmd pages.update id=about "title=About us" --site my-site
 ```
+
+The input of a command stands behind its name field by field, with `:=` for what is no text (`code:=410`, `patch.trailingSlash:=false`), or as
+JSON: `'{"id":"about","title":"About us"}'`. Windows PowerShell takes the double quotes out of JSON: write fields there, or put the JSON into a
+file and name it, `@input.json`.
 
 ## Blog
 
 Ask your agent: *"Set up a blog with the categories News and Guides, written by Robin Example."* One tool, `blog_setup`, makes the page
 `/blog`, the pages of articles, categories and authors, and the feed `/blog/feed.xml` in every language of the site. Then have it write an
 article and publish. How to write, translate and restyle: **[docs/blog.md](docs/blog.md)**.
+
+A blog on WordPress moves in with one command, for your agent or in the shell: **[docs/move-from-wordpress.md](docs/move-from-wordpress.md)**.
+One from another website [keeps its addresses](docs/blog.md#when-the-blog-comes-from-another-website) too.
 
 ## Admin
 
@@ -192,8 +205,8 @@ An article uses its cover. Without any of these a page shows its first picture t
 You need no HTML to change a text: a section opens as a list of its headings, paragraphs, buttons, links and pictures next to the page,
 and what you do not touch stays as it is. The second view has the HTML. Beside it you see the page with its drafts; **As a
 visitor** above it leaves them out and shows what a publish makes public. On the screen **Blog** you set up a blog, write articles with
-headings, lists, links and pictures, save them or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not save
-is not lost by accident: the admin asks before you leave a form or close a dialog. When somebody else saved the
+headings, lists, tables, links, pictures and videos, save them or publish them ([docs/blog.md](docs/blog.md)). Text you typed and did not
+save is not lost by accident: the admin asks before you leave a form or close a dialog. When somebody else saved the
 same section, page, article or settings while you were writing, the admin never replaces their version unasked. A publish takes the whole draft
 live, so the admin first lists everything else that is waiting. Only what the list shows goes live: when somebody saves something while
 you look at it, in the admin, through an agent or in the shell, nothing is published yet, and you get the fresh list with that change
@@ -289,6 +302,15 @@ the page. Agents send the same with `site.update`, and `"notFound": null` brings
 {"patch":{"notFound":{"title":{"en":"This page is gone","es":"Esta página ya no existe"},"text":{"en":"Call us, or start again from the home page."},"button":{"en":"Home"}}}}
 ```
 
+A page of your website can stand there instead, with everything that you put on it, like a search field and your newest articles. Make the
+page and choose it under **Settings**, **Pages**, **Page to show**. Every wrong address then shows it, in the language of the visitor when it
+has a translation. It has no address of its own any more, and neither search engines nor the search of the website find it. Agents name the
+page, and `null` brings the texts back:
+
+```json
+{"patch":{"notFoundPage":"not-found"}}
+```
+
 ### Take a change back
 
 **All changes** on the screen **History** lists every change of the draft, by person. The arrow on a line shows what goes away and what
@@ -357,8 +379,8 @@ docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data --restart unless
 docker logs keelzen
 ```
 
-The data is in the volume `keelzen-data`. Settings, upgrade and backup: **[docs/docker.md](docs/docker.md)**. To build the image yourself from
-a source checkout, run `npm run docker:build` and use the name `keelzen` instead of `ghcr.io/opsizen/keelzen`.
+The data is in the volume `keelzen-data`. Settings, a server with other sites, upgrade and backup: **[docs/docker.md](docs/docker.md)**. To
+build the image yourself from a source checkout, run `npm run docker:build` and use the name `keelzen` instead of `ghcr.io/opsizen/keelzen`.
 
 ## Upgrade
 
@@ -420,11 +442,14 @@ A mistake in the content needs no backup: every change and every publish is kept
 npm run keelzen -- export --site my-site --out ./out --origin https://example.com
 ```
 
-Writes HTML (with every page of a paged list), CSS, fonts, media and image variants, the feeds of the blog, `sitemap.xml`, `robots.txt`, `llms.txt`, `_redirects` and `_headers`; the output is
+Writes HTML (with every page of a paged list), CSS, fonts, media and image variants, the feeds of the blog, the file of the search, `sitemap.xml`, `robots.txt`, `llms.txt`, `_redirects` and `_headers`; the output is
 deterministic and can be served by any static host. `_kz/forms.json` holds the published form definitions (options resolved, no
 secrets) so a small Worker can accept `POST /_kz/lead` with the same parsing and validation code (`src/core/lead-body.ts`,
 `src/core/forms.ts`, `src/core/notify.ts`); without one, forms need the Keelzen server. The
-[static copy on Cloudflare](docs/deploy-cloudflare.md) ships that Worker.
+[static copy on Cloudflare](docs/deploy-cloudflare.md) ships that Worker. A static host cannot follow every redirect: the command names those,
+and why, as `redirectsLeft` ([more](docs/deploy-cloudflare.md#redirects)). On Windows and macOS addresses like `/Blog/old` and `/blog/new`
+cannot both be in the copy: the command stops, names them, and leaves the former copy as it is. A picture whose file is damaged has no
+smaller sizes: the pages show its original, and the command names it as `picturesLeft`.
 
 ## Development
 
@@ -450,9 +475,10 @@ Every push of a branch or a version tag runs all of this and tries each way to i
 The admin is a React + Vite app in `admin/`, built into `admin/dist` and served by the same server with a strict CSP. Develop it with
 `npm run dev` at the root plus `npm --prefix admin run dev` (Vite on port 5183, API proxied to port 8080).
 
-Layout: `src/core` (data model, publish, URLs, ports), `src/render` (HTML), `src/commands` (the one command registry), `src/mcp`,
-`src/http` (Hono app), `src/export`, `src/i18n`, `src/adapters/node` + `src/entry` for Node-only code, `src/adapters/workers` + `src/entry/worker.ts`
-for Cloudflare Workers, and `admin/` (admin UI). Only the Node adapter and the Node entry points may use Node APIs; `scripts/check-portable.mjs` enforces it.
+Layout: `src/core` (data model, publish, URLs, ports), `src/render` (HTML), `src/commands` (the one command registry), `src/import` (reading
+websites that move here), `src/mcp`, `src/http` (Hono app), `src/export`, `src/i18n`, `src/adapters/node` + `src/entry` for Node-only code,
+`src/adapters/workers` + `src/entry/worker.ts` for Cloudflare Workers, and `admin/` (admin UI). Only the Node adapter and the Node entry
+points may use Node APIs; `scripts/check-portable.mjs` enforces it.
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

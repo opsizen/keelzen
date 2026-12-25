@@ -98,5 +98,7 @@ What you should know:
   is open in the same browser. A browser that sends no `Sec-Fetch` headers (Safari before 16.4, or any browser when the site is opened over
   plain `http://`) does not say whether a person or a script asks, so there it can read pages of the draft too: use `https://` and a current browser.
 - In the preview `localStorage` and cookies are refused, so a script has to catch that.
+- For the same reason most players and maps of other websites stay black there. So the preview says in place of an `<iframe>` where it comes from
+  and that it shows on the published page. When you open the preview in a tab, **Show it now** opens it by itself, as visitors get it.
 - A script that you delete is gone from the pages with the next publish. A browser that has the page open keeps running it until it is
   loaded again.

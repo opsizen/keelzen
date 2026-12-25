@@ -5,6 +5,7 @@ import { NodeFetcher } from '../src/adapters/node/fetch.js';
 import { WorkersFetcher } from '../src/adapters/workers/fetch.js';
 import { fetchViaPort } from '../src/core/notifier.js';
 import { exportSite } from '../src/export/static.js';
+import { t, uiLocales } from '../src/i18n/index.js';
 import { createNodePlatform } from '../src/adapters/node/platform.js';
 import { startServer } from '../src/entry/node.js';
 import { freePort, makeEnv, UNDO_V9, type Env } from './helpers.js';
@@ -125,6 +126,34 @@ describe('submissions', () => {
     const list = await env.ok('leads.list', {});
     expect(list.total).toBe(2);
     expect(list.leads[0]).toMatchObject({ form: 'booking', status: 'new', locale: 'en', page: '/book', notify: { status: 'off' } });
+  });
+
+  it('one that could not be sent: visitors read the text of the form, else to call only where the site has a phone number', async () => {
+    const e = env = await makeEnv({ locales: uiLocales() });
+    await e.ok('forms.create', { preset: 'contact' });
+    await e.ok('forms.create', { id: 'visit', fields: [{ name: 'name', label: 'Name', required: true }], success: 'See you soon.', failure: { en: 'Please write to us.', de: 'Bitte schreiben Sie uns.' } });
+    await e.ok('sections.update', { id: 'home-hero', html: '<section data-kz-section="home-hero" class="kz-section"><h1>Demo</h1><kz-form name="contact"></kz-form><kz-form name="visit"></kz-form></section>' });
+    for (const L of uiLocales().slice(1)) await e.ok('sections.create', { page: `home-${L}`, html: '<section class="kz-section"><kz-form name="contact"></kz-form><kz-form name="visit"></kz-form></section>' });
+    const errors = async (L: string) => [...(await (await e.get(L === 'en' ? '/' : `/${L}`)).text()).matchAll(/ data-err="([^"]*)"/g)].map((m) => m[1]);
+    const own = (L: string) => (L === 'de' ? 'Bitte schreiben Sie uns.' : 'Please write to us.');
+    for (const [phone, key] of [[null, 'form.error'], ['+1 555 555 0123', 'form.error_call']] as const) {
+      await e.ok('site.update', { patch: { business: { phone } } });
+      await e.ok('publish');
+      for (const L of uiLocales()) expect(await errors(L), L).toEqual([t(L, key), own(L)]);
+    }
+
+    // The same when the page was sent and the request could not be stored, with JavaScript and without, here and in the copy on Cloudflare.
+    e.platform.site('demo').db.run('ALTER TABLE leads RENAME TO away');
+    for (const [form, L, text] of [['contact', 'ja', t('ja', 'form.error_call')], ['visit', 'de', own('de')]] as const) {
+      const body = { _form: form, _kz_locale: L, _kz_page: `/${L}`, name: 'Ann', phone: '+1 555 555 0100', message: 'Hello' };
+      const res = await post(e, body);
+      expect([res.status, (await res.json()).error]).toEqual([500, expect.objectContaining({ code: 'internal', message: text })]);
+      const page = await post(e, body, false);
+      expect([page.status, await page.text()]).toEqual([500, expect.stringMatching(new RegExp(`<html lang="${L}">.*<p>${text}</p>`))]);
+    }
+    const files = new Map<string, string>();
+    await exportSite(e.platform, 'demo', async (path, x) => { files.set(path, String(x)); });
+    expect(JSON.parse(files.get('_kz/forms.json')!)).toMatchObject({ site: { phone: '+1 555 555 0123' }, forms: [{ id: 'contact' }, { id: 'visit', failure: { en: own('en'), de: own('de') } }] });
   });
 
   it('accepts the wave-1 wire format (form, website, locale, page)', async () => {

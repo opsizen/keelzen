@@ -345,6 +345,19 @@ describe.skipIf(!chrome)('in a browser', () => {
     });
   });
 
+  it('a player without a poster shows the first moment of the film and how long it is, and does not start it', async () => {
+    await site(['<h1>Hi</h1><kz-video mp4="/media/clip.mp4" controls title="Our workshop"></kz-video>']);
+    expect((await env.ok('validate')).warnings.filter((x: any) => x.code === 'video_no_poster').map((x: any) => x.message)).toEqual([expect.stringContaining('shows the first moment')]);
+    await env.ok('publish', {});
+    await open({}, async (page, asked) => {
+      const film = page.locator('video');
+      // 2: the frame at this moment is there.
+      await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
+      expect(await film.evaluate((v: HTMLVideoElement) => [v.paused, v.currentTime < 0.1, v.duration > 0.1])).toEqual([true, true, true]);
+      expect(new Set(asked)).toEqual(new Set(['/media/clip.mp4']));
+    });
+  });
+
   it('as the ground of a section it fills it, with the button on top', async () => {
     await site(['<h1>Hi</h1>']);
     await env.ok('sections.update', { id: 's-0', html: `<section data-kz-section="s-0" class="kz-section kz-hero cover"><div class="kz-cover-bg"><kz-video ${ATTRS} alt=""></kz-video></div><div class="kz-container"><h1>Hi</h1></div></section>` });

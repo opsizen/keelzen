@@ -1,9 +1,10 @@
 // Design: colours, fonts, corners and spacing, and beside them a real page of the site that follows every change at once. Nothing is sent before
 // Save; until then every step can be taken back. Texts that are hard to read are named with a colour that repairs them. Below: the fonts and the
 // scripts of the site, and at the end the stylesheet, for whoever knows CSS.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useClash } from '../lib/clash';
 import { useSaveKey, useUnsaved } from '../lib/editing';
+import { toMarked } from '../lib/focus';
 import { useSiteFmt } from '../lib/fmt';
 import { AIR, facesOf, faultsOf, FONT_ROLES, isColour, lookCss, meet, near, PAIRS, patchOfLook, repaired, SHAPES, spaceOf, type Font, type FontRole, type Shape, type Tokens } from '../lib/look';
 import { componentName } from '../lib/own';
@@ -73,6 +74,7 @@ function Editor() {
   const [version, setVersion] = useState(0);
   const { command, bar } = useUndoBar(() => { data.reload(); setVersion((n) => n + 1); });
   const canEdit = s.can('tokens.update');
+  useLayoutEffect(() => { if (Object.keys(errs).length) toMarked(document); }, [errs]);
 
   const save = async () => {
     if (!dirty || busy || !canEdit || !now || !stored) return;
@@ -130,7 +132,7 @@ function Editor() {
         <FontFiles fonts={stored.fonts} used={FONT_ROLES.flatMap((r) => now.tokens.fonts[r]?.family ?? [])} onChange={(fonts) => data.set({ ...stored, fonts })} command={command} />
         <Scripts version={version} command={command} />
       </div>
-      <Fold title={t('design.expert')}>
+      <Fold title={t('design.expert')} start={!!errs.css}>
         <div className="box-b stack">
           <Field label={t('design.css')} hint={t('design.cssHint')} error={errs.css}><textarea className="inp mono grows" rows={10} spellCheck={false} readOnly={!s.can('theme.setCss')} value={now.css} onChange={(e) => steps.set((x) => x && { ...x, css: e.target.value }, 'css')} /></Field>
           {remarksOf({ warnings }, t).map((x) => <div key={x.text} className="note warn"><Icon name="warn" /><div>{x.text}{x.details && <Support text={x.details} />}</div></div>)}

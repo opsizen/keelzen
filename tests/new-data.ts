@@ -56,6 +56,10 @@ const newPage = async (on: On, slug: string, title: string, html: string, more =
   await on.cmd('sections.create', { id: `${slug}-text`, page: slug, html: section(`${slug}-text`, `<h1>${title}</h1>${html}`, more) });
 };
 const main = async (on: On, at: string) => /<main[^>]*>(.*)<\/main>/s.exec(await page(on, at))![1]!;
+/** The same of the draft, for `older`: the oldest releases go back to an earlier version on the way, and show visitors that one. */
+const drafted = async (on: On, path: string): Promise<string> => (await on.cmd('preview.render', { path })).html;
+/** The text of an article. The releases before 1.0.6 show less around it, and guess how wide the first picture in it is. */
+const textOf = async (on: On, at: string) => /<div class="kz-prose">(.*?)<div class="kz-cluster[^"]* kz-more">/s.exec(await main(on, at))![1]!.replace(/ sizes="[^"]*"/g, '');
 
 let visitors = 0;
 /** A visitor with a connection of their own books a time a week from now. */
@@ -195,7 +199,7 @@ export const NEW: NewThing[] = [
     },
     read: async (on) => {
       const texts = [(await on.cmd('sections.get', { id: 'films-text' })).html, (await on.cmd('components.get', { name: 'film' })).html, (await on.cmd('entries.get', { id: 'article-a-film' })).fields.body];
-      const pages = await Promise.all(['/films', '/blog/a-film'].map((at) => main(on, at)));
+      const pages = [await main(on, '/films'), await textOf(on, '/blog/a-film')];
       for (const x of texts) expect(x).toContain('<kz-video mp4=');
       expect(pages.map((x) => x.match(/<source src="[^"]*clip\.mp4/g)?.length)).toEqual([2, 1]);
       return [texts, pages];
@@ -354,10 +358,146 @@ export const NEW: NewThing[] = [
       await on.cmd('auth.apps.revoke', { id: (await apps()).find((id) => !others.includes(id)) });
     },
     read: async (on) => {
-      const { revisions } = await on.cmd('revisions.list', { since: on.kept.version, limit: 200 });
+      const revisions: any[] = [];
+      for (let next: number | null | undefined; next !== null;) {
+        const r = await on.cmd('revisions.list', { since: on.kept.version, limit: 200, ...(next ? { before: next } : {}) });
+        revisions.push(...r.revisions);
+        next = r.next ?? null;
+      }
       const first = revisions.slice(-2).map((r: any) => [r.entity, r.entityId, r.by.kind, r.by.name, r.by.for?.name]);
       expect(first).toEqual([['font', 'brand-sans', 'app', 'Example Assistant', 'admin'], ['page', 'by-the-app', 'app', 'Example Assistant', 'admin']]);
       return revisions.slice(-2);
     },
+  },
+  {
+    since: '1.0.6', what: 'an entry with an address of its own',
+    make: async (on) => {
+      await on.cmd('types.set', { id: 'guide', def: { name: 'Guide', url: '/guides/{slug}', fields: [{ name: 'text', label: 'Text', type: 'richtext' }] } });
+      await on.cmd('entries.create', { type: 'guide', title: 'First steps', path: '/old/ガイド/first-steps/', fields: { text: '<p>Begin here.</p>' }, seo: { title: 'Begin' } });
+      await on.cmd('entries.create', { type: 'guide', title: 'In the papers', path: '/media/our-story', fields: { text: '<p>They came by.</p>' } });
+    },
+    read: async (on) => {
+      const [{ path, slug, title, seo }] = [await on.cmd('entries.get', { id: 'guide-first-steps' })];
+      expect([path, seo]).toEqual(['/old/ガイド/first-steps', { title: 'Begin' }]);
+      return [path, slug, title, await main(on, encodeURI(path)), await main(on, '/media/our-story')];
+    },
+    older: async (on) => {
+      expect(await drafted(on, '/guides/first-steps')).toContain('First steps');
+      expect(await drafted(on, '/guides/in-the-papers')).toContain('In the papers');
+      await page(on, '/media/our-story', 404);
+      await on.cmd('seo.set', { entry: 'guide-first-steps', patch: { description: 'By the older release' } });
+    },
+  },
+  {
+    since: '1.0.6', what: 'redirects of a folder and of a short address, and what is gone for good',
+    make: async (on) => { for (const r of [{ from: '/shop/*', to: '/blog/*' }, { from: '/?p=14907', to: '/about' }, { from: '/blog/?p=14907', to: '/about' }, { from: '/api/clients', to: '/about' }, { from: '/summer-sale', code: 410 }]) await on.cmd('redirects.set', r); },
+    read: async (on) => {
+      for (const [at, status] of [['/shop/x', 301], ['/?p=14907', 301], ['/blog?p=14907', 301], ['/api/clients', 301], ['/summer-sale', 410]] as const) await page(on, at, status);
+      return (await on.cmd('redirects.list')).redirects;
+    },
+    older: async (on) => { await page(on, '/shop/x', 404); for (const at of ['/?p=14907', '/blog?p=14907']) await page(on, at); },
+  },
+  {
+    since: '1.0.6', what: 'the code that shows a search engine whose website it is',
+    make: (on) => on.cmd('site.update', { patch: { seo: { verification: { google: 'AbC_12-3xyz=' } } } }),
+    read: async (on) => { expect(await page(on, '/')).toContain('<meta name="google-site-verification" content="AbC_12-3xyz=">'); return (await on.cmd('site.get')).settings.seo; },
+  },
+  {
+    since: '1.0.6', what: 'an article that leads on: its contents, those beside it and related to it, the minutes, tags, the start of its text on its card, and a category below another with the number of its articles',
+    make: async (on) => {
+      await on.cmd('blog.setup', { categories: ['Garden', 'Pots'], tags: ['Spring'] });
+      await on.cmd('entries.update', { id: 'category-pots', fields: { parent: 'garden' } });
+      const body = ['Soil', 'Water', 'Light'].map((h) => `<h2>${h}</h2><p>${'Some words. '.repeat(100)}</p>`).join('');
+      await on.cmd('entries.create', { type: 'article', title: 'Pots in spring', date: '2026-01-02', fields: { body, categories: ['pots'] } });
+      await on.cmd('entries.update', { id: 'article-pots-in-spring', fields: { tags: ['spring'] } });
+      const list = '<p>Articles: <kz-field name="count"></kz-field></p><kz-slot name="list" of="article" where="slug=pots-in-spring,first-article" sort="given"></kz-slot>';
+      await on.cmd('components.set', { name: 'blog-category', html: `${(await on.cmd('components.get', { name: 'blog-category' })).html}${list}` });
+    },
+    read: async (on) => {
+      const { html } = await on.cmd('components.get', { name: 'blog-article' }), shown = await main(on, '/blog/pots-in-spring');
+      for (const x of ['<kz-slot name="toc" of="body" float', '<kz-slot name="previous">', '<kz-slot name="next">', '<kz-field name="minutes">', '<kz-field name="updated">']) expect(html).toContain(x);
+      for (const x of ['>Garden</a>', '<a href="#water">', 'class="kz-turn"', 'Related articles', '3 min read']) expect(shown).toContain(x);
+      expect(await main(on, '/blog/tag/spring')).toContain('Pots in spring');
+      expect(await main(on, '/blog')).toContain('<p>Some words. Some words.');
+      expect((await main(on, '/blog/category/garden')).replace(/<[^>]*>/g, ' ')).toMatch(/Articles: 1 .*Pots in spring.*First article/s);
+      const { updatedAt, textAt } = await on.cmd('entries.get', { id: 'article-pots-in-spring' });
+      expect(Date.parse(textAt)).toBeLessThan(Date.parse(updatedAt));
+      return [html, shown, textAt, (await on.cmd('entries.get', { id: 'category-pots' })).fields, (await on.cmd('types.list')).types.find((x: any) => x.id === 'article').fields];
+    },
+    older: async (on) => {
+      const shown = await drafted(on, '/blog/pots-in-spring');
+      expect(shown).toContain('<h2>Water</h2>');
+      expect(shown).not.toMatch(/kz-toc|kz-turn|min read/);
+      expect(await drafted(on, '/blog/category/garden')).toContain('Articles: ');
+      expect(await drafted(on, '/blog')).not.toContain('Some words.');
+      await on.cmd('components.set', { name: 'blog-article', html: `${(await on.cmd('components.get', { name: 'blog-article' })).html}<p>The end</p>` });
+      await on.cmd('entries.update', { id: 'category-pots', fields: { summary: 'Everything in pots.' } });
+    },
+  },
+  {
+    since: '1.0.6', what: 'a search on a page and in the header, and a page for wrong addresses',
+    make: async (on) => {
+      await newPage(on, 'find', 'Find', '<kz-slot name="search"></kz-slot><p>Or ask us.</p>');
+      await newPage(on, 'lost', 'This page is gone', '<kz-slot name="search" results="/find" label="Look again"></kz-slot><p>Or start again.</p>');
+      await on.cmd('site.update', { patch: { header: { search: '/find' }, notFoundPage: 'lost' } });
+    },
+    read: async (on) => {
+      const texts = await Promise.all(['find-text', 'lost-text'].map(async (id) => (await on.cmd('sections.get', { id })).html));
+      expect(texts[0]).toContain('<kz-slot name="search"></kz-slot><p>');
+      expect(await page(on, /data-kz-search="([^"]+)"/.exec(await main(on, '/find'))![1]!)).toContain('Or ask us.');
+      const lost = await page(on, '/nowhere', 404);
+      expect([await page(on, '/'), lost].map((x) => x.split('<form class="kz-search-form" role="search" action="/find"').length - 1)).toEqual([1, 2]);
+      expect(lost).toContain('Or start again.');
+      return texts;
+    },
+    older: async (on) => {
+      expect(await drafted(on, '/find')).toMatch(/<h1>Find<\/h1><span[^>]*><\/span><p>Or ask us\.<\/p>/);
+      expect(await drafted(on, '/nowhere')).not.toContain('Or start again.');
+      expect(await drafted(on, '/lost')).toContain('Or start again.');
+      await on.cmd('sections.patch', { id: 'find-text', ops: [{ op: 'setText', path: '0.0', text: 'Find it' }] });
+    },
+  },
+  {
+    since: '1.0.6', what: 'a blog that moved in from WordPress, and what the next run of the import knows of it',
+    make: async (on) => {
+      // Nobody answers there: everything is in the file.
+      const old = 'http://127.0.0.1:1', file = {
+        index: { name: 'Slow Rides', home: old, language: 'en-GB' }, users: [{ id: 1, name: 'Mia Holt', slug: 'mia', link: `${old}/author/mia` }], categories: [{ id: 2, name: 'Rides', slug: 'rides', link: `${old}/topics/rides` }],
+        posts: [{
+          id: 7, slug: 'over-the-pass', link: `${old}/blog/over-the-pass`, title: 'Over the pass', author: 1, categories: [2], date_gmt: '2019-05-04T10:00:00', modified_gmt: '2020-06-07T08:09:10',
+          content: '<h1>The way up</h1><table><tr><td>Metres</td><td>900</td></tr></table><p>Up again.</p><iframe src="https://www.google.com/maps/embed?pb=1"></iframe>',
+        }],
+      };
+      const { upload } = await on.cmd('media.uploadChunk', { index: 0, data: Buffer.from(JSON.stringify(file)).toString('base64') });
+      for (let next: any = { cmd: 'import.wordpress', input: { source: { file: upload } } }; next.cmd === 'import.wordpress';) next = (await on.cmd(next.cmd, next.input)).next;
+    },
+    read: async (on) => {
+      const { path, updatedAt, fields } = await on.cmd('entries.get', { id: 'article-over-the-pass' });
+      expect([path, updatedAt]).toEqual(['/blog/over-the-pass', '2020-06-07T08:09:10.000Z']);
+      expect(await on.cmd('import.wordpress', { source: { file: '127.0.0.1:1' }, step: 'articles' })).toMatchObject({ made: 0, same: 1 });
+      expect(await on.cmd('import.wordpress', { source: { file: '127.0.0.1:1' }, step: 'report' })).toMatchObject({ left: { map: 1 } });
+      await page(on, '/?p=7', 301);
+      return [fields, await textOf(on, path), await main(on, '/topics/rides')];
+    },
+    older: async (on) => {
+      expect(await drafted(on, '/blog/over-the-pass')).toContain('<td>900</td>');
+      await on.cmd('entries.update', { id: 'article-over-the-pass', title: 'Over the high pass' });
+    },
+  },
+  {
+    since: '1.0.6', what: 'a language that got another name and then left the website',
+    make: async ({ cmd, kept }) => {
+      const { locales } = (await cmd('site.get')).settings, languages = (more: string[], formerLocales?: object) => cmd('site.update', { patch: { locales: [...locales, ...more] }, formerLocales });
+      await languages(['da']);
+      kept.away = (await cmd('pages.translate', { id: 'about', locale: 'da', slug: 'om-os', title: 'Om os' })).id;
+      await languages(['nb'], { da: 'nb' });
+      await languages([], { nb: 'hide' });
+    },
+    read: async (on) => {
+      const { headers } = await fetch(`${on.url}/nb/om-os`, { redirect: 'manual' }), { page: p, sections } = await on.cmd('pages.get', { id: on.kept.away });
+      expect(headers.get('location')).toMatch(/\/about$/);
+      return [p, sections];
+    },
+    older: async (on) => { await page(on, '/nb/om-os', 404); },
   },
 ];

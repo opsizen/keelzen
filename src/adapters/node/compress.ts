@@ -1,6 +1,7 @@
 // Response compression for the Node server (Workers and static hosts compress at the edge). Brotli or gzip by
-// Accept-Encoding for text responses (HTML, CSS, JS, JSON, XML, SVG, Markdown) of at least 1 KB. Responses with an ETag or
-// an immutable cache policy are compressed once (higher brotli quality) and kept in a small LRU cache.
+// Accept-Encoding for text responses (HTML, CSS, JS, JSON, XML, SVG, Markdown) of at least 1 KB, whatever their status: the page
+// for a wrong address can be as large as any other. Responses with an ETag or an immutable cache policy are compressed once
+// (higher brotli quality) and kept in a small LRU cache.
 import zlib from 'node:zlib';
 import { LruCache } from '../../core/cache.js';
 
@@ -28,7 +29,7 @@ export function withCompression(fetch: Fetch, cache = new LruCache<Uint8Array>(1
   return async (req: Request, ...rest: any[]) => {
     const res = await fetch(req, ...rest);
     const type = res.headers.get('content-type') ?? '';
-    if (!COMPRESSIBLE.test(type) || res.headers.has('content-encoding') || res.status !== 200 || !res.body) return res;
+    if (!COMPRESSIBLE.test(type) || res.headers.has('content-encoding') || res.status === 206 || !res.body) return res; // 206: a part of the file as it is
     const headers = new Headers(res.headers);
     headers.append('vary', 'Accept-Encoding');
     const enc = pickEncoding(req.headers.get('accept-encoding'));
@@ -37,7 +38,8 @@ export function withCompression(fetch: Fetch, cache = new LruCache<Uint8Array>(1
     if (raw.length < MIN_BYTES) return new Response(raw, { status: res.status, headers });
     const etag = res.headers.get('etag');
     const immutable = /immutable/.test(res.headers.get('cache-control') ?? '');
-    const key = etag ? `${new URL(req.url).pathname}|${etag}|${enc}` : immutable ? `${req.url}|${raw.length}|${enc}` : undefined;
+    // There is no end of wrong addresses, so what stands there is not kept.
+    const key = !res.ok ? undefined : etag ? `${new URL(req.url).pathname}|${etag}|${enc}` : immutable ? `${req.url}|${raw.length}|${enc}` : undefined;
     let body = key ? cache.get(key) : undefined;
     if (!body) {
       body = compressBytes(raw, enc, !!key);

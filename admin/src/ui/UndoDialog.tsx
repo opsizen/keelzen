@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { changedLines, type Line } from '../lib/changes';
 import { codeIn, detailsOf, factsOf, json, partsOf, same, sectionName, type Detail, type Rec } from '../lib/details';
-import type { Places, Revision } from '../lib/log';
+import { lastLike, laterThan, untouched, type Places, type Revision } from '../lib/log';
 import { useSession, useSite } from '../lib/session';
 import { elsewhere, type UsedBy } from '../lib/usage';
 import { atPatch, piecesOf, type Piece } from '../lib/versions';
@@ -40,35 +40,36 @@ export function UndoDialog({ piece: p, revisions, places, onClose, onDone }: { p
   const [source, setSource] = useState(false);
   // Read again with every new revision; `upTo` is the last one that the dialog surely shows.
   const upTo = revisions[0]!.id;
+  /** A part of the settings goes back by its values, and the languages with all that went along with them by the revisions, as long as nothing else came to those. */
+  const patch = p.undo && untouched(revisions, p.undo) ? undefined : p.patch;
   /** The sections of a page go and come with it, and a section with its place on the page: nothing of that stays as it is. */
-  const more = p.undo?.slice(1) ?? [];
+  const more = patch ? [] : p.undo?.slice(1) ?? [];
   const { data, error, reload } = useLoad(async () => ({ ...(await site.call<Found>('revisions.get', { id: p.first.id, ...(more.length ? { with: more } : {}) })), upTo }), [p.first.id, upTo]);
   const before = p.first.before ?? null, made = p.last.after ?? null;
   /** Whether its part of the settings is as in this text. */
-  const isNow = (patch: Rec, body: string | null) => same(atPatch(patch, json(data?.now)), atPatch(patch, json(body)));
+  const isNow = (values: Rec, body: string | null) => same(atPatch(values, json(data?.now)), atPatch(values, json(body)));
   // Somebody changed the same thing after the last change of this group: the server tells it of the first record, the list of those that go with it.
   // For a part of the settings only its own values count.
-  const again = !!data && !!p.patch && !isNow(p.patch, made);
-  const end = Math.max(p.last.id, ...p.made), along = new Set(revisions.filter((r) => more.includes(r.id)).map((r) => `${r.entity}:${r.entityId}`));
-  const newer = [...(data?.newer ?? []).filter((r) => r.id > p.last.id), ...revisions.filter((r) => r.id > end && along.has(`${r.entity}:${r.entityId}`))];
-  const undone = !!data && (idle || (p.patch ? isNow(p.patch, before) : data.undone));
-  const later = !undone && (p.patch ? again : newer.length > 0);
+  const again = !!data && !!patch && !isNow(patch, made);
+  const newer = [...(data?.newer ?? []).filter((r) => r.id > lastLike(revisions, p.last)), ...laterThan(revisions.filter((r) => r.entity !== p.first.entity || r.entityId !== p.first.entityId), more, p.made)];
+  const undone = !!data && (idle || (patch ? isNow(patch, before) : data.undone));
+  const later = !!data && !undone && (patch ? again : newer.length > 0);
   /** What goes away: that which stands there, also when somebody else wrote it. */
   const after = later ? data!.now : made;
   /** What else changes with it, and what of that needs words. */
-  const uses = data && !undone ? (p.patch ? usesIn(data.uses, p.patch) : data.uses) : [], told = elsewhere(uses, p.on);
+  const uses = data && !undone ? (patch ? usesIn(data.uses, patch) : data.uses) : [], told = elsewhere(uses, p.on);
   const by = newer.map((r) => directory([], newer)(r.actor, r.by));
   const byMe = by.filter((w) => w?.id && w.id === me.id).length, names = [...new Set(by.flatMap((w) => w?.name ?? []))];
   const newerText = () => t(byMe === by.length ? 'undo.newer.you' : byMe || by.some((w) => !w) ? 'undo.newer.some' : 'undo.newer', { n: by.length, who: names });
   const kind = p.first.entity, lists = (entity: string) => entity === 'page' || entity === 'entry';
   /** The record that comes back or goes away as a whole; undefined for a change of one that was there and stays. */
-  const whole = p.patch ? undefined : before === null ? after : after === null ? before : undefined, comes = after === null;
+  const whole = patch ? undefined : before === null ? after : after === null ? before : undefined, comes = after === null;
   const others = (data?.sameCommand ?? []).filter((r) => !more.includes(r.id) && !(whole !== undefined && (kind === 'section' ? lists(r.entity) : lists(kind) && r.entity === 'section')));
   const stays = others.flatMap((r) => { const known = revisions.filter((x) => x.id === r.id); return known.length ? piecesOf(known, site.types ?? [], places, false).map(nameOf) : t('kind.' + r.entity); });
   const undo = async () => {
     setBusy(true);
     // Whatever came later is said above, so it goes too; what the dialog does not show yet stops it.
-    const step = stepBack(revisions, p, [p.first.id, ...more], p.patch, true, () => { toast(t('undo.done')); onDone(); });
+    const step = stepBack(revisions, p, patch ? [] : [p.first.id, ...more], patch, true, () => { toast(t('undo.done')); onDone(); });
     const did = await takeBack([{ ...step, uses }], { revision: data!.upTo });
     setBusy(false);
     if (did === 'same') setIdle(true);
@@ -81,7 +82,7 @@ export function UndoDialog({ piece: p, revisions, places, onClose, onDone }: { p
   // A section shows its texts; everything else its values by the names that they have on its screen, the one that comes back in place of the other.
   const lines = kind === 'section' ? changedLines(before, after) : undefined;
   const language: Detail[] = whole !== undefined && p.locale && site.info!.settings.locales.length > 1 ? [{ key: 'common.language', as: 'languages', after: p.locale }] : [];
-  const changed = (): Detail[] => (p.act === 'changed' && !later ? p.details : p.patch ? partsOf(json(before), json(after)).find((x) => x.area === p.area)?.details ?? []
+  const changed = (): Detail[] => (p.act === 'changed' && (!later || p.whole) ? p.details : patch ? partsOf(json(before), json(after)).find((x) => x.area === p.area)?.details ?? []
     : [...detailsOf(kind, before, after, p.type), ...p.details.filter((d) => d.key === 'log.sections')]);
   const details = lines ? [] : whole != null ? [...language, ...factsOf(kind, whole, p.type)] : changed().map((d) => ({ ...d, before: d.after, after: d.before }));
   const codes = [before, after].map((x) => (x === null ? null : codeIn(p.area === 'theme' ? 'theme' : kind, x) ?? null)) as [string | null, string | null];
@@ -96,13 +97,13 @@ export function UndoDialog({ piece: p, revisions, places, onClose, onDone }: { p
       {error ? <ErrorBox error={error} onRetry={reload} /> : !data ? <Loading /> : (
         <div className="stack">
           {undone && <div className="note info" role="status"><Icon name="info" /><span>{t(idle ? 'undo.none' : 'undo.already')}</span></div>}
-          {later && <div className="note warn" role="alert"><Icon name="warn" /><span>{p.patch ? t('undo.again') : newerText()}</span></div>}
+          {later && <div className="note warn" role="alert"><Icon name="warn" /><span>{patch ? t('undo.again') : newerText()}</span></div>}
           {told.length > 0 && <div className="note warn" role="alert"><Icon name="warn" /><span>{usedText(p, told)}</span></div>}
           {!undone && <p>{says}</p>}
           {!lines ? <Details of={details} /> : !lines.before?.length && !lines.after?.length ? whole === undefined && <p>{t('undo.same')}</p>
             : both((side) => (lines[side]!.length ? <Lines lines={lines[side]!} /> : <p className="sub">{t('undo.nothing')}</p>))}
           {text && both((side) => <pre className="code">{text[side]}</pre>)}
-          {!p.patch && stays.length > 0 && <p className="sub">{t('undo.together', { what: few(t, stays) })}</p>}
+          {!patch && stays.length > 0 && <p className="sub">{t('undo.together', { what: few(t, stays) })}</p>}
           <div className="row wrap between"><p className="sub">{!idle && t('undo.hint')}</p>{codes.some((x) => x !== null) && <button type="button" className="link" aria-expanded={source} onClick={() => setSource((x) => !x)}>{t(source ? 'undo.hideSource' : 'undo.source')}</button>}</div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { useLayoutEffect } from 'react';
+import { Editor } from '@tiptap/core';
 import { describe, expect, it, afterEach, vi as vitest } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import en from '../src/i18n/en.json';
@@ -13,7 +14,8 @@ import { PART_BYTES, uploadFile, uploadNew } from '../src/lib/upload';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
 import { articleForm, articleInput, mergeForm } from '../src/lib/article';
 import { navGroups } from '../src/lib/nav';
-import { cleanPaste, survives } from '../src/lib/richText';
+import { toggleCaption, type Change } from '../src/lib/richNodes';
+import { cleanPaste, editorHtml, extensions, survives } from '../src/lib/richText';
 import { cleanHref, editsFit, sectionTexts, textPatch } from '../src/lib/sectionText';
 import { applyOps, type Op } from '../../src/core/html/ops';
 import ArticleEditor from '../src/screens/ArticleEditor';
@@ -128,11 +130,19 @@ describe('article editor', () => {
   const entry: Entry = { id: 'article-a', type: 'article', locale: 'en', group: 'article-a', slug: 'a', title: 'A', status: 'draft', order: 0, path: null, date: '2027-02-01T03:00:00Z', updatedAt: 'v1', fields: { body: '<p>Hi <kz-icon name="star"></kz-icon></p>', categories: ['news'], author: 'robin' }, seo: { description: 'D' } };
 
   it('opens a text in the visual editor only when it survives the round trip', () => {
-    for (const ok of ['', '<p>One</p>', 'Plain text', '<h2>A</h2>\n<p>B <b>c</b> <i>d</i></p>\n', '<ul>\n  <li>One</li>\n  <li>Two<ol><li>Three</li></ol></li>\n</ul>', '<p><em><strong>x</strong></em> <a href="/a">y</a></p>', '<blockquote>Said</blockquote><img src="/media/a.jpg" alt="A">', '<p>A<br>B</p><hr>'])
+    for (const ok of ['', '<p>One</p>', 'Plain text', '<h2>A</h2>\n<p>B <b>c</b> <i>d</i></p>\n', '<ul>\n  <li>One</li>\n  <li>Two<ol><li>Three</li></ol></li>\n</ul>', '<p><em><strong>x</strong></em> <a href="/a">y</a></p>', '<blockquote>Said</blockquote><img src="/media/a.jpg" alt="A">', '<p>A<br>B</p><hr>',
+      // What an article from another website has.
+      '<h2 id="part-2">Two</h2><p><a href="#part-2">Back</a></p>',
+      '<a href="/media/a-large.jpg"><img src="/media/a.jpg" alt="A"></a>', '<figure><img src="/media/a.jpg" alt=""><figcaption>At <a href="/x"><em>home</em></a></figcaption></figure>\n<figure><a href="/b" rel="nofollow"><img src="/media/a.jpg" alt="A"></a><figcaption>There</figcaption></figure>',
+      '<div class="kz-gallery tight">\n<a href="/media/a-large.jpg"><img src="/media/a.jpg" alt="A"></a>\n<figure><a href="/media/b-large.jpg"><img src="/media/b.jpg" alt=""></a><figcaption>At home</figcaption></figure>\n<img src="/media/c.jpg" alt="C">\n</div>\n<p>On.</p>',
+      '<table>\n<thead>\n<tr><th>Ride</th><th scope="col">Oil</th></tr>\n</thead>\n<tbody>\n<tr><td rowspan="2">Wet</td><td>Much<ul><li>and often</li></ul></td></tr>\n<tr><td><p>A</p><p>B</p></td></tr>\n</tbody>\n</table>', '<table><tr><td>1</td></tr></table>',
+      '<div class="kz-media ratio-16x9"><iframe src="https://player.vimeo.com/video/12345" title="A ride" loading="lazy" allowfullscreen></iframe></div><kz-video mp4="/media/a.mp4" controls title="A bell"></kz-video>', '<p>3 m<sup>2</sup> of <strong>H<sub>2</sub>O</strong></p>', '<pre><code>.a {\n  color: red;\n}</code></pre>'])
       expect([ok, survives(ok)]).toEqual([ok, { ok: true, lost: [] }]);
     expect(survives('<p>Hi <kz-icon name="star"></kz-icon></p>')).toEqual({ ok: false, lost: ['<kz-icon>'] });
     expect(survives('<p class="kz-lead">Hi</p>')).toEqual({ ok: false, lost: ['class'] });
-    expect(survives('<table><tr><td>1</td></tr></table>').ok).toBe(false);
+    expect(survives('<table class="kz-table"><tr><td>1</td></tr></table>')).toEqual({ ok: false, lost: ['class'] });
+    expect(survives('<a href="/a" class="kz-btn"><img src="/media/a.jpg" alt="A"></a>').ok).toBe(false);
+    expect(survives('<div class="kz-gallery"><div><img src="/media/a.jpg" alt="A"></div></div>').ok).toBe(false);
     expect(survives('<p><a href="/a" target="_blank" rel="noopener">x</a></p>').ok).toBe(true);
   });
   it('turns the bold and italic styles of a pasted text into tags and drops the other styles', () => {
@@ -194,6 +204,61 @@ describe('article editor', () => {
     expect([document.querySelector('dialog'), document.activeElement === text]).toEqual([null, true]);
     expect(got).toContain('<a href="/about">Us</a>');
   });
+  it('takes films and tables', async () => {
+    const site = { slug: 'demo', locale: 'en', call: async () => ({ pages: [] }) } as unknown as SiteState;
+    let got = '';
+    render(<ConfirmProvider><SiteCtx.Provider value={site}><BodyEditor value="<p>Hi</p>" onChange={(x) => { got = x; }} label="Text" locale="en" /></SiteCtx.Provider></ConfirmProvider>);
+    const tool = async (name: string) => fireEvent.click(await screen.findByRole('button', { name })), dialog = (id: string) => fireEvent.submit(document.getElementById(id)!);
+    const type = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(await screen.findByText('Hi'));
+    await tool('Insert table');
+    expect(got).toContain('<thead><tr><th></th><th></th><th></th></tr></thead><tbody><tr><td></td><td></td><td></td></tr>');
+    await tool('Add row');
+    await tool('Delete column');
+    expect(got.match(/<tr>/g)).toHaveLength(4);
+    expect(got.match(/<th>/g)).toHaveLength(2);
+    await tool('Delete table');
+    await tool('Insert video');
+    type(/^Link to the video/, 'https://example.com/film');
+    type(/^What the video shows/, 'A ride');
+    dialog('film-form');
+    expect(await screen.findByText(/leads to no video/)).toBeTruthy();
+    // The marked field gets the focus with each refusal, and not with each letter that somebody writes in the other one.
+    const at = (label: RegExp) => expect(document.activeElement).toBe(screen.getByLabelText(label));
+    at(/^Link to the video/);
+    screen.getByLabelText(/^What the video shows/).focus();
+    type(/^What the video shows/, 'A ride home');
+    at(/^What the video shows/);
+    dialog('film-form');
+    at(/^Link to the video/);
+    type(/^What the video shows/, 'A ride');
+    type(/^Link to the video/, 'https://youtu.be/abcdefghijk?t=30');
+    dialog('film-form');
+    expect(got).toContain('<div class="kz-media ratio-16x9"><iframe src="https://www.youtube-nocookie.com/embed/abcdefghijk?start=30" title="A ride" loading="lazy" allowfullscreen=""></iframe></div>');
+  });
+  it('keeps the link and the caption of a picture together', () => {
+    const ed = new Editor({ element: null, injectCSS: false, extensions: extensions(), content: '<p>Hi</p><img src="/media/a.jpg" alt="A">' }), run = (change: Change) => change(ed.chain()).run(), img = '<img src="/media/a.jpg" alt="A">';
+    ed.commands.setNodeSelection(4);
+    run((c) => c.updateAttributes('image', { href: '/a' }));
+    expect(editorHtml(ed)).toBe(`<p>Hi</p><a href="/a">${img}</a>`);
+    run(toggleCaption);
+    // As long as nothing is written there is none.
+    expect(editorHtml(ed)).toBe(`<p>Hi</p><a href="/a">${img}</a>`);
+    ed.commands.insertContent('A ride');
+    expect(editorHtml(ed)).toBe(`<p>Hi</p><figure><a href="/a">${img}</a><figcaption>A ride</figcaption></figure>`);
+    run((c) => c.updateAttributes('figure', { href: null }));
+    run(toggleCaption);
+    expect(editorHtml(ed)).toBe(`<p>Hi</p>${img}`);
+    ed.destroy();
+  });
+  it('keeps the name that links to a heading have, at the first half of one that somebody splits', () => {
+    const ed = new Editor({ element: document.createElement('div'), injectCSS: false, extensions: extensions(), content: '<h2 id="part-2">One two</h2>' });
+    ed.commands.setTextSelection(5);
+    ed.commands.toggleHeading({ level: 3 });
+    ed.commands.splitBlock();
+    expect(editorHtml(ed)).toBe('<h3 id="part-2">One </h3><h3>two</h3>');
+    ed.destroy();
+  });
   it('puts the cursor back with the focus of a dialog or of Tab, but never with that of a press', () => {
     const { container } = render(<><div data-testid="box"><textarea aria-label="in" /></div><input aria-label="out" /></>);
     const [text, other] = [screen.getByLabelText('in'), screen.getByLabelText('out')];
@@ -246,7 +311,7 @@ describe('article editor', () => {
   it('keeps what was typed while a save was running', () => {
     const sent = articleForm(type, entry, 'UTC');
     const stored = { ...sent, slug: 'made-by-server' };
-    expect(mergeForm({ ...sent, title: 'Typed on' }, sent, stored)).toEqual({ ...stored, title: 'Typed on' });
+    expect(mergeForm({ ...sent, title: 'Typed on', status: 'draftAll' }, sent, stored)).toEqual({ ...stored, title: 'Typed on', status: 'draftAll' });
   });
 
   /** A server that holds one entry and checks ifUpdatedAt like entries.update does. `before` runs before each update arrives. */
@@ -337,6 +402,15 @@ describe('api helpers', () => {
     expect(s.can('publish')).toBe(false);
     expect(s.can('leads.update')).toBe(false);
     expect(s.has('publish')).toBe(true);
+  });
+  it('takes an answer that breaks off for a lost connection, not for an empty answer', async () => {
+    const begun = new TextEncoder().encode('{"ok":true,"data":{"errors":[');
+    vitest.stubGlobal('fetch', async () => new Response(new ReadableStream({ start(c) { c.enqueue(begun); }, pull(c) { c.error(new TypeError('terminated')); } }), { status: 200 }));
+    try {
+      await expect(api.call('validate', {}, 'demo')).rejects.toMatchObject({ code: 'network', status: 0 });
+    } finally {
+      vitest.unstubAllGlobals();
+    }
   });
   it('opens the preview with the token in a header, never in the frame URL', async () => {
     tokenStore.set('kz_secret_token_value_123456', false);

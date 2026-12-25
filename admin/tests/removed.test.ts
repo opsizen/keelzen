@@ -179,7 +179,7 @@ describe('undo in the list', () => {
     const { types } = await env.ok('types.list'), own = { id: 'dish', name: 'Category', fields: [{ name: 'photo', label: 'Photo', type: 'image' as const }] };
     const shown = namedTypes((k) => (nb as Record<string, string>)[k] ?? `no ${k}`, [...types.map((x: any) => (x.id === 'author' ? { ...x, name: 'Our writers' } : x)), own]);
     expect(Object.fromEntries(shown.map((x) => [x.name, x.fields.map((f) => f.label)]))).toEqual({
-      Artikler: ['Ingress', 'Hovedbilde', 'Tekst', 'Kategorier', 'Forfatter'], Kategorier: ['Beskrivelse'], 'Our writers': ['Bilde', 'Kort om personen'], Category: ['Photo'],
+      Artikler: ['Ingress', 'Hovedbilde', 'Tekst', 'Kategorier', 'Forfatter'], Kategorier: ['Beskrivelse', 'Overordnet kategori'], 'Our writers': ['Bilde', 'Kort om personen'], Category: ['Photo'],
     });
   });
 });

@@ -60,8 +60,8 @@ describe('a key with the scope "content"', () => {
 
   it('is refused every other setting, over HTTP and MCP, and nothing of the patch is stored', async () => {
     const other: Record<string, unknown> = {
-      name: 'Other', tagline: 'Other', description: 'Other', locales: ['en', 'vi'], defaultLocale: 'vi', currency: 'EUR', timezone: 'Asia/Tokyo', home: 'other', primaryDomain: 'example.com', redirectToPrimary: true,
-      icon: '/media/icon.png', logo: { text: 'Other' }, header: { sticky: false }, footer: { note: '' }, notFound: { title: 'Gone' }, dock: { enabled: true }, seo: { noindex: true }, css: 'a{color:red}', notifications: { provider: 'log' }, pageTransitions: true, somethingNew: 1,
+      name: 'Other', tagline: 'Other', description: 'Other', locales: ['en', 'vi'], defaultLocale: 'vi', currency: 'EUR', timezone: 'Asia/Tokyo', home: 'other', primaryDomain: 'example.com', redirectToPrimary: true, trailingSlash: true,
+      icon: '/media/icon.png', logo: { text: 'Other' }, header: { sticky: false }, footer: { note: '' }, notFound: { title: 'Gone' }, notFoundPage: 'lost', dock: { enabled: true }, seo: { noindex: true }, css: 'a{color:red}', notifications: { provider: 'log' }, pageTransitions: true, somethingNew: 1,
     };
     const facts: Record<string, unknown> = { legalName: 'Other Ltd', priceRange: '$', sameAs: ['https://example.com'], somethingNew: 1 };
     // A setting that comes later has to be decided on here.

@@ -80,12 +80,11 @@ describe('the guide', () => {
     expect((await e.ok('preview.render', { path: '/services' })).html.match(/Same-day service<\/span><span class="kz-amount">\$15<\/span>/g)).toHaveLength(2);
   });
 
-  it('works for a site without English, the way the guide says', async () => {
+  it('works for a site in another language, the way the guide says', async () => {
     const { env: e } = await newSite();
     await e.ok('site.update', { patch: { locales: ['vi'], defaultLocale: 'vi' } });
-    await e.ok('pages.create', { id: 'trang-chu', slug: '', title: 'Trang chủ' });
-    await e.ok('pages.delete', { id: 'home' });
-    await e.ok('sections.create', { page: 'trang-chu', html: '<section class="kz-section"><div class="kz-container"><h1>Bánh mì nóng mỗi sáng</h1></div></section>' });
+    await e.ok('pages.update', { id: 'home', title: 'Trang chủ' });
+    await e.ok('sections.update', { id: 'home-hero', html: '<section class="kz-section"><div class="kz-container"><h1>Bánh mì nóng mỗi sáng</h1></div></section>' });
     expect((await e.ok('validate')).errors).toEqual([]);
     await e.ok('publish', {});
     expect(await (await e.get('/')).text()).toContain('Bánh mì nóng');
@@ -101,7 +100,7 @@ describe('the guide', () => {
     expect(guide).not.toContain('{"preset":"booking"}');
     // Where an agent gets to a matter that has a topic, it is sent there, not only by the table at the end.
     const text = guide.slice(0, guide.indexOf('## 8. Topics'));
-    for (const id of ['blog', 'fonts-scripts', 'forms', 'languages', 'mail', 'motion', 'people', 'price-list', 'restore']) expect(text, id).toMatch(new RegExp(`(topic|blog|language|appointments) \`${id}\``));
+    for (const id of ['blog', 'fonts-scripts', 'former-website', 'forms', 'import', 'languages', 'mail', 'motion', 'people', 'price-list', 'restore', 'search']) expect(text, id).toMatch(new RegExp(`(topic|blog|language|appointments) \`${id}\``));
     expect(guide).toContain('write `.kz-split.top` or take another name');
     expect(guide).toContain(EXAMPLES.repair.name);
     // Agents read all of it before they start. Move something into a topic (src/mcp/guide) before you raise this.

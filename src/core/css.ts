@@ -6,6 +6,7 @@ import { COLOR_ROLES, FONT_SIZES, RADII, SPACES } from './schema.js';
 export const MAX_TABS = 24;
 
 const CHECK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")`;
+const CROSS = CHECK.replace('M20 6 9 17l-5-5', 'M18 6 6 18M6 6l12 12');
 const LIGHT = '--kz-fg:var(--kz-ink);--kz-fg-soft:var(--kz-ink-soft);--kz-fg-muted:var(--kz-muted);--kz-line:var(--kz-border);--kz-hl:var(--kz-accent-text);--kz-btn-ghost:var(--kz-primary-text);--kz-ground:var(--kz-surface)';
 const DARK = '--kz-fg:#fff;--kz-fg-soft:var(--kz-on-dark);--kz-fg-muted:var(--kz-on-dark-muted);--kz-line:var(--kz-line-dark);--kz-hl:var(--kz-accent-on-dark);--kz-btn-ghost:#fff;--kz-ground:var(--kz-surface-dark)';
 const ONPRI = '--kz-fg:var(--kz-primary-ink);--kz-fg-soft:var(--kz-primary-ink);--kz-fg-muted:var(--kz-primary-ink);--kz-line:color-mix(in srgb,var(--kz-primary-ink) 25%,transparent);--kz-hl:var(--kz-primary-ink);--kz-btn-ghost:var(--kz-primary-ink);--kz-ground:var(--kz-primary)';
@@ -163,9 +164,9 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-form label.check .kz-fld-err,.kz-fld>.kz-fld-err{text-align:left}
 .kz-form label.check{display:flex;gap:.6rem;align-items:flex-start;font-weight:400;font-size:var(--kz-fs-m)}
 .kz-choices{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem}
-.kz-form input,.kz-form select,.kz-form textarea{font:400 1rem var(--kz-ff-body);border:1px solid var(--kz-field-border,color-mix(in srgb,var(--kz-ink) 28%,var(--kz-surface)));border-radius:var(--kz-r-input);min-height:3rem;padding:.625rem .75rem;width:100%;background:var(--kz-field-bg,var(--kz-surface));color:var(--kz-ink);transition:border-color .15s,box-shadow .15s}
+.kz-form input,.kz-form select,.kz-form textarea,.kz-search-form input{font:400 1rem var(--kz-ff-body);border:1px solid var(--kz-field-border,color-mix(in srgb,var(--kz-ink) 28%,var(--kz-surface)));border-radius:var(--kz-r-input);min-height:3rem;padding:.625rem .75rem;width:100%;background:var(--kz-field-bg,var(--kz-surface));color:var(--kz-ink);transition:border-color .15s,box-shadow .15s}
 .kz-form select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 1.15rem) 55%,calc(100% - .8rem) 55%;background-size:.35rem .35rem;background-repeat:no-repeat;padding-right:2.25rem}
-.kz-form input:focus-visible,.kz-form select:focus-visible,.kz-form textarea:focus-visible{outline:0;border-color:var(--kz-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--kz-primary) 30%,transparent)}
+.kz-form input:focus-visible,.kz-form select:focus-visible,.kz-form textarea:focus-visible,.kz-search-form input:focus-visible{outline:0;border-color:var(--kz-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--kz-primary) 30%,transparent)}
 .kz-form input[type=checkbox],.kz-form input[type=radio]{width:1.2rem;min-height:1.2rem;height:1.2rem;margin-top:.2rem;padding:0;flex:none;accent-color:var(--kz-primary)}
 .kz-form textarea{min-height:6.5rem;resize:vertical}
 .kz-form input:user-invalid,.kz-form textarea:user-invalid,.kz-form select:user-invalid,.kz-form [aria-invalid=true]{border-color:var(--kz-danger);box-shadow:0 0 0 1px var(--kz-danger)}
@@ -184,6 +185,27 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-pages a,.kz-pages span{display:inline-flex;align-items:center;justify-content:center;min-width:2.75rem;min-height:2.75rem;padding:.25rem .8rem;border:1px solid var(--kz-line);border-radius:var(--kz-r-pill);font-weight:600;text-decoration:none}
 .kz-pages a:hover{border-color:currentColor}
 .kz-pages span{background:var(--kz-primary);border-color:var(--kz-primary);color:var(--kz-primary-ink)}
+/* The search of a website (<kz-slot name="search">). What follows it in the same element gives way to the results. */
+.kz-search{width:100%;max-width:46rem}
+.kz-search:not(:last-child),.kz-search-form:has(+:is(h2,h3)){margin-bottom:var(--kz-sp-s)}
+.kz-search[data-on]~*{display:none!important}
+.kz-search-form{position:relative;width:100%;max-width:36rem}
+.kz-search-form input{padding-right:3.25rem}
+.kz-search-form input::placeholder{color:var(--kz-muted);opacity:1}
+.kz-search-form input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;width:1.125rem;height:1.125rem;margin-left:.5rem;background:var(--kz-muted);-webkit-mask:${CROSS} center/contain no-repeat;mask:${CROSS} center/contain no-repeat;cursor:pointer}
+.kz-search-form button{position:absolute;inset:0 0 0 auto;width:3rem;display:grid;place-items:center;padding:0;border:0;border-radius:var(--kz-r-input);background:none;color:var(--kz-ink);cursor:pointer}
+.kz-search-form .kz-i{width:1.25rem;height:1.25rem}
+.kz-search noscript p,.kz-search-said:not(:empty){margin-top:var(--kz-sp-s)}
+.kz-search[data-on]>.kz-search-said{font-size:var(--kz-fs-s);color:var(--kz-fg-muted)}
+.kz-search-said a{color:var(--kz-primary-text)}
+.kz-search-list{list-style:none;padding:0;margin-top:.75rem;text-align:start}
+.kz-search-list>li{position:relative;padding:1.1rem 0;border-top:1px solid var(--kz-line)}
+.kz-search-title{font:var(--kz-fw-heading) var(--kz-fs-l)/1.3 var(--kz-ff-heading);color:var(--kz-fg);text-decoration:none}
+.kz-search-title::after{content:"";position:absolute;inset:0}
+.kz-search-list>li:hover .kz-search-title{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em}
+.kz-search-where{margin-top:.2rem;font-size:var(--kz-fs-s);color:var(--kz-fg-muted)}
+.kz-search-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:.35rem;line-height:1.5;color:var(--kz-fg-soft)}
+.kz-search mark{border-radius:.15em;background:color-mix(in srgb,var(--kz-hl) 24%,transparent);color:inherit}
 .kz-contact-list{list-style:none;padding:0;display:grid;gap:.9rem}
 .kz-contact-list li{display:flex;gap:.75rem;align-items:flex-start}
 .kz-contact-list .kz-i{color:var(--kz-hl);margin-top:.2rem}
@@ -198,9 +220,101 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-prose ul,.kz-prose ol{padding-left:1.4rem}
 .kz-prose a{color:var(--kz-primary-text)}
 .kz-prose blockquote{border-left:4px solid var(--kz-accent);padding:.25rem 0 .25rem 1.1rem;color:var(--kz-fg-soft)}
+/* What stands in a text without a class. Every rule of the site's own goes before these. A link around a picture never takes its width from it: in Chromium one that does not arrive is as wide as its file. */
+:where(.kz-prose>a:has(>img,>picture)){display:block;max-width:100%}
+:where(.kz-prose :is(h5,h6)){margin:0;font:var(--kz-fw-heading) 1em/1.3 var(--kz-ff-heading);color:var(--kz-fg);text-wrap:balance}
+:where(.kz-prose h6){color:var(--kz-fg-soft)}
+:where(.kz-prose figcaption){margin-top:.6rem;color:var(--kz-fg-muted);font-size:var(--kz-fs-s);line-height:1.5}
+:where(.kz-prose table:not([class])){width:100%;border-collapse:collapse;font-size:var(--kz-fs-m);line-height:1.5}
+:where(.kz-prose table:not([class]) :is(th,td)){padding:.65rem .5rem;border-bottom:1px solid var(--kz-line);text-align:start;vertical-align:top}
+:where(.kz-prose table:not([class]) thead th){border-bottom-color:currentColor}
+.kz-prose>.kz-table-wrap:has(>table:not([class])){border-radius:0}
+:where(.kz-prose pre){margin:0;padding:1rem 1.125rem;overflow-x:auto;border-radius:var(--kz-r-card);background:color-mix(in srgb,var(--kz-fg) 6%,transparent);font-size:var(--kz-fs-s);line-height:1.6;tab-size:2}
+/* The page of an article: a readable measure, with the contents (<kz-slot name="toc">) above the text, or beside it where the window has room for both. */
+.kz-read{max-width:46rem;margin-inline:auto}
+.kz-read>*+*{margin-top:var(--kz-sp-m)}
+.kz-read>.kz-prose~*{margin-top:var(--kz-sp-l)}
+.kz-read .kz-prose h3{margin-top:1.8rem}
+.kz-read .kz-lead{max-width:46rem}
+/* The way to an article is long: a line that breaks ends with its sign, and the title of the article takes what is left of the last one. */
+.kz-read .kz-breadcrumb li+li::before{content:none}
+.kz-read .kz-breadcrumb li:not(:last-child)::after{content:"/";margin-left:.5rem;opacity:.55}
+.kz-read .kz-breadcrumb [aria-current]{flex:1 1 9rem;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* Facts in a row, like those under a title: each has its sign in front, and the edge cuts it off at the start of a line. */
+.kz-meta{display:flex;flex-wrap:wrap;gap:.25rem 0;margin-left:-1.3rem;clip-path:inset(-.4rem -.4rem -.4rem .9rem);font-size:var(--kz-fs-s);color:var(--kz-fg-muted)}
+.kz-meta>:empty{display:none}
+.kz-meta>::before{content:"·";display:inline-block;width:1.3rem;text-align:center}
+.kz-toc{border:1px solid var(--kz-line);border-radius:var(--kz-r-card);font-size:var(--kz-fs-s);line-height:1.4}
+.kz-toc>p{display:none}
+.kz-toc summary{display:flex;align-items:center;justify-content:space-between;min-height:3rem;padding:.5rem 1.125rem;list-style:none;cursor:pointer;font-weight:700}
+.kz-toc summary::-webkit-details-marker{display:none}
+.kz-toc summary::after{content:"";width:.5em;height:.5em;margin-top:-.25em;border:solid;border-width:0 2px 2px 0;rotate:45deg}
+.kz-toc details[open]>summary::after{margin-top:.25em;rotate:225deg}
+.kz-toc ol{list-style:none;padding:0}
+.kz-toc details>ol{max-height:min(26rem,60vh);overflow:auto;overscroll-behavior:contain;padding:0 .5rem 1.25rem;-webkit-mask:linear-gradient(#000 calc(100% - 1.25rem),transparent);mask:linear-gradient(#000 calc(100% - 1.25rem),transparent)}
+.kz-toc a{display:block;padding:.6rem .625rem;color:var(--kz-fg-muted);text-decoration:none}
+.kz-toc ol ol a{padding-left:1.5rem}
+.kz-toc ol ol ol a{padding-left:2.375rem}
+.kz-toc a:hover,.kz-toc a[aria-current]{color:var(--kz-fg)}
+.kz-toc a[aria-current]{font-weight:600;box-shadow:inset 2px 0 var(--kz-hl)}
+.kz-toc a:focus-visible,.kz-toc summary:focus-visible{outline-offset:-3px}
+@media (min-width:1024px){
+.kz-read:has(>.kz-toc){max-width:none;display:grid;grid-template-columns:minmax(0,46rem) minmax(14rem,1fr);column-gap:clamp(2.5rem,5vw,5rem)}
+.kz-read:has(>.kz-toc)>*{grid-column:1}
+.kz-read:has(>.kz-toc)>:first-child{grid-column:1/-1}
+.kz-read>.kz-toc{grid-column:2;grid-row:2/span 50;align-self:start;position:sticky;top:2rem;max-width:20rem;border:0}
+.kzh.sticky~main .kz-read>.kz-toc{top:6rem}
+.kz-read>.kz-toc details>ol{max-height:calc(100dvh - 11rem);padding:0 0 1.25rem}
+.kz-read>.kz-toc a{padding:.4rem 1rem}
+.kz-read>.kz-toc a:not([aria-current]){box-shadow:inset 1px 0 var(--kz-line)}
+.kz-read>.kz-toc ol ol a{padding-left:1.875rem}
+.kz-read>.kz-toc ol ol ol a{padding-left:2.75rem}
+@supports selector(::details-content){
+.kz-read>.kz-toc>p{display:block;margin-bottom:.6rem;font-weight:700;color:var(--kz-fg)}
+.kz-read>.kz-toc summary{display:none}
+.kz-read>.kz-toc details::details-content{content-visibility:visible}
+}
+}
+/* The way to the contents from anywhere in the text where they do not stand beside it: a button, and the sheet that it opens. Without a script it is a link. */
+.kz-toc-go{position:fixed;right:1rem;bottom:calc(1rem + env(safe-area-inset-bottom));z-index:30;display:flex;align-items:center;gap:.5rem;min-height:2.75rem;padding:.25rem 1.125rem .25rem 1rem;border:1px solid var(--kz-line);border-radius:var(--kz-r-pill);background:var(--kz-surface);color:var(--kz-ink);box-shadow:var(--kz-sh-m);font-size:var(--kz-fs-s);font-weight:600;text-decoration:none;transition:opacity .2s,visibility .2s}
+@media (scripting:enabled){.kz-toc-go:not([data-on]){visibility:hidden;opacity:0}}
+@media (max-width:767px){.has-dock .kz-toc-go{bottom:calc(4.75rem + env(safe-area-inset-bottom))}html:has(.has-dock .kz-toc){scroll-padding-bottom:5rem}}
+@media (min-width:1024px){.kz-toc-go{display:none}}
+.kz-toc-sheet{position:fixed;inset:auto 0 0;width:100%;max-width:34rem;max-height:min(80dvh,40rem);margin:0 auto;padding:0;border:0;border-radius:var(--kz-r-card) var(--kz-r-card) 0 0;background:var(--kz-surface);color:var(--kz-ink);box-shadow:var(--kz-sh-l)}
+.kz-toc-sheet[open]{display:flex;flex-direction:column}
+.kz-toc-sheet::backdrop{background:rgb(0 0 0/.45)}
+.kz-toc-sheet form{display:flex;align-items:center;justify-content:space-between;padding:.375rem .5rem .375rem 1.125rem;border-bottom:1px solid var(--kz-line);font-size:var(--kz-fs-m);font-weight:700}
+.kz-toc-sheet button{display:grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;border:0;background:none;cursor:pointer}
+.kz-toc-sheet>ol{overflow:auto;overscroll-behavior:contain;padding:.5rem .5rem calc(1rem + env(safe-area-inset-bottom))}
+.kz-toc-sheet a{padding-block:.7rem}
+html:has(.kz-toc-sheet[open]){overflow:hidden}
+@media print{.kz-toc,.kz-toc-go{display:none}}
+.kz-turn{display:grid;align-content:start;gap:.35rem;padding:1rem 1.25rem;border:1px solid var(--kz-line);border-radius:var(--kz-r-card);font-weight:600;line-height:1.4;text-wrap:balance;text-decoration:none}
+.kz-turn:hover{border-color:currentColor}
+.kz-turn small{display:flex;align-items:center;gap:.6em;font-weight:400;font-size:var(--kz-fs-s);color:var(--kz-fg-muted)}
+.kz-turn[rel=prev] small::before,.kz-turn[rel=next] small::after{content:"";width:.45em;height:.45em;border:solid;border-width:0 2px 2px 0;rotate:-45deg}
+.kz-turn[rel=prev] small::before{rotate:135deg}
+.kz-more:not(:has(a)){display:none}
+@media (min-width:768px){.kz-turn[rel=next]{grid-column:-2/-1;text-align:right}.kz-turn[rel=next] small{justify-content:end}}
+/* The window in which a picture of a text opens large (zoom.ts). */
+.kz-large{position:fixed;inset:0;width:100%;max-width:none;height:100%;max-height:none;margin:0;padding:0;border:0;overflow:auto;overscroll-behavior:contain;color-scheme:dark;background:rgb(0 0 0/.9)}
+.kz-large[open]{display:grid}
+.kz-large form{position:fixed;top:.75rem;right:.75rem;z-index:1}
+.kz-large button{padding:0;border:0;background:none;cursor:zoom-in}
+.kz-large form button{display:grid;place-items:center;width:2.75rem;height:2.75rem;border:1px solid rgb(255 255 255/.5);border-radius:50%;background:rgb(0 0 0/.6);color:#fff;cursor:pointer}
+.kz-large>button{margin:auto}
+.kz-large>button[aria-pressed=true]{cursor:zoom-out}
+.kz-large>button:disabled{pointer-events:none}
+.kz-large img{max-width:none;background:var(--kz-surface)}
+html:has(.kz-large[open]){overflow:hidden}
 .kz-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));gap:var(--kz-sp-s)}
 .kz-gallery>*{aspect-ratio:1;overflow:hidden;border-radius:var(--kz-r-card)}
 .kz-gallery img,.kz-gallery picture{width:100%;height:100%;object-fit:cover}
+/* Two in a row on a phone, also with captions. A picture that is higher than wide shows its beginning, by which people know a page; the others show all. */
+.kz-gallery.tight{grid-template-columns:repeat(auto-fit,minmax(min(50% - .25rem,14rem),1fr));gap:.5rem}
+.kz-gallery.tight>*{aspect-ratio:auto;overflow:visible;border-radius:0;container-type:inline-size}
+.kz-gallery.tight :is(img,picture){height:auto}
+.kz-gallery.tight img{max-height:100cqw;object-position:top;border-radius:var(--kz-r-card)}
 .kz-tabs{display:grid;gap:var(--kz-sp-m)}
 .kz-tabs>details{border-bottom:1px solid var(--kz-line)}
 .kz-tabs>details>summary{cursor:pointer;list-style:none;font:var(--kz-fw-heading) var(--kz-fs-xl)/1.3 var(--kz-ff-heading);padding:.75rem 0}
@@ -251,6 +365,22 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzh-nav>.kzh-sub:hover>ul,.kzh-nav>.kzh-sub:focus-within>ul{display:block}
 .kzh-nav>.kzh-sub:has([aria-current])>a{color:var(--kz-primary-text)}
 @media (hover:none){.kzh:has(.kzh-sub) .kzh-menu{display:block}}
+/* The search of the header gives way before anything else does: a field where there is room, else an icon. The icon is the field itself, so that a tap opens
+   the keyboard at once; whoever types has the whole field, over what stands to the left of it and on the ground of the header, whatever color that has. */
+.kzh-find{container:kzh-find/inline-size;position:relative;z-index:1;align-self:stretch;flex:0 1e6 14rem;min-width:2.75rem}
+.kzh-find>form{position:absolute;inset:0 0 0 auto;display:grid;align-items:center}
+.kzh-find>form:focus-within{width:max(100%,14rem)}
+.kzh-in:has(>.kzh-find:focus-within),.kzh-find:focus-within,.kzh-find>form:focus-within{background:inherit}
+.kzh-find>form:focus-within::before{content:"";position:absolute;inset:0 -.75rem;z-index:-1;background:inherit}
+.kzh-find input{min-height:2.75rem}
+.kzh-find button{height:2.75rem;margin-block:auto}
+/* A phone number and a button fill a header: there the menu stands closer beside a search, so that what was in one line before stays in one. */
+.kzh-in:where(:has(>.kzh-find):has(>.kzh-cta>.hide-t)){gap:1rem}
+:where(.kzh-in:has(>.kzh-find):has(>.kzh-cta>.hide-t)) .kzh-nav>:where(li)>a{padding-inline:.5rem}
+@container kzh-find (max-width:9rem){
+.kzh-find>form:not(:focus-within)>input{padding:0;opacity:0;cursor:pointer}
+.kzh-find>form:not(:focus-within)>button{color:inherit;pointer-events:none}
+}
 .kzh-lang{font-size:var(--kz-fs-s);font-weight:600;text-decoration:none;min-height:2.75rem;display:flex;align-items:center;padding-inline:.5rem}
 .kzf{background:var(--kz-surface-dark);color:var(--kz-on-dark);padding-block:var(--kz-sp-2xl) var(--kz-sp-l);${DARK}}
 .kzf-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:var(--kz-sp-l)}
@@ -269,6 +399,10 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kzf-bottom{margin-top:var(--kz-sp-xl);padding-top:var(--kz-sp-s);border-top:1px solid var(--kz-line);font-size:var(--kz-fs-s);color:var(--kz-fg-muted);display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.5rem;justify-content:space-between}
 .kz-dock{display:none}
 @media (max-width:1279px){.kzf-5{grid-auto-flow:row;grid-template-columns:repeat(3,1fr)}}
+@media (max-width:1199px){
+.kzh-find~.kzh-cta>.hide-t{width:3rem;padding:0;gap:0;font-size:0}
+.kzh-find~.kzh-cta>.hide-t .kz-i{width:1.25rem;height:1.25rem}
+}
 @media (max-width:1023px){
 .kzf-4{grid-auto-flow:row;grid-template-columns:repeat(2,1fr)}
 .kz-grid.cols-4,.kz-grid.cols-5{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -283,6 +417,13 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .hide-m{display:none!important}
 .kzh-in{gap:var(--kz-sp-xs)}
 .kzh-brand{min-width:0}
+/* The button of the header stays where there is room for it beside the name; else it goes to a second line that nobody sees. */
+.kzh-find~.kzh-cta{flex:1;flex-wrap:wrap;justify-content:flex-end;min-width:0;height:4.5rem;overflow:clip}
+.kzh-find~.kzh-cta::before{content:"";width:1px;height:100%}
+.kzh-find{order:1;flex:none;width:2.75rem}
+.kzh-find~.kzh-menu{order:2}
+.kzh-in:has(>.kzh-find)>.kzh-brand img{object-fit:contain;object-position:0}
+.kzh-find>form:focus-within{width:calc(100vw - 2*var(--kz-gutter) - 2.75rem - var(--kz-sp-xs))}
 .kzh-cta>.kz-btn.primary{min-height:2.5rem;padding:.3rem .9rem;font-size:.875rem}
 .kzh-cta>.kz-btn.primary .kz-i{display:none}
 .kz-dock{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;gap:.5rem;padding:.5rem .75rem calc(.5rem + env(safe-area-inset-bottom));background:var(--kz-surface);border-top:1px solid var(--kz-border);box-shadow:0 -6px 20px rgba(0,0,0,.08)}
@@ -316,6 +457,29 @@ let cached: string | undefined;
 export function baseCss(): string {
   return (cached ??= CORE.trim() + '\n' + utilities());
 }
+
+// ---------- pages that are read from right to left ----------
+/** What has a side without naming it: shades, arrows, edges and pictures. */
+const TURNED = `
+.kz-cover-bg::after{background:linear-gradient(270deg,color-mix(in srgb,var(--kz-surface-dark) 86%,transparent),color-mix(in srgb,var(--kz-surface-dark) 35%,transparent))}
+.kz-video-btn[data-off]::before{margin:0 0 0 .15rem}
+.kz-form select{background-position:.8rem 55%,1.15rem 55%}
+.kz-meta{clip-path:inset(-.4rem .9rem -.4rem -.4rem)}
+.kz-toc a[aria-current]{box-shadow:inset -2px 0 var(--kz-hl)}
+@media (min-width:1024px){.kz-read>.kz-toc a:not([aria-current]){box-shadow:inset -1px 0 var(--kz-line)}}
+.kz-turn[rel=prev] small::before{rotate:-45deg}
+.kz-turn[rel=next] small::after{rotate:135deg}
+.kzh-in:has(>.kzh-find)>.kzh-brand img{object-position:100%}
+`;
+const SIZE = '[^\\s();}]+(?:\\([^\\s()]*\\))?';
+/**
+ * The base CSS for such a page: what stands on one side stands on the other one, and no space tears its joined letters apart. Of the utilities each keeps its side:
+ * whoever writes "text-right" on the page means the right.
+ */
+const turned = () => (CORE.trim()
+  .replace(/(?<=[;{](?:(?:margin|padding|border)-)?)(?:left|right)(?=:)|(?<=text-align:)(?:left|right)/g, (side) => (side === 'left' ? 'right' : 'left'))
+  .replace(new RegExp(`(?<=[;{](?:margin|padding|inset):)(${SIZE}) (${SIZE}) (${SIZE}) (${SIZE})(?=[;}])`, 'g'), '$1 $4 $3 $2')
+  + TURNED + utilities()).replace(/letter-spacing:[^;}]+/g, 'letter-spacing:0');
 
 // ---------- per-page pruning ----------
 // The base CSS is inlined in every page; rules whose selectors need a class the page does not use are left out (G11).
@@ -387,19 +551,20 @@ function emitRules(rules: CssRule[], has: (c: string) => boolean): string {
   return out.join('\n');
 }
 
-let parsed: CssRule[] | undefined;
-const baseRules = () => (parsed ??= parseRules(baseCss().replace(/\/\*[\s\S]*?\*\//g, '')));
+const rulesOf = (css: string) => parseRules(css.replace(/\/\*[\s\S]*?\*\//g, ''));
+let parsed: CssRule[] | undefined, parsedTurned: CssRule[] | undefined;
+const baseRules = () => (parsed ??= rulesOf(baseCss()));
 const prunedCache = new Map<string, string>();
 /**
  * Base CSS for one page: only rules whose selectors can match the classes used in the page (`pageClasses`). Rules
- * without classes (element selectors, :focus-visible…) always stay. Memoized per class set.
+ * without classes (element selectors, :focus-visible…) always stay. Memoized per class set. `rightToLeft`: how the page is read.
  */
-export function baseCssFor(pageClasses: Iterable<string>): string {
+export function baseCssFor(pageClasses: Iterable<string>, rightToLeft = false): string {
   const set = new Set(pageClasses);
-  const key = [...set].sort().join(' ');
+  const key = (rightToLeft ? '< ' : '') + [...set].sort().join(' ');
   let hit = prunedCache.get(key);
   if (hit === undefined) {
-    hit = emitRules(baseRules(), (c) => set.has(c));
+    hit = emitRules(rightToLeft ? (parsedTurned ??= rulesOf(turned())) : baseRules(), (c) => set.has(c));
     if (prunedCache.size > 500) prunedCache.clear();
     prunedCache.set(key, hit);
   }

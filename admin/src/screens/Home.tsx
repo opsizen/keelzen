@@ -125,6 +125,10 @@ function Waiting() {
   );
 }
 
+/** What visitors can see of a list: an entry that is switched off is no price and no article of the website. */
+const shown = (list: Entry[] = []) => list.filter((e) => e.status === 'published');
+
+/** `fact`: only once it is known. */
 interface Way { key: string; to: string[]; kind: Kind; icon?: string; name: string; fact?: string; picture?: string }
 /** What this person saved most often comes first; without a history, what a business changes most. */
 function Often() {
@@ -138,25 +142,26 @@ function Often() {
   const lists = types.filter((x) => !x.kind).slice(0, 4);
   const article = types.find((x) => x.kind === 'article');
   const data = useLoad(async () => {
-    const list = (type: string) => site.call<{ entries: Entry[] }>('entries.list', { type, locale: site.locale, limit: 1000 }).then((r) => r.entries, () => []);
+    const list = (type: string) => site.call<{ entries: Entry[] }>('entries.list', { type, locale: site.locale, limit: 1000 }).then((r) => r.entries, () => undefined);
     return Object.fromEntries(await Promise.all([...lists, ...(article ? [article] : [])].map(async (x) => [x.id, await list(x.id)] as const)));
   }, [site.slug, types.length]);
   const ways = useMemo<Way[]>(() => {
     const out: Way[] = [];
     for (const x of lists) {
-      const all = data.data?.[x.id] ?? [];
+      const all = data.data?.[x.id];
       const money = x.fields.find((f) => f.type === 'money');
       const image = x.fields.find((f) => f.type === 'image');
-      const prices = money ? all.map((e) => e.fields[money.name]).filter((v): v is number => typeof v === 'number') : [];
+      const prices = money ? shown(all).map((e) => e.fields[money.name]).filter((v): v is number => typeof v === 'number') : [];
       const [low, high] = [Math.min(...prices), Math.max(...prices)];
-      const picture = image && all.map((e) => e.fields[image.name]).find((v): v is string => typeof v === 'string');
-      out.push({ key: x.id, to: ['items', x.id], kind: 'item', icon: listIcon(x), name: x.name, picture: picture && siteMedia(picture, site.slug), fact: !prices.length ? t('home.records', { n: all.length }) : t(low < high ? 'home.prices' : 'home.price', { n: prices.length, from: fmt.money(low), to: fmt.money(high) }) });
+      const picture = image && all?.map((e) => e.fields[image.name]).find((v): v is string => typeof v === 'string');
+      out.push({ key: x.id, to: ['items', x.id], kind: 'item', icon: listIcon(x), name: x.name, picture: picture && siteMedia(picture, site.slug), fact: !all ? undefined : !prices.length ? t('home.records', { n: all.length }) : t(low < high ? 'home.prices' : 'home.price', { n: prices.length, from: fmt.money(low), to: fmt.money(high) }) });
     }
     if (s.can('site.update')) out.push({ key: 'settings', to: ['business'], kind: 'site', icon: 'clock', name: t('nav.business'), fact: today?.hours ?? t('home.noHours') });
     if (article) {
-      const last = [...(data.data?.[article.id] ?? [])].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
+      const all = data.data?.[article.id], live = shown(all), drafts = all && all.length - live.length;
+      const last = live.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
       const cover = last && Object.values(last.fields).find((v): v is string => typeof v === 'string' && v.startsWith('/media/'));
-      out.push({ key: article.id, to: ['blog', 'new'], kind: 'article', name: t('home.write'), picture: cover && siteMedia(cover, site.slug), fact: last?.date ? t('home.lastArticle', { when: fmt.day(last.date.slice(0, 10)) }) : t('home.firstArticle') });
+      out.push({ key: article.id, to: ['blog', 'new'], kind: 'article', name: t('home.write'), picture: cover && siteMedia(cover, site.slug), fact: !all ? undefined : last?.date ? t('home.lastArticle', { when: fmt.day(last.date.slice(0, 10)) }) : drafts ? t('common.pair', { label: t('blog.state.draft'), value: drafts }) : t('home.firstArticle') });
     }
     const mine = new Map<string, number>();
     for (const r of revisions) if (r.who?.id === s.me.id) { const k = r.entity === 'entry' ? String((() => { try { return JSON.parse(r.after ?? r.before ?? '{}').type; } catch { return ''; } })()) : r.entity; mine.set(k, (mine.get(k) ?? 0) + 1); }
@@ -166,7 +171,7 @@ function Often() {
     <section className="box often">
       <header className="box-h"><h2>{t('home.often')}</h2></header>
       <div className="ways">{ways.slice(0, 4).map((w) => (
-        <a key={w.key} className="way" href={siteHref(site.slug, ...w.to)}>{w.picture ? <span className="thumb way-p"><img src={w.picture} alt="" loading="lazy" /></span> : <Tile kind={w.kind} icon={w.icon} size={44} />}<span className="grow"><b>{w.name}</b><span>{w.fact}</span></span><Icon name="chev" size={16} /></a>
+        <a key={w.key} className="way" href={siteHref(site.slug, ...w.to)}>{w.picture ? <span className="thumb way-p"><img src={w.picture} alt="" loading="lazy" /></span> : <Tile kind={w.kind} icon={w.icon} size={44} />}<span className="grow"><b>{w.name}</b><span>{w.fact ?? '\u00a0'}</span></span><Icon name="chev" size={16} /></a>
       ))}</div>
     </section>
   );

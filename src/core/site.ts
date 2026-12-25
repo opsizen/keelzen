@@ -1,9 +1,9 @@
 // One site = one SQLite database (port SiteDb). This module owns every read and write of the draft tables and records a
 // revision (before/after) for each draft write. Rendering never reads draft tables directly: it reads a SiteData view
 // (loadDraft here, or a published snapshot in publish.ts).
-import type { SiteDb } from './ports.js';
+import type { SiteDb, SqlValue } from './ports.js';
 import { addRevision, migrateSite } from './db-schema.js';
-import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
+import { SettingsSchema, TokensSchema, type Entry, type EntryOutline, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect, type Settings, type Tokens } from './schema.js';
 import { defaultTokens } from './tokens.js';
 import { fail } from './errors.js';
 import { normalizeFormDef } from './forms.js';
@@ -14,8 +14,9 @@ import { requireAdmin, type SiteScript } from './scripts.js';
 import type { SiteFont } from './site-fonts.js';
 import { checkHours } from './hours.js';
 import { checkSettingsLinks } from './links.js';
-import { checkAddresses, type Addressed, type AddressHolder } from './urls.js';
-import { mergePatch, randomHex } from './util.js';
+import { buildUrlTable, checkAddresses, ownPlace, samePlaces, type Addressed, type AddressHolder, type UrlTable } from './urls.js';
+import { mergePatch, randomHex, sameJson, tryDecode } from './util.js';
+import { withTextMoment } from './words.js';
 
 export interface ComponentRec { html: string; description?: string }
 
@@ -71,16 +72,18 @@ const j = <T>(s: string | null | undefined, d: T): T => {
 interface PageRow { id: string; locale: string; slug: string; title: string; parent: string | null; grp: string; status: string; sections: string; seo: string; nav_title: string | null; ord: number; updated_at: string }
 interface EntryRow { id: string; type: string; locale: string; slug: string; title: string; grp: string; status: string; fields: string; sections: string; seo: string; date: string | null; ord: number; updated_at: string }
 interface MediaRow { path: string; mime: string; size: number; width: number | null; height: number | null; alt: string | null; alts: string | null; sha: string; replaced: number | null; created_at: string }
+interface RedirectRow { src: string; dest: string; code: number; auto: number }
 
 export const pageFromRow = (r: PageRow): Page => ({
   id: r.id, locale: r.locale, slug: r.slug, title: r.title, ...(r.parent ? { parent: r.parent } : {}), group: r.grp,
   status: r.status === 'draft' ? 'draft' : 'published', sections: j(r.sections, []), seo: j(r.seo, {}),
   ...(r.nav_title ? { navTitle: r.nav_title } : {}), order: r.ord, updatedAt: r.updated_at,
 });
-export const entryFromRow = (r: EntryRow): Entry => ({
+export const entryFromRow = (r: EntryRow): Entry => readStored('entry', {
   id: r.id, type: r.type, locale: r.locale, slug: r.slug, title: r.title, group: r.grp, status: r.status === 'draft' ? 'draft' : 'published',
-  fields: readStored('entry', { fields: j(r.fields, {}) }).fields, sections: j(r.sections, []), seo: j(r.seo, {}), ...(r.date ? { date: r.date } : {}), order: r.ord, updatedAt: r.updated_at,
+  fields: j(r.fields, {}), sections: j(r.sections, []), seo: j(r.seo, {}), ...(r.date ? { date: r.date } : {}), order: r.ord, updatedAt: r.updated_at,
 });
+const redirectFromRow = (r: RedirectRow): Redirect => ({ from: r.src, to: r.dest, code: r.code, auto: !!r.auto });
 const mediaFromRow = (r: MediaRow): MediaItem => ({
   path: r.path, mime: r.mime, size: r.size, ...(r.width ? { width: r.width } : {}), ...(r.height ? { height: r.height } : {}),
   ...(r.alt ? { alt: r.alt } : {}), ...(altsOf(r.alts) ? { alts: altsOf(r.alts) } : {}), sha: r.sha, ...(r.replaced ? { replaced: true } : {}), createdAt: r.created_at,
@@ -92,8 +95,23 @@ function altsOf(raw: string | null): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** What the address of a page or entry is made of, beside the page above it or its item type. */
-const placeOf = (x: Page | Entry) => JSON.stringify([x.locale, x.slug, 'type' in x ? x.type : x.parent]);
+/** The name of a file in a text, also in one that is JSON, unless a link leads to it. */
+const SHOWN = /\/media\/(?<!href\s*=\s*\\?["']?\/media\/)(?!_v\/)([\w./%-]+)/g;
+
+/** A copy that whoever gets it may change. The texts in it are the same ones. */
+function copyOf<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(copyOf) as T;
+  if (typeof v !== 'object' || v === null) return v;
+  const out: Record<string, unknown> = {};
+  for (const k in v) out[k] = copyOf(v[k]);
+  return out as T;
+}
+/** How many letters are in the texts of it. */
+const lettersIn = (v: unknown): number => (typeof v === 'string' ? v.length : typeof v === 'object' && v !== null ? Object.values(v).reduce((n: number, x) => n + lettersIn(x), 0) : 0);
+/** What is kept of the table of the entries. `at`: its version that `all` is like, in the order of the list; `known`: that one and those that came of it by writing the entries `wrote`. */
+interface KeptEntries { at: string; known: Set<string>; wrote: Set<string>; all: Entry[]; letters: number }
+/** The websites whose entries are kept, the one that was asked last at the end. */
+const keeping = new Set<Site>();
 
 export class Site {
   readonly slug: string;
@@ -103,6 +121,8 @@ export class Site {
   step?: Step;
   /** Set while asOne runs. */
   private inOne = false;
+  private table?: { of: string; from: Addressed; table: UrlTable };
+  private kept?: KeptEntries;
 
   constructor(slug: string, db: SiteDb, now: () => Date = () => new Date()) {
     this.slug = slug;
@@ -121,6 +141,11 @@ export class Site {
   }
   setMeta(key: string, value: string): void {
     this.db.run('INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value);
+  }
+  /** The values of all keys that begin with `prefix`, by the rest of the key. */
+  metaBelow(prefix: string): Map<string, string> {
+    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+    return new Map(this.db.all<{ key: string; value: string }>('SELECT key, value FROM meta WHERE key>=? AND key<? ORDER BY key', prefix, end).map((r) => [r.key.slice(prefix.length), r.value]));
   }
   isInitialized(): boolean {
     return this.meta('settings') !== undefined;
@@ -176,8 +201,69 @@ export class Site {
   }
   /** What addresses depend on, without reading the texts of the entries. */
   private addressed(): Addressed {
-    const entries = this.db.all<EntryRow>("SELECT id, type, locale, slug, title, grp, status, '{}' AS fields, '[]' AS sections, '{}' AS seo, NULL AS date, ord, updated_at FROM entries ORDER BY type, locale, ord, title");
-    return { settings: this.settings(), types: this.types(), pages: this.pages(), entries: entries.map(entryFromRow) };
+    return { settings: this.settings(), types: this.types(), pages: this.pages(), entries: this.outlines() };
+  }
+  /** Where each page and entry of the draft stands, those with status draft too; kept until something else stands there. It knows nothing of redirects and files. */
+  addresses(): UrlTable {
+    const of = this.db.version('meta', 'item_types', 'pages', 'entries');
+    if (this.table?.of !== of) {
+      const from = this.addressed(), had = this.table;
+      this.table = { of, from, table: had && samePlaces(had.from, from, 'title', 'group', 'order') ? had.table : buildUrlTable(from, { drafts: true }) };
+    }
+    return this.table.table;
+  }
+  /**
+   * The entries, in their order, for reading alone: whoever hands one on makes a copy. To read and to understand some thousand long ones takes a fifth of a second, and one
+   * undo asks for them ten times, so they stay in memory, and only those are read again that were written since, or whose writing was taken back. `only`: when they are there.
+   */
+  private allEntries(only?: 'kept'): Entry[] | undefined {
+    const at = this.db.version('entries'), had = this.kept?.known.has(at) && this.kept.known.size <= 200 ? this.kept : undefined;
+    if (!had) {
+      if (only) return undefined;
+      const all = this.db.all<EntryRow>('SELECT * FROM entries ORDER BY type, locale, ord, title').map(entryFromRow);
+      this.keep({ at, known: new Set([at]), wrote: new Set(), all, letters: lettersIn(all.map((e) => e.fields)) });
+      return all;
+    }
+    if (had.at !== at) {
+      const byId = new Map(had.all.map((e) => [e.id, e]));
+      for (const id of had.wrote) {
+        const e = this.entry(id);
+        had.letters += lettersIn(e?.fields) - lettersIn(byId.get(id)?.fields);
+        if (e) byId.set(id, e); else byId.delete(id);
+      }
+      // Another process may have made one since `at` was asked for.
+      had.all = this.db.all<{ id: string }>('SELECT id FROM entries ORDER BY type, locale, ord, title').flatMap(({ id }) => byId.get(id) ?? this.entry(id) ?? []);
+      had.at = at;
+    }
+    this.keep(had);
+    return had.all;
+  }
+  /** All websites together keep so much as this database allows; the one that nobody has asked for the longest gives way. */
+  private keep(what: KeptEntries | undefined): void {
+    this.kept = what && what.letters <= this.db.keeps ? what : undefined;
+    keeping.delete(this);
+    if (!this.kept) return;
+    keeping.add(this);
+    let all = 0;
+    for (const site of keeping) all += site.kept!.letters;
+    for (const site of keeping) if (all > this.db.keeps) { all -= site.kept!.letters; site.keep(undefined); } else break;
+  }
+  /** The one way to write the table of the entries, so that what is kept of it stays good. */
+  private writeEntries(id: string, sql: string, ...values: SqlValue[]): void {
+    const goesOn = this.kept?.known.has(this.db.version('entries'));
+    this.db.run(sql, ...values);
+    if (goesOn) { this.kept!.known.add(this.db.version('entries')); this.kept!.wrote.add(id); }
+  }
+  close(): void {
+    this.keep(undefined);
+    this.db.close();
+  }
+  /** The entries, or those of a type, without their texts: some hundred long ones take time to read. */
+  outlines(type?: string): EntryOutline[] {
+    const kept = this.allEntries('kept');
+    if (kept) return (type === undefined ? kept : kept.filter((e) => e.type === type)).map(({ date: _, ...e }) => ({ ...e, fields: {}, sections: [...e.sections], seo: copyOf(e.seo) }));
+    const all = "SELECT id, type, locale, slug, title, grp, status, '{}' AS fields, sections, seo, NULL AS date, ord, updated_at FROM entries", order = 'ORDER BY type, locale, ord, title';
+    return (type === undefined ? this.db.all<EntryRow>(`${all} ${order}`) : this.db.all<EntryRow>(`${all} WHERE type=? ${order}`, type)).map(entryFromRow);
   }
 
   // ---- settings & tokens ----
@@ -239,11 +325,13 @@ export class Site {
   }
   /** Write pages or entries, as one change when one of them is new or gets another address. */
   private placed<T extends Page | Entry>(list: T[], before: (T | undefined)[], write: () => void): void {
-    if (list.some((x, i) => !before[i] || placeOf(before[i]) !== placeOf(x))) this.asOne(write, { field: 'slug' }); else write();
+    const own = (x: T | undefined) => (x && 'path' in x ? x.path : undefined);
+    const field = list.some((x, i) => own(x) !== own(before[i])) ? 'path' : 'slug';
+    if (list.some((x, i) => !before[i] || !sameJson(ownPlace(before[i]), ownPlace(x)))) this.asOne(write, { field }); else write();
   }
   /** Give rows that are about to be written a slug that no record can have. */
   private freeSlugs(table: 'pages' | 'entries', list: { id: string }[]): void {
-    if (list.length > 1) for (const { id } of list) this.db.run(`UPDATE ${table} SET slug='~' || id WHERE id=?`, id);
+    if (list.length > 1) for (const { id } of list) { const sql = `UPDATE ${table} SET slug='~' || id WHERE id=?`; if (table === 'entries') this.writeEntries(id, sql, id); else this.db.run(sql, id); }
   }
   private writePage(by: string, p: Page, before: Page | undefined): void {
     const clash = this.db.get<{ id: string; title: string }>('SELECT id, title FROM pages WHERE locale=? AND parent IS ? AND slug=? AND id<>?', p.locale, p.parent ?? null, p.slug, p.id);
@@ -277,15 +365,15 @@ export class Site {
     return this.db.all<{ id: string }>('SELECT id FROM sections ORDER BY id').map((r) => r.id);
   }
   putSection(by: string, id: string, html: string): void {
-    const before = this.section(id), next = storedHtml(html);
+    const before = this.section(id), next = storedHtml(html, this.typesNow);
     this.db.run('INSERT INTO sections(id, html, updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET html=excluded.html, updated_at=excluded.updated_at', id, next, this.iso());
-    this.revise(by, 'section', id, before && storedHtml(before), next);
+    this.revise(by, 'section', id, before && storedHtml(before, this.typesNow), next);
   }
   deleteSection(by: string, id: string): void {
     const before = this.section(id);
     if (before === undefined) return;
     this.db.run('DELETE FROM sections WHERE id=?', id);
-    this.revise(by, 'section', id, storedHtml(before), undefined);
+    this.revise(by, 'section', id, storedHtml(before, this.typesNow), undefined);
   }
   /** The pages and entries whose section list contains a section, read once for all sections. */
   sectionUsers(): (id: string) => string[] {
@@ -302,16 +390,16 @@ export class Site {
       .map((r) => [r.name, readStored('component', { html: r.html, ...(r.description ? { description: r.description } : {}) })]));
   }
   putComponent(by: string, name: string, rec: ComponentRec): void {
-    const before = this.components().get(name), next = storedComponent(rec);
+    const before = this.components().get(name), next = storedComponent(rec, this.typesNow);
     this.db.run('INSERT INTO components(name, html, description, updated_at) VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET html=excluded.html, description=excluded.description, updated_at=excluded.updated_at',
       name, next.html, rec.description ?? null, this.iso());
-    this.revise(by, 'component', name, before && storedComponent(before), next);
+    this.revise(by, 'component', name, before && storedComponent(before, this.typesNow), next);
   }
   deleteComponent(by: string, name: string): void {
     const before = this.components().get(name);
     if (!before) return;
     this.db.run('DELETE FROM components WHERE name=?', name);
-    this.revise(by, 'component', name, storedComponent(before), undefined);
+    this.revise(by, 'component', name, storedComponent(before, this.typesNow), undefined);
   }
 
   // ---- menus ----
@@ -369,6 +457,8 @@ export class Site {
   types(): Map<string, ItemType> {
     return new Map([...this.typeRows()].map(([id, { def, order }]) => [id, { ...def, order }]));
   }
+  /** For what stores HTML: the fields of the types say what a <kz-field> means (stored.ts). */
+  private readonly typesNow = () => this.types();
   /** The definition of a type as a version keeps it. */
   storedType(id: string): ItemType | undefined {
     return this.typeRows().get(id)?.def;
@@ -394,54 +484,74 @@ export class Site {
     });
   }
   entries(type?: string): Entry[] {
-    const rows = type
-      ? this.db.all<EntryRow>('SELECT * FROM entries WHERE type=? ORDER BY locale, ord, title', type)
-      : this.db.all<EntryRow>('SELECT * FROM entries ORDER BY type, locale, ord, title');
-    return rows.map(entryFromRow);
+    const all = this.allEntries()!;
+    return (type ? all.filter((e) => e.type === type) : all).map(copyOf);
+  }
+  /** The entries of a type in the order of entries(), of one language or status alone, and how many there are; `limit`, `offset`: a part of them. */
+  entriesOf(type: string, { locale = null, status, limit = -1, offset = 0 }: { locale?: string | null; status?: Entry['status']; limit?: number; offset?: number } = {}): { entries: Entry[]; total: number } {
+    const which = "FROM entries WHERE type=? AND (? IS NULL OR locale=?) AND (? IS NULL OR (status='draft')=?)", draft = status ? Number(status === 'draft') : null, of = [type, locale, locale, draft, draft];
+    return { entries: this.db.all<EntryRow>(`SELECT * ${which} ORDER BY locale, ord, title LIMIT ? OFFSET ?`, ...of, limit, offset).map(entryFromRow), total: this.db.get<{ n: number }>(`SELECT COUNT(*) AS n ${which}`, ...of)!.n };
   }
   entry(id: string): Entry | undefined {
     const r = this.db.get<EntryRow>('SELECT * FROM entries WHERE id=?', id);
     return r ? entryFromRow(r) : undefined;
   }
-  putEntry(by: string, e: Entry): void {
-    this.putEntries(by, [e]);
+  putEntry(by: string, e: Entry): Entry {
+    return this.putEntries(by, [e])[0]!;
   }
-  /** Like putPages. */
-  putEntries(by: string, list: Entry[]): void {
-    this.db.transaction(() => {
-      const before = list.map((e) => this.entry(e.id));
+  /** Like putPages. Returns them as they are stored. */
+  putEntries(by: string, given: Entry[]): Entry[] {
+    return this.db.transaction(() => {
+      const before = given.map((e) => this.entry(e.id)), types = this.types(), { timezone } = this.settings();
+      const list = given.map((e, i) => withTextMoment(e, before[i], types.get(e.type), timezone));
       this.placed(list, before, () => {
         this.freeSlugs('entries', list);
         list.forEach((e, i) => this.writeEntry(by, e, before[i]));
       });
+      return list;
     });
   }
   private writeEntry(by: string, e: Entry, before: Entry | undefined): void {
     const clash = this.db.get<{ id: string; title: string }>('SELECT id, title FROM entries WHERE type=? AND locale=? AND slug=? AND id<>?', e.type, e.locale, e.slug, e.id);
     if (clash) fail('slug_taken', `Slug "${e.slug}" is already used by entry "${clash.id}" ("${clash.title}").`, 'Choose another slug.', 'slug', { holder: { kind: 'entry', ...clash } satisfies AddressHolder });
-    this.db.run(
+    const stored = storedEntry(e, this.typesNow);
+    this.writeEntries(
+      e.id,
       `INSERT INTO entries(id, type, locale, slug, title, grp, status, fields, sections, seo, date, ord, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET type=excluded.type, locale=excluded.locale, slug=excluded.slug, title=excluded.title, grp=excluded.grp, status=excluded.status,
        fields=excluded.fields, sections=excluded.sections, seo=excluded.seo, date=excluded.date, ord=excluded.ord, updated_at=excluded.updated_at`,
-      e.id, e.type, e.locale, e.slug, e.title, e.group, e.status, JSON.stringify(storedEntry(e).fields), JSON.stringify(e.sections), JSON.stringify(e.seo), e.date ?? null, e.order, e.updatedAt,
+      e.id, e.type, e.locale, e.slug, e.title, e.group, e.status, JSON.stringify(stored.fields), JSON.stringify(e.sections), JSON.stringify(stored.seo), e.date ?? null, e.order, e.updatedAt,
     );
-    const text = ({ updatedAt: _, ...x }: Entry) => storedEntry(x);
-    this.revise(by, 'entry', e.id, before && text(before), text(e));
+    // Just as in the table, where an older release looks whether it changed since; with the time of the save, so an undo brings back the moment of the words.
+    const content = ({ updatedAt: _, textAt: __, ...x }: Entry) => JSON.stringify(x);
+    if (!before || content(before) !== content(e)) this.revise(by, 'entry', e.id, before && storedEntry(before, this.typesNow), stored);
   }
   deleteEntry(by: string, id: string): void {
     const before = this.entry(id);
     if (!before) return;
-    this.db.run('DELETE FROM entries WHERE id=?', id);
-    this.revise(by, 'entry', id, storedEntry(before), undefined);
+    this.writeEntries(id, 'DELETE FROM entries WHERE id=?', id);
+    this.revise(by, 'entry', id, storedEntry(before, this.typesNow), undefined);
   }
 
   // ---- media ----
-  mediaList(): MediaItem[] {
-    return this.db.all<MediaRow>('SELECT * FROM media ORDER BY path').map(mediaFromRow);
+  /** `limit`: only the first ones. */
+  mediaList(limit = -1): MediaItem[] {
+    return this.db.all<MediaRow>('SELECT * FROM media ORDER BY path LIMIT ?', limit).map(mediaFromRow);
+  }
+  mediaCount(): number {
+    return this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM media')!.n;
   }
   media(path: string): MediaItem | undefined {
     const r = this.db.get<MediaRow>('SELECT * FROM media WHERE path=?', path);
     return r ? mediaFromRow(r) : undefined;
+  }
+  /** The pictures that pages and entries of the draft show, the newest last, but for those whose hash is in `known`. A link means the file itself. */
+  shownMedia(known: ReadonlySet<string>): MediaItem[] {
+    const texts = this.db.all<{ text: string }>(`SELECT fields AS text FROM entries UNION ALL SELECT html FROM sections WHERE id IN
+      (SELECT j.value FROM (SELECT sections FROM pages UNION ALL SELECT sections FROM entries) x, json_each(x.sections) j)`);
+    const names = new Set(texts.flatMap(({ text }) => [...text.matchAll(SHOWN)].map(([, name]) => tryDecode(name!))));
+    return this.db.all<MediaRow>('SELECT * FROM media WHERE path IN (SELECT value FROM json_each(?)) AND sha NOT IN (SELECT value FROM json_each(?)) ORDER BY created_at',
+      JSON.stringify([...names]), JSON.stringify([...known])).map(mediaFromRow);
   }
   putMedia(by: string, m: MediaItem): void {
     const before = this.media(m.path);
@@ -500,17 +610,20 @@ export class Site {
 
   // ---- redirects ----
   redirects(): Redirect[] {
-    return this.db.all<{ src: string; dest: string; code: number; auto: number }>('SELECT src, dest, code, auto FROM redirects ORDER BY src')
-      .map((r) => ({ from: r.src, to: r.dest, code: r.code, auto: !!r.auto }));
+    return this.db.all<RedirectRow>('SELECT src, dest, code, auto FROM redirects ORDER BY src').map(redirectFromRow);
+  }
+  redirect(from: string): Redirect | undefined {
+    const r = this.db.get<RedirectRow>('SELECT src, dest, code, auto FROM redirects WHERE src=?', from);
+    return r && redirectFromRow(r);
   }
   putRedirect(by: string, r: Redirect): void {
-    const before = this.redirects().find((x) => x.from === r.from);
+    const before = this.redirect(r.from);
     this.db.run('INSERT INTO redirects(src, dest, code, auto, created_at) VALUES(?,?,?,?,?) ON CONFLICT(src) DO UPDATE SET dest=excluded.dest, code=excluded.code, auto=excluded.auto',
       r.from, r.to, r.code, r.auto ? 1 : 0, this.iso());
     this.revise(by, 'redirect', r.from, before, r);
   }
   deleteRedirect(by: string, from: string): void {
-    const before = this.redirects().find((x) => x.from === from);
+    const before = this.redirect(from);
     if (!before) return;
     this.db.run('DELETE FROM redirects WHERE src=?', from);
     this.revise(by, 'redirect', from, before, undefined);
@@ -521,8 +634,8 @@ export class Site {
     this.db.run('INSERT INTO journal(at, actor, via, command, args, ok, error) VALUES(?,?,?,?,?,?,?)', this.iso(), by, via, command, args, ok ? 1 : 0, error ?? null);
   }
 
-  /** The draft as a renderable view. */
-  loadDraft(): SiteData {
+  /** The draft as a renderable view. `brief`: how the site is built, without what is long to read: the texts of the entries, files and redirects. */
+  loadDraft({ brief = false } = {}): SiteData {
     return {
       snapshotId: null,
       at: this.iso(),
@@ -534,9 +647,9 @@ export class Site {
       menus: this.menus(),
       forms: this.forms(),
       types: this.types(),
-      entries: this.entries(),
-      redirects: this.redirects(),
-      media: new Map(this.mediaList().map((m) => [m.path, m])),
+      entries: brief ? this.outlines().map((e) => ({ ...e, fields: {} })) : this.entries(),
+      redirects: brief ? [] : this.redirects(),
+      media: new Map(brief ? [] : this.mediaList().map((m) => [m.path, m])),
       fonts: this.fonts(),
       scripts: this.scripts(),
     };

@@ -30,7 +30,7 @@
   --i-day:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237a8894' stroke-width='2'%3E%3Cpath d='M4 6h16v14H4zM4 10h16M8 3v4M16 3v4'/%3E%3C/svg%3E");
   --i-hour:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237a8894' stroke-width='2'%3E%3Cpath d='M12 21a9 9 0 100-18 9 9 0 000 18M12 7v5l3 2'/%3E%3C/svg%3E");
   --i-tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%237a8894' stroke-width='2.4'%3E%3Cpath d='M3 8l4 4 6-8'/%3E%3C/svg%3E");
-  /* behind a picture that light comes through, like a logo: a white one and a black one read on both of its greys */
+  /* behind a picture that light comes through, like a logo: a white one and a black one read on both of its greys; for the others see lib/plate.ts */
   --clear:conic-gradient(#55616c 25%,#93a0ac 0 50%,#55616c 0 75%,#93a0ac 0) 0 0/16px 16px;
   --ruler:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='10'%3E%3Cpath d='M.5 0v9M12.5 0v5M24.5 0v5M36.5 0v5M48.5 0v5' stroke='%23a7b7c4' stroke-opacity='.55'/%3E%3C/svg%3E");
 }

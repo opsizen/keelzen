@@ -1,6 +1,7 @@
 // The pages of the website as they lie under each other: what each one is called, whether visitors see it, who worked on it last and in which
 // languages it is there.
 import { useMemo, useState } from 'react';
+import { shownPath } from '../lib/address';
 import { openPreview, previewUrl } from '../lib/api';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
@@ -63,7 +64,7 @@ export default function Pages() {
         <Tile kind="page" icon={p.slug || p.parent ? 'page' : 'home'} size={34} />
         <div className="grow">
           <div className="row wrap"><a className="pg-t whole" href={siteHref(site.slug, 'pages', p.id)}>{p.title}</a>{p.locale !== site.locale && <Tag>{t('pages.onlyIn', { language: langName(p.locale, lang) })}</Tag>}{p.status === 'draft' && <Tag>{t('status.draft')}</Tag>}{change && <NotLive of={change.key} />}</div>
-          <p className="sub row wrap pg-s"><span className="wrap-any">{p.path ?? t('view.none')}</span>{rev && (change || Date.now() - Date.parse(rev.at) < NEWS) && <span>{t('pages.lastBy', { who: who(rev.who), when: fmt.relative(rev.at) })}</span>}</p>
+          <p className="sub row wrap pg-s"><span className="wrap-any">{p.notFound ? t('settings.notFound') : p.path ? shownPath(site.info, p.path) : t('view.none')}</span>{rev && (change || Date.now() - Date.parse(rev.at) < NEWS) && <span>{t('pages.lastBy', { who: who(rev.who), when: fmt.relative(rev.at) })}</span>}</p>
         </div>
         {others.length > 0 && <span className="row wrap pg-l">{others.map((l) => {
           const o = r.byLocale[l];

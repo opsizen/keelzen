@@ -57,6 +57,15 @@ export function mergePatch<T>(base: T, patch: unknown): T {
   return out as T;
 }
 
+/** A value with what `part` makes of its parts (`key`: the name in the object or list around it), from the outside in; undefined: look inside. What does not change is the same object as before. */
+export function remade<T>(v: T, part: (x: unknown, key?: string) => unknown, key?: string): T {
+  const own = part(v, key);
+  if (own !== undefined || typeof v !== 'object' || v === null) return (own ?? v) as T;
+  const all = Object.entries(v).map(([k, x]) => [k, x, remade(x, part, k)] as const);
+  if (all.every(([, was, is]) => is === was)) return v;
+  return (Array.isArray(v) ? all.map(([, , is]) => is) : Object.fromEntries(all.map(([k, , is]) => [k, is]))) as T;
+}
+
 /** How much room a text takes, in Latin letters: a full-width character (Chinese, Japanese, Korean, a picture) is as wide as two, a sign above or below another has none. */
 export const textWidth = (s: string) => [...s.replace(/\p{Mn}/gu, '')]
   .reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u.test(c) ? 2 : 1), 0);
@@ -78,11 +87,20 @@ export function stableJson(v: unknown): string {
   if (isPlainObject(v)) return '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}';
   return JSON.stringify(v ?? null);
 }
+/** Whether two values are one to stableJson, without writing them, which is much faster. false for some that are, like undefined and null in a list. */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  for (const k in a) if (!sameJson(a[k], b[k])) return false;
+  for (const k in b) if (b[k] !== undefined && a[k] === undefined) return false;
+  return true;
+}
 
 /** Letters of Latin alphabets that do not come apart into a plain letter and an accent. */
-const PLAIN: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', đ: 'd', ð: 'd', þ: 'th', ł: 'l', ħ: 'h', ı: 'i', ŋ: 'n' };
+export const PLAIN: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', đ: 'd', ð: 'd', þ: 'th', ł: 'l', ħ: 'h', ı: 'i', ŋ: 'n' };
 /** Small letters without accents: "Fußpflege & Maniküre" → "fusspflege & manikure", full-width ones as plain ones. Letters of other scripts stay. */
-const plain = (text: string) => text.replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toLowerCase()
+export const plain = (text: string) => text.replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toLowerCase()
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[ßæœøđðþłħıŋ]/g, (c) => PLAIN[c]!);
 /** What is left of a text in another script is a "3" or an "a" that says nothing. A Latin word in it does: "iPhone修理" is "iphone". */
 const saysNothing = (text: string) => /(?=\p{L})\P{Script=Latin}/u.test(text) && !/[a-z]{3}/.test(text);
@@ -125,6 +143,15 @@ export function freeName(base: string, taken: (name: string) => boolean, { suffi
   }
   throw new Error(`Found no free name for "${base}".`);
 }
+
+/**
+ * A text with the signs that `which` finds written as JSON writes them, "\u001b[2J": without `which` those that steer a terminal or turn the direction of a line.
+ * Lines and tabs stay. JSON says the same afterwards.
+ */
+export const shown = (text: string, which = /[\0-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g): string => text.replace(which, (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** The first letters of a text, without half of a sign that needs two, like an emoji. */
+export const cut = (s: string, n: number): string => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
 
 /** Decode the percent codes of an address; undefined when one is broken ("%E0%A4%A"), where the built-in functions throw. */
 export function tryDecode(s: string, decode: (s: string) => string = decodeURIComponent): string | undefined {

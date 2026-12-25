@@ -199,11 +199,64 @@ describe('a video', () => {
       VIDEO, `<p>One ${VIDEO} two ${VIDEO}</p>`, '<kz-video\n  mp4="/media/a.mp4"></kz-video>', '<kz-video mp4="/media/a.mp4">never closed', `<template>${VIDEO}</template>`,
       '<!-- <kz-video></kz-video> --><p title="<kz-video>">Text</p>', '<span data-kz-tag="other">x</span>', `<table><tr><td>${VIDEO}</td></tr></table>`, `<kz-tabs><div data-tab="1">${VIDEO}</div></kz-tabs>`,
     ]) {
-      const kept = storedHtml(html);
+      const kept = storedHtml(html, () => new Map());
       expect(readStored('section', kept)).toBe(html);
       expect(parse(kept).childNodes.length).toBe(parse(html).childNodes.length);
       expect(/<kz-video/.test(kept.replace(/<!--.*?-->|title="[^"]*"/gs, ''))).toBe(false);
     }
+  });
+});
+
+describe('the slots and fields of an article that came later', () => {
+  const html = '<div><kz-slot name="toc" of="body"></kz-slot><kz-field name="minutes"></kz-field><kz-field name="title"></kz-field><kz-slot name="next"></kz-slot><kz-slot name="list" of="service"></kz-slot></div>';
+  const stored = (name = 'part') => db().get<{ html: string }>('SELECT html FROM components WHERE name=?', name)!.html;
+
+  it('are elements that an older release takes, and it goes on with those it knows', async () => {
+    env = await makeEnv();
+    await env.ok('components.set', { name: 'part', html });
+    expect(stored()).toBe('<div><span data-kz-tag="kz-slot" name="toc" of="body"></span><span data-kz-tag="kz-field" name="minutes"></span><kz-field name="title"></kz-field><span data-kz-tag="kz-slot" name="next"></span><kz-slot name="list" of="service"></kz-slot></div>');
+    expect((await env.ok('components.get', { name: 'part' })).html).toBe(html);
+    await env.ok('publish');
+    expect(await pending()).toEqual([]);
+  });
+
+  it('leave a field of the site alone that has the same name', async () => {
+    env = await makeEnv();
+    await env.ok('types.set', { id: 'service', def: { name: 'Service', fields: [{ name: 'minutes', label: 'Minutes', type: 'number' }] } });
+    await env.ok('components.set', { name: 'part', html });
+    expect(stored()).toContain('<kz-field name="minutes"></kz-field>');
+    expect(stored()).toContain('<span data-kz-tag="kz-slot" name="toc" of="body"></span>');
+  });
+});
+
+describe('the moment of the words of an entry', () => {
+  it('stands within its search data, and counts no longer when an older release saved the entry since', async () => {
+    let now = new Date('2026-05-04T12:00:00Z');
+    env = await makeEnv({ now: () => now });
+    await env.ok('blog.setup', { categories: ['News'] });
+    await env.ok('entries.create', { type: 'article', title: 'One', fields: { body: '<p>Text.</p>' }, seo: { title: 'Found' } });
+    now = new Date('2026-05-05T12:00:00Z');
+    await env.ok('entries.update', { id: 'article-one', fields: { categories: ['news'] } });
+    await env.ok('publish');
+    const seo = () => row("SELECT seo AS v FROM entries WHERE id='article-one'"), kept = { title: 'Found', laterText: { at: '2026-05-04T12:00:00.000Z', saved: '2026-05-05T12:00:00.000Z' } };
+    expect([seo(), live('entry:article-one').seo]).toEqual([kept, kept]);
+    const textAt = async () => { const { seo, textAt } = await env.ok('entries.get', { id: 'article-one' }); expect(seo).toEqual({ title: 'Found' }); return textAt; };
+    expect([await textAt(), await pending()]).toEqual(['2026-05-04T12:00:00.000Z', []]);
+    // An older release compares the two before it takes a change back. Whoever reads a change sees nothing of it.
+    expect(row("SELECT after AS v FROM revisions WHERE entity='entry' AND entity_id='article-one' ORDER BY id DESC LIMIT 1").seo).toEqual(kept);
+    const { revisions } = await env.ok('revisions.list', { entity: 'entry', withBodies: true });
+    expect(JSON.stringify(revisions)).not.toMatch(/laterText|textAt/);
+
+    // One that somebody has set is known as that, also from the live version.
+    await env.ok('entries.update', { id: 'article-one', changedAt: '2026-05-04' });
+    expect(await pending()).toEqual(['entry:article-one']);
+    await env.ok('publish');
+    const set = { ...kept, laterText: { ...kept.laterText, at: '2026-05-04', set: true } };
+    expect([seo(), live('entry:article-one').seo, await textAt(), await pending()]).toEqual([set, set, '2026-05-04', []]);
+
+    // An older release keeps what it does not know.
+    db().run("UPDATE entries SET title='Other words', updated_at='2026-05-06T12:00:00.000Z' WHERE id='article-one'");
+    expect(await textAt()).toBeUndefined();
   });
 });
 

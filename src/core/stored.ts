@@ -10,7 +10,7 @@ import { FONTS } from '../generated/fonts.js';
 import type { FormDef } from './forms.js';
 import { bookingHours, type HoursSource } from './hours.js';
 import { parse } from './html/ops.js';
-import { NotificationsSchema, type Entry, type Settings, type Tokens } from './schema.js';
+import { NotificationsSchema, type Entry, type ItemType, type Settings, type Tokens } from './schema.js';
 import type { SiteFonts } from './site-fonts.js';
 
 type Loose = Record<string, any>;
@@ -79,9 +79,21 @@ function readTokens(t: Loose): Loose {
   return { ...t, fonts, layout, ...(motion ? { motion } : {}) };
 }
 
-/** Tags of the platform after 1.0.0. An older release publishes no page with a kz- tag that it does not know. */
-const LATER_TAGS: readonly string[] = ['kz-video'];
-const TAG = 'data-kz-tag';
+/**
+ * What the platform has got after 1.0.0: tags, slots by name, and what a field can say of every entry. An older release publishes no page with one that
+ * it does not know. A field of the site with such a name (`types`) is meant before ours, and an older release prints it too.
+ */
+const later = (el: Loose, types: () => Map<string, ItemType>): boolean => {
+  const name = el.attrs.find((a: Loose) => a.name === 'name')?.value;
+  switch (el.tagName) {
+    case 'kz-video': return true;
+    case 'kz-slot': return ['toc', 'previous', 'next', 'search'].includes(name);
+    case 'kz-field': return ['minutes', 'updated', 'count'].includes(name) && ![...types().values()].some((t) => t.fields.some((f) => f.name === name));
+    default: return false;
+  }
+};
+const MAYBE_LATER = /<kz-(?:video|slot|field)\b/i;
+const TAG = 'data-kz-tag', STANDS_FOR = /^kz-(?:video|slot|field)$/;
 
 /** HTML with other names for some of its elements. `rename`: the new name, and the text that comes after it or the attribute that goes. */
 function renamed(html: string, rename: (el: Loose) => { name: string; more?: string; without?: string } | undefined): string {
@@ -102,19 +114,34 @@ function renamed(html: string, rename: (el: Loose) => { name: string; more?: str
   visit(parse(html));
   return cuts.sort((a, b) => b.start - a.start).reduce((s, c) => s.slice(0, c.start) + c.text + s.slice(c.end), html);
 }
-/** A later tag is stored as a <span> that says what it is. An older release shows only what is written between its tags. */
-export const storedHtml = (html: string): string => (LATER_TAGS.some((t) => html.toLowerCase().includes(`<${t}`))
-  ? renamed(html, (el) => (LATER_TAGS.includes(el.tagName) ? { name: 'span', more: ` ${TAG}="${el.tagName}"` } : undefined)) : html);
+/** A later one is stored as a <span> that says what it is. An older release shows only what is written between its tags. */
+export const storedHtml = (html: string, types: () => Map<string, ItemType>): string => (MAYBE_LATER.test(html)
+  ? renamed(html, (el) => (later(el, types) ? { name: 'span', more: ` ${TAG}="${el.tagName}"` } : undefined)) : html);
 const readHtml = (html: string): string => (html.includes(TAG)
   ? renamed(html, (el) => {
     const name = el.tagName === 'span' && el.attrs.find((a: Loose) => a.name === TAG)?.value;
-    return LATER_TAGS.includes(name) ? { name, without: TAG } : undefined;
+    return STANDS_FOR.test(name) ? { name, without: TAG } : undefined;
   }) : html);
 
 const inFields = (fields: Entry['fields'], to: (html: string) => string): Entry['fields'] =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === 'string' ? to(v) : v]));
-export const storedEntry = <T extends Pick<Entry, 'fields'>>(e: T): T => ({ ...e, fields: inFields(e.fields, storedHtml) });
-export const storedComponent = <T extends { html: string }>(c: T): T => ({ ...c, html: storedHtml(c.html) });
+/**
+ * What is new in an entry is stored within `seo`, of which an older release keeps what it does not know. For an address of its own that release uses the
+ * one of the type and the slug. Beside the moment of the words stands the save that it belongs to: an older release may have written other words since;
+ * `set`: somebody has set it.
+ */
+export function storedEntry<T extends Pick<Entry, 'fields' | 'seo' | 'path' | 'textAt' | 'changedAt' | 'updatedAt'>>({ path, textAt, changedAt, ...e }: T, types: () => Map<string, ItemType>): Omit<T, 'path' | 'textAt' | 'changedAt'> {
+  const { laterPath: _path, laterText: _text, ...seo } = e.seo;
+  return {
+    ...e, fields: inFields(e.fields, (html) => storedHtml(html, types)),
+    seo: path || textAt ? { ...seo, ...(path ? { laterPath: path } : {}), ...(textAt ? { laterText: { at: textAt, saved: e.updatedAt, ...(changedAt ? { set: true } : {}) } } : {}) } : seo,
+  };
+}
+function readEntry(e: Loose): Loose {
+  const { laterPath, laterText, ...seo } = e.seo ?? {};
+  return { ...e, fields: inFields(e.fields ?? {}, readHtml), seo, ...(laterPath ? { path: laterPath } : {}), ...(laterText && laterText.saved === e.updatedAt ? { textAt: laterText.at, ...(laterText.set ? { changedAt: laterText.at } : {}) } : {}) };
+}
+export const storedComponent = <T extends { html: string }>(c: T, types: () => Map<string, ItemType>): T => ({ ...c, html: storedHtml(c.html, types) });
 
 /** A record from the database as this version works with it; Site and publish.ts then apply the schema of today. */
 export function readStored(entity: string, value: any): any {
@@ -124,7 +151,7 @@ export function readStored(entity: string, value: any): any {
     case 'form': return readForm(value);
     case 'section': return readHtml(value);
     case 'component': return { ...value, html: readHtml(value.html) };
-    case 'entry': return { ...value, fields: inFields(value.fields ?? {}, readHtml) };
+    case 'entry': return readEntry(value);
     default: return value;
   }
 }

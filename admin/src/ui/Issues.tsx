@@ -1,6 +1,5 @@
 // What the check found, as a list: each thing once in plain words, and under it the way to every place where it is repaired.
 import { useMemo } from 'react';
-import { langName, upper } from '../lib/langs';
 import { notesOf, type Around, type Issue, type Noted } from '../lib/issues';
 import { shownMenus } from '../lib/menu';
 import { useSite } from '../lib/session';
@@ -12,7 +11,7 @@ const FEW = 6;
 export function useAround(): Around {
   const { lang } = useI18n();
   const { slug, types, info } = useSite();
-  return useMemo(() => ({ slug, types, menus: shownMenus(info!.settings), language: info!.settings.locales.length > 1 ? (l) => upper(langName(l, lang), lang) : undefined }), [slug, types, info, lang]);
+  return useMemo(() => ({ slug, types, menus: shownMenus(info!.settings), lang, several: info!.settings.locales.length > 1 }), [slug, types, info, lang]);
 }
 export function useNotes(list: Issue[]): Noted[] {
   const t = useT(), around = useAround();

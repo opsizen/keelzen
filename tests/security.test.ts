@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { dangerousUrl, vectorsInDocument, vectorsInFragment } from '../src/core/html/safe.js';
 import { isPrivateAddress, assertPublicHttpUrl } from '../src/core/net.js';
@@ -194,6 +196,20 @@ describe('SSRF', () => {
   it('names that resolve to a private address are blocked before connecting', async () => {
     const f = new NodeFetcher({ resolve: async () => [{ address: '10.0.0.5', family: 4 }, { address: '93.184.216.34', family: 4 }] });
     await expect(f.safeFetch('http://evil.example/a.jpg', { maxBytes: 1000 })).rejects.toMatchObject({ code: 'url_forbidden' });
+  });
+
+  it('gives a sign-in to no other website that a redirect leads to', async () => {
+    const got: (string | undefined)[] = [];
+    const servers = [1, 2].map(() => http.createServer((req, res) => {
+      got.push(req.headers.authorization);
+      if (req.url === '/x') res.writeHead(302, { location: '/y' }).end(); else if (req.url === '/y') res.writeHead(302, { location: at(1) }).end(); else res.end('hello');
+    }));
+    const at = (i: number) => `http://127.0.0.1:${(servers[i]!.address() as AddressInfo).port}/`;
+    await Promise.all(servers.map((s) => new Promise<void>((done) => s.listen(0, '127.0.0.1', done))));
+    try {
+      await new NodeFetcher({ allowPrivate: true }).safeFetch(`${at(0)}x`, { headers: { authorization: 'Basic eA==' } });
+      expect(got).toEqual(['Basic eA==', 'Basic eA==', undefined]);
+    } finally { servers.forEach((s) => s.close()); }
   });
 
   it('media.upload by URL is refused for internal targets', async () => {

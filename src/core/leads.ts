@@ -3,9 +3,10 @@
 import { KzError } from './errors.js';
 import { randomHex } from './util.js';
 import { sha256Hex } from './sha256.js';
-import { t } from '../i18n/index.js';
-import { pageSent, validateSubmission, visitorLocale, WIRE } from './forms.js';
+import { onPage as t } from '../i18n/index.js';
+import { failureText, pageSent, validateSubmission, visitorLocale, WIRE, type ResolvedForm } from './forms.js';
 import { liveForm } from './form-data.js';
+import type { Settings } from './schema.js';
 import type { Site } from './site.js';
 import type { Platform } from './platform.js';
 import type { SiteDb } from './ports.js';
@@ -77,8 +78,8 @@ const s1 = (v: unknown) => (Array.isArray(v) ? String(v[0] ?? '') : typeof v ===
 
 /**
  * Accept a submission for a site. Honeypot filled → pretend success, store nothing. Throws KzError with messages in the
- * visitor's locale (rate_limited, lead_unknown_form, lead_invalid with `fields`, lead_empty). The notification is queued in
- * the same row that stores the lead, so it survives a restart, and never blocks or fails the submission.
+ * visitor's locale (rate_limited, lead_unknown_form, lead_invalid with `fields`, lead_empty; internal when it could not be stored). The
+ * notification is queued in the same row that stores the lead, so it survives a restart, and never blocks or fails the submission.
  * `preview`: somebody who may see the draft tries the form, so one that was never published takes it too.
  */
 export function acceptLead(platform: Platform, site: Site, bodyIn: Record<string, unknown>, meta: { ip?: string; preview?: boolean }): LeadResult {
@@ -86,10 +87,21 @@ export function acceptLead(platform: Platform, site: Site, bodyIn: Record<string
   const s = site.settings();
   const formId = s1(body[WIRE.form]) || 'contact';
   const locale = visitorLocale(body, s);
-  const visitor = sha256Hex(`${site.slug}|${meta.ip ?? 'unknown'}`).slice(0, 24);
+  const form = () => (/^[a-z0-9][a-z0-9-]{0,79}$/.test(formId) ? liveForm(site, formId, { draft: meta.preview }) : undefined);
+  try {
+    return storeLead(platform, site, body, { s, formId, locale, form, ip: meta.ip });
+  } catch (e) {
+    if (e instanceof KzError) throw e;
+    platform.log('error', 'a request from a form was not stored', { site: site.slug, form: formId, error: String((e as Error)?.stack ?? e) });
+    throw new KzError('internal', failureText(form(), locale, s, s.business.phone), 'Try again; if it persists, check the server log.');
+  }
+}
+
+function storeLead(platform: Platform, site: Site, body: Record<string, unknown>, { s, formId, locale, form, ip }: { s: Settings; formId: string; locale: string; form: () => ResolvedForm | undefined; ip?: string }): LeadResult {
+  const visitor = sha256Hex(`${site.slug}|${ip ?? 'unknown'}`).slice(0, 24);
   const allowed = takeRate(site.db, [{ key: 'v:' + visitor, ...LEAD_LIMITS.perVisitor }, { key: 's:' + site.slug, ...LEAD_LIMITS.perSite }], platform.now().getTime());
   if (!allowed) throw new KzError('rate_limited', t(locale, 'lead.rate_limited'), 'Wait a few minutes before sending again.');
-  const def = /^[a-z0-9][a-z0-9-]{0,79}$/.test(formId) ? liveForm(site, formId, { draft: meta.preview }) : undefined;
+  const def = form();
   if (!def) throw new KzError('lead_unknown_form', t(locale, 'lead.unknown_form'), 'Check the form name in <kz-form name="…">.', 'form');
   let sub;
   try {

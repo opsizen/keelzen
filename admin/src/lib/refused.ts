@@ -2,7 +2,7 @@
 // inputs, in English. So a person reads what this file makes of the code and the data that come with them; where it has nothing better than
 // "that did not work", the server's words stand behind "Details for support" (detailsOf).
 import type { useT } from '../i18n';
-import { ApiError, type Issue } from './api';
+import { ApiError, isCutOff, type Issue } from './api';
 import { formName, partName } from './own';
 import { MAX_MEDIA_BYTES } from './upload';
 
@@ -26,12 +26,14 @@ const size: Say = (d, t) => (d.max ? t('refused.tooLarge', { mb: inMB(d.max) }) 
 const taken: Say = ({ holder: h }, t) => h && t(h.kind === 'page' ? 'refused.page' : 'refused.entry', { title: h.title });
 const FIELD: Record<string, string> = { money: 'refused.number', number: 'refused.number', date: 'refused.date', url: 'refused.link', image: 'refused.picture' };
 const NAMES = 5;
+/** The first of them by title, and how many more there are. */
+const titles = (t: T, list: { title: string }[], total: number) => [...list.slice(0, NAMES).map((x) => x.title), ...(total > NAMES ? [t('media.others', { n: total - NAMES })] : [])];
 
 /** By the code of the server. A code that is not here has no words of its own; tests/words.test.ts names those that only agents can meet. */
 export const REFUSED: Record<string, Say> = {
   // The way to the server, and who asks.
   network: 'refused.network',
-  error: (_, t, e) => ([502, 503, 504].includes(e.status) ? t('refused.network') : e.status === 413 ? t('refused.tooMuch') : undefined),
+  error: (_, t, e) => (isCutOff(e) ? t('refused.network') : e.status === 413 ? t('refused.tooMuch') : undefined),
   unauthorized: 'auth.ended', forbidden: 'refused.role', unknown_command: 'refused.outdated',
   sign_in_failed: 'auth.err.wrong', https_needed: 'auth.err.https', too_many_tries: ({ minutes = 1 }, t) => t('auth.err.tooMany', { n: minutes }),
   password_short: 'invite.err.short', password_long: 'invite.err.long', password_common: 'invite.err.common', invitation_ended: 'invite.endedText',
@@ -41,16 +43,17 @@ export const REFUSED: Record<string, Say> = {
   ...Object.fromEntries(['page', 'entry', 'section', 'settings', 'recipients', 'notes'].map((x) => [`${x}_changed`, 'refused.changed'])), path_not_found: 'refused.changed', text_not_found: 'refused.changed', field_unknown: 'refused.changed',
   site_not_found: 'refused.noSite', not_a_site: 'refused.noSite', changed_later: 'refused.later', changed_since: 'refused.changed', used_elsewhere: 'refused.changed', draft_changed: 'publish.again', snapshot_corrupt: 'refused.version',
   // It is still needed elsewhere.
-  entry_in_use: ({ title, total, users }, t) => users && t('refused.inUse', { title, names: [...users.slice(0, NAMES).map((x: { title: string }) => x.title), ...(total > NAMES ? [t('media.others', { n: total - NAMES })] : [])] }),
+  entry_in_use: ({ title, total, users }, t) => users && t('refused.inUse', { title, names: titles(t, users, total) }),
   type_in_use: ({ name }, t) => name && t('refused.typeInUse', { name: partName(t, name) }), font_in_use: 'refused.fontInUse',
   // Addresses and links.
   address_taken: taken, slug_taken: taken, address_reserved: 'refused.server', invalid_slug: 'refused.slug',
-  bad_path: (_, t, e) => (e.field === 'from' ? t('refused.path') : e.field === 'slug' ? t('refused.slug') : undefined), redirect_loop: 'refused.loop', invalid_link: 'refused.link', invalid_image: 'refused.picture',
+  bad_path: (_, t, e) => (e.field === 'slug' ? t('refused.slug') : t('refused.path')), redirect_loop: 'refused.loop', invalid_link: 'refused.link', invalid_image: 'refused.picture',
+  address_language: ({ path, starts }, t) => starts && t(`${path}/`.startsWith(starts) ? 'refused.otherLanguage' : 'refused.ownLanguage', { starts }),
   site_exists: 'refused.site', site_limit: 'refused.siteLimit', invalid_domain: 'refused.domain', domain_taken: ({ site }, t) => site && t('refused.domainTaken', { site }),
   // What somebody wrote or chose.
   field_required: 'refused.required', field_invalid: ({ type }, t) => t(FIELD[type] ?? 'refused.value'), ref_not_found: 'refused.choice', unsafe_html: 'refused.unsafe', unsafe_css: 'refused.css',
   invalid_section_root: 'refused.sectionRoot', no_root: 'refused.sectionRoot', empty_html: 'refused.sectionRoot',
-  invalid_parent: 'refused.parent', translation_exists: 'refused.translation', locale_not_enabled: 'refused.language', unknown_locale: 'refused.language', invalid_locales: 'refused.mainLanguage', invalid_hours: 'refused.time',
+  invalid_parent: ({ of }, t) => t(of === 'entry' ? 'refused.parentCategory' : 'refused.parent'), translation_exists: ({ both, total }, t) => (both ? t('refused.inBoth', { names: titles(t, both, total) }) : t('refused.translation')), locale_not_enabled: 'refused.language', unknown_locale: 'refused.language', invalid_locales: 'refused.mainLanguage', language_in_use: 'settings.languageGone', nothing_written: 'refused.gone', invalid_hours: 'refused.time',
   element_undefined: 'refused.logoScript', logo_needs_picture: 'refused.logoPicture', type_exists: ({ name }, t) => name && t('refused.blog', { name: partName(t, name) }),
   // Files, fonts and scripts.
   too_large: size, unsupported_type: ({ film, font }, t) => t(font ? 'refused.fontType' : film ? 'refused.film' : 'refused.fileType'), extension_mismatch: ({ is, ends }, t) => is && t('refused.ending', { is, ends }),
@@ -62,7 +65,7 @@ export const REFUSED: Record<string, Say> = {
   publish_blocked: 'refused.blocked', not_published: 'refused.notPublished',
   invalid_from: 'refused.sender', from_required: 'refused.needSender', secret_required: 'refused.required', invalid_webhook: 'refused.https', provider_unavailable: 'refused.mailHost', provider_not_ready: 'refused.mailHost',
   notify_off: 'refused.mailOff', notify_no_recipients: 'refused.mailNobody', notify_failed: 'mail.why.refused',
-  cloudflare_credentials: 'refused.cfKey', cloudflare_api: 'refused.cf', deploy_failed: 'refused.cfFailed', not_deployed: 'refused.cfNone',
+  cloudflare_credentials: 'refused.cfKey', cloudflare_api: 'refused.cf', deploy_failed: 'refused.cfFailed', not_deployed: 'refused.cfNone', capitals_only: ({ path, to }, t) => path && t('refused.capitals', { path, to }),
 };
 /** Here the server knows more than our words say: what another service answered, or which part of a code is meant. */
 const MORE = new Set(['notify_failed', 'notify_off', 'provider_not_ready', 'provider_unavailable', 'cloudflare_credentials', 'cloudflare_api', 'deploy_failed', 'unsafe_html', 'unsafe_css', 'unsafe_svg', 'invalid_section_root']);
@@ -128,17 +131,21 @@ export function fieldErrors(e: unknown, t: T): Record<string, string> {
 
 /** What a command did but wants to be known: `notes` say it by code, `warnings` for agents. */
 export interface Remarked { warnings?: string[]; notes?: ({ code: string } & Record<string, unknown>)[] }
-const NOTES: Record<string, (d: Data, t: T) => string> = {
+const NOTES: Record<string, (d: Data, t: T, language: (l: string) => string) => string> = {
   leads_elsewhere: ({ now, to }, t) => (!now ? t('note.emailGone', { to }) : to ? t('mail.moved', { now, to }) : t('mail.movedNobody', { now })),
   form_recipients: ({ form, kind }, t) => t('note.form', { form: formName(t, form, kind) }),
   no_recipients: ({ forms }, t) => t('mail.unheardNoAddress', { forms }),
   auto_reply: (_, t) => t('note.autoReply'),
   original_gone: ({ file }, t) => t('note.original', { file }),
   address_gone: ({ domain }, t) => t('note.addressGone', { domain }),
+  language_moved: ({ from, to }, t, language) => t('note.languageMoved', { from: language(from), to: language(to) }),
+  home_missing: ({ locale }, t, language) => t('note.homeMissing', { language: language(locale) }),
+  language_hidden: ({ locale }, t, language) => t('note.languageHidden', { language: language(locale) }),
+  domain_not_mapped: ({ to }, t) => t('check.mainAddress', { to }),
 };
-/** Those remarks in words for a person. */
-export function remarksOf(r: Remarked, t: T): { text: string; details?: string }[] {
-  const known = (r.notes ?? []).flatMap((x) => (NOTES[x.code] ? [NOTES[x.code]!(x, t)] : []));
+/** Those remarks in words for a person. `language`: the name of one in a sentence. */
+export function remarksOf(r: Remarked, t: T, language = (l: string) => l): { text: string; details?: string }[] {
+  const known = (r.notes ?? []).flatMap((x) => (NOTES[x.code] ? [NOTES[x.code]!(x, t, language)] : []));
   const all = known.length === (r.warnings?.length ?? 0);
   return [...known.map((text) => ({ text })), ...(all ? [] : [{ text: t('note.general'), details: r.warnings!.join(' ') }])];
 }

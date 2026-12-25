@@ -20,6 +20,13 @@ export interface SiteDb {
   get<T = Record<string, unknown>>(sql: string, ...params: SqlValue[]): T | undefined;
   /** Run `fn` atomically. Nested calls join the outer transaction. */
   transaction<T>(fn: () => T): T;
+  /**
+   * Another one after each write to this database, by another process too, and after a transaction that was taken back: what was made of its rows is good as long as this stays.
+   * `tables`: the same for the rows of these alone, which are again those from before a transaction that was taken back, and so is this.
+   */
+  version(...tables: string[]): string;
+  /** So many letters of the texts of websites may stay in memory from one request to the next, those of all websites together. */
+  readonly keeps: number;
   close(): void;
 }
 
@@ -70,13 +77,16 @@ export interface ImageInfo {
 export interface Images {
   /** True when `resize` produces real variants; renderers then emit <picture> with srcset. */
   readonly canTransform: boolean;
+  /** The host counts every size that is made (Cloudflare Images), so of a new picture one is made and no more before somebody asks. */
+  readonly counted?: boolean;
   probe(body: Uint8Array): Promise<ImageInfo | null>;
   /**
    * Resize to `width` (never enlarging) and encode. `icon`: a width×width square instead (image centered on a transparent
    * background, enlarging allowed, SVG rasterized sharply). Returns null when the adapter cannot transform; callers then
-   * use the original. An adapter may answer in another image format than asked for (sniff() tells which).
+   * use the original. An adapter may answer in another image format than asked for (sniff() tells which). `behind`: nobody waits
+   * for it, so whatever else there is to do goes first.
    */
-  resize(body: Uint8Array, opts: { width: number; format: ImageFormat; quality?: number; icon?: boolean }): Promise<Uint8Array | null>;
+  resize(body: Uint8Array, opts: { width: number; format: ImageFormat; quality?: number; icon?: boolean; behind?: boolean }): Promise<Uint8Array | null>;
 }
 
 export interface Timer {
@@ -118,6 +128,8 @@ export interface SafeFetchOptions {
  */
 export interface Fetcher {
   safeFetch(url: string, opts?: SafeFetchOptions): Promise<FetchedResponse>;
+  /** How many requests one call may send; undefined: the host sets no limit. */
+  readonly perCall?: number;
 }
 
 /** Email that the host sends by itself, without an account elsewhere: the notification provider "cloudflare" on Workers. */

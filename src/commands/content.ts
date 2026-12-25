@@ -2,21 +2,27 @@
 // Forms, leads and notifications live in leads.ts.
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
+import { sayCall } from '../core/calls.js';
 import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Page, type Seo } from '../core/schema.js';
 import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, sectionCopy, titleIn, type Op } from '../core/html/ops.js';
 import { fragmentProblems } from '../core/html/safe.js';
+import { ownAddress } from '../core/domain.js';
 import { fail } from '../core/errors.js';
+import { localHost, mappedDomains, withoutRemoved } from '../core/origin.js';
 import { sha256Hex } from '../core/sha256.js';
 import { addressFor, freeName, mergePatch } from '../core/util.js';
-import { buildUrlTable, formerPath, inLoop, localePrefix, normPath, redirectStart, safePath, serverUse } from '../core/urls.js';
+import { formerPath, inLoop, isBack, isNotFoundPage, localePrefix, normPath, redirectStart, safePath, serverAnswers, serverUse } from '../core/urls.js';
+import { showsSearch } from '../core/used-on.js';
 import { EXAMPLES } from '../core/starter.js';
+import { importedFrom } from '../import/memory.js';
+import { readCfConfig } from '../deploy/cloudflare/config.js';
 
 const statusEnum = z.enum(['draft', 'published']);
 
 function siteLocale(ctx: RunCtx, locale?: string): string {
   const s = ctx.site.settings();
   const L = locale ?? s.defaultLocale;
-  if (!s.locales.includes(L)) fail('locale_not_enabled', `Locale "${L}" is not enabled for this site (${s.locales.join(', ')}).`, `Add it first: site.update {"patch":{"locales":[${[...s.locales, L].map((x) => `"${x}"`).join(',')}]}}.`, 'locale');
+  if (!s.locales.includes(L)) fail('locale_not_enabled', `Locale "${L}" is not enabled for this site (${s.locales.join(', ')}).`, `Add it first: ${sayCall('site.update', { patch: { locales: [...s.locales, L] } })}.`, 'locale');
   return L;
 }
 
@@ -31,7 +37,7 @@ const freeId = (ctx: RunCtx, base: string, suffix = '') => freeName(base, (id) =
 
 /** Whether a new page with this slug would get an address that a page, an entry or the server has. */
 function slugTaken(ctx: RunCtx, locale: string, parent: string | undefined): (slug: string) => boolean {
-  const table = buildUrlTable(ctx.site.loadDraft(), { drafts: true });
+  const table = ctx.site.addresses();
   const above = parent ? table.pathOf('page', parent) ?? '' : localePrefix(locale, ctx.site.settings().defaultLocale);
   return (slug) => { const at = normPath(`${above}/${slug}`); return !!table.route(at) || !!serverUse(at); };
 }
@@ -52,7 +58,7 @@ export function checkSeo(seo: Seo, sent: object, at: 'seo' | 'patch'): Seo {
   return seo;
 }
 
-const draftPath = (ctx: RunCtx, kind: 'page' | 'entry', id: string) => buildUrlTable(ctx.site.loadDraft(), { drafts: true }).pathOf(kind, id);
+const draftPath = (ctx: RunCtx, kind: 'page' | 'entry', id: string) => ctx.site.addresses().pathOf(kind, id);
 
 /** Check HTML for a section and make sure its root carries data-kz-section="id" (added when missing). */
 export function prepareSection(id: string, html: string): string {
@@ -76,11 +82,11 @@ function pageSummary(ctx: RunCtx, p: Page, path?: string) {
 // ---- pages ----
 define({
   name: 'pages.list', title: 'List pages', scope: 'read',
-  description: 'All pages with locale, path (draft view), status and section ids.',
+  description: 'All pages with locale, path (draft view), status and section ids. search: true on those that show the results of a search (<kz-slot name="search">), notFound: true on the one that stands at wrong addresses (settings.notFoundPage): no link can lead there.',
   input: o({ locale: localeStr.optional() }),
   run(ctx, input) {
-    const table = buildUrlTable(ctx.site.loadDraft(), { drafts: true });
-    return { pages: ctx.site.pages().filter((p) => !input.locale || p.locale === input.locale).map((p) => pageSummary(ctx, p, table.pathOf('page', p.id))) };
+    const d = ctx.site.loadDraft({ brief: true }), table = ctx.site.addresses();
+    return { pages: d.pages.filter((p) => !input.locale || p.locale === input.locale).map((p) => ({ ...pageSummary(ctx, p, table.pathOf('page', p.id)), ...(isNotFoundPage(d.settings, p) ? { notFound: true } : showsSearch(d, p) ? { search: true } : {}) })) };
   },
 });
 
@@ -89,15 +95,15 @@ define({
   input: o({ id: idStr }),
   run(ctx, input) {
     const p = mustPage(ctx, input.id);
-    const table = buildUrlTable(ctx.site.loadDraft(), { drafts: true });
-    const translations = ctx.site.pages().filter((x) => x.group === p.group).map((x) => ({ id: x.id, locale: x.locale, path: table.pathOf('page', x.id) ?? null }));
+    const table = ctx.site.addresses();
+    const translations = ctx.site.pages().filter((x) => x.group === p.group).map((x) => ({ id: x.id, locale: x.locale, status: x.status, path: table.pathOf('page', x.id) ?? null }));
     return { ...p, path: table.pathOf('page', p.id) ?? null, translations, sectionOutlines: p.sections.map((sid) => ({ id: sid, exists: ctx.site.section(sid) !== undefined })) };
   },
 });
 
 define({
   name: 'pages.create', title: 'Create a page', scope: 'content', write: true, additive: true, atomic: true,
-  description: 'A page is an ordered list of sections. slug "" = home page of its locale; without slug the address is made from the title, and a title without Latin letters (关于我们) gives "page-<number>", so send one that says it ("guan-yu"). Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it), and for addresses of the server: /admin, /api, /healthz, /mcp, /media (address_reserved). Sections can be listed now or added with sections.create {page}.',
+  description: 'A page is an ordered list of sections. slug "" = home page of its locale; without slug the address is made from the title, and a title without Latin letters (关于我们) gives "page-<number>", so send one that says it ("guan-yu"). Non-default locales get a URL prefix (/vi/...). Link a translation with translationOf (or use pages.translate). Refused when another page or an entry has the address (address_taken, slug_taken: the error names it), and for addresses of the server: /admin, /api, /healthz, /mcp (address_reserved). Sections can be listed now or added with sections.create {page}.',
   input: o({
     id: idStr.optional(), slug: slugStr.optional(), title: z.string().min(1).max(200), locale: localeStr.optional(), parent: idStr.optional(),
     status: statusEnum.default('published'), sections: z.array(idStr).default([]), seo: SeoSchema.default({}), navTitle: z.string().max(60).optional(),
@@ -123,7 +129,7 @@ define({
 
 define({
   name: 'pages.update', title: 'Update a page', scope: 'content', write: true, atomic: true,
-  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. A move to an address that another page or an entry has, or the server (/admin, /media …), is refused, also when a subpage would get it. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
+  description: 'Change slug, title, status, parent, order or the ordered section list. seo merges (null deletes a key). Changing a slug of a published page adds a 301 automatically at publish. A move to an address that another page or an entry has, or the server (/admin, /api …), is refused, also when a subpage would get it. ifUpdatedAt: the updatedAt of the version you read (pages.get); refused (page_changed) when the page was saved again since.',
   input: o({
     id: idStr, slug: slugStr.optional(), title: z.string().min(1).max(200).optional(), parent: idStr.nullable().optional(), status: statusEnum.optional(),
     sections: z.array(idStr).optional(), seo: z.record(z.string(), z.unknown()).optional(), navTitle: z.string().max(60).nullable().optional(), order: z.number().int().optional(),
@@ -313,7 +319,7 @@ define({
 
 define({
   name: 'menus.set', title: 'Replace a menu', scope: 'content', write: true,
-  description: 'Items: {label, href, children?}. href: a site path, https URL, tel: or mailto:. children: sub-items of the same form. In the header they open as a submenu; in the footer an item with children is a column of links headed by its label, and items without children are listed with the contact details. An item with children may leave out href when it is only a heading. One menu per locale.',
+  description: 'Items: {label, href, children?}. href: a site path, https URL, tel: or mailto:. children: sub-items of the same form. In the header they open as a submenu; in the footer an item with children is a column of links headed by its label, and items without children are listed with the contact details. An item with children may leave out href when it is only a heading. One menu per locale. A locale without one shows that of the main locale, whose links lead to the translations there; only links to one page in several languages stay, because visitors choose the language with them.',
   input: o({ name: idStr, locale: localeStr.optional(), items: z.array(MenuItemSchema).max(30) }),
   example: { name: 'main', items: [{ label: 'Services', href: '/services', children: [{ label: 'Brakes', href: '/services/brakes' }, { label: 'Tires', href: '/services/tires' }] }, { label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }] },
   run(ctx, input) {
@@ -335,27 +341,46 @@ define({
 });
 
 // ---- redirects ----
+/** Under which the website stands: here, and as its copy at Cloudflare. */
+export const siteDomains = ({ platform, site }: RunCtx): string[] => [...new Set([...mappedDomains(platform, site.slug), ...readCfConfig(site).domains])];
+/** The names with which a link leads to the website itself (ownAddress): its domains and its main one. */
+export const ownNames = (ctx: RunCtx): string[] => [...siteDomains(ctx), ...[withoutRemoved(ctx.platform, ctx.site.slug, ctx.site.settings()).primaryDomain ?? []].flat()];
+/**
+ * Those that it is going to have as well: while it has none but local ones, the names of the old websites that were imported, because their domain moves here. A website with a
+ * name of its own can have taken over no more than the blog of a shop that stays where it is.
+ */
+export const comingNames = (ctx: RunCtx): string[] => { const own = ownNames(ctx); return own.every(localHost) ? [...own, ...importedFrom(ctx.site)] : own; };
+
+/**
+ * Checks and keeps a redirect of the draft, for redirects.set and for an import. Without `to` only with code 410, for what is gone for good. `auto`: from a former address of
+ * an article to its present one, which an import knows; then its last part is a former name of the article (UrlTable.near).
+ */
+export function setRedirect(ctx: RunCtx, r: { from: string; to?: string; code?: number }, auto = false): { from: string; to: string; code: number } {
+  const { code = 301 } = r, typed = r.from.trim(), from = redirectStart(typed), to = r.to?.startsWith('http') ? ownAddress(r.to, ownNames(ctx)) : r.to ?? '';
+  if (!formerPath(typed)) fail('bad_path', `"${r.from}" is not a valid path.`, 'Use the path of the old address, like /old-page or /old price.html, or a whole folder, like /old/*.', 'from');
+  if (typed.includes('?') && !from.includes('?')) fail('bad_path', `"${r.from}" cannot be redirected.`, `Of the addresses with a "?" only the short ones of WordPress can: "/?p=14907", "/?page_id=14907", "/?cat=14907" or "/?feed=rss2", also below a folder ("/blog/?p=14907"), with nothing else behind the "?".${from === '/' ? '' : ` Without that part, "${from}" is led on whatever stands behind it.`}`, 'from');
+  if (serverAnswers(from)) fail('address_reserved', `A redirect cannot start at ${from}: ${serverAnswers(from)}.`, 'Leave this redirect out.', 'from');
+  if (code === 410 && to) fail('invalid_input', 'An address that is gone for good (code 410) leads nowhere.', 'Leave out to, or leave out code to lead visitors there.', 'to');
+  if (code !== 410 && !to) fail('invalid_input', 'A redirect needs an address that it leads to.', 'Send to, or "code":410 when the address is gone for good.', 'to');
+  if (to.endsWith('/*') && !from.endsWith('/*')) fail('invalid_input', `${from} is one address, so there is nothing that "${to}" could carry over.`, from.includes('?') ? 'Send one address as to.' : `Send one address as to, or the whole folder as from: "${from}/*".`, 'to');
+  if (to.startsWith('/') && redirectStart(to) === from) fail('redirect_loop', 'A redirect cannot point to itself.', to === r.to ? 'Pick another target.' : `${r.to} is ${to} on this website. Pick another target.`, 'to');
+  ctx.site.putRedirect(ctx.actor.name, { from, to, code, auto });
+  return { from, to, code };
+}
+
 define({
   name: 'redirects.list', title: 'List redirects', scope: 'read',
-  description: 'Manual and automatic (auto:true, added when a published path changes) redirects. Pages and files always win over redirects.',
+  description: 'Manual and automatic redirects (auto:true: added when a published path changes, and by an import from the former addresses of its articles). The last part of an address from which an automatic one leads to an article also finds that article below a date, in another folder or alone; one that you set counts for its own address. A from with "/*" at its end stands for a whole folder; code 410, with an empty to, for what is gone for good. Pages and files always win over redirects.',
   input: o({}),
-  run: (ctx) => ({ redirects: ctx.site.redirects() }),
+  run: (ctx) => ({ redirects: ctx.site.redirects().filter((r) => !isBack(r)) }),
 });
 
 define({
   name: 'redirects.set', title: 'Add or change a redirect', scope: 'content', write: true,
-  description: 'For an address of a former website. from: a site path, typed or percent-encoded (a space is kept as %20), also that of an old file (/media/prices.pdf; read when no file is there), but not one of the server (/admin, /api … : address_reserved). to: a site path or an https URL.',
-  input: o({ from: z.string().startsWith('/').max(500), to: safeHref, code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308)]).default(301) }),
+  description: 'For an address of a former website. from: a site path, typed or percent-encoded (a space is kept as %20), with a slash at its end or without, also that of an old file (/media/prices.pdf; read when no file is there); a whole folder, "/old/*"; or a short address of WordPress, "/?p=14907" (p, page_id or cat with a number, or "/?feed=rss2"; "/blog/?p=14907" of a blog in a folder), which also counts with other parameters beside it. Nothing else behind a "?" can be kept, so it is refused. Not one at which the server answers (/admin, /mcp … : address_reserved). to: a site path or an https URL; one with a name of this website (its domains, primaryDomain) is kept as a path, and one with the name of the old website as you send it. For a folder, "/new/*" carries over what stands behind it ("/old/a/b" → "/new/a/b"), and any other address gets all of it. "code":410 without to: gone for good; visitors get the not-found page of the site, and search engines forget the address. The redirect of one address goes before that of a folder, the longest folder before the others, and pages and files before all; a page in the folder keeps /feed, /amp and what else WordPress adds behind it. When a target is redirected itself, visitors go straight to the end. From WordPress, "/wp-content/uploads/*" to "/media/*" also leads the smaller copies of a picture (photo-300x200.jpg) to the picture. No redirect is needed where the last part of the old address is the slug of just one page, article or product: /2018/09/first-steps finds /blog/first-steps by itself; nor for capital letters or what WordPress puts behind an address: /feed, /embed, /amp, /trackback, /comment-page-2, /page/9.',
+  input: o({ from: z.string().startsWith('/').max(500), to: safeHref.or(z.literal('')).optional().describe('Left out only with code 410.'), code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308), z.literal(410)]).default(301) }),
   example: { from: '/old-prices', to: '/prices', code: 301 },
-  run(ctx, input) {
-    const from = redirectStart(input.from.trim());
-    if (!formerPath(from)) fail('bad_path', `"${input.from}" is not a valid path.`, 'Use the path of the old address, like /old-page or /old price.html.', 'from');
-    // Files go first (http/app.ts), so below /media/ only an address without one is redirected.
-    if (serverUse(from) && !from.startsWith('/media/')) fail('address_reserved', `A redirect cannot start at ${from}: ${serverUse(from)}.`, 'Leave this redirect out.', 'from');
-    if (input.to.startsWith('/') && redirectStart(input.to) === from) fail('redirect_loop', 'A redirect cannot point to itself.', 'Pick another target.', 'to');
-    ctx.site.putRedirect(ctx.actor.name, { from, to: input.to, code: input.code, auto: false });
-    return { from, to: input.to, code: input.code };
-  },
+  run: (ctx, input) => setRedirect(ctx, input),
 });
 
 define({
@@ -371,7 +396,7 @@ define({
 // ---- SEO ----
 define({
   name: 'seo.set', title: 'Set SEO of a page or entry', scope: 'content', write: true, atomic: true,
-  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (share picture, /media/… or https: PNG, JPEG, WebP or GIF, no SVG), noindex, canonical (a path or a web address), schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
+  description: 'Merge patch on seo: title (exact <title>, skips the template), description, image (share picture, /media/… or https: PNG, JPEG, WebP or GIF, no SVG), noindex, canonical (a path or a web address; with another one than its own it is not in the sitemap), schema (array of extra schema.org JSON-LD objects with "@type"; LocalBusiness, WebSite, BreadcrumbList and FAQPage are automatic).',
   input: o({ page: idStr.optional(), entry: idStr.optional(), patch: z.record(z.string(), z.unknown()) }),
   example: { page: 'services', patch: { title: `Check-ups, fillings and crowns | ${EXAMPLES.dental.name}`, description: 'Dental care for adults and children: check-ups, cleanings, fillings and crowns.' } },
   run(ctx, input) {

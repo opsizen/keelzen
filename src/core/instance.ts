@@ -22,7 +22,7 @@ const RANK: Record<Scope, number> = { read: 0, content: 1, design: 2, publish: 3
 export const hasScope = (have: Scope[], need: Scope) => have.some((s) => RANK[s] >= RANK[need]);
 
 /** What a preview ticket opens. */
-export type TicketUse = 'preview' | 'files' | 'forms';
+export type TicketUse = 'preview' | 'files' | 'forms' | 'search';
 export interface TokenRec { id: string; name: string; scopes: Scope[]; site: string | null; createdAt: string; lastUsedAt?: string }
 /**
  * `app`: the name of an app that somebody connected by signing in (oauth.ts); `session`: where a person is signed in with a password
@@ -33,6 +33,8 @@ export interface Actor { id: string; name: string; scopes: Scope[]; site: string
 export const normHost = (h: string) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').replace(/\.$/, '');
 export const validHost = (h: string) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(h);
 export const validSlug = (s: string) => /^[a-z0-9][a-z0-9-]{0,47}$/.test(s);
+/** Before the slug of a site, in the instance table `meta`: which of its domains is the main one while its settings name none (addDomain). */
+const MAIN = 'domain.main:';
 
 export class Instance {
   readonly db: SiteDb;
@@ -50,8 +52,9 @@ export class Instance {
   }
 
   // ---- sites ----
+  /** The first of `domains` is the main one, unless the settings of the site name another; the rest, and all where none is noted, go by the alphabet. */
   sites(): { slug: string; name: string; createdAt: string; domains: string[] }[] {
-    const doms = this.db.all<{ host: string; site: string }>(`SELECT host, site FROM ${this.p}domains ORDER BY host`);
+    const doms = this.db.all<{ host: string; site: string }>(`SELECT d.host, d.site FROM ${this.p}domains d LEFT JOIN ${this.p}meta m ON m.key='${MAIN}'||d.site ORDER BY m.value=d.host DESC, d.host`);
     return this.db.all<{ slug: string; name: string; created_at: string }>(`SELECT slug, name, created_at FROM ${this.p}sites ORDER BY slug`)
       .map((r) => ({ slug: r.slug, name: r.name, createdAt: r.created_at, domains: doms.filter((d) => d.site === r.slug).map((d) => d.host) }));
   }
@@ -69,6 +72,7 @@ export class Instance {
   removeSite(slug: string): void {
     this.db.transaction(() => {
       this.db.run(`DELETE FROM ${this.p}domains WHERE site=?`, slug);
+      this.db.run(`DELETE FROM ${this.p}meta WHERE key=?`, MAIN + slug);
       this.db.run(`UPDATE ${this.p}tokens SET revoked_at=? WHERE site=? AND revoked_at IS NULL`, this.iso(), slug);
       this.endApps('site', slug);
       // Its people and their sessions go with it, by a trigger of the database (db-schema.ts).
@@ -81,11 +85,14 @@ export class Instance {
     const h = normHost(host);
     return this.db.get<{ site: string }>(`SELECT site FROM ${this.p}domains WHERE host=?`, h)?.site;
   }
+  /** The live pages name the main domain at once, without a publish: so the one that was it stays it, and is noted before another one comes. */
   addDomain(site: string, host: string): string {
     const h = normHost(host);
     if (!validHost(h)) fail('invalid_domain', `"${host}" is not a valid host name.`, 'Send a bare host like "example.com" or "www.example.com".', 'domain');
     const owner = this.siteForHost(h);
     if (owner && owner !== site) fail('domain_taken', `Domain "${h}" already belongs to site "${owner}".`, 'Remove it from that site first (site.domains.remove).', 'domain', { site: owner });
+    const main = this.sites().find((s) => s.slug === site)?.domains[0];
+    if (main) this.db.run(`INSERT INTO ${this.p}meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MAIN + site, main);
     this.db.run(`INSERT OR IGNORE INTO ${this.p}domains(host, site, created_at) VALUES(?,?,?)`, h, site, this.iso());
     return h;
   }

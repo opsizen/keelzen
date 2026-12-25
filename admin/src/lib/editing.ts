@@ -50,7 +50,8 @@ export function updateEntry(call: <T>(name: string, input: Record<string, unknow
 }
 
 type Patch = Record<string, unknown>;
-interface Answer extends Remarked { version?: string }
+export interface SettingsInput { patch: Patch; ifVersion?: string }
+export interface SettingsSaved extends Remarked { version?: string }
 /** What differs from the patch `was`, down to one language of a text; what was no such thing goes as a whole. */
 function changing(patch: Patch, was: Patch): Patch {
   const out: Patch = {};
@@ -64,7 +65,9 @@ function changing(patch: Patch, was: Patch): Patch {
 /**
  * A form of the site settings: `formOf` reads it out of them, and `patchOf` is all that site.update would get for a form. A save sends only what differs
  * from what the form is based on, so that nobody puts back what somebody else saved, whether this screen has read that by now or not. When somebody
- * saved since, it says who and asks. `save` answers null when the person chose not to, and undefined when there was nothing to save.
+ * saved another text for the same field since, it says who and asks. `save` answers null when the person chose not to, and undefined when there was
+ * nothing to save. `send`: sends the command, for a screen that has something to add to it or to ask before; `also`: it has something to add, whether
+ * the form changed or not.
  */
 export function useSettingsForm<T extends object>(formOf: (info: SiteInfo) => T, patchOf: (form: T, info: SiteInfo) => Patch) {
   const t = useT();
@@ -79,21 +82,21 @@ export function useSettingsForm<T extends object>(formOf: (info: SiteInfo) => T,
     read.current = info.version;
     if (!clash) known.current = info.version;
   }
-  const save = async (): Promise<Answer | null | undefined> => {
-    let [mine, was, now] = [form, base, info];
+  const save = async (send = (input: SettingsInput): Promise<SettingsSaved | null> => site.call('site.update', { ...input }), also = false): Promise<SettingsSaved | null | undefined> => {
+    let [mine, was, now, meets] = [form, base, info, clash];
     const patch = () => changing(patchOf(mine, now), patchOf(was, now));
-    if (!Object.keys(patch()).length) { saved(form); return undefined; }
+    if (!also && !Object.keys(patch()).length) { saved(form); return undefined; }
     /** Shows what they changed in the other fields. */
     const show = () => { if (now !== info) site.reload(); };
-    const r = await saveOver<SiteInfo, Answer>({
+    const r = await saveOver<SiteInfo, SettingsSaved | null>({
       known: known.current, changed: 'settings_changed', versionOf: (x) => x.version,
       read: () => site.call('site.get'),
-      write: (ifVersion) => site.call('site.update', { patch: patch(), ifVersion }),
+      write: (ifVersion) => send({ patch: patch(), ifVersion }),
       mayOverwrite: async (fresh, e) => {
-        // What was typed goes into what is stored now.
-        const there = formOf(fresh), { by, at } = (e.data ?? {}) as { by?: string; at?: string };
-        [mine, was, now] = [mergeTyped(mine, was, there), there, fresh];
-        return confirm(by && at ? t('settings.confirmOverwrite', { who: actorName(by), when: fmt.date(at) }) : t('settings.confirmOverwriteSome'), { danger: true, ok: t('common.overwrite') });
+        // What was typed goes into what is stored now, beside what they changed. Nobody has to decide anything where they left the same fields alone.
+        const there = formOf(fresh), { by, at } = (e.data ?? {}) as { by?: string; at?: string }, asks = meets || clashes(mine, was, there);
+        [mine, was, now, meets] = [mergeTyped(mine, was, there), there, fresh, false];
+        return !asks || confirm(by && at ? t('settings.confirmOverwrite', { who: actorName(by), when: fmt.date(at) }) : t('settings.confirmOverwriteSome'), { danger: true, ok: t('common.overwrite') });
       },
     }).catch((e) => { show(); throw e; });
     if (r) { known.current = r.version; saved(form); } else show();
@@ -147,8 +150,8 @@ export function useTyped<T extends object>(stored: T) {
     /** Somebody else changed a field that the person changed too, and the form still holds the text of the person. */
     clash,
     set: (patch: Partial<T>) => setNow((x) => ({ ...x, form: { ...x.form, ...patch } })),
-    /** The server took `sent`; what was typed since is still unsaved. */
-    saved: (sent: T) => setNow((x) => ({ ...x, base: sent, clash: false })),
+    /** The server took `sent`, and has it as `kept`; what was typed since is still unsaved. */
+    saved: (sent: T, kept = sent) => setNow((x) => ({ ...x, base: kept, form: mergeTyped(x.form, sent, kept), clash: false })),
   };
 }
 

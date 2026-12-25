@@ -4,7 +4,7 @@ import { mediaItem, mediaSrc } from '../core/media.js';
 import type { MediaItem } from '../core/schema.js';
 import { absUrl, escAttr, prune } from '../core/util.js';
 import { isVideo, PHONE, VIDEO_TYPES } from '../core/video.js';
-import { t } from '../i18n/index.js';
+import { onPage as t } from '../i18n/index.js';
 import { imgHtml, type RenderCtx } from './expand.js';
 
 /** A bigger file in the first view keeps a phone busy for seconds: validate names it. */
@@ -30,8 +30,8 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
   const named = get('mp4') ?? get('webm') ?? get('mobile-mp4') ?? get('mobile-webm');
   if (!named) ctx.warnings.push({ code: 'video_missing', message: '<kz-video> names no file: webm="/media/…webm", mp4="/media/…mp4" or both.' });
   const poster = get('poster'), phonePoster = get('mobile-poster');
-  if (!poster) ctx.warnings.push({ code: 'video_no_poster', message: `The video ${named ?? ''} has no poster: its place is empty until it plays, and stays empty with reduced motion, Save-Data and without JavaScript.` });
   const player = a.has('controls');
+  if (!poster) ctx.warnings.push({ code: 'video_no_poster', message: player ? `The player of ${named ?? 'a video'} has no poster: it shows the first moment of the film, and for that each visitor loads a part of the file.` : `The video ${named ?? ''} has no poster: its place is empty until it plays, and stays empty with reduced motion, Save-Data and without JavaScript.` });
   if (!player && !ctx.below) for (const { item } of files) if (item.size > HEAVY_VIDEO) ctx.warnings.push({ code: 'video_heavy', message: `The video ${item.path} in the first view has ${MB(item.size)} MB.`, data: { file: `/media/${item.path}`, mb: Number(MB(item.size)) } });
 
   // The place of the video: as written, else the size of the poster, else that of the film.
@@ -56,13 +56,15 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
     };
     picture = imgHtml(ctx, Object.entries(own).flatMap(([name, value]) => (value === undefined ? [] : [{ name, value }])));
   }
-  const sources = files.map((f) => `<source${f.phone ? ` media="${PHONE}"` : ''} src="${escAttr(f.src)}" type="${f.item.mime}">`).join('');
+  // Without a poster a player shows the first moment of the film and its length. Safari on a phone paints it only when the address names a time.
+  const bare = player && !picture;
+  const sources = files.map((f) => `<source${f.phone ? ` media="${PHONE}"` : ''} src="${escAttr(f.src)}${bare ? '#t=0.001' : ''}" type="${f.item.mime}">`).join('');
   const head = `<div${get('id') ? ` id="${escAttr(get('id')!)}"` : ''} class="${escAttr(['kz-video', get('class')].filter(Boolean).join(' '))}" style="${escAttr(style)}"`;
   if (player) {
     if (!label) ctx.warnings.push({ code: 'video_no_name', message: `The player of ${named ?? 'a video'} has no name for screen readers.` });
     const film = files.find((f) => !f.phone && f.item.mime === VIDEO_TYPES.mp4) ?? files.find((f) => !f.phone) ?? files[0];
     if (title && film) (ctx.videos ??= []).push({ name: title, description: get('alt') ?? title, poster: poster && mediaSrc(d, poster), src: film.src, uploaded: film.item.createdAt });
-    return `${head}>${picture}<video controls playsinline preload="none"${picture && ` poster="${NOTHING}"`}${label ? ` aria-label="${escAttr(label)}"` : ''}>${sources}</video></div>`;
+    return `${head}>${picture}<video controls playsinline ${bare ? 'preload="metadata"' : `preload="none" poster="${NOTHING}"`}${label ? ` aria-label="${escAttr(label)}"` : ''}>${sources}</video></div>`;
   }
   if (!files.some((f) => isVideo(f.item.mime))) return `${head}>${picture}</div>`;
   return `${head} data-kz-video>${picture}<template><video muted loop playsinline tabindex="-1" aria-hidden="true" disablepictureinpicture>${sources}</video></template>`

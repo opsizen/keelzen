@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const PORTABLE = ['src/core', 'src/render', 'src/mcp', 'src/i18n', 'src/commands', 'src/http', 'src/export', 'src/deploy', 'src/generated', 'src/adapters/workers'];
+const PORTABLE = ['src/core', 'src/render', 'src/mcp', 'src/i18n', 'src/commands', 'src/import', 'src/http', 'src/export', 'src/deploy', 'src/generated', 'src/adapters/workers'];
 const BUILTINS = ['assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'crypto', 'dgram', 'dns', 'events', 'fs', 'fs/promises', 'http', 'http2', 'https', 'module', 'net', 'os', 'path', 'perf_hooks', 'process', 'readline', 'sqlite', 'stream', 'tls', 'tty', 'url', 'util', 'v8', 'vm', 'worker_threads', 'zlib'];
 const BAD_IMPORT = new RegExp(String.raw`(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)['"](node:[^'"]+|${BUILTINS.map((b) => b.replace('/', '\\/')).join('|')}|sharp|@hono/node-server[^'"]*)['"]`);
 const BAD_GLOBAL = /(?<![\w.$])(process\s*\.|Buffer\s*\.|__dirname|__filename|require\s*\()/;

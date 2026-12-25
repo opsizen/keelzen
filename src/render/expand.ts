@@ -1,25 +1,29 @@
 // Render-time tags inside section HTML: <kz-icon>, <kz-component>, <kz-slot>, <kz-field>, <kz-form>, <kz-money>,
 // and <img src="/media/…"> → <picture> with AVIF/WebP variants. Everything else passes through byte for byte.
 import { childEls, getAttr, parse } from '../core/html/ops.js';
-import { sha256Hex } from '../core/sha256.js';
 import { escAttr, escHtml, slugify, tryDecode } from '../core/util.js';
 import { dangerousUrl } from '../core/html/safe.js';
 import { MAX_TABS } from '../core/css.js';
 import { icon } from '../core/icons.js';
-import { formatDate, formatMoney, formatTime, listSign, pick, rangeSign, t } from '../i18n/index.js';
-import { isRaster, isShareable, mediaItem, mediaSrc, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
+import { formatDate, formatMoney, formatTime, isRightToLeft, listSign, onPage as t, pick, rangeSign } from '../i18n/index.js';
+import { isShareable, mediaItem, mediaSrc, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import { currencyOf, type Entry, type ItemType, type MediaItem } from '../core/schema.js';
 import { weekHours } from '../core/hours.js';
 import { postalAddress } from '../core/address.js';
 import { PHONE } from '../core/video.js';
 import { formHtml } from './form.js';
 import { carryMotion } from './motion.js';
+import { searchHtml } from './search.js';
 import { videoHtml, type VideoRecord } from './video.js';
-import type { SiteData } from '../core/site.js';
+import { opensLarge, pictureLink, sizeToOpen } from './zoom.js';
+import type { ComponentRec, SiteData } from '../core/site.js';
 import type { IssueData } from './validate.js';
-import { pagedPath, type Route, type UrlTable } from '../core/urls.js';
-import { dateValue, entryDay } from '../core/dates.js';
-import { refGroups, refTargets, resolveRef } from '../core/refs.js';
+import { pagedPath, type Route, type Shared, type UrlTable } from '../core/urls.js';
+import { entryDay } from '../core/dates.js';
+import { refTargets, resolveRef } from '../core/refs.js';
+import { startOf } from './blog.js';
+import { beside, countOf, ordered, relatedTo } from './entries.js';
+import { anchor, firstPicture, markedTexts, minutesText, tocHtml, updatedText, type Marked } from './reading.js';
 
 type Node = any;
 export interface Crumb { name: string; path: string }
@@ -32,8 +36,9 @@ export interface RenderCtx {
   table: UrlTable;
   route: Route | null;
   locale: string;
-  /** Images port can make variants → emit <picture>. */
+  /** Images port can make variants → emit <picture>, but for the pictures whose hash is in `unsized`. */
   canTransform: boolean;
+  unsized?: ReadonlySet<string>;
   crumbs: Crumb[];
   imgSeen: number;
   /** Set while rendering: the first section of the page is done, so what follows is not in the first view. */
@@ -45,6 +50,8 @@ export interface RenderCtx {
   /** Set while rendering: the first picture that is big enough to be the share picture (share.ts). */
   picture?: { src: string; alt?: string };
   formSeen: number;
+  /** Set while rendering: how many search fields the page has (unique ids). */
+  searchSeen?: number;
   /** <kz-tabs> rendered on this page (unique ids). */
   tabSeen: number;
   /** Page-specific CSS rules made by render tags (appended to the inline CSS; built from slugs only). */
@@ -55,14 +62,33 @@ export interface RenderCtx {
   entry?: Entry;
   /** Entry being rendered as a card in a list. */
   cardEntry?: Entry;
+  /** Set while rendering: the rich texts of the entry whose page this is, by field, with ids at their headings. */
+  texts?: Map<string, Marked>;
+  /** Set while rendering: scripts of the platform that only pages like this one need, by address. */
+  js?: Set<string>;
+  /** Set while rendering: what waits at the end of the page to be opened, by name: the contents as a sheet, the window for large pictures. */
+  overlays?: Map<string, string>;
+  /** Set while rendering: inside a text whose pictures open large (zoom.ts). */
+  zoom?: boolean;
+  /** Set while rendering: the words that the entries on the page show as chips already, each with the entry that it leads to. */
+  chips?: Map<string, string>;
+  /** Set while rendering: the entries that the page shows as previous and next already. */
+  turns?: Set<Entry>;
   /** Inside <kz-link>: refs are plain text there, a link cannot hold a link. */
   inLink?: boolean;
+  /**
+   * Set while rendering: inside a component or a card, which all languages share, and to which pages it links in several of them, known from its first fragment on. What an
+   * entry says itself is in its own language.
+   */
+  shared?: Shared;
   /** Which page of the lists with per-page is shown (1 = the page itself). */
   page: number;
   /** Set while rendering: how many pages the longest list with per-page has; undefined without such a list. */
   pages?: number;
   /** Page path for form submissions (returns here). */
   pagePath: string;
+  /** The words of a page for the search: without how long it takes to read, and without the entries that have a page of their own and are found there. */
+  forSearch?: boolean;
   now: Date;
   /** Form submission state from the query string (?sent=<form>, links from before the #kz-sent-<form> redirect). */
   sent?: string;
@@ -75,6 +101,14 @@ const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const hasClass = (el: Node, c: string) => (getAttr(el, 'class') ?? '').split(/\s+/).includes(c);
 const attrsStr = (attrs: [string, string][]) => attrs.map(([n, v]) => ` ${n}="${escAttr(v)}"`).join('');
 export const telHref = (phone: string) => 'tel:' + phone.replace(/[^\d+]/g, '');
+/** The phone number of the business as visitors read it, on a page from right to left too: between its words the groups of a number would change places. */
+export function phoneHtml({ data, locale }: RenderCtx): string {
+  const { phone = '', phoneDisplay = phone } = data.settings.business, text = escHtml(phoneDisplay);
+  return text && isRightToLeft(locale) ? `<bdi dir="ltr">${text}</bdi>` : text;
+}
+
+/** What closes a dialog without a script of its own: a button, behind `more` in one row. */
+export const closeForm = (ctx: RenderCtx, more = '') => `<form method="dialog">${more}<button aria-label="${escAttr(t(ctx.locale, 'close'))}">${icon('x')}</button></form>`;
 
 /** Alt text of a media item in `locale`: its own text for that locale, else the default-locale `alt`. */
 export const mediaAlt = (m: MediaItem, locale: string): string | undefined => m.alts?.[locale] || m.alt;
@@ -95,18 +129,25 @@ const AUTO_CSS = `:root{--kz-w:${GUESS_WIDE}}${GUESS.toReversed().map(([px, w]) 
 const AUTO_PHONE_CSS = `@media ${PHONE}{img[sizes^=auto i][style*="--kz-rm"]{contain-intrinsic-size:var(--kz-w) calc(var(--kz-w)*var(--kz-rm))}}`;
 
 /** Classes that leave what is in them as wide as the container, or as the window where there is no container. */
-const FULL_WIDTH = /^(?:kz-(?:section|hero|container|stack|media|prose)|alt|dark|primary|tight|flush-top|defer|cover|narrow|center|flat|ring|shadow|block|w-full|mx-auto|ratio-\w+|(?:c|bg|fs|fw|ff|r|sh|p|px|py|mt|mb|gap|text|items)-[\w-]+)$/;
+const FULL_WIDTH = /^(?:kz-(?:section|hero|container|stack|media|prose|read)|alt|dark|primary|tight|flush-top|defer|cover|narrow|center|flat|ring|shadow|block|w-full|mx-auto|ratio-\w+|(?:c|bg|fs|fw|ff|r|sh|p|px|py|mt|mb|gap|text|items)-[\w-]+)$/;
+const within = (ctx: RenderCtx, c: string) => !!ctx.around?.some((x) => x.classes.includes(c));
+/** How wide a picture can be at its place, in pixels, as far as the platform's classes around it say; undefined among classes of the site's own. */
+function roomFor(ctx: RenderCtx): number | undefined {
+  const around = ctx.around ?? [];
+  if (!around.every((x) => !/^(?:kz-slot|table|ul|ol)$/.test(x.name) && x.classes.every((c) => FULL_WIDTH.test(c)))) return undefined;
+  // Beside its contents the head of an article (.kz-read) is wider than its text.
+  const column = within(ctx, 'kz-prose') || (within(ctx, 'kz-read') && !around.some((x) => x.name === 'header'));
+  return Math.min(within(ctx, 'kz-container') ? ctx.data.tokens.layout.container : Infinity, within(ctx, 'narrow') ? 832 : Infinity, column ? 736 : Infinity);
+}
 /**
  * Sizes of the first picture of a page. It loads before the layout is known, so "auto" is not for it: the platform's classes around it
  * say how wide it is. Among classes of the site's own it is a guess, and the author can write `sizes`.
  */
 function firstSizes(ctx: RenderCtx, own: number): string {
-  const around = ctx.around ?? [];
-  const within = (c: string) => around.some((x) => x.classes.includes(c));
-  if (within('kz-cover-bg')) return '100vw';
-  if (!around.every((x) => !/^(?:kz-slot|table|ul|ol)$/.test(x.name) && x.classes.every((c) => FULL_WIDTH.test(c)))) return guessedSizes(1);
-  const room = Math.min(within('kz-container') ? ctx.data.tokens.layout.container : Infinity, within('narrow') ? 832 : Infinity, within('kz-prose') ? 736 : Infinity);
-  const px = within('kz-media') ? room : Math.min(room, own); // kz-media stretches a small picture
+  if (within(ctx, 'kz-cover-bg')) return '100vw';
+  const room = roomFor(ctx);
+  if (room === undefined) return guessedSizes(1);
+  const px = within(ctx, 'kz-media') ? room : Math.min(room, own); // kz-media stretches a small picture
   return px === Infinity ? '100vw' : `(max-width: ${px}px) 100vw, ${px}px`;
 }
 
@@ -115,8 +156,9 @@ function firstSizes(ctx: RenderCtx, own: number): string {
  * measure the box for "auto", so srcset then has the width of the part that is seen.
  */
 function cropOf(ctx: RenderCtx, ratio: number): number {
-  for (const c of (ctx.around ?? []).flatMap((x) => x.classes)) {
-    const box = c === 'kz-gallery' || c === 'kz-avatar' ? ['', '1', '1'] : /^ratio-(\d+)x(\d+)$/.exec(c);
+  for (const { classes } of ctx.around ?? []) for (const c of classes) {
+    // A small gallery (tight) cuts off the end of a tall picture alone.
+    const box = c === 'kz-gallery' && classes.includes('tight') ? undefined : c === 'kz-gallery' || c === 'kz-avatar' ? ['', '1', '1'] : /^ratio-(\d+)x(\d+)$/.exec(c);
     if (box) return Math.max(1, Math.round((ratio * Number(box[2]) * 100) / Number(box[1])) / 100);
   }
   return 1;
@@ -124,7 +166,7 @@ function cropOf(ctx: RenderCtx, ratio: number): number {
 
 const ratioOf = (item: MediaItem) => item.width! / (item.height || item.width!);
 const isAuto = (sizes: string) => /^auto\s*(?:,|$)/i.test(sizes);
-const widthsFor = (ctx: RenderCtx, item: MediaItem | undefined) => (item && ctx.canTransform && isRaster(item.mime) ? variantWidths(item.width) : []);
+const widthsFor = (ctx: RenderCtx, item: MediaItem | undefined) => (item && ctx.canTransform && !ctx.unsized?.has(item.sha) ? variantWidths(item) : []);
 
 /** The sizes of a picture in AVIF and WebP. `said`: `sizes` as the author wrote it; without it the place says how wide the picture is drawn. */
 function sourcesOf(ctx: RenderCtx, item: MediaItem, o: { first: boolean; said?: string; width: number; auto?: boolean; media?: string; attrs?: string }): { html: string; sizes: string } {
@@ -138,9 +180,9 @@ function sourcesOf(ctx: RenderCtx, item: MediaItem, o: { first: boolean; said?: 
 /**
  * The picture of phones (mobile-src), to stand in front of the other one: its sizes, then the file itself. Each has its own width and
  * height, so its place has the right shape before it is there. `width`: the one the author wrote for the other picture; it counts here
- * too. `auto`: whether the <img> says sizes="auto", without which a <source> may not say it.
+ * too. `auto`: whether the <img> says sizes="auto", without which a <source> may not say it. `large`: it may open large (zoom.ts).
  */
-function phoneSources(ctx: RenderCtx, src: string, o: { first: boolean; said?: string; width?: number; auto: boolean }): string {
+function phoneSources(ctx: RenderCtx, src: string, o: { first: boolean; said?: string; width?: number; auto: boolean; large: boolean }): string {
   const item = mediaItem(ctx.data, src);
   if (!item && !/^https?:\/\//i.test(src)) {
     ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}`, data: { file: src } });
@@ -149,14 +191,15 @@ function phoneSources(ctx: RenderCtx, src: string, o: { first: boolean; said?: s
   const width = o.width ?? item?.width ?? 0;
   const attrs = item?.width && item.height ? ` width="${width}" height="${Math.round(width / ratioOf(item))}"` : '';
   const sizes = item && widthsFor(ctx, item).length ? sourcesOf(ctx, item, { ...o, width, media: PHONE, attrs }).html : '';
-  return `${sizes}<source media="${PHONE}" srcset="${escAttr(mediaSrc(ctx.data, src))}"${attrs}>`;
+  const size = o.large && sizeToOpen(ctx, item, o.width);
+  return `${sizes}<source media="${PHONE}" srcset="${escAttr(mediaSrc(ctx.data, src))}"${attrs}${size ? ` data-large="${size}"` : ''}>`;
 }
 
 /**
  * <img> → <picture> AVIF/WebP + srcset + sizes + width/height; the first image loads with high priority, the rest lazily. mobile-src and
- * mobile-sizes: another picture for phones.
+ * mobile-sizes: another picture for phones. `large`: it may open large (zoom.ts).
  */
-export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }[]): string {
+export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }[], large = false): string {
   const a = new Map(attrsIn.map((x) => [x.name, x.value]));
   const src = a.get('src') ?? '';
   const path = /^\/media\/(?!_v\/)([^?#]+)(?:\?v=[0-9a-f]+)?$/.exec(src)?.[1];
@@ -196,8 +239,10 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
     (ctx.css ??= new Set()).add(AUTO_CSS);
     if (shape) ctx.css.add(AUTO_PHONE_CSS);
   }
+  const size = large && sizeToOpen(ctx, meta, written);
+  if (size) a.set('data-large', size);
   // What the author says of the place holds for both pictures, unless mobile-sizes says more.
-  const sources = (phone ? phoneSources(ctx, phone, { first, said: phoneOwn ?? own, width: written, auto }) : '') + (main?.html ?? '');
+  const sources = (phone ? phoneSources(ctx, phone, { first, said: phoneOwn ?? own, width: written, auto, large }) : '') + (main?.html ?? '');
   const img = `<img${attrsStr([...a])}>`;
   return sources ? `<picture>${sources}${img}</picture>` : img;
 }
@@ -206,7 +251,7 @@ export function breadcrumbHtml(ctx: RenderCtx): string {
   const crumbs = ctx.crumbs;
   if (crumbs.length < 2) return '';
   return `<nav aria-label="${escAttr(t(ctx.locale, 'breadcrumb'))}"><ol class="kz-breadcrumb">${crumbs
-    .map((c, i) => (i === crumbs.length - 1 ? `<li aria-current="page">${escHtml(c.name)}</li>` : `<li><a href="${escAttr(c.path)}">${escHtml(c.name)}</a></li>`))
+    .map((c, i) => (i === crumbs.length - 1 ? `<li aria-current="page">${escHtml(c.name)}</li>` : `<li><a href="${escAttr(ctx.table.href(c.path))}">${escHtml(c.name)}</a></li>`))
     .join('')}</ol></nav>`;
 }
 
@@ -228,14 +273,16 @@ export function hoursHtml(ctx: RenderCtx): string {
 }
 
 export const addressLine = (ctx: RenderCtx): string => postalAddress(ctx.data.settings.business.address, ctx.data.settings.defaultLocale);
+/** Where the way to the business leads. The text of that link is Keelzen's own, so there is one in every language. */
+const directionsHref = (ctx: RenderCtx, to: string): string => ctx.table.hrefIn(to, ctx.locale, { texts: ctx.data.settings.locales });
 
 function contactHtml(ctx: RenderCtx): string {
   const b = ctx.data.settings.business;
   const L = ctx.locale;
   const li: string[] = [];
   const addr = addressLine(ctx);
-  if (addr) li.push(`<li>${icon('map-pin')}<span>${escHtml(addr)}${b.directionsUrl ? ` · <a href="${escAttr(b.directionsUrl)}" rel="noopener">${escHtml(t(L, 'directions'))}</a>` : ''}</span></li>`);
-  if (b.phone) li.push(`<li>${icon('phone')}<a href="${telHref(b.phone)}">${escHtml(b.phoneDisplay ?? b.phone)}</a></li>`);
+  if (addr) li.push(`<li>${icon('map-pin')}<span>${escHtml(addr)}${b.directionsUrl ? ` · <a href="${escAttr(directionsHref(ctx, b.directionsUrl))}" rel="noopener">${escHtml(t(L, 'directions'))}</a>` : ''}</span></li>`);
+  if (b.phone) li.push(`<li>${icon('phone')}<a href="${telHref(b.phone)}">${phoneHtml(ctx)}</a></li>`);
   if (b.email) li.push(`<li>${icon('mail')}<a href="mailto:${escAttr(b.email)}">${escHtml(b.email)}</a></li>`);
   return li.length ? `<ul class="kz-contact-list">${li.join('')}</ul>` : '';
 }
@@ -244,7 +291,7 @@ export function languagesHtml(ctx: RenderCtx, cls = 'kz-chips'): string {
   if (!ctx.route || ctx.data.settings.locales.length < 2) return '';
   const alts = ctx.table.alternates(ctx.route);
   if (alts.length < 2) return '';
-  return `<ul class="${escAttr(cls)}" aria-label="${escAttr(t(ctx.locale, 'language'))}">${alts.map((r) => `<li><a href="${escAttr(r.path)}" hreflang="${escAttr(r.locale)}" lang="${escAttr(r.locale)}"${r.locale === ctx.locale ? ' aria-current="true"' : ''}>${escHtml(r.locale.toUpperCase())}</a></li>`).join('')}</ul>`;
+  return `<ul class="${escAttr(cls)}" aria-label="${escAttr(t(ctx.locale, 'language'))}">${alts.map((r) => `<li><a href="${escAttr(ctx.table.href(r.path))}" hreflang="${escAttr(r.locale)}" lang="${escAttr(r.locale)}"${r.locale === ctx.locale ? ' aria-current="true"' : ''}>${escHtml(r.locale.toUpperCase())}</a></li>`).join('')}</ul>`;
 }
 
 /** Values of a {field} of the current entry in where="…" (a ref with many targets has several). */
@@ -261,37 +308,34 @@ function currentValues(ctx: RenderCtx, name: string, cond: string): string[] {
   return v === undefined ? [] : (Array.isArray(v) ? v : [v]).map(String);
 }
 
-/** Entries of a type for the current locale, filtered and sorted. */
+/** "a, b, c" → its parts; one value stays as it is, an empty one too: it finds the entries without any. */
+const several = (v: string): string[] => (v.includes(',') ? v.split(',').map((x) => x.trim()).filter(Boolean) : [v]);
+
+/** Entries of a type for the current locale, filtered and sorted; sort="given": in the order of the values in `where`. */
 export function listEntries(ctx: RenderCtx, type: string, o: { where?: string; sort?: string; limit?: number }): Entry[] {
-  const tdef = ctx.data.types.get(type);
-  // Snapshots hold only published entries; the draft preview shows drafts too.
-  let list = ctx.data.entries.filter((e) => e.type === type && e.locale === ctx.locale);
-  for (const cond of (o.where ?? '').split(';').map((s) => s.trim()).filter(Boolean)) {
-    const m = /^([a-z][a-z0-9_]*)\s*(=|!=)\s*(.*)$/.exec(cond);
-    if (!m) {
+  const { entries, types } = ctx.data, tdef = types.get(type), given = o.sort === 'given';
+  const { all, having } = ordered(ctx.data, type, ctx.locale, (given ? undefined : o.sort) ?? tdef?.sort ?? 'order');
+  const conds = (o.where ?? '').split(';').map((s) => s.trim()).filter(Boolean).flatMap((cond) => {
+    const [, f, op, v] = /^([a-z][a-z0-9_]*)\s*(=|!=)\s*(.*)$/.exec(cond) ?? [];
+    if (!f) {
       ctx.warnings.push({ code: 'list_where_invalid', message: `Cannot read where="${cond}" (use field=value; field!=value)` });
-      continue;
+      return [];
     }
-    const [, f, op, v] = m;
-    const bound = /^\{([a-z][a-z0-9_]*)\}$/.exec(v!)?.[1];
+    const bound = /^\{([a-z][a-z0-9_]*)\}$/.exec(v!)?.[1], fd = tdef?.fields.find((x) => x.name === f);
     let wanted = bound ? currentValues(ctx, bound, cond) : [v!];
-    const fd = tdef?.fields.find((x) => x.name === f);
-    if (fd?.type === 'ref') wanted = wanted.map((x) => resolveRef(ctx.data.entries, fd.to!, x, ctx.locale) ?? x);
-    list = list.filter((e) => {
-      const val = f === 'slug' ? e.slug : f === 'id' ? e.id : e.fields[f!];
-      const s = Array.isArray(val) ? val.map(String) : [String(val ?? '')];
-      return s.some((x) => wanted.includes(x)) === (op === '=');
-    });
-  }
-  const sort = o.sort ?? tdef?.sort ?? 'order';
-  const desc = sort.startsWith('-');
-  const key = sort.replace(/^-/, '');
-  const val = (e: Entry): string | number => key === 'order' ? e.order : key === 'title' ? e.title.toLowerCase() : key === 'date' ? dateValue(e.date, ctx.data.settings.timezone) : (e.fields[key] as string | number) ?? '';
-  list.sort((a, b) => {
-    const x = val(a), y = val(b);
-    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
-    return (desc ? -c : c) || a.title.localeCompare(b.title);
+    if (f === 'id' || f === 'slug' || fd?.type === 'ref' || fd?.type === 'select') wanted = wanted.flatMap(several);
+    if (fd?.type === 'ref') wanted = wanted.map((x) => resolveRef(entries, fd.to!, x, ctx.locale) ?? x);
+    // An id, and a ref field of the current entry, name the entry in the language of the page.
+    if (f === 'id') wanted = wanted.map((x) => (having(f, [x]).length ? x : refTargets(entries, type, resolveRef(entries, type, x, ctx.locale), ctx.locale)[0]?.id ?? x));
+    return [{ equal: op === '=', hits: given ? [...new Set(wanted.flatMap((x) => having(f, [x])))] : having(f, wanted) }];
   });
+  const from = conds.find((c) => c.equal);
+  if (given && !from) ctx.warnings.push({ code: 'list_where_invalid', message: `<kz-slot name="list" of="${type}" sort="given"> has no values in where (use where="slug=first,second,third")` });
+  let list = from?.hits ?? all;
+  for (const c of conds) if (c !== from) {
+    const hit = new Set(c.hits);
+    list = list.filter((e) => hit.has(e) === c.equal);
+  }
   return o.limit ? list.slice(0, o.limit) : list;
 }
 
@@ -303,7 +347,7 @@ export function fieldText(ctx: RenderCtx, e: Entry, name: string): string {
   if (name === 'title') return e.title;
   if (name === 'slug') return e.slug;
   if (name === 'id') return e.id;
-  if (name === 'url') return ctx.table.pathOf('entry', e.id) ?? '';
+  if (name === 'url') return ctx.table.hrefOf('entry', e.id) ?? '';
   if (name === 'date') return dateText(ctx, e);
   const f =ctx.data.types.get(e.type)?.fields.find((x) => x.name === name);
   const v = e.fields[name];
@@ -325,13 +369,13 @@ function fieldRaw(ctx: RenderCtx, e: Entry, name: string, href = false): string 
   if (name === 'title') return e.title;
   if (name === 'slug') return e.slug;
   if (name === 'id') return e.id;
-  if (name === 'url') return ctx.table.pathOf('entry', e.id) ?? '';
+  if (name === 'url') return ctx.table.hrefOf('entry', e.id) ?? '';
   if (name === 'date') return e.date ?? '';
   const v = e.fields[name];
   const f = ctx.data.types.get(e.type)?.fields.find((x) => x.name === name);
   if (f?.type === 'ref') {
     const target = refTargets(ctx.data.entries, f.to!, v, e.locale)[0];
-    return target ? (href ? ctx.table.pathOf('entry', target.id) ?? '' : target.slug) : '';
+    return target ? (href ? ctx.table.hrefOf('entry', target.id) ?? '' : target.slug) : '';
   }
   return v === undefined || v === null ? '' : typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
 }
@@ -339,9 +383,6 @@ function fieldRaw(ctx: RenderCtx, e: Entry, name: string, href = false): string 
 /** Attributes that may carry {field} placeholders inside entry cards and templates. */
 const BIND_ATTR = /^(id|href|for|title|alt|name|value|aria-[a-z-]+|data-[a-z0-9-]+)$/;
 const SAFE_URL = /^(?:https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/;
-
-/** A value as a part of an id and of the links to it; one without Latin letters gets a name of its own, the same at both ends. */
-const anchor = (v: string) => slugify(v) || (v.trim() && `a-${sha256Hex(v.trim()).slice(0, 8)}`);
 
 /**
  * Attributes of a start tag with {field} placeholders filled from the current entry, or undefined when nothing changes.
@@ -379,6 +420,21 @@ function boundAttrs(ctx: RenderCtx, el: Node, e: Entry): { name: string; value: 
   return out;
 }
 
+/** The title of an entry as a link to its page, where it has one. */
+function titleLink(ctx: RenderCtx, e: Entry, plain = escHtml(e.title)): string {
+  const href = ctx.inLink ? undefined : ctx.table.hrefOf('entry', e.id);
+  return href ? `<a href="${escAttr(href)}">${escHtml(e.title)}</a>` : plain;
+}
+/** Links to entries one beside the other, like the tags of an article (as="chips"); '' without any. */
+const chipsHtml = (ctx: RenderCtx, list: Entry[]) => (list.length ? `<div class="kz-chips">${list.map((e) => titleLink(ctx, e, `<span>${escHtml(e.title)}</span>`)).join('')}</div>` : '');
+
+/** The entries that a field shows as chips: a word once for each entry, so of a category "News" and a tag "news" the one that comes first. */
+const eachOnce = (ctx: RenderCtx, e: Entry, list: Entry[]) => list.filter((x) => {
+  const said = (ctx.chips ??= new Map()), word = `${e.id} ${x.title.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, '')}`;
+  if (!said.has(word)) said.set(word, x.id);
+  return said.get(word) === x.id;
+});
+
 /** Print one field of the current entry (card first, then page entry). */
 export function fieldHtml(ctx: RenderCtx, el: Node, depth = 0): string {
   const e = ctx.cardEntry ?? ctx.entry;
@@ -389,39 +445,106 @@ export function fieldHtml(ctx: RenderCtx, el: Node, depth = 0): string {
   }
   const L = ctx.locale;
   if (name === 'title') return escHtml(e.title);
-  if (name === 'url') return escAttr(ctx.table.pathOf('entry', e.id) ?? '#');
+  if (name === 'url') return escAttr(ctx.table.hrefOf('entry', e.id) ?? '#');
   if (name === 'date') return escHtml(dateText(ctx, e));
   const tdef: ItemType | undefined = ctx.data.types.get(e.type);
   const f = tdef?.fields.find((x) => x.name === name);
   const v = e.fields[name];
   if (!f) {
+    // What can be told of every entry; a field of the type with such a name goes before it.
+    if (name === 'minutes') return ctx.forSearch ? '' : escHtml(minutesText(ctx, e));
+    if (name === 'updated') return ctx.forSearch ? '' : escHtml(updatedText(ctx, e));
+    if (name === 'count') {
+      const of = getAttr(el, 'of'), n = countOf(ctx.data, e, { of, own: getAttr(el, 'own') !== undefined });
+      if (n === undefined) ctx.warnings.push({ code: 'field_unknown', message: `<kz-field name="count">: ${of ? `type "${of}" has no ref field` : 'no type of articles has a ref field'} to type "${e.type}"; name the type that has one with of="…"` });
+      return n === undefined ? '' : new Intl.NumberFormat(L).format(n);
+    }
     ctx.warnings.push({ code: 'field_unknown', message: `Type "${e.type}" has no field "${name}"` });
     return '';
   }
-  if (v === undefined || v === null || v === '') return '';
+  if (v === undefined || v === null || v === '') {
+    const other = getAttr(el, 'else'), there = tdef!.fields.some((x) => x.name === other && x.type === 'richtext');
+    if (other !== undefined && !there) ctx.warnings.push({ code: 'field_unknown', message: `<kz-field name="${name}" else="${other}">: type "${e.type}" has no richtext field "${other}"` });
+    return there ? escHtml(startOf(e, other!)) : '';
+  }
   switch (f.type) {
     case 'money': return escHtml(formatMoney(Number(v), currencyOf(ctx.data.settings), L));
     case 'number': return escHtml(new Intl.NumberFormat(L).format(Number(v)));
     case 'bool': return v ? '✓' : '';
     case 'date': return escHtml(formatDate(String(v), L));
     case 'select': return escHtml(pick(f.options?.find((o) => o.slug === v)?.name, L, ctx.data.settings) || String(v));
-    case 'image': return /^\/media\//.test(String(v)) ? imgHtml(ctx, [{ name: 'src', value: String(v) }, { name: 'alt', value: getAttr(el, 'alt') ?? e.title }, { name: 'sizes', value: getAttr(el, 'sizes') ?? '' }]) : '';
+    case 'image': {
+      const text = getAttr(el, 'unless'), there = tdef!.fields.some((x) => x.name === text && x.type === 'richtext'), picture = mediaItem(ctx.data, String(v));
+      if (text !== undefined && !there) ctx.warnings.push({ code: 'field_unknown', message: `<kz-field name="${name}" unless="${text}">: type "${e.type}" has no richtext field "${text}"` });
+      // People often choose the first picture of a text as its cover, and see it once then.
+      const first = there && picture && firstPicture(ctx.cardEntry ? parse(String(e.fields[text!] ?? '')) : markedTexts(ctx, e).get(text!)!.frag);
+      if (!/^\/media\//.test(String(v)) || (first && mediaItem(ctx.data, first) === picture)) return '';
+      // On a card it is called like the article that its link opens. Above the text it is one more of its pictures, and says what somebody has written about it.
+      const said = (there && picture && !ctx.cardEntry && mediaAlt(picture, L)) || e.title;
+      return imgHtml(ctx, [{ name: 'src', value: String(v) }, { name: 'alt', value: getAttr(el, 'alt') ?? said }, { name: 'sizes', value: getAttr(el, 'sizes') ?? '' }]);
+    }
     case 'url': return escHtml(String(v));
     case 'richtext': { // sanitized when the entry is saved
       if (depth >= 6) return '';
+      // On its own page a link can lead to a part of the text. In a list the texts of several entries would have the same ids.
+      const text = ctx.cardEntry ? { html: String(v), frag: undefined } : markedTexts(ctx, e).get(name)!, zoom = getAttr(el, 'zoom');
       // Written by hand, so {braces} are text there, and the entry cannot print its own text inside itself.
-      const prev = { entry: ctx.entry, cardEntry: ctx.cardEntry };
+      const prev = { entry: ctx.entry, cardEntry: ctx.cardEntry, zoom: ctx.zoom };
+      ctx.zoom = !ctx.cardEntry && (zoom === undefined ? tdef!.kind === 'article' : zoom !== 'off');
       ctx.entry = ctx.cardEntry = undefined;
-      const html = expandHtml(String(v), ctx, depth + 1);
+      const html = expandHtml(text.html, ctx, depth + 1, text.frag);
       Object.assign(ctx, prev);
       return html;
     }
-    case 'ref': return refTargets(ctx.data.entries, f.to!, v, L).map((x) => {
-      const href = ctx.inLink ? undefined : ctx.table.pathOf('entry', x.id);
-      return href ? `<a href="${escAttr(href)}">${escHtml(x.title)}</a>` : escHtml(x.title);
-    }).join(listSign(L));
+    case 'ref': {
+      const targets = refTargets(ctx.data.entries, f.to!, v, L);
+      return getAttr(el, 'as') === 'chips' ? chipsHtml(ctx, eachOnce(ctx, e, targets)) : targets.map((x) => titleLink(ctx, x)).join(listSign(L));
+    }
     default: return escHtml(String(v));
   }
+}
+
+/** The component `name` for an entry; undefined when there is none. `type`: whose card it is. */
+function cardOf(ctx: RenderCtx, name: string | undefined, type: string, depth: number): ((e: Entry) => string) | undefined {
+  const card = name ? ctx.data.components.get(name) : undefined;
+  if (name && !card) ctx.warnings.push({ code: 'component_missing', message: `No component "${name}" (card of ${type})` });
+  return card && ((e) => {
+    const prev = ctx.cardEntry;
+    ctx.cardEntry = e;
+    const html = componentHtml(ctx, card, depth + 1);
+    ctx.cardEntry = prev;
+    return html;
+  });
+}
+
+/** <kz-slot name="previous"> and "next": the entry with a page before or after this one by date, as a card or as a link with a small label above its title. */
+function besideHtml(ctx: RenderCtx, el: Node, which: 'previous' | 'next', depth: number): string {
+  const e = ctx.cardEntry ?? ctx.entry, same = getAttr(el, 'same');
+  if (!e) {
+    ctx.warnings.push({ code: 'field_outside_entry', message: `<kz-slot name="${which}"> is used outside an entry` });
+    return '';
+  }
+  const type = ctx.data.types.get(e.type)!;
+  if (same && !type.fields.some((f) => f.name === same && f.type === 'ref')) ctx.warnings.push({ code: 'field_unknown', message: `<kz-slot name="${which}" same="${same}">: type "${e.type}" has no ref field "${same}"` });
+  const to = ctx.forSearch ? undefined : beside(ctx.data, ctx.table, e, which, same);
+  if (!to) return '';
+  (ctx.turns ??= new Set()).add(to);
+  const card = cardOf(ctx, getAttr(el, 'card'), e.type, depth);
+  if (card) return card(to);
+  const rel = which === 'next' ? 'next' : 'prev';
+  return `<a class="kz-turn" href="${escAttr(ctx.table.hrefOf('entry', to.id)!)}" rel="${rel}"><small>${escHtml(t(ctx.locale, `${type.kind === 'article' ? 'article' : 'page'}_${rel}`))}</small><span>${escHtml(to.title)}</span></a>`;
+}
+
+/** <kz-slot name="toc" of="body">: the contents of a rich text on the page of its entry. */
+function tocSlot(ctx: RenderCtx, el: Node): string {
+  const e = ctx.cardEntry ? undefined : ctx.entry, of = getAttr(el, 'of') ?? 'body';
+  if (!e) {
+    ctx.warnings.push({ code: 'field_outside_entry', message: `<kz-slot name="toc" of="${of}"> is used outside the page of an entry` });
+    return '';
+  }
+  const text = markedTexts(ctx, e).get(of);
+  if (!text) ctx.warnings.push({ code: 'field_unknown', message: `<kz-slot name="toc" of="${of}">: type "${e.type}" has no richtext field "${of}"` });
+  return text ? tocHtml(ctx, text.headings, { min: Number(getAttr(el, 'min') ?? 3) || 3, float: getAttr(el, 'float') !== undefined }) : '';
 }
 
 function listHtml(ctx: RenderCtx, el: Node, depth: number): string {
@@ -431,8 +554,15 @@ function listHtml(ctx: RenderCtx, el: Node, depth: number): string {
     ctx.warnings.push({ code: 'type_unknown', message: `<kz-slot name="list" of="${type}">: no item type "${type}"` });
     return '';
   }
-  const limit = Number(getAttr(el, 'limit') ?? 0) || undefined;
-  let items = listEntries(ctx, type, { where: getAttr(el, 'where'), sort: getAttr(el, 'sort'), limit });
+  const limit = Number(getAttr(el, 'limit') ?? 0) || undefined, where = getAttr(el, 'where'), related = getAttr(el, 'related') !== undefined;
+  let items: Entry[];
+  if (related) {
+    const e = ctx.cardEntry ?? ctx.entry;
+    if (!e) ctx.warnings.push({ code: 'field_outside_entry', message: `<kz-slot name="list" of="${type}" related> is used outside an entry` });
+    items = e && !ctx.forSearch ? relatedTo(ctx.data, e, type, limit ?? 3, { among: where === undefined ? undefined : listEntries(ctx, type, { where }), there: ctx.turns }) : [];
+    if (!items.length) return '';
+  } else items = listEntries(ctx, type, { where, sort: getAttr(el, 'sort'), limit });
+  if (ctx.forSearch) items = items.filter((e) => !ctx.table.pathOf('entry', e.id));
   const per = getAttr(el, 'per-page');
   const perPage = /^[1-9]\d{0,3}$/.test(per ?? '') ? Number(per) : 0;
   if (per !== undefined && !perPage) ctx.warnings.push({ code: 'list_per_page_invalid', message: `<kz-slot name="list" per-page="${per}">: per-page must be a whole number from 1 to 9999` });
@@ -447,21 +577,15 @@ function listHtml(ctx: RenderCtx, el: Node, depth: number): string {
       nav = pagesHtml(ctx, ctx.route.path, page, pages);
     }
   }
-  const cardName = getAttr(el, 'card') ?? tdef.card;
-  const card = cardName ? ctx.data.components.get(cardName) : undefined;
-  if (cardName && !card) ctx.warnings.push({ code: 'component_missing', message: `No component "${cardName}" (card of ${type})` });
+  const heading = related && getAttr(el, 'heading') !== undefined ? `<h2>${escHtml(getAttr(el, 'heading') || t(ctx.locale, 'related'))}</h2>` : '';
+  if (getAttr(el, 'as') === 'chips') return heading + chipsHtml(ctx, items) + nav;
+  const card = cardOf(ctx, getAttr(el, 'card') ?? tdef.card, type, depth);
   const cls = getAttr(el, 'class') ?? (card ? `kz-grid cols-${Number(getAttr(el, 'cols') ?? 3)}` : 'kz-price-list');
   const wrap = card ? 'div' : 'ul';
   for (const n of [getAttr(el, 'price'), getAttr(el, 'desc')]) if (n && !['title', 'slug', 'date'].includes(n) && !tdef.fields.some((f) => f.name === n)) ctx.warnings.push({ code: 'field_unknown', message: `<kz-slot name="list" of="${type}">: type "${type}" has no field "${n}"` });
   const parts = items.map((e) => {
-    if (card) {
-      const prev = ctx.cardEntry;
-      ctx.cardEntry = e;
-      const html = expandHtml(card.html, ctx, depth + 1);
-      ctx.cardEntry = prev;
-      return html;
-    }
-    const href = ctx.table.pathOf('entry', e.id);
+    if (card) return card(e);
+    const href = ctx.table.hrefOf('entry', e.id);
     const priceName = getAttr(el, 'price') ?? (tdef.fields.find((f) => f.type === 'money') ?? tdef.fields.find((f) => f.name === 'price'))?.name;
     const priceText = priceName ? fieldText(ctx, e, priceName) : '';
     const price = priceText ? `<span class="kz-amount">${escHtml(priceText)}</span>` : '';
@@ -470,14 +594,14 @@ function listHtml(ctx: RenderCtx, el: Node, depth: number): string {
     const title = href ? `<a href="${escAttr(href)}">${escHtml(e.title)}</a>` : escHtml(e.title);
     return `<li class="kz-price-row"><span>${title}${descText ? `<small>${escHtml(descText)}</small>` : ''}</span>${price}</li>`;
   });
-  return `<${wrap} class="${escAttr(cls)}">${parts.join('')}</${wrap}>${nav}`;
+  return `${heading}<${wrap} class="${escAttr(cls)}">${parts.join('')}</${wrap}>${nav}`;
 }
 
 /** Links to the other pages of a list: previous, first, neighbours, last, next. */
 function pagesHtml(ctx: RenderCtx, base: string, page: number, pages: number): string {
   if (pages < 2 || page > pages) return '';
   const L = ctx.locale;
-  const href = (n: number) => escAttr(pagedPath(base, n));
+  const href = (n: number) => escAttr(ctx.table.href(pagedPath(base, n)));
   const near = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages);
   const li = near.map((n, i) => (i && n - near[i - 1]! > 1 ? '<li aria-hidden="true">…</li>' : '')
     + (n === page ? `<li><span aria-current="page">${n}</span></li>` : `<li><a href="${href(n)}" aria-label="${escAttr(t(L, 'page_n', { n }))}">${n}</a></li>`));
@@ -486,8 +610,14 @@ function pagesHtml(ctx: RenderCtx, base: string, page: number, pages: number): s
   return `<nav class="kz-pages" aria-label="${escAttr(t(L, 'pages'))}"><ul>${li.join('')}</ul></nav>`;
 }
 
-export const SLOT_DOCS = [
-  { name: 'list', desc: 'Entries of an item type. Without card: a dotted price list (title … price: the field named by price=, else the first money field, else one named "price", also a text like "$55 & up"). With card: that component per entry.', attrs: { of: 'item type id (required)', where: '"field=value; field!=value"; a ref field matches the slug or id of its target; "{id}", "{slug}" or "{field}" as value is the one of the entry whose page or card it is on: on a category page "categories={id}", under an article "categories={categories}; id!={id}"', sort: '"order" | "title" | "-date" | field name (default: type.sort)', limit: 'max entries', 'per-page': 'entries per page; further pages are at <path>/page/2 with links under the list', card: 'component name (default: type.card)', cols: 'grid columns with a card (default 3)', price: 'field shown on the right of the price list (any type)', desc: 'field shown as a small line under the title' } },
+/** `topic`: the topic of the guide that tells it, for what only some sites need; the rest stands in the main guide. */
+export const SLOT_DOCS: { name: string; desc: string; attrs: Record<string, string>; topic?: string }[] = [
+  { name: 'list', desc: 'Entries of an item type. Without card: a dotted price list (title … price: the field named by price=, else the first money field, else one named "price", also a text like "$55 & up"). With card: that component per entry.', attrs: { of: 'item type id (required)', where: '"field=value; field!=value"; several values: "slug=a,b,c"; a ref field matches the slug or id of its target; "{id}", "{slug}" or "{field}" as value is the one of the entry whose page or card it is on: on a category page "categories={id}", under an article "categories={categories}; id!={id}"', sort: '"order" | "title" | "-date" | field name | "given": as the values stand in where (default: type.sort)', limit: 'max entries', 'per-page': 'entries per page; further pages are at <path>/page/2 with links under the list', card: 'component name (default: type.card)', cols: 'grid columns with a card (default 3)', price: 'field shown on the right of the price list (any type)', desc: 'field shown as a small line under the title' } },
+  { name: 'toc', topic: 'blog', desc: 'the contents of the article, from the h2 and h3 of its text, below one single h2 its h4 too: closed on a phone, beside the text on a wide screen.', attrs: { of: 'richtext field, default "body"', min: 'nothing for fewer headings, default 3', float: 'where they are not beside the text a small button opens them' } },
+  { name: 'previous', topic: 'blog', desc: 'link to the next older article.', attrs: { same: '"categories": only those with the same first category, the one in the breadcrumb', card: 'a component instead of the plain link' } },
+  { name: 'next', topic: 'blog', desc: 'the same for the next newer one.', attrs: {} },
+  { name: 'list', topic: 'blog', desc: 'with `of="article" related`: the articles that share most categories and tags with this one, then the nearest in date (without a date the newest); previous and next above it only where few others fit.', attrs: { limit: 'default 3', heading: 'a heading: your text, or without one "Related articles" in the language of the page', as: '"chips": only their titles, also without `related`' } },
+  { name: 'search', topic: 'search', desc: 'a field in which visitors search this website, with the results under it.', attrs: { results: 'address of a page with this slot: only the field, which leads there in the language of the reader', label: 'text of the field, like "Find a guide"' } },
   { name: 'breadcrumb', desc: 'Breadcrumb of the current page.', attrs: {} },
   { name: 'contact', desc: 'Address, phone, email list from site.business.', attrs: {} },
   { name: 'hours', desc: 'Table of business.hours, day names and clock in the page language.', attrs: {} },
@@ -502,6 +632,9 @@ function slotHtml(ctx: RenderCtx, el: Node, depth: number): string {
   const b = ctx.data.settings.business;
   switch (name) {
     case 'list': return listHtml(ctx, el, depth);
+    case 'toc': return tocSlot(ctx, el);
+    case 'previous': case 'next': return besideHtml(ctx, el, name, depth);
+    case 'search': return searchHtml(ctx, el);
     case 'breadcrumb': return breadcrumbHtml(ctx);
     case 'contact': return contactHtml(ctx);
     case 'hours': return hoursHtml(ctx);
@@ -514,7 +647,7 @@ function slotHtml(ctx: RenderCtx, el: Node, depth: number): string {
         const q = b.geo ? `${b.geo.lat},${b.geo.lng}` : [ctx.data.settings.name, addr].filter(Boolean).join(', ');
         const href = b.directionsUrl ?? (addr || b.geo ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : '');
         if (!href) return '';
-        return `<div class="kz-map-link">${icon('map-pin')}<div class="kz-stack">${addr ? `<span>${escHtml(addr)}</span>` : ''}<a class="kz-btn ghost" href="${escAttr(href)}" rel="noopener">${escHtml(t(ctx.locale, 'directions'))}</a></div></div>`;
+        return `<div class="kz-map-link">${icon('map-pin')}<div class="kz-stack">${addr ? `<span>${escHtml(addr)}</span>` : ''}<a class="kz-btn ghost" href="${escAttr(directionsHref(ctx, href))}" rel="noopener">${escHtml(t(ctx.locale, 'directions'))}</a></div></div>`;
       }
       if (!b.mapEmbed) return '';
       const ratio = /^\d{1,2}x\d{1,2}$/.test(getAttr(el, 'ratio') ?? '') ? getAttr(el, 'ratio') : '16x9';
@@ -523,8 +656,8 @@ function slotHtml(ctx: RenderCtx, el: Node, depth: number): string {
     case 'business': {
       const field = getAttr(el, 'field') ?? '';
       if (field === 'name') return escHtml(ctx.data.settings.name);
-      if (field === 'phone') return escHtml(b.phoneDisplay ?? b.phone ?? '');
-      if (field === 'phone-link') return b.phone ? `<a href="${telHref(b.phone)}">${escHtml(b.phoneDisplay ?? b.phone)}</a>` : '';
+      if (field === 'phone') return phoneHtml(ctx);
+      if (field === 'phone-link') return b.phone ? `<a href="${telHref(b.phone)}">${phoneHtml(ctx)}</a>` : '';
       if (field === 'email') return b.email ? `<a href="mailto:${escAttr(b.email)}">${escHtml(b.email)}</a>` : '';
       if (field === 'address') return escHtml(addressLine(ctx));
       ctx.warnings.push({ code: 'slot_field_unknown', message: `<kz-slot name="business" field="${field}"> is not known` });
@@ -564,11 +697,9 @@ function tabsHtml(ctx: RenderCtx, el: Node, html: string, depth: number): string
     let id = slugify(getAttr(p, 'id') ?? '') || slugify(name) || `${setId}-${i + 1}`;
     while (used.has(id)) id = `${id}-${i + 1}`;
     used.add(id);
-    const loc = p.sourceCodeLocation;
-    const inner = loc.endTag ? html.slice(loc.startTag.endOffset, loc.endTag.startOffset) : '';
     const cls = ['kz-tab-panel', getAttr(p, 'class')].filter(Boolean).join(' ');
     chips.push(`<a class="kz-tab" href="#${escAttr(id)}" data-kz-tab="${i + 1}">${escHtml(name)}</a>`);
-    bodies.push(`<div class="${escAttr(cls)}" id="${escAttr(id)}" data-kz-panel="${i + 1}" tabindex="-1">${expandHtml(inner, ctx, depth + 1)}</div>`);
+    bodies.push(`<div class="${escAttr(cls)}" id="${escAttr(id)}" data-kz-panel="${i + 1}" tabindex="-1">${innerHtml(ctx, p, html, depth + 1)}</div>`);
   });
   const allChip = all ? `<a class="kz-tab" href="#${escAttr(setId)}-all" data-kz-tab="all">${escHtml(all)}</a>` : '';
   const allAnchor = all ? `<span class="kz-tab-all" id="${escAttr(setId)}-all"></span>` : '';
@@ -579,19 +710,17 @@ function tabsHtml(ctx: RenderCtx, el: Node, html: string, depth: number): string
 
 /** <kz-link class="kz-card">…</kz-link> → <a href="(entry URL)" class="kz-card">…</a> inside entry cards and templates. */
 function linkHtml(ctx: RenderCtx, el: Node, html: string, depth: number): string {
-  const loc = el.sourceCodeLocation;
-  const inner = loc.endTag ? html.slice(loc.startTag.endOffset, loc.endTag.startOffset) : '';
   const e = ctx.cardEntry ?? ctx.entry;
   const field = getAttr(el, 'field');
-  let href = e ? ctx.table.pathOf('entry', e.id) : undefined;
+  let href = e ? ctx.table.hrefOf('entry', e.id) : undefined;
   if (e && field) {
     const v = e.fields[field];
-    href = typeof v === 'string' && /^(https?:\/\/|\/(?!\/)|tel:|mailto:)/.test(v) ? v : undefined;
+    href = typeof v === 'string' && /^(https?:\/\/|\/(?!\/)|tel:|mailto:)/.test(v) ? ctx.table.href(v) : undefined;
   }
   const cls = getAttr(el, 'class');
   const outer = ctx.inLink;
   ctx.inLink = outer || !!href;
-  const body = expandHtml(inner, ctx, depth + 1);
+  const body = innerHtml(ctx, el, html, depth + 1);
   ctx.inLink = outer;
   return href ? `<a href="${escAttr(href)}"${cls ? ` class="${escAttr(cls)}"` : ''}>${body}</a>` : `<div${cls ? ` class="${escAttr(cls)}"` : ''}>${body}</div>`;
 }
@@ -661,10 +790,56 @@ function needsScrollBox(ctx: RenderCtx, table: Node): boolean {
     && !around.some((x) => x.name === 'table' || x.classes.includes('kz-table-wrap'));
 }
 
-/** Expand render-time tags in an HTML fragment. Pure and synchronous (runs the same on every runtime). */
-export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
-  const frag = parse(html);
+/** Where a tag that somebody wrote names an address that visitors go to. */
+const LINK_ATTR: Record<string, string> = { a: 'href', area: 'href', form: 'action' };
+/** Those addresses in a fragment, from the first to the last. */
+const linksIn = (n: Node): string[] => childEls(n.tagName === 'template' ? n.content : n).flatMap((el) => {
+  const name = LINK_ATTR[el.tagName], to = name && getAttr(el, name);
+  return [...(to ? [to] : []), ...linksIn(el)];
+});
+/**
+ * The attributes of a tag with that address as visitors get it; undefined when it is written so. In a component a link leads to the language that is shown
+ * (UrlTable.hrefIn), unless it says itself which one it leads to, or is one that an entry has ({field}).
+ */
+function linkedAttrs(ctx: RenderCtx, el: Node, attrs: { name: string; value: string }[]): { name: string; value: string }[] | undefined {
+  const name = LINK_ATTR[el.tagName], link = attrs.find((a) => a.name === name);
+  if (!link) return undefined;
+  const own = !ctx.shared || getAttr(el, 'hreflang') || getAttr(el, 'lang') || getAttr(el, name!)?.startsWith('{');
+  const href = own ? ctx.table.href(link.value) : ctx.table.hrefIn(link.value, ctx.locale, ctx.shared);
+  return href === link.value ? undefined : attrs.map((a) => (a === link ? { ...a, value: href } : a));
+}
+
+/** What `make` renders, as a part that all languages share or as one that they do not (RenderCtx.shared). */
+function inShared(ctx: RenderCtx, shared: boolean, make: () => string): string {
+  const outer = ctx.shared;
+  ctx.shared = shared ? {} : undefined;
+  const html = make();
+  ctx.shared = outer;
+  return html;
+}
+
+// What is parsed once stays as long as its component: a list shows the same card for each of its entries.
+const components = new WeakMap<ComponentRec, Node>(), inners = new WeakMap<Node, { html: string; frag: Node }>();
+/** A component at its place in a page, as a card or as the page of an entry. */
+export function componentHtml(ctx: RenderCtx, c: ComponentRec, depth = 0): string {
+  let frag = components.get(c);
+  if (!frag) components.set(c, (frag = parse(c.html)));
+  return expandHtml(c.html, ctx, depth, frag);
+}
+/** What stands between the tags of an element of `html`. */
+function innerHtml(ctx: RenderCtx, el: Node, html: string, depth: number): string {
+  let inner = inners.get(el);
+  if (!inner) {
+    const loc = el.sourceCodeLocation, text = loc.endTag ? html.slice(loc.startTag.endOffset, loc.endTag.startOffset) : '';
+    inners.set(el, (inner = { html: text, frag: parse(text) }));
+  }
+  return expandHtml(inner.html, ctx, depth, inner.frag);
+}
+
+/** Expand render-time tags in an HTML fragment. Pure and synchronous (runs the same on every runtime). `frag`: it is parsed already. */
+export function expandHtml(html: string, ctx: RenderCtx, depth = 0, frag: Node = parse(html)): string {
   const tasks: { start: number; end: number; el?: Node; make: () => string }[] = [];
+  if (ctx.shared) ctx.shared.several ??= ctx.table.inSeveral(linksIn(frag));
   const visit = (n: Node) => {
     for (const el of childEls(n.tagName === 'template' ? n.content : n)) {
       const loc = el.sourceCodeLocation;
@@ -689,12 +864,12 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
             ctx.warnings.push({ code: 'component_missing', message: depth >= 4 ? `Component "${name}" is nested too deep` : `No component "${name}"` });
             return '';
           }
-          return expandHtml(c.html, ctx, depth + 1);
+          return inShared(ctx, true, () => componentHtml(ctx, c, depth + 1));
         } });
       } else if (tag === 'kz-slot') {
-        tasks.push({ ...whole, make: () => (depth >= 6 ? '' : slotHtml(ctx, el, depth)) });
+        tasks.push({ ...whole, make: () => (depth >= 6 ? '' : inShared(ctx, true, () => slotHtml(ctx, el, depth))) });
       } else if (tag === 'kz-field') {
-        tasks.push({ ...whole, make: () => fieldHtml(ctx, el, depth) });
+        tasks.push({ ...whole, make: () => inShared(ctx, false, () => fieldHtml(ctx, el, depth)) });
       } else if (tag === 'kz-link') {
         tasks.push({ ...whole, make: () => linkHtml(ctx, el, html, depth) });
       } else if (tag === 'kz-tabs') {
@@ -709,7 +884,7 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
       } else if (tag === 'img' || tag === 'kz-video') {
         const bindEntry = ctx.cardEntry ?? ctx.entry;
         const attrs = (bindEntry && boundAttrs(ctx, el, bindEntry)) || el.attrs;
-        tasks.push({ ...whole, make: () => (tag === 'img' ? imgHtml : videoHtml)(ctx, attrs) });
+        tasks.push({ ...whole, make: () => (tag === 'img' ? imgHtml(ctx, attrs, opensLarge(ctx)) : videoHtml(ctx, attrs)) });
       } else {
         const bindEntry = ctx.cardEntry ?? ctx.entry;
         const attrsHtml = (list: { name: string; value: string }[]) => list.map((a) => ` ${a.name}="${escAttr(a.value)}"`).join('');
@@ -717,11 +892,12 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0): string {
         if (boxed) tasks.push({ start: loc.startOffset, end: loc.startOffset, make: () => `<div class="kz-table-wrap"${attrsHtml(scrollBox(ctx, el))}>` });
         if (loc.startTag) {
           const st = loc.startTag;
-          let attrs = bindEntry && boundAttrs(ctx, el, bindEntry);
+          let attrs = (tag === 'a' && pictureLink(ctx, el)) || (bindEntry && boundAttrs(ctx, el, bindEntry));
           if (hasClass(el, 'kz-table-wrap')) {
             const has: { name: string }[] = attrs ?? el.attrs;
             attrs = [...(attrs ?? el.attrs), ...scrollBox(ctx, el).filter((a) => !has.some((x) => x.name === a.name))];
           }
+          attrs = linkedAttrs(ctx, el, attrs ?? el.attrs) ?? attrs;
           if (attrs) tasks.push({ start: st.startOffset, end: st.endOffset, make: () => `<${tag}${attrsHtml(attrs)}>` });
         }
         if (tag === 'details') {

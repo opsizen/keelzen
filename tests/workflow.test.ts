@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getCommand } from '../src/commands/index.js';
 import { publishedId } from '../src/core/publish.js';
 import { startServer } from '../src/entry/node.js';
-import { freePort } from './helpers.js';
+import { freePort, run } from './helpers.js';
 import { ADMIN_HTML, script } from './workers-sim.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -62,17 +62,30 @@ describe('the test workflow', () => {
     expect(jobs.get('workers')).toContain('npm run deploy:workers -- --name my-site --dry-run');
   });
 
-  it('drives the admin in Chrome, and its article editor in WebKit, which is not on the machine of the git host', () => {
-    const runs = [...jobs.get('admin')!.matchAll(/^ {8}run: (.*(?:e2e:admin|playwright).*)$/gm)].map((m) => m[1]);
-    expect(runs).toEqual([
-      'CHROME_PATH="$(command -v google-chrome)" npm run e2e:admin -- "$RUNNER_TEMP/screenshots"',
-      'npx playwright-core install --with-deps webkit',
-      'npm run e2e:admin -- "$RUNNER_TEMP/screenshots/webkit" webkit',
-    ]);
+  it('drives the admin in the Chrome of the machine, and its article editor in WebKit from the image of the installed playwright-core', async () => {
+    const job = jobs.get('admin')!;
+    const load = job.split(/^(?= {6}- )/m).find((step) => step.includes('docker pull'))!;
+    const [, before, js, after] = /^ {10}image="(.*)\$\(node -p "(.+)"\)(.*)"$/m.exec(load)!;
+    const image = `${before}${(await run(process.execPath, ['-p', js!], root)).stdout.trim()}${after}`;
+    for (const lock of ['package-lock.json', 'admin/package-lock.json']) expect(image, lock).toBe(`mcr.microsoft.com/playwright:v${JSON.parse(read(lock)).packages['node_modules/playwright-core'].version}-noble`);
+    expect(job).toContain('run: CHROME_PATH="$(command -v google-chrome)" npm run e2e:admin -- "$RUNNER_TEMP/screenshots"\n');
+    expect(job).toMatch(/run: >-\n {10}docker run .*\n.* "\$PLAYWRIGHT_IMAGE"\n {10}npm run e2e:admin -- "\$RUNNER_TEMP\/screenshots\/webkit" webkit\n/);
+  });
+
+  it('tells a slow network apart from a test that hangs: what the browser needs loads in a step of its own, in three attempts, and not from a mirror of packages', () => {
+    const load = jobs.get('admin')!.split(/^(?= {6}- )/m).find((step) => step.includes('docker pull'))!;
+    const number = (re: RegExp, from: string) => Number(re.exec(from)![1]);
+    const limit = 60 * number(/^ {8}timeout-minutes: (\d+)$/m, load);
+    expect(load).toContain('for attempt in 1 2 3; do');
+    expect(3 * (number(/ timeout (\d+) docker pull /, load) + number(/ sleep (\d+)$/m, load))).toBeLessThan(limit);
+    expect(limit).toBeLessThanOrEqual(60 * number(/^ {4}timeout-minutes: (\d+)$/m, jobs.get('admin')!) / 2);
+    expect(text).not.toMatch(/--with-deps|install-deps|\bapt(-get)?\b/);
   });
 
   it('needs no secret and no account, pins its actions, and ends every job with a look at git status', () => {
-    expect(text).not.toMatch(/secrets\.|github\.token|CLOUDFLARE_|opsizen|\bsleep\b|continue-on-error/i);
+    expect(text).not.toMatch(/secrets\.|github\.token|CLOUDFLARE_|opsizen|continue-on-error/i);
+    // Whoever waits for a server asks it: only the attempts to load a browser have a pause between them.
+    expect([...text.matchAll(/^.*\bsleep\b.*$/gm)].map((m) => m[0])).toEqual([expect.stringMatching(/^ {12}sleep \d+$/)]);
     expect(/^permissions:\n([\s\S]*?)\n\n/m.exec(text)![1]).toBe('  contents: read');
     for (const [, action] of text.matchAll(/uses: (\S+)/g)) expect(action).toMatch(/^actions\/[\w-]+@v\d+$/);
     for (const [name, job] of jobs) {

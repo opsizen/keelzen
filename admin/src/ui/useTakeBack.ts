@@ -3,9 +3,9 @@
 // page that uses what goes away, the server does nothing either, and the person decides.
 import { useEffect, useState } from 'react';
 import { ApiError, type OpResult } from '../lib/api';
-import { partOf, saves, settingsIn, type Rec } from '../lib/details';
+import { nameIn, partOf, saves, settingsIn, type Rec } from '../lib/details';
 import { useLiveMaybe } from '../lib/live';
-import type { Change, Revision } from '../lib/log';
+import { untouched, type Change, type Revision } from '../lib/log';
 import { partKey } from '../lib/own';
 import type { Remarked } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
@@ -28,12 +28,12 @@ export const usesIn = (uses: UsedBy[], patch: Rec): UsedBy[] => uses.filter((x) 
 const AT_ONCE = 50;
 
 /**
- * Puts the records of these revisions back, all or none; a page leaves the sections alone that are changes of their own. Or the settings of a patch.
- * `revisions`: what is known, to name the records.
+ * Puts the records of these revisions back, all or none; a page leaves the sections alone that are changes of their own. Or the settings of a patch,
+ * when there are no revisions, or something else came to their records. `revisions`: what is known.
  */
 export const stepBack = (revisions: Revision[], change: Change | undefined, ids: number[], patch: Rec | undefined, force: boolean, took: Step['took']): Step => {
   const [id, ...more] = ids, about = { change, here: change?.on, uses: [], took };
-  return patch ? { ...about, command: saves(patch), records: settingsIn(patch), undoes: [], patches: [patch] }
+  return patch && !untouched(revisions, ids) ? { ...about, command: saves(patch), records: settingsIn(patch), undoes: [], patches: [patch] }
     : { ...about, command: ['revisions.revert', { id, force, keepSections: true, ...(more.length ? { with: more } : {}) }], records: revisions.filter((r) => ids.includes(r.id)).map((r) => `${r.entity}:${r.entityId}`), undoes: ids, patches: [] };
 };
 
@@ -42,11 +42,17 @@ export const few = (t: ReturnType<typeof useT>, names: string[]): string[] => { 
 /** A record that the server names, in words. */
 export function useNamed(): (x: Named) => string {
   const nameOf = usePieceName();
-  return (x) => nameOf({ key: keyOf(x), act: 'changed', area: x.entity === 'settings' ? partOf(x.id) : x.entity === 'entry' ? undefined : x.entity, title: x.title, called: x.entity === 'type' || x.entity === 'component' ? partKey(x.title) : undefined });
+  return (x) => nameOf({ key: keyOf(x), act: 'changed', area: x.entity === 'settings' ? partOf(x.id) : x.entity === 'entry' ? undefined : x.entity, title: x.title ?? nameIn(x.entity, x.id, undefined), called: x.entity === 'type' || x.entity === 'component' ? partKey(x.title) : undefined });
 }
 const SAYS = { gone: 'undo.used', hidden: 'undo.hides', back: 'undo.comesToo' };
 /** Says what else changes with an undo, and where: something goes away, is hidden or comes back; of a language, what is written in it. */
 export function useUsedText(): (change: Change | undefined, uses: UsedBy[]) => string {
+  const says = useSentences();
+  return (c, uses) => together(says(c, uses));
+}
+/** What is true of two things of the same name, like two new sections, is said once. */
+const together = (sentences: string[]) => [...new Set(sentences)].join(' ');
+function useSentences(): (change: Change | undefined, uses: UsedBy[]) => string[] {
   const t = useT();
   const nameOf = usePieceName(), place = useNamed();
   // With a page goes its section, with a blog its list: each has a sentence of its own.
@@ -54,7 +60,7 @@ export function useUsedText(): (change: Change | undefined, uses: UsedBy[]) => s
   return (c, uses) => [...new Set(uses.map(same))].map((one) => {
     const mine = uses.filter((x) => same(x) === one), { gone, as = 'gone' } = mine[0]!, key = keyOf(gone), where = few(t, mine.map(place));
     return key === 'settings:locales' ? t('undo.language', { where }) : t(SAYS[as], { name: gone.entity === 'section' ? gone.title ?? t('kind.section') : key === c?.key ? nameOf(c) : place(gone), where });
-  }).join(' ');
+  });
 }
 
 /**
@@ -63,7 +69,7 @@ export function useUsedText(): (change: Change | undefined, uses: UsedBy[]) => s
  * 'kept' when somebody decided to leave it, and 'same' when that changed nothing: this is said here, so that nobody hears that something
  * was undone. `inWay`: the texts for who was in the way: somebody, the same person in another window, or unknown.
  */
-export function useTakeBack(renew: () => unknown, inWay: [somebody: string, you: string, unknown: string]): (steps: Step[], shown: { revision: number; live?: number | null }) => Promise<'done' | 'same' | 'kept' | 'late' | undefined> {
+export function useTakeBack(renew: (wrote: boolean) => unknown, inWay: [somebody: string, you: string, unknown: string]): (steps: Step[], shown: { revision: number; live?: number | null }) => Promise<'done' | 'same' | 'kept' | 'late' | undefined> {
   const t = useT();
   const { me } = useSession();
   const site = useSite();
@@ -72,7 +78,7 @@ export function useTakeBack(renew: () => unknown, inWay: [somebody: string, you:
   const toast = useToast();
   const remarks = useRemarks();
   const confirm = useConfirm();
-  const usedText = useUsedText();
+  const says = useSentences();
   /** What was in the way: the revision with this id, or a new live version. */
   const [late, setLate] = useState<{ id?: number }>();
   // The fresh list knows who it was.
@@ -84,8 +90,8 @@ export function useTakeBack(renew: () => unknown, inWay: [somebody: string, you:
   /** Whether to go on although this changes with it. */
   const ask = (steps: Step[], uses: UsedBy[]) => {
     const stepOf = (x: UsedBy) => steps.find((s) => s.records.includes(keyOf(x.gone)));
-    const said = [undefined, ...steps].flatMap((s) => { const mine = elsewhere(uses.filter((x) => stepOf(x) === s), s?.here); return mine.length ? [usedText(s?.change, mine)] : []; });
-    return !said.length || confirm(said.join(' '), { danger: true, ok: t(steps[0]!.again ? 'panel.again' : 'undo.anyway') });
+    const said = together([undefined, ...steps].flatMap((s) => says(s?.change, elsewhere(uses.filter((x) => stepOf(x) === s), s?.here))));
+    return !said || confirm(said, { danger: true, ok: t(steps[0]!.again ? 'panel.again' : 'undo.anyway') });
   };
   const send = async (steps: Step[], shown: { revision: number; live?: number | null }): Promise<'done' | 'same' | 'kept'> => {
     let { revision } = shown, uses = steps.flatMap((x) => x.uses), wrote = false;
@@ -112,7 +118,8 @@ export function useTakeBack(renew: () => unknown, inWay: [somebody: string, you:
   };
   return async (steps, shown) => {
     const end = await run(() => send(steps, shown).catch((e) => { if (e instanceof ApiError && e.code === 'changed_since') return e; throw e; }), '');
-    await Promise.all([live?.reload(), renew()]);
+    const wrote = end === 'done' || end === 'same';
+    await Promise.all([wrote ? live?.written() : live?.reload(), renew(wrote)]);
     if (!(end instanceof ApiError)) return end;
     setLate({ id: (end.data as { newer: { id: number }[] }).newer.at(-1)?.id });
     return 'late';

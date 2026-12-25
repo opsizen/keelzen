@@ -88,10 +88,11 @@ export const visit = send;
 export async function state(url: string, token: string, reader: string) {
   const cmd = commands(url, token);
   const pick = (rows: any[], ...keys: string[]) => rows.map((r) => Object.fromEntries(keys.map((k) => [k, r[k]])));
+  // The list of the blog without its search and without the words that stand for a summary, and an article without what 1.0.6 shows more of it: the category in its breadcrumb, the minutes to read it and what leads on from it (.kz-more).
   const page = async (at: string) => {
     const r = await fetch(url + at, { redirect: 'manual' });
     const html = await r.text();
-    return [r.status, r.headers.get('location'), /<main[^>]*>(.*)<\/main>/s.exec(html)?.[1]?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()];
+    return [r.status, r.headers.get('location'), /<main[^>]*>(.*)<\/main>/s.exec(html)?.[1]?.replace(/<div class="kz-search".*?<\/template>|<ol class="kz-breadcrumb">.*?<\/ol>|<p>(?:Some words|Up again)\..*?<\/p>|\d+ min read|<[^>]* kz-more">.*/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()];
   };
   const media = await fetch(`${url}/media/team/photo.png`);
   const site = await cmd('site.get');

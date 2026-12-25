@@ -75,7 +75,7 @@ describe('Keelzen on Workers', () => {
     await b.cmd(token, 'publish');
     expect(await (await fetch(`${b.url}/robots.txt`)).text()).toBe('User-agent: *\nAllow: /\nDisallow: /_kz/preview/\n');
     expect(await (await fetch(b.url)).text()).toMatch(/<meta name="robots" content="noindex/);
-    for (const slug of ['admin', 'media']) expect((await b.cmd(token, 'pages.create', { slug, title: 'Taken' })).error.code).toBe('address_reserved');
+    for (const slug of ['admin', 'api']) expect((await b.cmd(token, 'pages.create', { slug, title: 'Taken' })).error.code).toBe('address_reserved');
   });
 
   it('passes the smoke test, and keeps site, leads and keys over a restart', async () => {
@@ -103,6 +103,33 @@ describe('Keelzen on Workers', () => {
     expect(await newest()).toBe(was);
     expect((await back()).data.results[0]).toMatchObject({ ok: true, data: { change: 'delete' } });
     expect(await newest()).toBe(was + 2); // the section, and the page that listed it
+  });
+
+  it('tells the address of now after each save, lets visitors have their pages while the website is checked, and does the next check when somebody gave one up', async () => {
+    const a = await start(fresh(), { entry: 'tests/workers-images-entry.ts' }), token = await setUp(a.url);
+    const [before, read, written, takenBack] = await (await fetch(`${a.url}/__test/versions`)).json() as string[][];
+    const stayed = (now: string[], was: string[]) => now.map((x, i) => x === was[i]);
+    // Of the whole database, of the table that is written, and of another one: the rows of a table are again those from before what is taken back.
+    expect([stayed(read!, before!), stayed(written!, read!), stayed(takenBack!, written!)]).toEqual([[true, true, true], [false, false, true], [false, true, true]]);
+    const ids = Array.from({ length: 40 }, (_, i) => `page-${i}`), at = async (id: string) => (await a.cmd(token, 'pages.get', { id })).data.path;
+    expect((await a.cmd(token, 'batch', { ops: ids.map((id) => ({ cmd: 'pages.create', input: { id, title: id, slug: id } })) })).data.results.every((r: any) => r.ok)).toBe(true);
+    expect(await at('page-1')).toBe('/page-1');
+    await a.cmd(token, 'pages.update', { id: 'page-1', slug: 'moved' });
+    expect(await at('page-1')).toBe('/moved');
+    expect((await a.cmd(token, 'publish', { force: true })).ok).toBe(true);
+    await a.cmd(token, 'pages.update', { id: 'page-2', title: 'Another title' });
+    let done = false, answered = 0;
+    const report = a.cmd(token, 'validate').finally(() => { done = true; });
+    while (!done) { expect((await fetch(`${a.url}/moved`)).status).toBe(200); if (!done) answered++; }
+    expect(answered).toBeGreaterThan(0);
+    expect((await report).data.checked.routes).toBe(41);
+    await a.cmd(token, 'batch', { ops: ids.map((id) => ({ cmd: 'pages.update', input: { id, title: `${id} again` } })) });
+    const gone = new AbortController(), headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const left = fetch(`${a.url}/api/cmd/validate`, { method: 'POST', headers, body: '{}', signal: gone.signal }).then(() => 'it came', (e) => e.name);
+    expect((await fetch(`${a.url}/moved`)).status).toBe(200);
+    gone.abort();
+    expect(await left).toBe('AbortError');
+    expect((await a.cmd(token, 'validate')).data.checked.routes).toBe(41);
   });
 
   it('retries a failed lead notification from an alarm, also when the object is no longer in memory', async () => {

@@ -20,8 +20,8 @@ const FEW = 5, COLOURS = 6;
 const FIRST = ['primary', 'accent', 'surface-dark', 'surface-alt', 'ink', 'border'].map((role) => `design.color.${role}`);
 const rank = (d: Detail) => (FIRST.indexOf(d.key ?? '') + 1 || 99);
 
-/** One thing can stand there twice: as removed and brought back, and with the changes that it had before that. */
-export const rowKey = (p: Pick<Change, 'key' | 'act'>) => `${p.key}:${p.act}`;
+/** One thing can stand there more than once: as taken back, and with what was changed before or after that. */
+const rowKey = (p: Pick<Change, 'key' | 'act' | 'at'>) => `${p.key}:${p.act}:${p.at}`;
 /** What a change is about, in words; a record that has only an id is called by what it is. */
 export function usePieceName() {
   const t = useT();
@@ -62,9 +62,10 @@ export function Details({ of, name = '' }: { of: Detail[]; name?: string }) {
 
 /**
  * `undo`: takes one back; `undoText` says what comes instead. `fresh`: somebody saved it after the list was made that was on the screen before.
- * `undone`: it was taken back here and still stands in its place, with the way to put it back in place of the arrow. `busy`: one is on its way.
+ * `undone`: it was taken back here and still stands in its place, with the way to put it back in place of the arrow, or the text that says why not.
+ * `busy`: one is on its way.
  */
-interface How<P extends Change> { undo?: (p: P) => void; undoText?: string; fresh?: (p: P) => boolean; undone?: (p: P) => (() => void) | undefined; busy?: boolean }
+interface How<P extends Change> { undo?: (p: P) => void; undoText?: string; fresh?: (p: P) => boolean; undone?: (p: P) => (() => void) | string | undefined; busy?: boolean }
 
 function Row<P extends Change>({ p, mark, undo, undoText, fresh, undone, busy }: How<P> & { p: P; mark?: boolean }) {
   const { t, lang } = useI18n();
@@ -79,7 +80,7 @@ function Row<P extends Change>({ p, mark, undo, undoText, fresh, undone, busy }:
       {mark && <Tile kind={p.kind} icon={p.area === 'hours' ? 'clock' : p.area === 'redirect' ? 'turn' : p.area === 'menu' ? 'menu' : undefined} size={30} />}
       <div className="ch-b">
         <p className="ch-t"><span>{name}</span>{p.locale && locales.length > 1 && p.locale !== defaultLocale && <small>{upper(langName(p.locale, lang), lang)}</small>}{word !== 'changed' && <small>{t('pending.' + word)}</small>}{fresh?.(p) && <Tag kind="info">{t('pending.sinceReview')}</Tag>}</p>
-        {again ? <p className="row wrap" role="status"><span className="sub">{t('panel.undone')}.</span><button type="button" className="link" disabled={busy} aria-label={t('panel.againOf', { what: name })} onClick={again}>{t('panel.again')}</button></p> : <Details of={details} name={short ? details[0]!.label : undefined} />}
+        {again ? <p className="row wrap" role="status"><span className="sub">{t('panel.undone')}{typeof again === 'string' && ` ${again}`}</span>{typeof again !== 'string' && <button type="button" className="link" disabled={busy} aria-label={t('panel.againOf', { what: name })} onClick={again}>{t('panel.again')}</button>}</p> : <Details of={details} name={short ? details[0]!.label : undefined} />}
       </div>
       {undo && may && !again && <button type="button" className="icon-btn" disabled={busy} title={p.act === 'removed' ? t('undo.one.comes', { name }) : undoText ?? t('publish.undo')} aria-label={t('panel.undoOf', { what: name })} onClick={() => undo(p)}><Icon name="undo" size={17} /></button>}
     </li>

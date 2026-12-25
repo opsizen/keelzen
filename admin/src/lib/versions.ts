@@ -32,6 +32,8 @@ export interface Piece extends Change { first: Revision; last: Revision }
 export function piecesOf(revisions: Revision[], types: ItemType[], places: Places, onSite = true): Piece[] {
   const records = byRecord(revisions);
   return changesOf(madeBy(revisions, places, onSite), revisions, undefined, types).map((c): Piece => {
+    const turn = c.undo && (c.whole || c.patch) && revisions.find((r) => r.id === c.undo![0]);
+    if (turn) return { ...c, first: turn, last: records.get(`${turn.entity}:${turn.entityId}`)!.find((r) => c.undo!.includes(r.id))! };
     const list = records.get(c.key.startsWith('settings') ? 'settings:site' : c.key)!, last = list[0]!, first = (c.act === 'removed' ? removalOf([...list].reverse()) : undefined) ?? list.at(-1)!;
     return { ...c, locale: first.entity === 'menu' ? first.entityId.split(':')[1] : json(last.after ?? last.before).locale ?? c.locale, first, last };
   });

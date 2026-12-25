@@ -1,12 +1,14 @@
 // The Menus screen: items as rows that move, links by the names of the pages, one menu for each language.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { inLanguage, itemsOf, place, rowsOf, step, type Way } from '../src/lib/menu';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ApiError } from '../src/lib/api';
+import { inLanguage, itemsOf, place, rowsOf, step, topButton, type Way } from '../src/lib/menu';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import Menus from '../src/screens/Menus';
-import type { MenuItem } from '../src/screens/shared';
+import type { Localized, MenuItem } from '../src/screens/shared';
+import { Shell } from '../src/shell/Shell';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
-import { batch } from './stage';
+import { batch, stage } from './stage';
 
 afterEach(cleanup);
 
@@ -64,8 +66,21 @@ describe('a menu as rows', () => {
     expect(names(place(r, r[3]!.id, 1, 1))).toBe('Company -Contact -Team -Jobs');
   });
   it('begins in another language with the pages that are translated', () => {
-    expect(inLanguage(ITEMS, PAGES as never, 'vi').at(-1)).toEqual({ label: 'Liên hệ', href: '/vi/lien-he' });
-    expect(inLanguage(ITEMS, PAGES as never, 'vi')[0]).toEqual(ITEMS[0]);
+    const begun = (items: MenuItem[]) => inLanguage(items, PAGES as never, { defaultLocale: 'en' }, 'vi');
+    expect(begun(ITEMS).at(-1)).toEqual({ label: 'Liên hệ', href: '/vi/lien-he' });
+    expect(begun(ITEMS)[0]).toEqual(ITEMS[0]);
+    // The label names a part of the page here, so it stays for somebody to translate.
+    for (const href of ['/contact#hours', '/contact/#hours']) expect(begun([{ label: 'Our hours', href }])).toEqual([{ label: 'Our hours', href: '/vi/lien-he#hours' }]);
+    // Links to one page in both languages are there to choose between them.
+    const choice = [{ label: 'Languages', children: [{ label: 'English', href: '/contact' }, { label: 'Tiếng Việt', href: '/vi/lien-he' }] }];
+    expect(begun(choice)).toEqual(choice);
+  });
+  it('and a section gets the button at the top as the site shows it in the language of the page', () => {
+    const button = (label: Localized, href: string, locale: string) => topButton({ name: 'Demo', timezone: 'UTC', locales: ['en', 'vi'], defaultLocale: 'en', header: { cta: { label, href } } }, PAGES as never, locale);
+    const both = { en: 'Contact', vi: 'Liên hệ' };
+    expect([button(both, '/contact', 'vi'), button(both, '/vi/lien-he', 'en')]).toEqual([{ label: 'Liên hệ', href: '/vi/lien-he' }, { label: 'Contact', href: '/contact' }]);
+    // It is there for a language: from every page it leads to that one.
+    expect(button('Tiếng Việt', '/vi/lien-he', 'en')).toEqual({ label: 'Tiếng Việt', href: '/vi/lien-he' });
   });
 });
 
@@ -185,5 +200,79 @@ describe('the screen', () => {
     open({ can: [] });
     expect((await screen.findAllByLabelText('Label', { selector: 'input' }) as HTMLInputElement[]).every((x) => x.readOnly)).toBe(true);
     expect([screen.queryByRole('button', { name: /^Move|^Add|^More for/ }), field('Link').every((x) => x.disabled)]).toEqual([null, true]);
+  });
+});
+
+describe('several languages', () => {
+  const JA: MenuItem[] = [{ label: '会社', href: '/ja/about' }, { label: '連絡先', href: '/ja/contact' }];
+  const label = (i: number, value: string) => fireEvent.change(field('Label')[i]!, { target: { value } });
+  /** The screen in its frame, with a choice of the languages. */
+  const both = async () => {
+    const s = stage(<Shell><Menus /></Shell>, { route: 'menus', settings: { locales: ['en', 'ja', 'de'] }, answers: { 'menus.list': { menus: [{ name: 'main', locale: 'en', items: ITEMS }, { name: 'main', locale: 'ja', items: JA }] }, 'menus.set': {}, 'menus.delete': {} } });
+    await screen.findAllByLabelText('Label');
+    const choice = () => within(screen.getByRole('group', { name: 'Language of the content' })).getAllByRole('button');
+    return { ...s, to: async (name: RegExp) => { await act(async () => fireEvent.click(choice().find((x) => name.test(x.textContent!))!)); s.show(); }, marked: () => choice().filter((x) => x.title === 'Unsaved changes').map((x) => x.textContent), bar: () => document.querySelector('.saver')?.textContent };
+  };
+
+  it('names the languages in which something is not saved, and discards only what is typed in the one that shows', async () => {
+    const { to, marked, bar } = await both();
+    label(0, 'Us');
+    expect([marked(), bar()]).toEqual([[], 'Unsaved changesDiscardSave']);
+    await to(/Japanese/);
+    expect([rows(), marked(), bar()]).toEqual([['会社', '連絡先'], ['English'], 'Unsaved changes in EnglishSave']);
+    label(1, 'お問い合わせ');
+    expect(bar()).toBe('Unsaved changes in English and JapaneseDiscard hereSave');
+    press('Discard here');
+    expect([rows(), marked(), bar()]).toEqual([['会社', '連絡先'], ['English'], 'Unsaved changes in EnglishSave']);
+    await to(/English/);
+    expect([rows()[0], marked(), bar()]).toEqual(['Us', [], 'Unsaved changesDiscardSave']);
+  });
+
+  it('a Discard in one language leaves the question before the changes of somebody else in another one are overwritten', async () => {
+    const { to, answers, sent } = await both();
+    label(0, 'Us');
+    await to(/Japanese/);
+    label(0, '私たち');
+    answers['menus.list'] = { menus: [{ name: 'main', locale: 'en', items: [{ label: 'New', href: '/prices' }] }, { name: 'main', locale: 'ja', items: [{ label: '新しい', href: '/ja/new' }] }] };
+    press('Discard here');
+    await waitFor(() => expect(rows()).toEqual(['新しい']));
+    press('Save');
+    await screen.findByRole('button', { name: 'Overwrite' });
+    expect(sent('menus.set')).toEqual([]);
+  });
+
+  it('a refusal in another language leads there, and what was saved before it is saved', async () => {
+    const { now, show, to, marked, bar, answers } = await both();
+    label(0, 'Us');
+    await to(/Japanese/);
+    label(0, '私たち');
+    await to(/English/);
+    answers['menus.set'] = ({ locale }: Menu) => { if (locale === 'ja') throw new ApiError({ code: 'invalid_input', message: 'No.', data: [{ field: 'items.0.label', message: 'No.' }] }); };
+    press('Save');
+    await waitFor(() => expect(now.locale).toBe('ja'));
+    show();
+    expect([field('Label').map((x) => x.getAttribute('aria-invalid')), marked(), bar()]).toEqual([['true', null], [], 'Unsaved changesDiscardSave']);
+  });
+
+  it('goes to the language of the row that a step back or forth changes; saving goes nowhere', async () => {
+    const { now, show, to, sent, bar } = await both();
+    const step = (name: string) => { press(name); show(); };
+    label(0, 'Us');
+    await to(/Japanese/);
+    label(0, '私たち');
+    step('Undo');
+    expect([now.locale, rows()[0]]).toEqual(['ja', '会社']);
+    step('Undo');
+    expect([now.locale, rows()[0], bar()]).toEqual(['en', 'Company', undefined]);
+    step('Redo');
+    expect([now.locale, rows()[0]]).toEqual(['en', 'Us']);
+    step('Redo');
+    expect([now.locale, rows()[0]]).toEqual(['ja', '私たち']);
+    step('Undo');
+    press('Save');
+    await waitFor(() => expect(sent('menus.set').map((x) => [x.locale, x.items[0].label])).toEqual([['en', 'Us']]));
+    await waitFor(() => expect(bar()).toBe(undefined));
+    show();
+    expect([now.locale, rows()[0]]).toEqual(['ja', '会社']);
   });
 });

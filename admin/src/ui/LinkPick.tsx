@@ -1,10 +1,11 @@
 // Where something leads, chosen and not typed: the pages of the site by their names. Whoever types gets the pages that match, and what the text can
 // be besides: a web address, a phone number, an email address.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { readablePath } from '../../../src/core/urls';
 import { cleanHref } from '../lib/sectionText';
 import { useSite } from '../lib/session';
 import { useT } from '../i18n';
-import type { PageSummary } from '../screens/shared';
+import { typesWithPages, type PageSummary } from '../screens/shared';
 import { Icon, useLoad } from './kit';
 import './LinkPick.css';
 
@@ -13,22 +14,21 @@ export interface Target { path: string; title: string; locale: string; group: st
 /** Every page of the site and every record that has a page, in all languages. */
 export function useTargets(): Target[] | undefined {
   const site = useSite();
-  const withPages = (site.types ?? []).filter((x) => x.url);
+  const withPages = typesWithPages(site.types);
   const load = useLoad(async () => {
     const [{ pages = [] }, ...lists] = await Promise.all([
       site.call<{ pages?: PageSummary[] }>('pages.list'),
       ...withPages.map((x) => site.call<{ entries?: { title: string; path: string | null; locale: string; group: string }[] }>('entries.list', { type: x.id, limit: 1000 }).catch(() => ({ entries: [] }))),
     ]);
     return [
-      ...pages.flatMap((p): Target[] => (p.path ? [{ path: p.path, title: p.title, locale: p.locale, group: p.group, kind: 'page' }] : [])),
+      ...pages.flatMap((p): Target[] => (p.path && !p.notFound ? [{ path: p.path, title: p.title, locale: p.locale, group: p.group, kind: 'page' }] : [])),
       ...lists.flatMap((l, i) => (l.entries ?? []).flatMap((e): Target[] => (e.path ? [{ path: e.path, title: e.title, locale: e.locale, group: e.group, kind: 'item', of: withPages[i]!.name }] : []))),
     ];
   }, [site.slug, withPages.map((x) => x.id).join()]);
   return load.error ? [] : load.data;
 }
 
-const pathOf = (href: string) => href.replace(/[?#].*$/, '').replace(/(.)\/$/, '$1');
-export const targetOf = (href: string, all: Target[] | undefined) => (href.startsWith('/') ? all?.find((x) => x.path === pathOf(href)) : undefined);
+export const targetOf = (href: string, all: Target[] | undefined) => { const path = href.startsWith('/') && readablePath(href); return path ? all?.find((x) => x.path === path) : undefined; };
 /** An address of this site without a page behind it. A file and a place on the same page are none. */
 export const leadsNowhere = (href: string, all: Target[] | undefined) => !!all?.length && href.startsWith('/') && !/^\/(media|_kz)\//.test(href) && !targetOf(href, all);
 export const goodHref = (href: string) => /^(https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/.test(href);

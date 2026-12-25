@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import type { FetchedResponse, Fetcher, SafeFetchOptions } from '../../core/ports.js';
 import { VERSION } from '../../generated/version.js';
 import { KzError } from '../../core/errors.js';
-import { assertPublicHttpUrl, fetchFailed, forbiddenUrl, isPrivateAddress, tooLarge } from '../../core/net.js';
+import { assertPublicHttpUrl, fetchFailed, forbiddenUrl, headersFor, isPrivateAddress, tooLarge } from '../../core/net.js';
 
 export interface Resolved { address: string; family: number }
 
@@ -84,11 +84,12 @@ export class NodeFetcher implements Fetcher {
     let u = assertPublicHttpUrl(raw, opts.field, { allowPrivate });
     let method = opts.method ?? 'GET';
     let body = opts.body;
+    let headers = opts.headers ?? {};
     for (let hop = 0; ; hop++) {
       const addr = await this.vet(u, allowPrivate, opts.field);
       let res: FetchedResponse;
       try {
-        res = await this.once(u, addr, { method, headers: opts.headers ?? {}, body, maxBytes, field: opts.field }, deadline);
+        res = await this.once(u, addr, { method, headers, body, maxBytes, field: opts.field }, deadline);
       } catch (e) {
         if (e instanceof KzError) throw e;
         return fetchFailed(opts.field);
@@ -97,6 +98,7 @@ export class NodeFetcher implements Fetcher {
       if (hop >= maxRedirects) return fetchFailed(opts.field, 'too many redirects');
       let next: URL;
       try { next = new URL(res.headers.location, u); } catch { return fetchFailed(opts.field); }
+      headers = headersFor(next, u, headers);
       u = assertPublicHttpUrl(next, opts.field, { allowPrivate });
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';

@@ -86,7 +86,7 @@ describe('an address in use', () => {
 
     await env.ok('site.update', { patch: { locales: ['en', 'vi', 'de'] } });
     await env.ok('pages.create', { id: 'home-de', slug: '', title: 'Start', locale: 'de' });
-    await env.ok('site.update', { patch: { locales: ['en', 'vi'] } });
+    await env.ok('site.update', { patch: { locales: ['en', 'vi'] }, formerLocales: { de: 'hide' } });
     await env.ok('pages.create', { id: 'germany', slug: 'de', title: 'Germany' });
     await refused('site.update', { patch: { locales: ['en', 'vi', 'de'] } }, { kind: 'page', id: 'germany', title: 'Germany', path: '/de' });
     // A home page is not told to move away.
@@ -134,8 +134,10 @@ describe('an address of the server', () => {
   it('is one of the list: every route of the server that a page could have', () => {
     const firsts = new Set(env.app.routes.map((r) => r.path.split('/')[1]!).filter((x) => x && !/[*:]/.test(x)));
     expect([...firsts]).toEqual(expect.arrayContaining(['admin', 'api', 'mcp', 'media', '_kz']));
-    // A slug has no dot; the files of the site icon can still be the start of a redirect.
-    expect([...firsts].filter((x) => !x.includes('.') && !Object.hasOwn(SERVER_PATHS, x))).toEqual([]);
+    // A slug has no dot; the files of the site icon can still be the start of a redirect. Below /media only what ends like a file is one of the server.
+    expect([...firsts].filter((x) => !x.includes('.') && !Object.hasOwn(SERVER_PATHS, x))).toEqual(['media']);
+    for (const at of ['/media/a.jpg', '/media/2019/a%20b.PDF/', '/media/_v/x']) expect(serverUse(at), at).toContain('pictures and files');
+    for (const at of ['/media', '/media/', '/media/story', '/media/version-2.0', '/media/feed.xml', '/media/jpg']) expect(serverUse(at), at).toBe(undefined);
     // The sign-in of apps has its own addresses below /.well-known/, where a redirect can be otherwise.
     const wellKnown = env.app.routes.map((r) => r.path).filter((x) => x.startsWith('/.well-known/'));
     expect(wellKnown.length).toBeGreaterThan(1);
@@ -143,13 +145,13 @@ describe('an address of the server', () => {
   });
 
   it('is not given to a page: created, renamed, moved to the top, or left there by the languages of the site', async () => {
-    for (const slug of ['admin', 'api', 'mcp', 'media', 'healthz']) await reserved('pages.create', { slug, title: 'Taken' }, `/${slug}`, 'slug');
+    for (const slug of ['admin', 'api', 'mcp', 'healthz']) await reserved('pages.create', { slug, title: 'Taken' }, `/${slug}`, 'slug');
     for (const slug of ['_kz', '.well-known']) expect((await env.run('pages.create', { slug, title: 'Taken' })).error, slug).toMatchObject({ code: 'invalid_input', field: 'slug' });
-    await reserved('pages.update', { id: 'blog', slug: 'media' }, '/media', 'slug');
+    await reserved('pages.update', { id: 'blog', slug: 'api' }, '/api', 'slug');
     // Below another page and in another language the word is free, and so is one that only starts like it.
     await env.ok('pages.create', { id: 'admin', slug: 'admin', title: 'Office', parent: 'blog' });
     await env.ok('pages.create', { slug: 'admin', title: 'Office', locale: 'vi' });
-    await env.ok('pages.create', { slug: 'media-kit', title: 'For the press' });
+    await env.ok('pages.create', { slug: 'api-clients', title: 'For programmers' });
     await reserved('pages.update', { id: 'admin', parent: null }, '/admin', 'slug');
     const before = state();
     expect((await env.run('site.update', { patch: { defaultLocale: 'vi' } })).error).toMatchObject({ code: 'address_reserved', message: expect.stringContaining('/admin is for the admin') });
@@ -157,18 +159,20 @@ describe('an address of the server', () => {
   });
 
   it('is not given to the entries of a type, nor to a redirect', async () => {
-    await reserved('types.set', { id: 'photo', def: { name: 'Photo', fields: [], url: '/media/{slug}' } }, '/media/{slug}', 'def.url');
-    for (const from of ['/admin', '/media', '/api/v1', '/robots.txt', '/_kz/setup', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource']) await reserved('redirects.set', { from, to: '/blog' }, from, 'from');
-    await env.ok('redirects.set', { from: '/media/old.png', to: '/blog' }); // read when no file is there
+    await reserved('types.set', { id: 'photo', def: { name: 'Photo', fields: [], url: '/api/{slug}' } }, '/api/{slug}', 'def.url');
+    for (const from of ['/admin/x', '/api', '/mcp', '/robots.txt', '/_kz/setup', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource']) await reserved('redirects.set', { from, to: '/blog' }, from, 'from');
+    for (const from of ['/media/old.png', '/api/v1', '/api/commands']) await env.ok('redirects.set', { from, to: '/blog' }); // read when no file is there and no command
+    await env.ok('publish');
+    for (const [at, status] of [['/media/old.png', 301], ['/api/v1/', 301], ['/api/v2', 404], ['/api/commands', 401]] as const) expect((await env.get(at)).status, at).toBe(status);
     await env.ok('redirects.set', { from: '/administration', to: '/blog' });
     await env.ok('redirects.set', { from: '/.well-known/change-password', to: '/blog' });
   });
 
   it('that a page has from before is a warning; the page can be edited and the site published', async () => {
-    site().db.run("UPDATE pages SET slug='media' WHERE id='blog'");
+    site().db.run("UPDATE pages SET slug='api' WHERE id='blog'");
     const report = await env.ok('validate');
     expect(report.ok).toBe(true);
-    expect(report.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'address_reserved', where: 'page:blog', message: expect.stringContaining('/media is for pictures and files') })]));
+    expect(report.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'address_reserved', where: 'page:blog', message: expect.stringContaining('/api is for the commands over HTTP') })]));
     await env.ok('pages.update', { id: 'blog', title: 'Our blog' });
     await env.ok('publish');
     expect((await env.ok('pages.update', { id: 'blog', slug: 'news' })).path).toBe('/news');

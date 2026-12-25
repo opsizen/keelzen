@@ -9,6 +9,7 @@ import { Notifier } from './notifier.js';
 import { OAuth } from './oauth.js';
 import { People } from './people.js';
 import { MAX_API_BODY } from './media.js';
+import { Sizes } from './variants.js';
 
 /** The version of package.json (scripts/gen-assets.mjs). */
 export { VERSION } from '../generated/version.js';
@@ -38,6 +39,8 @@ export class Platform {
   readonly pageCache = new LruCache<{ body: string; status: number; type: string; headers?: Record<string, string> }>(2000, 64 * 1024 * 1024);
   /** Lead notification queue (Runner port + retries). */
   readonly notifier: Notifier;
+  /** The smaller sizes of pictures. */
+  readonly sizes: Sizes;
   /** Apps that people connect to /mcp by signing in. */
   readonly oauth: OAuth;
   /** People who sign in with email and password. */
@@ -50,6 +53,7 @@ export class Platform {
     this.opts = opts;
     this.instance = new Instance(ports.instanceDb, this.now, ports.instanceTablePrefix);
     this.notifier = new Notifier(this);
+    this.sizes = new Sizes(this);
     this.oauth = new OAuth(this);
     this.people = new People(this);
     const idle = opts.idleMs ?? 10 * 60_000;
@@ -91,6 +95,11 @@ export class Platform {
     return site;
   }
 
+  /** Whether this is still the website of its name: that can be deleted, and another one made. It stays open meanwhile, as with site(). */
+  has(site: Site): boolean {
+    return this.instance.hasSite(site.slug) && this.site(site.slug) === site;
+  }
+
   /** The sites that are open now. Unlike site(), looking at them here does not keep an idle one open. */
   openSites(): Site[] {
     return [...this.open.values()].map((o) => o.site);
@@ -107,7 +116,7 @@ export class Platform {
     const o = this.open.get(slug);
     if (!o) return;
     this.open.delete(slug);
-    try { o.site.db.close(); } catch { /* already closed */ }
+    try { o.site.close(); } catch { /* already closed */ }
   }
 
   closeAll(): void {

@@ -25,6 +25,7 @@ describe('a redirect from the old address of a file', () => {
     await env.ok('publish');
     expect(await answer(OLD)).toEqual([301, '/prices']);
     expect(await answer(`${OLD}?v=2`)).toEqual([301, '/prices']);
+    expect(await answer(`${OLD}?utm_source=x&v=2&b=%2F`)).toEqual([301, '/prices?utm_source=x&b=%2F']);
     const head = await env.app.request(OLD, { method: 'HEAD', headers: { host: 'demo.test' } });
     expect([head.status, head.headers.get('location')]).toEqual([301, '/prices']);
     // A file can come to this address later, so no cache keeps the answer.

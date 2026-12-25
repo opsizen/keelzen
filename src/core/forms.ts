@@ -4,7 +4,7 @@
 // Submission wire format (POST /_kz/lead, urlencoded, multipart text fields or JSON; parsed by lead-body.ts): fields by name; `_form` = form id, `_kz_hp` = honeypot
 // (must stay empty), `_kz_locale` = page locale, `_kz_page` = page path to return to; utm_* / click ids are kept as source.
 import { KzError } from './errors.js';
-import { dayAndTime, formatDate, formatTime, pick, t, textLocale, type Languages } from '../i18n/index.js';
+import { dayAndTime, formatDate, formatTime, onPage as t, pick, textLocale, type Languages } from '../i18n/index.js';
 
 export type LocalizedText = string | Record<string, string>;
 
@@ -44,6 +44,8 @@ export interface FormDef {
   fields: FormField[];
   submitLabel?: LocalizedText;
   success?: LocalizedText;
+  /** What visitors read when it could not be sent (failureText). */
+  failure?: LocalizedText;
   kind?: 'contact' | 'booking' | 'giftcard' | 'custom';
   /** Booking rules: dates and times are checked in `timezone` (IANA). day: 0 = Sunday … 6 = Saturday. "business": the opening hours of the site. */
   booking?: { timezone: string; openHours?: OpenHours[] | 'business'; slotMinutes?: number; leadTimeMinutes?: number; maxDaysAhead?: number; closedMessage?: LocalizedText };
@@ -68,6 +70,9 @@ export function visitorLocale(body: Record<string, unknown>, site: Languages): s
   const asked = first(body[WIRE.locale]).trim();
   return site.locales.includes(asked) ? asked : site.defaultLocale;
 }
+/** What a visitor reads when a form could not be sent or stored: the text of the form, else that of Keelzen, which names the telephone only where the business has a number. */
+export const failureText = (def: Pick<FormDef, 'failure'> | undefined, locale: string, site: Languages, phone?: string): string =>
+  pick(def?.failure, locale, site) || t(locale, phone ? 'form.error_call' : 'form.error');
 /** The errors of a submission whose message is written for the visitor, in the language of the page. The others are for whoever built the form. */
 export const forVisitors = (code: string) => ['lead_invalid', 'lead_empty', 'lead_unknown_form', 'rate_limited', 'internal'].includes(code);
 
@@ -200,6 +205,7 @@ export function normalizeFormDef(raw: unknown, id: string): FormDef {
   const submit = r.submitLabel ?? r.submit;
   if (submit !== undefined) def.submitLabel = submit;
   if (r.success !== undefined) def.success = r.success;
+  if (r.failure !== undefined) def.failure = r.failure;
   if (r.kind !== undefined) def.kind = r.kind;
   if (r.booking) def.booking = r.booking;
   if (r.notify) def.notify = r.notify;
@@ -302,7 +308,7 @@ const many = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : v === un
 
 /** The path of the site that a form was sent from; null when it is none. Line breaks go first, as in a browser: the page stands on one line of the email. */
 export function pageSent(v: unknown): string | null {
-  const p = first(v).replace(/[\p{Cc}\u2028\u2029]+/gu, '').trim().slice(0, 500);
+  const p = first(v).replace(/[\p{Cc}\u2028\u2029]+/gu, '').trim().slice(0, 2000);
   return p.startsWith('/') && !p.startsWith('//') && !p.includes('\\') ? p : null;
 }
 

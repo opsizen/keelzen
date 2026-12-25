@@ -1,6 +1,7 @@
 // A page: how it looks, and beside it what can be changed. A click on a section opens its texts, pictures and links; without one there is the
 // list of the sections, or the details of the page. What is typed in several sections and in the details is saved with one button.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { shownPath } from '../lib/address';
 import { ApiError } from '../lib/api';
 import { saveOver, useSaveKey, useTyped, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
@@ -8,22 +9,24 @@ import type { Issue } from '../lib/issues';
 import { langName } from '../lib/langs';
 import { useLiveMaybe, useViewed } from '../lib/live';
 import { isAbout } from '../lib/log';
+import { topButton } from '../lib/menu';
+import { statusOf } from '../lib/records';
 import { go, siteHref } from '../lib/router';
 import { copyOf, isHidden, layout, nameOf, sourcesOf, type Stored } from '../lib/sections';
 import { editsFit, textPatch } from '../lib/sectionText';
 import { useSession, useSite } from '../lib/session';
 import { useI18n, useT } from '../i18n';
 import { Btn, Empty, ErrorBox, Icon, Loading, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useRefusal, useToast } from '../ui/kit';
-import { useTargets } from '../ui/LinkPick';
+import { useTargets, type Target } from '../ui/LinkPick';
 import { MediaPicker } from '../ui/Pictures';
-import { Face, NotLive, useRoom, useWho } from '../ui/parts';
+import { Face, NotLive, useElsewhere, useRoom, useWho } from '../ui/parts';
 import { useCommand, useUndoBar } from '../ui/UndoBar';
 import { PageDetails, pageForm, pagePatch, type PageFull } from './PageDetails';
 import { PageView } from './PageView';
 import { deletion, TranslatePage } from './PageDialogs';
 import { changesIn, groupsOf, SectionPanel, useSourceName, type Work } from './SectionEditor';
 import { SectionList, SectionMenu, type SectionAct, type SectionRow } from './SectionList';
-import { loc, moveItem, type Localized, type PageSummary } from './shared';
+import { moveItem, type PageSummary } from './shared';
 import './PageEdit.css';
 
 export default function PageEdit({ id, section }: { id: string; section?: string }) {
@@ -77,6 +80,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   const [adding, setAdding] = useState<number>();
   const [translating, setTranslating] = useState<string>();
   const { form: f, set, dirty: typedDetails, clash, saved, reset } = useDetails(p);
+  const elsewhere = useElsewhere(p);
   const [errs, setErrs] = useState<Record<string, string>>({});
   // The version that the form is based on. It stays the older one while the page has a newer text for a field that was changed here
   // too, so that saving asks first.
@@ -183,8 +187,10 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
       mayOverwrite: (now) => confirm(t('pages.confirmOverwrite', { when: fmt.date(now.updatedAt) }), { danger: true, ok: t('common.overwrite') }),
       write: (ifUpdatedAt) => site.call('pages.update', { id, ifUpdatedAt, ...pagePatch(f) }),
     });
-    if (r) saved(f);
-    return !!r;
+    if (!r) return false;
+    saved(f, { ...f, status: statusOf(f.status) });
+    if (f.status === 'draftAll') for (const x of elsewhere) await site.call('pages.update', { id: x.id, status: 'draft' });
+    return true;
   };
   // ---- the order of the sections: it is stored by itself, a moment after the last step with the keyboard ----
   const moving = useRef(false);
@@ -214,7 +220,12 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
     }
     if (typedDetails) {
       all++;
-      try { if (await saveDetails()) ok++; } catch (x) { setErrs(fieldErrors(x, t)); refusal(x); }
+      try { if (await saveDetails()) ok++; } catch (x) {
+        const marked = fieldErrors(x, t);
+        setErrs(marked);
+        refusal(x);
+        if (Object.keys(marked).length) { setTab('details'); if (open) openSection(undefined); }
+      }
     }
     if (ok === all) toast(t('list.saved'));
     await refresh();
@@ -303,7 +314,7 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
   return (
     <div ref={ref} className={'pe' + (room ? ' two' : '') + (row ? ' one' : '')}>
       <div className="stack pe-a">
-        <PageHead back={siteHref(site.slug, 'pages')} title={p.title} sub={<><span>{p.path ?? t('view.none')}</span>{p.status === 'draft' && <Tag>{t('status.draft')}</Tag>}{change && <NotLive of={change.key} />}</>} />
+        <PageHead back={siteHref(site.slug, 'pages')} title={p.title} sub={<><span>{pages?.find((x) => x.id === id)?.notFound ? t('settings.notFound') : p.path ? shownPath(site.info, p.path) : t('view.none')}</span>{p.status === 'draft' && <Tag>{t('status.draft')}</Tag>}{change && <NotLive of={change.key} />}</>} />
         {lacks && <div className="note"><Icon name="globe" /><span className="grow">{t('pages.lacks', { language: langName(lacks, lang) })}</span>{s.can('pages.translate') && <Btn small onClick={() => setTranslating(lacks)}>{t('pages.translate')}</Btn>}</div>}
         {!room && !row && <div className="seg pe-t" role="tablist">{(['look', 'list', 'details'] as const).map((x) => <button key={x} type="button" role="tab" aria-selected={tab === x} className={tab === x ? 'on' : ''} onClick={() => setTab(x)}>{t('pages.tab.' + x)}</button>)}</div>}
         {lookAt && (p.path ? <PageView path={p.path} version={version} sections={shown} open={row?.id} hint={hint} field={field} typed={typed} full={!room && !row} onOpen={(sid, key) => openSection(sid, key)} /> : <div className="box"><Empty icon="page" title={t('view.none')}>{t(site.info!.settings.locales.includes(p.locale) ? 'view.noneHint' : 'check.language')}</Empty></div>)}
@@ -323,12 +334,12 @@ function Editor({ page: p, sections, set: setData, load, open }: Loaded & { set:
                 {can.add && <div className="secs-f"><Btn icon="plus" onClick={() => setAdding(p.sections.length)}>{t('sections.add')}</Btn></div>}
               </section>
             )}
-            {now === 'details' && <PageDetails page={p} form={f} set={set} errs={errs} readOnly={!canEdit} onSubmit={save} onDelete={s.can('pages.delete') ? () => void remove() : undefined} onTranslate={setTranslating} />}
+            {now === 'details' && <PageDetails page={p} form={f} elsewhere={elsewhere} set={set} errs={errs} readOnly={!canEdit} onSubmit={save} onDelete={s.can('pages.delete') ? () => void remove() : undefined} onTranslate={setTranslating} />}
           </>
         )}
         {n > 0 ? <Saver text={t('pages.unsaved', { n })} busy={busy} onDrop={() => void discard()} onSave={() => void save()} /> : bar}
       </div>
-      {adding !== undefined && <AddSection onClose={() => setAdding(undefined)} onAdd={(more) => { const to = adding; setAdding(undefined); void create(layout(more), to, t('sections.created')); }} />}
+      {adding !== undefined && <AddSection locale={p.locale} targets={targets} onClose={() => setAdding(undefined)} onAdd={(more) => { const to = adding; setAdding(undefined); void create(layout(p.locale, more), to, t('sections.created')); }} />}
       {translating && <TranslatePage page={p} locale={translating} onClose={() => setTranslating(undefined)} onDone={(to) => { setTranslating(undefined); go(siteHref(site.slug, 'pages', to)); }} />}
     </div>
   );
@@ -343,20 +354,19 @@ function useDetails(p: PageFull) {
   return { form, set, clash: typed.clash, saved, dirty: count, reset: () => { set(stored); saved(stored); } };
 }
 
-/** What a new section starts with. */
-function AddSection({ onAdd, onClose }: { onAdd: (more: Parameters<typeof layout>[0]) => void; onClose: () => void }) {
+/** What a new section of a page in `locale` starts with. */
+function AddSection({ locale, targets, onAdd, onClose }: { locale: string; targets?: Target[]; onAdd: (more: Parameters<typeof layout>[1]) => void; onClose: () => void }) {
   const t = useT();
   const site = useSite();
   const [pick, setPick] = useState(false);
-  const cta = (site.info!.settings.header as { cta?: { label?: Localized; href?: string } } | undefined)?.cta;
-  const label = loc(cta?.label, site.locale);
+  const button = topButton(site.info!.settings, targets ?? [], locale);
   if (pick) return <MediaPicker onClose={() => setPick(false)} onPick={(picture) => onAdd({ picture })} />;
   return (
     <Modal title={t('sections.addTitle')} onClose={onClose}>
       <div className="grid g2 lay">
         <button type="button" className="choice" onClick={() => onAdd({})}><Sketch of="text" /><b>{t('sections.layText')}</b></button>
         <button type="button" className="choice" onClick={() => setPick(true)}><Sketch of="picture" /><b>{t('sections.layPicture')}</b></button>
-        {label && cta?.href && <button type="button" className="choice" onClick={() => onAdd({ button: { label, href: cta.href! } })}><Sketch of="button" /><b>{t('sections.layButton', { button: label })}</b></button>}
+        {button && <button type="button" className="choice" onClick={() => onAdd({ button })}><Sketch of="button" /><b>{t('sections.layButton', { button: button.label })}</b></button>}
       </div>
       <p className="hint">{t('sections.addHint')}</p>
     </Modal>

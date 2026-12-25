@@ -78,6 +78,10 @@ docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data --restart unless
 
 More is in [docs/docker.md](docker.md#upgrade), and for the ready-made package in [docs/small-hosts.md](small-hosts.md#upgrade).
 
+After the upgrade from a release before 1.0.6 the server makes the sizes of the pictures on your published pages that are not there yet, by itself
+and only while it has nothing else to do: for some minutes, or for hours with thousands of pictures. Look before the upgrade whether there is as
+much room free on the disk as your pictures take, and how much memory the server may use: [docs/docker.md](docker.md#pictures).
+
 ### The way back on Node and Docker
 
 Stop Keelzen and start the version from before on the same data; `X.Y.Z` is its number now. On Node:
@@ -107,7 +111,28 @@ there again after the next upgrade. Only an app that tried to work in the meanti
 know only keys, so nobody signs in with email and password there. `--rollback` refuses as long as there is no such key. Passwords and the
 devices where people are signed in work again after the upgrade.
 
-In between, a release before 1.0.4
+In between, a release before 1.0.6
+
+- shows an article with an address of its own at the usual one, like `/blog/first-steps`. Its own address answers 404 until the next upgrade, and a
+  link to it on your pages stops a publish: an admin key can publish all the same with `publish {"force":true}`;
+- answers 404 at the addresses of a language that you took out, and a link to its pages stops a publish in the same way;
+- lays out pages in Arabic, Hebrew, Persian and Urdu from left to right;
+- answers 404 where only the redirect of a whole folder leads on, or no redirect at all: at an address that ends with the slug of an article, is
+  written in capital letters or has an ending of WordPress. It shows the home page at `/?p=14907`, the page of the blog at `/blog/?p=14907`, and an
+  empty page at an address that is gone for good;
+- answers 404 at a page, a category or an article whose address begins with `/media/`, and at the page `/media`;
+- takes the first of your addresses in the alphabet for the main one while your settings name none. When you added one, name the main one before you go back,
+  with `site.update {"patch":{"primaryDomain":"example.com"}}`, and publish;
+- leads the button at the top, the one in the bar on phones, the announcement and each link in a component, or in a menu that a language takes over from the
+  main one, to the one page that you chose, whatever language it is in;
+- tells visitors in its own words that a form could not be sent. A text that you wrote for it is there again after the upgrade and the next publish, unless
+  you saved the form there;
+- writes and answers addresses without the slash at the end;
+- leaves out the tags that show Google and others that the website is yours;
+- has no search: its place on a page stays empty, what stands under it is there, and the header is without the field;
+- shows the standard text or your own at wrong addresses, and the page that stands there now has its address back for the time.
+
+A release before 1.0.4
 
 - shows the picture of your logo where a script of the site draws it;
 - shows phones the same picture as every other screen, and a part that moves within one step of a scene as it is at the end;

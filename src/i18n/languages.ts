@@ -30,6 +30,8 @@ export const uiLocales = () => Object.keys(SITE_TEXTS);
 const NEAR: Record<string, string> = { no: 'nb', nn: 'nb' };
 /** Chinese in traditional characters: by its name, else by the place where they are written. */
 export const isTraditional = (tag: string) => /^zh-(?!hans\b)(?:[a-z0-9-]*-)?(?:hant|tw|hk|mo)\b/i.test(tag);
+/** Written from right to left: Arabic, Hebrew, Persian, Urdu and the smaller ones in their letters. */
+export const isRightToLeft = (tag: string) => /^(?:ar|he|iw|fa|ur|ps|sd|ug|ckb|dv|yi|syr)\b/i.test(tag);
 
 /**
  * The language of the list for a tag of a site or a browser: "de-CH" → de, "nn" → nb, "zh-Hans-SG" → zh. Undefined: Keelzen does not

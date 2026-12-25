@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { createPortal } from 'react-dom';
 import { isSignedOut } from '../lib/api';
 import { focused, inPlace } from '../lib/focus';
+import { langName } from '../lib/langs';
 import { detailsOf, remarksOf, told, type Remarked } from '../lib/refused';
 import { onWrite } from '../lib/session';
 import { LANGS, useI18n, useT } from '../i18n';
@@ -51,6 +52,8 @@ const P: Record<string, string> = {
   bullets: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
   numbers: 'M10 6h11M10 12h11M10 18h11M3 5l1.500-1V9M3 15.500c0-2 3-2 3 0 0 1-3 2-3 3.500h3',
   quote: 'M10 7H5v6h4c0 2-1 3-3 4M20 7h-5v6h4c0 2-1 3-3 4',
+  table: 'M3 5h18v14H3zM3 10h18M9.500 5v14M15 10v9',
+  film: 'M3 5h18v14H3zM10 9l5 3-5 3z',
   sites: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01',
   phone: 'M7 3h10v18H7zM11 18h2',
   store: 'M5 11v9h14v-9M3 9l2-5h14l2 5a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-6 0M10 20v-5h4v5',
@@ -100,10 +103,10 @@ export function LangSelect() {
 /** On or off, at once. The label is the text beside it, or `label` where the head of a column says it. */
 export const Switch = ({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label?: string; disabled?: boolean }) => <input type="checkbox" role="switch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
 
-/** What is typed but not saved, at the lower edge of the screen. It is there only while there is something to save. */
-export function Saver({ text, busy, onDrop, onSave }: { text: string; busy?: boolean; onDrop?: () => void; onSave: () => void }) {
+/** What is typed but not saved, at the lower edge of the screen. It is there only while there is something to save. `drop`: what the button says that takes back only a part of it. */
+export function Saver({ text, busy, drop, onDrop, onSave }: { text: string; busy?: boolean; drop?: string; onDrop?: () => void; onSave: () => void }) {
   const t = useT();
-  return <div className="saver" role="status"><span className="grow">{text}</span>{onDrop && <Btn disabled={busy} onClick={onDrop}>{t('list.drop')}</Btn>}<Btn kind="pri" busy={busy} onClick={onSave}>{t('common.save')}</Btn></div>;
+  return <div className="saver" role="status"><span className="grow">{text}</span><span className="row">{onDrop && <Btn disabled={busy} onClick={onDrop}>{drop ?? t('list.drop')}</Btn>}<Btn kind="pri" busy={busy} onClick={onSave}>{t('common.save')}</Btn></span></div>;
 }
 
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'pri' | 'live' | 'ghost' | 'bad' | 'default'; icon?: string; small?: boolean; busy?: boolean };
@@ -130,8 +133,10 @@ export function Card({ title, actions, children, className, pad = true }: { titl
 
 /** What the frame puts under the head of a screen: the languages of the content, on screens that show one of several. */
 export const UnderHead = createContext<ReactNode>(null);
+/** From a screen that keeps what is typed in every language: those in which something is not saved. Nobody is asked there before another one. */
+export const UnsavedIn = createContext<string[] | undefined>(undefined);
 
-export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; back?: string }) {
+export function PageHead({ title, sub, actions, back, unsavedIn }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; back?: string; unsavedIn?: string[] }) {
   const t = useT();
   return (
     <div className="page-h">
@@ -141,7 +146,7 @@ export function PageHead({ title, sub, actions, back }: { title: ReactNode; sub?
         {sub && <p>{sub}</p>}
       </div>
       {actions && <div className="row wrap">{actions}</div>}
-      {useContext(UnderHead)}
+      <UnsavedIn.Provider value={unsavedIn}>{useContext(UnderHead)}</UnsavedIn.Provider>
     </div>
   );
 }
@@ -259,7 +264,8 @@ const stands = (act: number) => (x: Toast) => x.kind !== 'bad' || !!x.held || x.
 
 /**
  * Where the messages stand, on every screen, panel and dialog: at the lower edge of what can be seen, which a keyboard on the glass moves up, and
- * above the buttons that are there. Never over the head of a dialog: when there is no room below it, they stand above it. `top`: the open dialog.
+ * above the buttons that are there, and the field that a refused save marked. Never over the head of a dialog: when there is no room below it, they
+ * stand above it. `top`: the open dialog.
  */
 function useFloor(ref: RefObject<HTMLElement | null>, on: boolean, top?: HTMLElement) {
   useLayoutEffect(() => {
@@ -271,6 +277,7 @@ function useFloor(ref: RefObject<HTMLElement | null>, on: boolean, top?: HTMLEle
       let floor = start + (v?.height ?? innerHeight) - GAP;
       const hits = (r: DOMRect) => r.top < floor && r.bottom > floor - me.height;
       for (const r of near('.dock,.saver,.panel-f,.modal-f').sort((a, b) => b.bottom - a.bottom)) if (hits(r)) floor = r.top - GAP;
+      for (const r of near('.has-err:focus-within,[aria-invalid=true]:focus')) if (hits(r) && r.top > start + 2 * GAP + me.height) floor = r.top - GAP;
       if (top) for (const r of near('.panel-h,.modal-h')) if (hits(r)) floor = Math.max(r.top - GAP, start + GAP + me.height);
       const by = me.bottom - floor;
       if (Math.abs(by) > 0.5) el.style.bottom = `${parseFloat(getComputedStyle(el).bottom || '0') + by}px`;
@@ -278,7 +285,7 @@ function useFloor(ref: RefObject<HTMLElement | null>, on: boolean, top?: HTMLEle
     place();
     const seen = new MutationObserver(place);
     seen.observe(document.body, { childList: true, subtree: true });
-    const kinds = ['resize', 'scroll', 'animationend'];
+    const kinds = ['resize', 'scroll', 'animationend', 'focusin'];
     for (const k of kinds) { window.addEventListener(k, place, true); v?.addEventListener(k, place); }
     return () => { seen.disconnect(); for (const k of kinds) { window.removeEventListener(k, place, true); v?.removeEventListener(k, place); } };
   }, [ref, on, top]);
@@ -294,8 +301,8 @@ export function useRefusal() {
 /** Tells what a command wants to be known besides that it is done. */
 export function useRemarks() {
   const toast = useToast();
-  const t = useT();
-  return useCallback((r: Remarked) => { for (const x of remarksOf(r, t)) toast(x.text, 'info', x.details); }, [toast, t]);
+  const { t, lang } = useI18n();
+  return useCallback((r: Remarked) => { for (const x of remarksOf(r, t, (l) => langName(l, lang))) toast(x.text, 'info', x.details); }, [toast, t, lang]);
 }
 
 /** Run an action with a toast on success and on failure. Returns the result or undefined. */

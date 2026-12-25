@@ -46,8 +46,8 @@ describe('the setup pages', () => {
     env.platform.opts.setupKey = 'secret';
     const page = await get(vi);
     expect(page).toMatch(/<html lang="vi">[^]*Tên website<input name="name"[^]*Tạo website<\/button>/);
-    // Every text is there in Vietnamese: nothing is left of the English page but what is the same in both.
-    const texts = (html: string) => html.replace(/<style>[^]*?<\/style>/, '').split(/<[^>]*>/).map((x) => x.trim()).filter((x) => /[a-z]{3}/i.test(x));
+    // Every text is there in Vietnamese: nothing is left of the English page but what is the same in both, like the names of some languages.
+    const texts = (html: string) => html.replace(/<(style|script|select)\b[^]*?<\/\1>/g, '').split(/<[^>]*>/).map((x) => x.trim()).filter((x) => /[a-z]{3}/i.test(x));
     const english = texts(await get({ host: 'demo.test', 'accept-language': 'pt' }));
     expect(english).toContain('Create site');
     expect(texts(page).filter((x) => english.includes(x))).toEqual(['Keelzen', 'Email']);

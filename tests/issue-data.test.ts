@@ -9,7 +9,7 @@ afterEach(() => { env?.close(); env = undefined; });
 it('validate names the menu, the item, the page and the section', async () => {
   env = await makeEnv();
   await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Shoes') });
-  await env.ok('sections.create', { id: 'home-2', page: 'home', html: newSection });
+  await env.ok('sections.create', { id: 'home-2', page: 'home', html: newSection('en') });
   await env.ok('sections.create', { id: 'home-3', page: 'home', html: '<section class="kz-section"><div class="kz-container"><a href="/gone">Gone</a></div></section>' });
   const about = await env.ok('pages.create', { title: 'About', slug: 'about' });
   await env.ok('menus.set', { name: 'main', items: [{ label: 'About us', href: '/about' }] });
@@ -27,20 +27,20 @@ it('validate names the menu, the item, the page and the section', async () => {
 it('a language that is off stops nothing: what is stored in it is not checked, comes back with it, and its menu can be deleted', async () => {
   env = await makeEnv({ locales: ['en', 'nb'] });
   await env.ok('pages.create', { id: 'om', slug: 'om', locale: 'nb', title: 'Om oss' });
-  await env.ok('sections.create', { id: 'om-1', page: 'om', html: newSection.replace('</h2>', '</h2><a href="/borte">Borte</a><kz-icon name="none"></kz-icon>') });
+  await env.ok('sections.create', { id: 'om-1', page: 'om', html: newSection('en').replace('</h2>', '</h2><a href="/borte">Borte</a><kz-icon name="none"></kz-icon>') });
   await env.ok('menus.set', { name: 'main', locale: 'nb', items: [{ label: 'Kontakt', href: '/nb/kontakt' }] });
   await env.ok('redirects.set', { from: '/nb/gammel', to: '/nb/ny' });
   const about = async () => { const { errors, warnings } = await env!.ok('validate'); return [...errors, ...warnings].filter((x: any) => /nb|om\b|om-1/.test(`${x.where} ${x.message}`)).map((x: any) => `${x.code} ${x.where}`); };
   const all = await about();
   expect(all).toEqual(expect.arrayContaining(['broken_link menu:main:nb', 'broken_link page:om', 'icon_unknown section:om-1', 'redirect_target_missing redirect:/nb/gammel']));
-  await env.ok('site.update', { patch: { locales: ['en'] } });
+  await env.ok('site.update', { patch: { locales: ['en'] }, formerLocales: { nb: 'hide' } });
   expect(await about()).toEqual([]);
   await env.ok('publish');
-  expect((await env.get('/nb')).status).toBe(404);
+  expect((await env.get('/nb')).headers.get('location')).toBe('/');
   expect((await env.get('/')).status).toBe(200);
   await env.ok('site.update', { patch: { locales: ['en', 'nb'] } });
   expect(await about()).toEqual(all);
-  await env.ok('site.update', { patch: { locales: ['en'] } });
+  await env.ok('site.update', { patch: { locales: ['en'] }, formerLocales: { nb: 'hide' } });
   expect(await env.ok('menus.delete', { name: 'main', locale: 'nb' })).toEqual({ deleted: 'main:nb' });
   expect((await env.run('menus.delete', { name: 'main', locale: 'nb' })).error.code).toBe('locale_not_enabled');
 });

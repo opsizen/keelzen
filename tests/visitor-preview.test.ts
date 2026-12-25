@@ -2,7 +2,7 @@
 // public. "Live": what is public now.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
-import { hero, makeEnv, type Env } from './helpers.js';
+import { hero, makeEnv, whenMade, type Env } from './helpers.js';
 
 let env: Env;
 beforeEach(async () => {
@@ -120,7 +120,7 @@ describe('the published version (as=live)', () => {
       expect(urls.map((u) => u.split('?')[0]!.replace(/\.[0-9a-f]{16}\.|\/[0-9a-f]{16}\//, ' ')).sort()).toEqual(expect.arrayContaining(['/_kz/site/logo js', '/media/_v 480.avif', '/media/_v 900.webp', '/media/shop.png']));
       for (const url of urls) {
         expect(url).toContain('ticket=');
-        const r = await env.get(url, host); // the ticket alone opens it
+        const r = await whenMade(() => env.get(url, host)); // the ticket alone opens it
         expect([url, r.status, r.headers.get('cache-control')]).toEqual([url, 200, 'no-store']);
         const got = Buffer.from(await r.arrayBuffer());
         if (url.includes('.js')) expect(got.toString()).toBe(logo('old'));

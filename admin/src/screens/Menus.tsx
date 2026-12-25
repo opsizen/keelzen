@@ -1,10 +1,11 @@
 // Menus: the header and the foot of the site as they look, and under them their items as rows. An item moves by its handle, with the mouse, a
 // finger or the arrow keys; its link is chosen from the pages by name. One menu for each language; a language without one shows that of the
-// default language. What is not saved yet stands in the pictures at once.
+// default language. What is not saved yet stands in the pictures at once; it stays when somebody goes to another menu or language.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { writeFooter, writeHeader } from '../lib/chrome';
 import { useClash } from '../lib/clash';
 import { useSaveKey, useUnsaved } from '../lib/editing';
+import { toMarked } from '../lib/focus';
 import { langName } from '../lib/langs';
 import { endOf, inLanguage, itemsOf, newRow, place, removeRow, rowsOf, shownMenus, step, type Row, type Way } from '../lib/menu';
 import { idAsWords } from '../lib/own';
@@ -29,6 +30,7 @@ type Edits = Record<string, Row[]>;
 /** What is wrong with a row, by its number. */
 type Mistakes = Record<number, { label?: string; href?: string }>;
 const keyOf = (m: { name: string; locale: string }) => `${m.name}:${m.locale}`;
+const partsOf = (key: string) => key.split(':') as [name: string, locale: string];
 
 export default function Menus() {
   const { t, lang } = useI18n();
@@ -41,7 +43,7 @@ export default function Menus() {
   const { top, foot } = shownMenus(st);
   const main = st?.defaultLocale ?? site.locale;
   const canEdit = s.can('menus.set');
-  const data = useLoad(() => site.call<{ menus: Menu[] }>('menus.list'), [site.slug]);
+  const data = useLoad(async () => ({ menus: newest((await site.call<{ menus: Menu[] }>('menus.list')).menus) }), [site.slug]);
   const [name, setName] = useState(top);
   // A link names the menu that somebody should look at, like the one from what stops a publish.
   const { parts: [, , , asked, askedIn] } = useRoute();
@@ -63,7 +65,11 @@ export default function Menus() {
   const [fresh, setFresh] = useState<number>();
   const add = (row: Row, next: (rows: Row[]) => Row[]) => { setFresh(row.id); setRows(next); };
   const all = data.data?.menus ?? [];
+  /** The menus as the server has them `now`. One that is changed here stays as it was read, so that Save notices what somebody else did to it since. */
+  const newest = (now: Menu[]): Menu[] => [...now.filter((m) => !edits.now[keyOf(m)]), ...all.filter((m) => edits.now[keyOf(m)])];
   const at = keyOf({ name, locale: site.locale });
+  /** Brings up a menu, also one of another language. */
+  const show = (key: string) => { const [n, l] = partsOf(key); setName(n); if (l !== site.locale) site.setLocale(l); };
   const storedOf = (key: string) => all.find((m) => keyOf(m) === key)?.items;
   // The numbers of the rows stay the same while the stored menu does.
   const kept = useRef(new Map<string, { items: MenuItem[]; rows: Row[] }>());
@@ -83,53 +89,53 @@ export default function Menus() {
   const unsaved = (key: string) => !!edits.now[key] && !same(itemsOf(edits.now[key]), itemsOf(rowsAt(key)));
   const changed = Object.keys(edits.now).filter(unsaved);
   useUnsaved(changed.length > 0);
-  useEffect(() => { setWrong({}); setRefusal(undefined); setAtRow(undefined); }, [at]);
-  // Going back in another menu than the one that shows: that one comes up.
+  /** The languages with something that is not saved, in the order of the website. */
+  const langs = [...new Set(changed.map((k) => partsOf(k)[1]))].sort((a, b) => (st?.locales.indexOf(a) ?? 0) - (st?.locales.indexOf(b) ?? 0));
+  const others = langs.some((l) => l !== site.locale);
+  useEffect(() => { setRefusal(undefined); setAtRow(undefined); }, [at]);
+  // A step back or forth in another menu than the one that shows, maybe of another language: that one comes up. A new beginning, as after Save, goes nowhere.
   const before = useRef(edits.now);
   useEffect(() => {
     const was = before.current;
     before.current = edits.now;
     const moved = Object.keys({ ...was, ...edits.now }).filter((k) => was[k] !== edits.now[k]);
-    if (moved.length === 1 && moved[0] !== at && moved[0]!.endsWith(':' + site.locale)) setName(moved[0]!.split(':')[0]!);
-  }, [edits.now, at, site.locale]);
+    if ((edits.canUndo || edits.canRedo) && moved[0] && !moved.includes(at)) show(moved[0]);
+  }, [edits.now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     if (busy || !changed.length || !canEdit) return;
     setRefusal(undefined);
     for (const key of [at, ...changed.filter((k) => k !== at)]) {
       const bad = edits.now[key] ? mistakesOf(edits.now[key], t) : {};
-      if (!Object.keys(bad).length) continue;
-      const [n, l] = key.split(':') as [string, string];
-      if (l !== site.locale) site.setLocale(l);
-      setName(n);
-      return setTimeout(() => setWrong(bad)); // after the tab has changed, which forgets the mistakes of the one before
+      if (Object.keys(bad).length) { show(key); return setWrong(bad); }
     }
     setBusy(true);
     try {
       const now = (await site.call<{ menus: Menu[] }>('menus.list')).menus;
-      let menus = now;
+      let menus = newest(now);
       for (const key of changed) {
-        const [n, locale] = key.split(':') as [string, string];
+        const [n, locale] = partsOf(key);
         const items = itemsOf(edits.now[key]!), theirs = now.find((m) => keyOf(m) === key)?.items;
         if (!same(theirs, storedOf(key)) && !same(theirs, items) && !(await mayOverwrite('menu', key))) return;
         try { await site.call('menus.set', { name: n, locale, items }); } catch (e) {
           const errs = fieldErrors(e, t);
           const bad = Object.entries(errs).flatMap(([f, text]) => { const r = rowAt(edits.now[key]!, f); return r ? [[r.id, { [f.endsWith('label') ? 'label' : 'href']: text }] as const] : []; });
           if (!bad.length) throw e;
-          setName(n);
-          setTimeout(() => setWrong(Object.fromEntries(bad)));
-          return;
+          show(key);
+          return setWrong(Object.fromEntries(bad));
         }
+        // It is saved, also when the next one is refused.
         menus = [...menus.filter((m) => keyOf(m) !== key), { name: n, locale, items }];
+        data.set({ menus });
       }
-      data.set({ menus });
       edits.start({});
       setWrong({});
       toast(t('list.saved'));
     } catch (e) { setRefusal(e); } finally { setBusy(false); }
   };
   useSaveKey(() => void save());
-  const drop = () => { edits.start({}); setWrong({}); setRefusal(undefined); data.reload(); };
+  /** Takes back what is typed in the language that shows. That of another one, which nobody sees here, stays. */
+  const drop = () => { edits.start(Object.fromEntries(Object.entries(edits.now).filter(([k]) => partsOf(k)[1] !== site.locale))); setWrong({}); setRefusal(undefined); data.reload(); };
 
   // ---- the pictures ----
   const page = useStillPage(site.locale === main ? '/' : `/${site.locale}`, 0, 'visitor');
@@ -147,9 +153,9 @@ export default function Menus() {
     if (phone) phone.open = name === top;
   }, [what, name, top, foot]);
 
-  const head = <PageHead title={t('nav.menus')} sub={t('menus.sub')} />;
+  const head = <PageHead title={t('nav.menus')} sub={t('menus.sub')} unsavedIn={langs} />;
   if (data.error || !data.data) return <>{head}{data.error ? <ErrorBox error={data.error} onRetry={data.reload} /> : <Loading />}</>;
-  const names = [...new Set([top, foot, ...all.map((m) => m.name), ...Object.keys(edits.now).map((k) => k.split(':')[0]!), name])];
+  const names = [...new Set([top, foot, ...all.map((m) => m.name), ...Object.keys(edits.now).map((k) => partsOf(k)[0]), name])];
   const nameOf = (n: string) => (n === top ? t('menus.top') : n === foot ? t('menus.foot') : idAsWords(n));
   const own = !!storedOf(at);
   const other = !own && site.locale !== main ? storedOf(keyOf({ name, locale: main })) : undefined;
@@ -181,13 +187,13 @@ export default function Menus() {
             {own && s.can('menus.delete') && <button type="button" className="drop-i bad" onClick={() => { close(); void del(); }}><Icon name="trash" size={16} />{t('menus.delete')}</button>}
           </>}</Drop>}</>}>
             {rows.length === 0
-              ? <div className="nothing"><Icon name="menu" size={28} /><b>{t('menus.empty')}</b>{canEdit && other && <Btn icon="copy" onClick={() => setRows(rowsOf(inLanguage(other, (targets ?? []) as { path: string; title: string; locale: string; group: string }[], site.locale)))}>{t('menus.start', { language: langName(main, lang) })}</Btn>}</div>
+              ? <div className="nothing"><Icon name="menu" size={28} /><b>{t('menus.empty')}</b>{canEdit && other && <Btn icon="copy" onClick={() => setRows(rowsOf(inLanguage(other, targets ?? [], site.info!.settings, site.locale)))}>{t('menus.start', { language: langName(main, lang) })}</Btn>}</div>
               : <Rows rows={rows} setRows={setRows} targets={targets} locale={site.locale} wrong={wrong} canEdit={canEdit} onAt={setAtRow} fresh={fresh} setFresh={setFresh} add={add} />}
             {canEdit && <AddRow full={rows.filter((r) => !r.depth).length >= 30} onAdd={() => { const r = newRow(); add(r, (x) => [...x, r]); }} />}
           </Card>
           <p className="hint">{t(name === foot ? 'menus.hintFoot' : 'menus.hintTop')}</p>
           {!changed.length && bar}
-          {changed.length > 0 && canEdit && <Saver text={t('sections.unsaved')} busy={busy} onDrop={drop} onSave={() => void save()} />}
+          {changed.length > 0 && canEdit && <Saver text={others ? t('menus.unsavedIn', { languages: langs.map((l) => langName(l, lang)) }) : t('sections.unsaved')} busy={busy} drop={others ? t('menus.dropHere') : undefined} onDrop={langs.includes(site.locale) ? drop : undefined} onSave={() => void save()} />}
         </div>
         {look && <aside className="side-c"><div className="look menu-phone"><p className="look-h"><b>{t('menus.phone')}</b><span>{t('list.draft')}</span></p><LivePage fill="most" page={page} width={390} title={t('menus.phone')} css={only.replace(/body\{[^}]*\}/, '')} edit={write} /></div></aside>}
       </div>
@@ -231,7 +237,7 @@ function Rows({ rows, setRows, targets, locale, wrong, canEdit, onAt, fresh, set
     if (el?.matches('input')) el.select();
   }, [rows]);
   // The first mistake: on a phone it can be out of sight.
-  useEffect(() => { const first = rows.find((r) => wrong[r.id]); if (first) list.current?.querySelector<HTMLElement>(`[data-row="${first.id}"] [aria-invalid=true]`)?.focus(); }, [wrong]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => toMarked(list.current), [wrong]);
 
   const nameOf = (r: Row) => r.label.trim() || t('menus.nameless');
   const say = (next: Row[], id: number) => {

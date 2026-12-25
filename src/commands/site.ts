@@ -1,21 +1,26 @@
 // Site and instance commands: create/list sites, settings, locales, domains, access tokens, journal.
 import { z } from 'zod';
-import { define, journalArgs, o, widerScope, type Ctx } from './registry.js';
+import { define, journalArgs, o, widerScope, type Ctx, type RunCtx } from './registry.js';
+import { siteDomains } from './content.js';
 import { SCOPES, hasScope, normHost, type Scope } from '../core/instance.js';
 import { mainDomain } from '../core/domain.js';
+import { mappedDomains, noteRemoved, strangeMain, withoutRemoved } from '../core/origin.js';
 import { NotFoundSchema, localeStr, type Settings } from '../core/schema.js';
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
-import { approveBusinessEmail, leadEmailRemarks, remarks } from '../core/form-data.js';
+import { approveBusinessEmail, leadEmailRemarks, remarks, type Remark } from '../core/form-data.js';
 import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
+import { counted, languageRemarks, twins, type NewLanguages } from '../core/languages.js';
 import { mediaItem } from '../core/media.js';
-import { mappedDomains, noteRemoved, withoutRemoved } from '../core/origin.js';
 import { logoElement } from '../core/scripts.js';
 import { isPlainObject, stableJson } from '../core/util.js';
+import { VERIFIERS } from '../core/verification.js';
 import { VERSION, type Platform } from '../core/platform.js';
-import { newStep, patchedSettings, type Site } from '../core/site.js';
+import { newStep, patchedSettings, type Site, type SiteData } from '../core/site.js';
 import { readStored } from '../core/stored.js';
+import { changeSettings } from '../core/undo.js';
+import type { UsedBy } from '../core/used-on.js';
 import type { ConnectedApp } from '../core/oauth.js';
 import { EXAMPLES, starterSection } from '../core/starter.js';
 
@@ -36,9 +41,9 @@ export function createSite(platform: Platform, by: string, input: { slug: string
     const now = site.iso();
     // Nobody's step: an undo must not take the home page of a new site away.
     site.marked(newStep(), () => locales.forEach((L) => {
-      const id = L === def ? 'home' : `home-${L}`;
+      const id = L === def ? 'home' : `home-${L.toLowerCase()}`;
       const sid = `${id}-hero`;
-      site.putSection(by, sid, starterSection(sid, input.name));
+      site.putSection(by, sid, starterSection(sid, input.name, L));
       site.putPage(by, { id, locale: L, slug: '', title: input.name, group: 'home', status: 'published', sections: [sid], seo: {}, order: 0, updatedAt: now });
     }));
     return site;
@@ -52,7 +57,7 @@ export function createSite(platform: Platform, by: string, input: { slug: string
 
 define({
   name: 'site.create', title: 'Create a site', scope: 'admin', write: true, additive: true, instance: true,
-  description: 'Creates an empty site with a starter home page in each locale. Visitors see that it is not published yet until the first publish. Map domains now or later (site.domains.add).',
+  description: 'Creates an empty site with a starter home page in each locale. Visitors see that it is not published yet until the first publish. Map domains now or later (site.domains.add): the first one becomes the main one.',
   input: o({
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
     name: z.string().min(1).max(120),
@@ -72,7 +77,7 @@ define({
 
 define({
   name: 'site.list', title: 'List sites', scope: 'read', instance: true,
-  description: 'The sites that you may open, with their domains: all of this installation, or only your own when your access is for one site. primaryDomain: the main one of several, when the settings of the site name one of them.',
+  description: 'The sites that you may open, with their domains: all of this installation, or only your own when your access is for one site. primaryDomain: the main one of several, when the settings of the site name one of them; else it is the first in the list.',
   input: o({}),
   run: (ctx) => ({ sites: ctx.platform.instance.sites().filter((s) => !ctx.actor.site || s.slug === ctx.actor.site).map((s) => {
     // Only where there is a choice: the settings of a site lie in its own database.
@@ -124,27 +129,63 @@ function checkLogo(site: Site, cur: Settings, next: Settings): void {
   if (!picture?.width || !picture.height) fail('logo_needs_picture', `The logo <${element}> needs a picture of the media library with a known size: people without JavaScript see it, and its shape keeps the room in the header.`, 'Upload it with media.upload and send logo.src with its /media/… path, or take the element out with "element": null.', 'patch.logo.src');
 }
 
+/** The page that is to stand at wrong addresses, as it is stored: its translation group, so that every language shows its own. */
+function notFoundGroup(site: Site, id: string): string {
+  const pages = site.pages(), field = 'patch.notFoundPage';
+  const page = pages.find((p) => p.id === id) ?? pages.find((p) => p.group === id) ?? fail('page_not_found', `No page "${id}".`, 'List pages with pages.list, or create one for it first with pages.create.', field);
+  if (!page.slug && !page.parent) fail('page_is_home', `"${id}" is a home page, and it would have no address any more.`, 'Create a page for it with pages.create, for example with the slug "not-found".', field);
+  return page.group;
+}
+
+/** Languages that go although something is written in them: whoever changes the list says what becomes of it. */
+function checkLost(was: SiteData, { is, lost }: NewLanguages): void {
+  if (!lost.length) return;
+  const { defaultLocale: main, locales } = is.settings, uses = lost.flatMap(({ what }) => what.map((x): UsedBy => ({ ...x, gone: { entity: 'settings', id: 'locales' } })));
+  const say = (to: string) => JSON.stringify({ formerLocales: Object.fromEntries(lost.map((x) => [x.locale, to])) }).slice(1, -1), names = lost.map((x) => `"${x.locale}"`).join(', ');
+  // Another language that came for it is most likely the right name of it.
+  const into = lost.length === 1 ? [...locales.filter((x) => !was.settings.locales.includes(x)), main].find((x) => !twins(is, lost[0]!.locale, x).length) : undefined;
+  fail('language_in_use', `Nothing was changed: without ${names} in locales nobody sees any more what is written there. ${lost.map((x) => `"${x.locale}": ${counted(x.what, 20)}`).join('. ')}.`,
+    `Leave ${names} in locales, or say beside "patch" what becomes of it: ${say('hide')} keeps it stored until the language is in locales again${into ? `; ${say(into)} makes all of it "${into}"` : ''}. Or delete it first (pages.delete, entries.delete, menus.delete).`,
+    'patch.locales', { locales: lost.map((x) => x.locale), total: uses.length, uses });
+}
+
 define({
   name: 'site.get', title: 'Read site settings', scope: 'read',
-  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. A primaryDomain that was taken off the site (site.domains.remove) is left out: it counts no more, and the first of domains takes its place. version stands for exactly these settings: send it as ifVersion with your change.',
+  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. A primaryDomain that was taken off the site (site.domains.remove) is left out: it counts no more, and the first of domains takes its place. everyName: visitors see this site also under names that are none of its domains, because it is the only one of the server or its default one. version stands for exactly these settings: send it as ifVersion with your change.',
   input: o({}),
   run(ctx) {
     const s = ctx.site.settings(), { slug } = ctx.site;
     const { css, ...rest } = s;
-    return { slug, settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(s), cssBytes: css.length, domains: mappedDomains(ctx.platform, slug), published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
+    return { slug, settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(s), cssBytes: css.length, domains: mappedDomains(ctx.platform, slug), everyName: ctx.platform.siteForHost(undefined) === slug, published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
   },
 });
 
+/** What to say of the main address that was set: that it counts no more, because it was taken off the site, or that it is none of the site's domains. */
+function mainAddressRemarks(ctx: RunCtx, next: Settings): Remark[] {
+  const { platform, site: { slug } } = ctx, { primaryDomain: main } = next, [first] = mappedDomains(platform, slug);
+  if (main && !withoutRemoved(platform, slug, next).primaryDomain) return [{ note: { code: 'address_gone', domain: main }, text: `"${main}" was taken off the site, so it is not its main address: visitors and search engines go by ${first ? `"${first}"` : 'none'}. It counts again once the site has it: site.domains.add {"domain":"${main}"}.` }];
+  const strange = strangeMain(siteDomains(ctx), next);
+  return strange ? [{ note: { code: strange.code, ...strange.data }, text: `${strange.message} ${strange.fix}` }] : [];
+}
+
 define({
   name: 'site.update', title: 'Update site settings', scope: 'content', write: true, atomic: true,
-  description: `JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Scope "content" changes only ${CONTENT_SETTINGS}; every other setting needs "design". Locales: send the full list; defaultLocale must be in it. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), logo ({src, alt}; element: "my-logo" puts a custom element of the site's scripts in its place, with the picture inside for people without JavaScript), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, seo.image (share picture of every page without its own), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), notFound (title, text and button of the 404 page), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ. Links are web addresses or /media/… paths; javascript: and other schemes are refused (invalid_link). ifVersion: the version you read (site.get); refused (settings_changed, with who and when in data) when somebody saved the settings since.`,
-  input: o({ patch: z.record(z.string(), z.unknown()), ifVersion: z.string().max(40).optional() }),
+  description: `JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Scope "content" changes only ${CONTENT_SETTINGS}; every other setting needs "design". Locales: send the full list; defaultLocale must be in it. When the main language goes and the new one has no page yet, everything written in the old one is in the new one from then on: so a site that began in the wrong language is put right. Any other language that goes while something is written in it is refused (language_in_use, with the number and names) until formerLocales says what becomes of it: {"nb":"hide"} keeps it stored, unseen until the language is back; {"nb":"en"} makes all of it "en", also of a language that went earlier. Links go on leading to the same pages when another language is the main one. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), logo ({src, alt}; element: "my-logo" puts a custom element of the site's scripts in its place, with the picture inside for people without JavaScript), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, trailingSlash (true: every address on the site ends with "/", as those of a former website did; commands go on without it), seo.image (share picture of every page without its own), seo.verification ({google, bing, pinterest, yandex, facebook}: the code, or the whole <meta> tag, with which each of them knows whose website it is), header.search ("/blog": a search field in the header that leads to this page; site.guide {"topic":"search"}), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), notFound (title, text and button of the 404 page) or notFoundPage ("not-found": the sections of this page of the site stand there instead, in each language that it has; it has no address of its own then), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ. Links are web addresses or /media/… paths; javascript: and other schemes are refused (invalid_link). ifVersion: the version you read (site.get); refused (settings_changed, with who and when in data) when somebody saved the settings since.`,
+  input: o({
+    patch: z.record(z.string(), z.unknown()), ifVersion: z.string().max(40).optional(),
+    formerLocales: z.record(localeStr, z.union([z.literal('hide'), localeStr])).optional().describe('What becomes of what is written in languages that are not in locales (any more): "hide", or a language of the site'),
+  }),
   example: { patch: { business: { type: 'AutoRepair', phone: '+15555550123', hours: [{ days: ['Mo', 'Tu', 'We', 'Th', 'Fr'], opens: '08:00', closes: '17:30' }] }, header: { cta: { label: 'Get a quote', href: '/contact' } } } },
   run(ctx, input) {
     if ('css' in input.patch) fail('use_theme_css', 'The site stylesheet is changed with theme.setCss.', 'Call theme.setCss {css}.', 'patch.css');
+    // As a setting nobody would read it.
+    if (input.patch.formerLocales) fail('unknown_setting', 'formerLocales is no setting.', 'Send it beside "patch", not in it: {"patch":{"locales":["en"]},"formerLocales":{"nb":"hide"}}.', 'patch.formerLocales');
     const texts = Object.keys(NotFoundSchema.shape);
     const other = isPlainObject(input.patch.notFound) ? Object.entries(input.patch.notFound).find(([k, v]) => v !== null && !texts.includes(k))?.[0] : undefined;
-    if (other !== undefined) fail('unknown_setting', `The 404 page has no setting "${other}".`, `It has ${texts.join(', ')}; the button always leads to the home page.`, `patch.notFound.${other}`);
+    if (other !== undefined) fail('unknown_setting', `The 404 page has no setting "${other}".`, `It has ${texts.join(', ')}; the button always leads to the home page. For a whole page of the site set notFoundPage.`, `patch.notFound.${other}`);
+    const codes = isPlainObject(input.patch.seo) && isPlainObject(input.patch.seo.verification) ? Object.entries(input.patch.seo.verification) : [];
+    const unknown = codes.find(([k, v]) => v !== null && !Object.hasOwn(VERIFIERS, k))?.[0];
+    if (unknown !== undefined) fail('unknown_setting', `seo.verification has no "${unknown}".`, `It has ${Object.keys(VERIFIERS).join(', ')}.`, `patch.seo.verification.${unknown}`);
     const saved = ctx.site.settings(), { slug } = ctx.site;
     if (input.ifVersion !== undefined && input.ifVersion !== versionOf(saved)) {
       const last = lastSaved(ctx.site);
@@ -159,40 +200,46 @@ define({
       fail('use_notifications_set', 'The notification settings are changed with notifications.set.', 'Call notifications.set {provider, from, to, secret}.', 'patch.notifications');
     }
     const beyond = beyondContent(cur, next);
-    if (beyond && !hasScope(ctx.actor.scopes, 'design')) fail('forbidden', `Changing ${beyond} needs scope "design"; scope "content" changes only ${CONTENT_SETTINGS}.`, widerScope(ctx.actor, 'design'), `patch.${beyond}`);
+    if ((beyond || input.formerLocales) && !hasScope(ctx.actor.scopes, 'design')) fail('forbidden', `Changing ${beyond ?? 'the languages'} needs scope "design"; scope "content" changes only ${CONTENT_SETTINGS}.`, widerScope(ctx.actor, 'design'), beyond ? `patch.${beyond}` : 'formerLocales');
     if (stableJson(next.logo) !== stableJson(cur.logo)) checkLogo(ctx.site, cur, next);
-    ctx.site.setSettings(ctx.actor.name, next);
+    if (next.notFoundPage && next.notFoundPage !== cur.notFoundPage) next.notFoundPage = notFoundGroup(ctx.site, next.notFoundPage);
+    const known = ctx.batch?.patches?.some((x) => stableJson(x) === stableJson(input.patch)), languages: Remark[] = [];
+    changeSettings(ctx.site, ctx.actor, next, { former: input.formerLocales, back: known, look: (change, was) => { if (!known) checkLost(was, change); languages.push(...languageRemarks(was, change)); } });
     const sent = isPlainObject(input.patch.business) && 'email' in input.patch.business;
     if (admin && (sent || next.business?.email !== cur.business?.email)) approveBusinessEmail(ctx.site);
-    const said = sent || next.business?.email !== cur.business?.email ? leadEmailRemarks(ctx.site) : [];
-    const gone = 'primaryDomain' in input.patch && next.primaryDomain, [first] = mappedDomains(ctx.platform, slug);
-    if (gone && !withoutRemoved(ctx.platform, slug, next).primaryDomain) said.push({ note: { code: 'address_gone', domain: gone }, text: `"${gone}" was taken off the site, so it is not its main address: visitors and search engines go by ${first ? `"${first}"` : 'none'}. It counts again once the site has it: site.domains.add {"domain":"${gone}"}.` });
+    const said = [...(sent || next.business?.email !== cur.business?.email ? leadEmailRemarks(ctx.site) : []), ...('primaryDomain' in input.patch || 'redirectToPrimary' in input.patch ? mainAddressRemarks(ctx, next) : [])];
     if (next.name !== cur.name) ctx.platform.instance.renameSite(slug, next.name);
-    const { css: _css, ...rest } = next;
-    return { settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(next), ...remarks(said) };
+    const now = ctx.site.settings(), { css: _css, ...rest } = now;
+    return { settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(now), ...remarks([...languages, ...said]) };
   },
 });
 
+/** The domains of the site, and which of them is the main one. */
+function domainsOf(ctx: RunCtx) {
+  const { site: { slug }, platform } = ctx, domains = mappedDomains(platform, slug), primaryDomain = withoutRemoved(platform, slug, ctx.site.settings()).primaryDomain ?? domains[0];
+  return { domains, ...(primaryDomain ? { primaryDomain } : {}) };
+}
+
 define({
   name: 'site.domains.add', title: 'Map a domain to this site', scope: 'admin', write: true, additive: true,
-  description: 'Requests whose Host header equals this domain are served by this site. Add both apex and www if needed.',
+  description: 'Requests whose Host header equals this domain are served by this site. Add both apex and www if needed. The answer names the main domain (primaryDomain), which canonical links, the sitemap and shared links have: it stays the same until you set another one with site.update {"patch":{"primaryDomain":"example.com"}} and publish.',
   input: o({ domain: z.string().min(3).max(253) }),
   example: { domain: 'example.com' },
   run(ctx, input) {
-    const host = ctx.platform.instance.addDomain(ctx.site.slug, input.domain);
-    return { domain: host, domains: ctx.platform.instance.sites().find((x) => x.slug === ctx.site.slug)?.domains ?? [] };
+    const domain = ctx.platform.instance.addDomain(ctx.site.slug, input.domain);
+    return { domain, ...domainsOf(ctx) };
   },
 });
 
 define({
   name: 'site.domains.remove', title: 'Unmap a domain', scope: 'admin', write: true,
-  description: 'The site no longer answers there, at once. When it was the primaryDomain, the first of the others takes its place for visitors, search engines and shared links, at once and without a redirect, until site.update names another one or the site has it again.',
+  description: 'The site gives this domain up at once: visitors no longer reach it there, unless it is the only site of the server or its default one, which answers under every name. When it was the main one (primaryDomain), the first of the others takes its place for visitors, search engines and shared links, at once and without a redirect, until site.update names another one or the site has it again. The answer names the main domain that counts from now on.',
   input: o({ domain: z.string() }),
   run(ctx, input) {
     const { site, platform } = ctx, host = normHost(input.domain);
     if (platform.instance.siteForHost(host) === site.slug) noteRemoved(site, host);
     platform.instance.removeDomain(site.slug, host);
-    return { domains: mappedDomains(platform, site.slug) };
+    return domainsOf(ctx);
   },
 });
 

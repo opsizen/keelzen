@@ -58,8 +58,9 @@ belong on a video service.
 <kz-video mp4="/media/tour.mp4" poster="/media/tour.jpg" controls title="A tour of the workshop"></kz-video>
 ```
 
-With `controls` it is a player with sound. It loads nothing but its poster before somebody presses play. With a `title` search engines
-learn about it (`VideoObject`).
+With `controls` it is a player with sound. It loads nothing but its poster before somebody presses play. Without a poster it shows the first
+moment of the film and its length, for which each visitor loads a part of the file. With a `title` search engines learn about it
+(`VideoObject`).
 
 ## Parts that come in
 

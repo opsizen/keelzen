@@ -1,10 +1,13 @@
-// Redirects: an old address and the page it leads to now. One line to add one, a paste for many, and a check against the live site.
+// Redirects: an old address, or a whole folder of them, and the page it leads to now, or that it is gone for good. One line to add one, a paste for
+// many, and a check against the live site.
 import { useMemo, useState } from 'react';
+import { isMediaAddress } from '../../../src/core/media';
+import { shownPath } from '../lib/address';
 import { ApiError } from '../lib/api';
-import { useUnsaved } from '../lib/editing';
+import { useTyped, useUnsaved } from '../lib/editing';
 import { useLiveMaybe } from '../lib/live';
 import { isAbout } from '../lib/log';
-import { isOutside, pathOf, readLines, targetOf, type Address, type Redirect } from '../lib/redirects';
+import { folderOf, GONE, isFolder, isOutside, losesPart, pathOf, readLines, redirectForm, redirectOf, shownAddress, type Address, type Redirect, type RedirectForm } from '../lib/redirects';
 import { detailsOf, told } from '../lib/refused';
 import { useSession, useSite } from '../lib/session';
 import { useT } from '../i18n';
@@ -17,6 +20,8 @@ import './Redirects.css';
 
 const STEP = 50;
 const CODES = [301, 302, 308, 307] as const;
+const MEDIA = '/media/';
+const NEW: RedirectForm = { from: '', to: '', code: 301, folder: false, along: false };
 type Found = 'works' | 'gone' | 'notLive';
 type OpResult = { ok: true } | { ok: false; error: ConstructorParameters<typeof ApiError>[0] };
 
@@ -47,30 +52,33 @@ export default function Redirects() {
   const q = typed.trim().toLowerCase();
   const kept = all.filter((r) => (only === 'look' ? look(r) : only === 'auto' ? r.auto : true)).filter((r) => !q || `${r.from} ${r.to} ${byPath.get(r.to)?.title ?? ''}`.toLowerCase().includes(q));
   const shown = kept.slice(0, max);
-  /** Asks the live version for the old address, and for the page that it leads to. */
+  /** Asks the live version for the old address, and for the page or file that it leads to. */
   const check = async (rows: Redirect[]) => {
     setChecking(true);
     const ask = (path: string) => site.call<{ status: number; location?: string }>('preview.render', { path, as: 'live' });
+    const files = (start: string) => site.call<{ media: { path: string }[] }>('media.list', { q: start.slice(0, 80), limit: 1000 }).then((r) => r.media.map((m) => MEDIA + m.path).filter((x) => x.startsWith(MEDIA + start)));
     const seen = new Map<string, Promise<boolean>>();
     const there = (path: string, left = 5): Promise<boolean> => {
       if (isOutside(path)) return Promise.resolve(true);
       const key = pathOf(path);
-      if (!seen.has(key)) seen.set(key, ask(key).then((r) => (r.location ? left > 0 && there(r.location, left - 1) : r.status < 400), () => false));
+      if (!seen.has(key)) seen.set(key, (isMediaAddress(key) ? files(key.slice(MEDIA.length)).then((x) => x.includes(key)) : ask(key).then((r) => (r.location ? left > 0 && there(r.location, left - 1) : r.status < 400))).catch(() => false));
       return seen.get(key)!;
     };
     const todo = [...rows];
     await run(() => Promise.all(Array.from({ length: 4 }, async () => {
       for (let r = todo.shift(); r; r = todo.shift()) {
-        const { from } = r;
-        const first = await ask(from);
-        const is: Found = !first.location ? 'notLive' : await there(first.location) ? 'works' : 'gone';
+        const { from, to, code } = r;
+        // A folder is asked for something in it that surely has no page; where that leads there is then none either. One that leads to files does so only for those that are there.
+        const name = isFolder(to) && to.startsWith(MEDIA) ? (await files(to.slice(MEDIA.length, -1)))[0]?.slice(to.length - 1) : 'keelzen-check';
+        const first = name ? await ask(from.replace(/\*$/, name)) : undefined;
+        const is: Found = !first ? 'gone' : code === GONE ? (first.status === GONE ? 'works' : 'notLive') : !first.location ? 'notLive' : isFolder(to) || await there(first.location) ? 'works' : 'gone';
         setFound((x) => ({ ...x, [from]: is }));
       }
     })), '');
     setChecking(false);
   };
   const changed = () => { setFound({}); list.reload(); };
-  const del = async ({ from }: Redirect) => { if (await erase(['redirects.delete', { from }], { goes: [`redirect:${from}`], name: from, ask: t('redirects.confirmDelete', { from }) })) { toast(t('redirects.deleted')); changed(); } };
+  const del = async ({ from }: Redirect) => { const name = shownAddress(from); if (await erase(['redirects.delete', { from }], { goes: [`redirect:${from}`], name, ask: t('redirects.confirmDelete', { from: name }) })) { toast(t('redirects.deleted')); changed(); } };
   const n = { '': all.length, look: all.filter(look).length, auto: all.filter((r) => r.auto).length };
   const state = (r: Redirect) => {
     const w = wrong(r), is = found[r.from];
@@ -102,15 +110,14 @@ export default function Redirects() {
           )}
           {!shown.length ? <Empty icon="search" title={t('redirects.noMatch')} /> : (
             <ul className="rows redir">{shown.map((r) => {
-              const to = byPath.get(pathOf(r.to));
+              const name = shownAddress(r.from);
               return (
                 <li key={r.from}>
-                  <span className="redir-a wrap-any">{r.from}</span><Icon name="turn" size={16} />
-                  <span className="redir-b wrap-any">{to && !isOutside(r.to) ? <>{to.title}<small>{r.to}</small></> : r.to.replace(/^https:\/\//, '')}</span>
+                  <Way of={r} pages={byPath} />
                   <span className="redir-s row wrap">{state(r)}</span>
                   <span className="row redir-d">
-                    {can && <button type="button" className="icon-btn" aria-label={t('common.editOf', { name: r.from })} title={t('common.edit')} onClick={() => setEditing(r)}><Icon name="edit" size={17} /></button>}
-                    {s.can('redirects.delete') && <button type="button" className="icon-btn" aria-label={t('common.deleteOf', { name: r.from })} title={t('common.delete')} onClick={() => del(r)}><Icon name="trash" size={17} /></button>}
+                    {can && <button type="button" className="icon-btn" aria-label={t('common.editOf', { name })} title={t('common.edit')} onClick={() => setEditing(r)}><Icon name="edit" size={17} /></button>}
+                    {s.can('redirects.delete') && <button type="button" className="icon-btn" aria-label={t('common.deleteOf', { name })} title={t('common.delete')} onClick={() => del(r)}><Icon name="trash" size={17} /></button>}
                   </span>
                 </li>
               );
@@ -125,37 +132,75 @@ export default function Redirects() {
   );
 }
 
-const Code = ({ value, onChange }: { value: number; onChange: (v: number) => void }) => {
+/** The old address, and what is there now for whoever opens it. */
+function Way({ of: { from, to, code }, pages }: { of: Pick<Redirect, 'from' | 'to' | 'code'>; pages: Map<string, Address> }) {
   const t = useT();
-  return <Field label={t('redirects.code')}><select className="inp" value={value} onChange={(e) => onChange(Number(e.target.value))}>{CODES.map((c) => <option key={c} value={c}>{t(`redirects.c${c}`)}</option>)}</select></Field>;
-};
+  const { info } = useSite();
+  const page = isOutside(to) ? undefined : pages.get(pathOf(to)), at = shownAddress(to).replace(/^https:\/\//, '');
+  return (
+    <>
+      <span className="redir-a wrap-any">{shownAddress(from)}{isFolder(from) && <small>{t('redirects.folder')}</small>}</span><Icon name="turn" size={16} />
+      <span className="redir-b wrap-any">{code === GONE ? t('redirects.gone') : page ? <>{page.title}<small>{shownPath(info, to)}{/[?#].*/.exec(to)?.[0]}</small></> : at}</span>
+    </>
+  );
+}
+
+/** Where it leads and for how long; for what is gone neither. */
+function Target({ f, set, pages, error, ...rest }: { f: RedirectForm; set: (patch: Partial<RedirectForm>) => void; pages: Address[]; error?: string; autoFocus?: boolean }) {
+  const t = useT();
+  if (f.code === GONE) return null;
+  return (
+    <>
+      <Field label={t('redirects.to')} error={error}><PagePick {...rest} aria-label={t('redirects.to')} required placeholder={t('redirects.toPh')} addresses={pages.filter((p) => !p.draft)} value={f.to} onChange={(to) => set(f.folder && isFolder(to) ? { to: folderOf(to), along: true } : { to })} /></Field>
+      <Field label={t('redirects.code')}><select className="inp" value={f.code} onChange={(e) => set({ code: Number(e.target.value) })}>{CODES.map((c) => <option key={c} value={c}>{t(`redirects.c${c}`)}</option>)}</select></Field>
+    </>
+  );
+}
+
+/** What else an old address can be: a folder, whose addresses go on to those of another one, and gone. `fixed`: the old address stays as it is. */
+function More({ f, set, fixed }: { f: RedirectForm; set: (patch: Partial<RedirectForm>) => void; fixed?: boolean }) {
+  const t = useT();
+  const { domains = [] } = useSite().info ?? {};
+  const like = redirectOf({ ...f, from: f.from.trim() || '/old', to: f.to.trim() || '/new', code: 301, folder: true, along: true }, domains);
+  const box = (on: boolean, name: string, change: (on: boolean) => void) => <label className="check"><input type="checkbox" checked={on} onChange={(e) => change(e.target.checked)} />{name}</label>;
+  return (
+    <div className="redir-m">
+      {!fixed && box(f.folder, t('redirects.isFolder'), (folder) => set({ folder, along: false }))}
+      {f.folder && f.code !== GONE && box(f.along, t('redirects.goAlong', { from: shownAddress(like.from), to: shownAddress(like.to!) }), (along) => set({ along }))}
+      {box(f.code === GONE, t('redirects.isGone'), (gone) => set({ code: gone ? GONE : 301 }))}
+    </div>
+  );
+}
 
 /** One redirect in one line. */
 function Add({ all, pages, onDone }: { all: Redirect[]; pages: Address[]; onDone: () => void }) {
   const t = useT();
   const site = useSite();
   const run = useAction();
-  const [f, setF] = useState({ from: '', to: '', code: 301 });
+  const [f, setF] = useState(NEW);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   useUnsaved(!!(f.from || f.to));
-  const from = f.from.trim() && pathOf(f.from);
-  const have = all.find((r) => r.from === from);
-  const covered = pages.find((p) => p.path === from && !p.draft);
+  const set = (patch: Partial<RedirectForm>) => { setErrs({}); setF((x) => ({ ...x, ...patch })); };
+  const what = redirectOf(f, site.info?.domains ?? []), lost = losesPart(f.from), typed = !!f.from.trim() && !lost;
+  const have = typed ? all.find((r) => r.from === what.from) : undefined;
+  const covered = pages.find((p) => typed && p.path === what.from && !p.draft);
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lost) return setErrs({ from: t('redirects.p.query') });
     setBusy(true);
     const r = await run(async () => {
-      try { return await site.call('redirects.set', { from, to: targetOf(f.to, site.info?.domains ?? []), code: f.code }); } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
+      try { return await site.call('redirects.set', what); } catch (x) { setErrs(fieldErrors(x, t)); throw x; }
     }, t('redirects.added'));
     setBusy(false);
-    if (r) { setF({ from: '', to: '', code: 301 }); setErrs({}); onDone(); }
+    if (r) { setF(NEW); setErrs({}); onDone(); }
   };
+  const hint = have ? (have.code === GONE ? t('redirects.haveGone') : t('redirects.have', { to: shownAddress(have.to) })) : covered && t('redirects.isPage', { title: covered.title });
   return (
     <form className="box redir-add" onSubmit={add} aria-label={t('redirects.add')}>
-      <Field label={t('redirects.from')} error={errs.from} hint={have ? t('redirects.have', { to: have.to }) : covered ? t('redirects.isPage', { title: covered.title }) : undefined}><input className="inp" required spellCheck={false} autoComplete="off" placeholder="/old-prices.html" value={f.from} onChange={(e) => { setErrs({}); setF({ ...f, from: e.target.value }); }} /></Field>
-      <Field label={t('redirects.to')} error={errs.to}><PagePick aria-label={t('redirects.to')} required placeholder={t('redirects.toPh')} addresses={pages.filter((p) => !p.draft)} value={f.to} onChange={(to) => { setErrs({}); setF({ ...f, to }); }} /></Field>
-      <Code value={f.code} onChange={(code) => setF({ ...f, code })} />
+      <Field label={t('redirects.from')} error={errs.from} hint={hint}><input className="inp" required spellCheck={false} autoComplete="off" placeholder="/old-prices.html" value={f.from} onChange={(e) => { const from = e.target.value; set(isFolder(from) ? { from: folderOf(from), folder: true } : { from }); }} /></Field>
+      <Target f={f} set={set} pages={pages} error={errs.to} />
+      <More f={f} set={set} />
       <Btn kind="pri" type="submit" busy={busy}>{t(have ? 'redirects.replace' : 'common.add')}</Btn>
     </form>
   );
@@ -165,14 +210,14 @@ function Edit({ r, pages, onClose, onDone }: { r: Redirect; pages: Address[]; on
   const t = useT();
   const site = useSite();
   const { errs, busy, create } = useCreate(['to', 'code']);
-  const [f, setF] = useState({ to: r.to, code: r.code });
-  const save = async (e?: React.FormEvent) => { e?.preventDefault(); if (await create(() => site.call('redirects.set', { from: r.from, to: targetOf(f.to, site.info?.domains ?? []), code: f.code }), t('common.saved'))) onDone(); };
+  const { form: f, set, dirty } = useTyped(redirectForm(r));
+  const save = async (e?: React.FormEvent) => { e?.preventDefault(); if (await create(() => site.call('redirects.set', redirectOf(f, site.info?.domains ?? [])), t('common.saved'))) onDone(); };
   return (
-    <FormModal dirty={f.to !== r.to || f.code !== r.code} title={t('redirects.edit')} errs={errs} onClose={onClose} footer={<Btn kind="pri" busy={busy} disabled={!f.to.trim()} onClick={() => save()}>{t('common.save')}</Btn>}>
+    <FormModal dirty={dirty} title={t('redirects.edit')} errs={errs} onClose={onClose} footer={<Btn kind="pri" busy={busy} disabled={f.code !== GONE && !f.to.trim()} onClick={() => save()}>{t('common.save')}</Btn>}>
       <form className="form" onSubmit={save}>
-        <Field label={t('redirects.from')}><input className="inp" readOnly value={r.from} /></Field>
-        <Field label={t('redirects.to')} error={errs.to}><PagePick aria-label={t('redirects.to')} autoFocus addresses={pages.filter((p) => !p.draft)} value={f.to} onChange={(to) => setF({ ...f, to })} /></Field>
-        <Code value={f.code} onChange={(code) => setF({ ...f, code })} />
+        <Field label={t('redirects.from')}><input className="inp" readOnly value={shownAddress(r.from)} /></Field>
+        <Target f={f} set={set} pages={pages} error={errs.to} autoFocus />
+        <More f={f} set={set} fixed />
         <button type="submit" hidden />
       </form>
     </FormModal>
@@ -194,7 +239,7 @@ function Paste({ all, pages, onClose, onDone, onSome }: { all: Redirect[]; pages
       const out: { line: string; error: ApiError }[] = [];
       for (let i = 0; i < good.length; i += 200) {
         const part = good.slice(i, i + 200);
-        const { results } = await site.call<{ results: OpResult[] }>('batch', { stopOnError: false, ops: part.map(({ from, to, code }) => ({ cmd: 'redirects.set', input: { from, to, code } })) });
+        const { results } = await site.call<{ results: OpResult[] }>('batch', { stopOnError: false, ops: part.map(({ from, to, code }) => ({ cmd: 'redirects.set', input: { from, ...(to ? { to } : {}), code } })) });
         results.forEach((r, k) => { if (!r.ok) out.push({ line: part[k]!.text, error: new ApiError(r.error) }); });
       }
       return out;
@@ -207,11 +252,11 @@ function Paste({ all, pages, onClose, onDone, onSome }: { all: Redirect[]; pages
     refuse(t('redirects.refused', { what: [...new Set(bad.map((b) => told(b.error, t)))].slice(0, 3).join(' ') }), bad.map((b) => detailsOf(b.error, t)).find(Boolean));
     onSome();
   };
-  const note = (l: (typeof lines)[number]) => (l.problem ? <Tag kind="warn">{t('redirects.p.' + l.problem)}</Tag> : !isOutside(l.to) && pages.size && !pages.has(pathOf(l.to)) ? <Tag kind="warn">{t('redirects.missing')}</Tag> : have.has(l.from) ? <Tag>{t('redirects.replaces')}</Tag> : null);
+  const note = (l: (typeof lines)[number]) => (l.problem ? <Tag kind="warn">{t('redirects.p.' + l.problem)}</Tag> : l.code !== GONE && !isOutside(l.to) && !isFolder(l.to) && pages.size && !pages.has(pathOf(l.to)) ? <Tag kind="warn">{t('redirects.missing')}</Tag> : have.has(l.from) ? <Tag>{t('redirects.replaces')}</Tag> : null);
   return (
     <FormModal wide dirty={!!text.trim()} title={t('redirects.paste')} errs={errs} onClose={onClose} footer={<Btn kind="pri" busy={busy} disabled={!good.length} onClick={save}>{t('redirects.addN', { n: good.length })}</Btn>}>
       <Field label={t('redirects.lines')} hint={t('redirects.linesHint')}><textarea className="inp mono grows" autoFocus rows={7} spellCheck={false} placeholder={'/old-prices.html  /prices\n/team.php  /about'} value={text} onChange={(e) => setText(e.target.value)} /></Field>
-      {lines.length > 0 && <ul className="rows flush redir pasted" aria-label={t('redirects.preview')}>{lines.slice(0, 200).map((l) => <li key={l.n}><span className="redir-a wrap-any">{l.from}</span><Icon name="turn" size={16} /><span className="redir-b wrap-any">{l.to && (pages.get(pathOf(l.to))?.title ?? l.to)}</span><span className="redir-s row wrap">{note(l)}</span></li>)}</ul>}
+      {lines.length > 0 && <ul className="rows flush redir pasted" aria-label={t('redirects.preview')}>{lines.slice(0, 200).map((l) => <li key={l.n}><Way of={l} pages={pages} /><span className="redir-s row wrap">{note(l)}</span></li>)}</ul>}
     </FormModal>
   );
 }

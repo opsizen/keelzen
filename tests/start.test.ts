@@ -2,6 +2,7 @@
 // README tells a newcomer to type.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import type http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -217,6 +218,50 @@ describe('first run on Node', () => {
     await fetch(`http://127.0.0.1:${port}/_kz/lead`, { method: 'POST', headers: { 'x-forwarded-for': '198.51.100.1' }, body: new URLSearchParams({ _form: 'contact' }) });
     // The rate limit counts per visitor, not per proxy.
     expect(s.platform.site('demo').db.all<{ key: string }>('SELECT key FROM rate_limits').map((r) => r.key)).toContain('v:' + sha256Hex('demo|198.51.100.1').slice(0, 24));
+  });
+
+  it('leaves the end of an idle connection to the proxy in front, so a save never comes on one that was closed just then', async () => {
+    const s = await startServer({ port: 0, host: '127.0.0.1', dataDir: tempDir(), images: 'none', quiet: true });
+    cleaners.push(() => s.close());
+    // One connection for both, and no look at how long the server says it keeps it: as nginx does it.
+    const line = net.connect((s.server.address() as net.AddressInfo).port, '127.0.0.1').on('error', () => undefined);
+    const lost = new Promise<string>((r) => { line.once('close', () => r('lost')); });
+    const save = () => {
+      const answer = new Promise<string>((r) => { line.once('data', (d) => r(String(d).split('\r\n')[0]!)); });
+      line.write('POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}');
+      return Promise.race([answer, lost]);
+    };
+    expect(await save()).toBe('HTTP/1.1 401 Unauthorized');
+    await new Promise((r) => setTimeout(r, 7000));
+    expect(await save()).toBe('HTTP/1.1 401 Unauthorized');
+    const { keepAliveTimeout, headersTimeout } = s.server as http.Server;
+    expect(keepAliveTimeout).toBeGreaterThan(120_000);
+    expect(headersTimeout).toBeGreaterThan(keepAliveTimeout);
+  });
+
+  it('ends without waiting for a connection on which nothing comes, but for the answer of a request, though not for ever', async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    /** Stops a server with an idle connection, one that a browser opened in advance, and one on which a request is on its way; its last letter comes, or not. */
+    const stop = async (last: string) => {
+      const s = await startServer({ port: 0, host: '127.0.0.1', dataDir: tempDir(), images: 'none', quiet: true });
+      createSite(s.platform, 'test', { slug: 'demo', name: 'Demo' });
+      const said = ['', 'GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n', 'POST /_kz/lead HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 6\r\n\r\nform='];
+      const lines = said.map((first) => { const l = net.connect((s.server.address() as net.AddressInfo).port, '127.0.0.1').on('error', () => undefined); l.write(first); return l; });
+      cleaners.push(() => { for (const l of lines) l.destroy(); });
+      let answer = '';
+      const all = new Promise<string>((r) => { lines[2]!.on('data', (d) => { answer += d; }).once('close', () => r(answer.split('\r\n')[0]!)); });
+      await wait(500);
+      const t = Date.now(), ended = s.close().then(() => Date.now() - t);
+      await wait(500);
+      lines[2]!.write(last);
+      const took = await Promise.race([ended, wait(12_000).then(() => Infinity)]);
+      return { took, answer: took < Infinity && (await all) };
+    };
+    const [whole, half] = await Promise.all([stop('x'), stop('')]);
+    expect(whole.took).toBeLessThan(3000);
+    expect(whole.answer).toMatch(/^HTTP\/1\.1 4/);
+    // Docker ends a container by force after ten seconds.
+    expect([half.answer, half.took > 5000, half.took < 9500]).toEqual(['', true, true]);
   });
 
   it('a platform without a key refuses the setup', async () => {

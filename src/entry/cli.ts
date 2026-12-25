@@ -1,17 +1,25 @@
 #!/usr/bin/env node
-// keelzen CLI: serve, init, token, cmd, export, sites. The CLI acts as the local operator (admin scope) on the data dir.
+// keelzen CLI: serve, init, token, cmd, import, export, sites. The CLI acts as the local operator (admin scope) on the data dir.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { IMPORT_USAGE, importInShell } from './import.js';
 import { reachedAt, startServer } from './node.js';
-import { DataDirError } from '../adapters/node/data-dir.js';
+import { Refused, inputOf } from './shell.js';
+import { emptyFor } from '../adapters/node/copy-folder.js';
+import { DataDirError, hasRoom } from '../adapters/node/data-dir.js';
 import { createNodePlatform } from '../adapters/node/platform.js';
 import { execute, listCommands } from '../commands/index.js';
 import { createSite } from '../commands/site.js';
 import { analyticsOf } from '../core/csp.js';
+import { lastRevision } from '../core/db-schema.js';
+import { KzError } from '../core/errors.js';
+import { publishedId } from '../core/publish.js';
 import { exportSite } from '../export/static.js';
+import { howFar } from '../render/ahead.js';
 import { SCOPES, type Actor, type Scope } from '../core/instance.js';
-import { VERSION } from '../core/platform.js';
+import { VERSION, type Platform } from '../core/platform.js';
+import { shown } from '../core/util.js';
 import '../adapters/node/deploy-cloudflare.js';
 
 const env = process.env;
@@ -25,13 +33,15 @@ Usage:
   keelzen serve [--port 8080] [--host 127.0.0.1]
   keelzen init --site <slug> --name <name> [--domain <host>] [--locales en,vi] [--preset luxe]
   keelzen token create --name <name> --scopes <read,content,design,publish,admin> [--site <slug>]
-  keelzen cmd <command> [<json input>] [--site <slug>]
+  keelzen cmd <command> [<json input> | <field>=<value>...] [--site <slug>]
+  ${IMPORT_USAGE}
   keelzen export --site <slug> --out <dir> [--origin https://example.com]
   keelzen deploy cloudflare --site <slug> [--account <id>] [--worker-name <name>] [--domain <host>]... [--dry-run] [--out <dir>]
   keelzen deploy cloudflare --site <slug> --rollback <version-id>
   keelzen deploy cloudflare --site <slug> --preflight [--account <id>] [--worker-name <name>] [--domain <host>]...
   keelzen leads pull --site <slug> --from cloudflare
   keelzen sites
+  keelzen pictures [--site <slug>]
   keelzen commands
   keelzen help
 
@@ -46,7 +56,7 @@ Environment:
   KEELZEN_SETUP_KEY       key of the first-run setup page (default: serve makes one, keeps it in the data directory and prints it)
   KEELZEN_TRUST_PROXY     comma-separated proxy IPs allowed to set X-Forwarded-For ("*" = any)
   KEELZEN_ANALYTICS       none (default) | cloudflare — public pages allow the counter that Cloudflare Web Analytics adds
-  KEELZEN_ALLOW_PRIVATE_FETCH  1: media imports and webhooks may reach private addresses (default: refused)
+  KEELZEN_ALLOW_PRIVATE_FETCH  1: the import of a blog, media imports and webhooks may reach private addresses (default: refused)
   CLOUDFLARE_API_TOKEN    deploy cloudflare / leads pull (never stored by Keelzen)
   CLOUDFLARE_ACCOUNT_ID   Cloudflare account for deploy cloudflare / leads pull
 `;
@@ -55,8 +65,21 @@ async function platformOnly() {
   return createNodePlatform({ dataDir: dataDir(), images: imagesMode(), quiet: true, allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1' });
 }
 
+const NO_SIZES = `Image sizes are off, because ${imagesMode() === 'none' ? 'KEELZEN_IMAGES is "none"' : 'the package sharp is not installed or does not run on this machine'}. Every picture is shown in the size it was uploaded in.`;
+
 function out(v: unknown) {
-  process.stdout.write(JSON.stringify(v, null, 2) + '\n');
+  process.stdout.write(shown(JSON.stringify(v, null, 2)) + '\n');
+}
+
+/** How far the server is with the smaller sizes of the pictures that a site shows, published or in the draft. */
+async function picturesOf(platform: Platform, slug: string): Promise<string> {
+  const site = platform.site(slug), far = await howFar(platform, slug), n = (x: number) => x.toLocaleString('en');
+  if (!platform.ports.images.canTransform) return NO_SIZES;
+  if (far?.snapshot !== publishedId(site) || far.revision !== lastRevision(site.db)) return 'the sizes of its pictures are not counted yet. The server does that by itself while it runs; after the publish of a big website it takes some minutes.';
+  if (!far.total) return 'no page shows a picture that needs smaller sizes.';
+  const ready = far.total - far.left - far.failed, lost = far.failed ? ` ${n(far.failed)} could not be made: visitors get the original there.` : '';
+  if (!far.left) return `${far.failed ? n(ready) : `all ${n(ready)}`} sizes of pictures are ready.${lost}`;
+  return `${n(ready)} of ${n(far.total)} sizes of pictures are ready. ${(await hasRoom(dataDir())) ? 'The server makes the others while it has nothing else to do.' : 'The server goes on with the others when more than 1 GB is free on the disk; until then it makes only those that a visitor asks for.'}${lost}`;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -81,7 +104,7 @@ async function main(argv: string[]): Promise<number> {
         process.exit(1);
       });
       console.log(JSON.stringify({ level: 'info', message: `Keelzen ${VERSION} listening`, port, data: dataDir() }));
-      if (!platform.ports.images.canTransform) console.log(`Image sizes are off, because ${imagesMode() === 'none' ? 'KEELZEN_IMAGES is "none"' : 'the package sharp is not installed or does not run on this machine'}. Every picture is shown in the size it was uploaded in.`);
+      if (!platform.ports.images.canTransform) console.log(NO_SIZES);
       const base = reachedAt(v.host ?? env.HOST, port);
       console.log(platform.setupOpen
         ? `\nKeelzen is ready. Create your site here (the address holds the setup key, so keep it to yourself):\n  ${base}/_kz/setup?key=${encodeURIComponent(platform.opts.setupKey!)}\n`
@@ -110,19 +133,24 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'cmd': {
-      const name = positionals[0];
-      if (!name) { process.stderr.write('cmd <command> [json] [--site <slug>]\n'); return 2; }
-      let input: unknown = {};
-      if (positionals[1]) {
-        const raw = positionals[1] === '-' ? fs.readFileSync(0, 'utf8') : positionals[1].startsWith('@') ? fs.readFileSync(positionals[1].slice(1), 'utf8') : positionals[1];
-        input = JSON.parse(raw);
-      }
-      const { platform } = await platformOnly();
+      const [name, ...given] = positionals;
+      if (!name) { process.stderr.write('cmd <command> [json | field=value...] [--site <slug>]\n'); return 2; }
+      const input = inputOf(given), { platform } = await platformOnly();
       const res = await execute({ platform, actor: CLI_ACTOR, siteSlug: v.site ?? platform.siteForHost(undefined), origin: v.origin }, name, input);
       out(res);
       platform.closeAll();
       return res.ok ? 0 : 1;
     }
+    case 'import':
+      return importInShell(rest, async (slug) => {
+        const { platform } = await platformOnly(), siteSlug = slug ?? platform.siteForHost(undefined);
+        const run = async (name: string, input: unknown) => {
+          const r = await execute({ platform, actor: CLI_ACTOR, siteSlug }, name, input);
+          if (!r.ok) throw new Refused(r.error.message, r.error.fix);
+          return r.data;
+        };
+        return { run, close: () => platform.closeAll() };
+      });
     case 'export': {
       if (!v.site || !v.out) { process.stderr.write('export --site <slug> --out <dir>\n'); return 2; }
       const { platform } = await platformOnly();
@@ -131,15 +159,13 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write(`${dir} is not empty and is not a previous Keelzen export; refusing to overwrite.\n`);
         return 2;
       }
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.mkdirSync(dir, { recursive: true });
       const res = await exportSite(platform, v.site, async (p, body) => {
         const f = path.join(dir, ...p.split('/'));
         fs.mkdirSync(path.dirname(f), { recursive: true });
         fs.writeFileSync(f, body);
-      }, { origin: v.origin });
+      }, { origin: v.origin, before: (files) => emptyFor(dir, files) });
       fs.writeFileSync(path.join(dir, '.keelzen-export'), `snapshot ${res.snapshot}\n`);
-      out({ out: dir, snapshot: res.snapshot, routes: res.routes, files: res.files.length, bytes: res.files.reduce((n, f) => n + f.bytes, 0), origin: res.origin, ...(res.warnings.length ? { warnings: res.warnings } : {}) });
+      out({ out: dir, snapshot: res.snapshot, routes: res.routes, files: res.files.length, bytes: res.files.reduce((n, f) => n + f.bytes, 0), origin: res.origin, ...(res.warnings.length ? { warnings: res.warnings } : {}), ...(res.redirectsLeft.length ? { redirectsLeft: res.redirectsLeft } : {}), ...(res.picturesLeft.length ? { picturesLeft: res.picturesLeft } : {}) });
       platform.closeAll();
       return 0;
     }
@@ -178,6 +204,13 @@ async function main(argv: string[]): Promise<number> {
       out(platform.instance.sites());
       return 0;
     }
+    case 'pictures': {
+      const { platform } = await platformOnly(), sites = platform.instance.sites().filter((s) => !v.site || s.slug === v.site);
+      if (v.site && !sites.length) { process.stderr.write(`There is no site "${v.site}". "keelzen sites" lists those that are there.\n`); return 1; }
+      for (const { slug } of sites) console.log(`${slug}: ${await picturesOf(platform, slug)}`);
+      platform.closeAll();
+      return 0;
+    }
     case 'commands':
       for (const c of listCommands()) process.stdout.write(`${c.name.padEnd(22)} ${c.scope.padEnd(8)} ${c.title}\n`);
       return 0;
@@ -196,6 +229,6 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then((code) => {
   if (code >= 0) process.exit(code);
 }).catch((e) => {
-  process.stderr.write(`${e instanceof DataDirError ? e.message : (e as Error)?.stack ?? e}\n`);
+  process.stderr.write(`${shown(e instanceof DataDirError ? e.message : e instanceof Refused ? `${e.message}\n${e.fix}` : e instanceof KzError ? `${e.message} ${e.fix}` : String((e as Error)?.stack ?? e))}\n`);
   process.exit(1);
 });

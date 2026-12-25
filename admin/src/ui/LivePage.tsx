@@ -2,47 +2,59 @@
 // frame that nothing here can reach into. This one takes the HTML of the page from the server (lib/still.ts) and puts it into a frame of this
 // window, so that a new colour, font, menu or line shows at once. No script runs in it: the frame has no allow-scripts, and the scripts are
 // taken out. Its styles are constructed stylesheets, which the content policy of the admin allows.
-import { useEffect, useRef, useState } from 'react';
-import { ApiError, isSignedOut } from '../lib/api';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { ApiError, isCutOff, isSignedOut } from '../lib/api';
 import { partsCss } from '../lib/chrome';
 import type { Face } from '../lib/look';
 import { Said } from '../lib/refused';
-import { dress, loadFaces, ownPictures, pageHtml, stillPage, type StillPage } from '../lib/still';
+import { dress, loadFaces, ownCss, pageHtml, stillPage, type StillPage } from '../lib/still';
 import { useSite } from '../lib/session';
 import { useT } from '../i18n';
-import { ErrorBox, Icon, useLoad } from './kit';
+import { ErrorBox, Icon } from './kit';
 import './LivePage.css';
 
 /** A page of the draft for a frame without scripts; `as`: what visitors get of it with the next publish, or what they have now. `version` reads it again. `entry`: what is typed in one
-    of its entries and not saved, as for entries.update. */
+    of its entries and not saved, as for entries.update; while that cannot be shown, the page stays as it is, and `waits` says why; `cut`: because the connection is lost. */
 export function useStillPage(path: string, version: number | string = 0, as?: 'visitor' | 'live', entry?: Record<string, unknown>) {
   const t = useT();
   const { call, slug } = useSite();
-  const last = useRef<{ of: string; page: StillPage }>(undefined), asked = useRef(0);
-  /** The page stands still: what is typed cannot be shown yet. */
-  const [waits, setWaits] = useState(false);
-  const of = `${slug} ${path}`;
-  const page = useLoad(async () => {
-    const nr = ++asked.current;
-    try {
-      const html = await pageHtml(call, path, as, entry);
+  const of = [slug, path, as].join(' ');
+  const [again, reload] = useReducer((n: number) => n + 1, 0), [, draw] = useReducer((n: number) => n + 1, 0);
+  const asked = useRef(0), now = useRef(of);
+  now.current = of;
+  /** The newest page and the newest refusal, each with the number of its question: on a slow line the answer to an older question is still newer than what is there. */
+  const came = useRef<{ of: string; nr: number; page: StillPage }>(undefined), refused = useRef<{ of: string; nr: number; error: unknown }>(undefined);
+  useEffect(() => {
+    const nr = ++asked.current, there = () => came.current?.of === of;
+    const read = async (typed?: Record<string, unknown>) => {
+      const html = await pageHtml(call, path, as, typed);
       if (!html?.includes('<body')) throw new Said(t('view.failed')); // a frame without a page would be white and say nothing
-      const page = stillPage(html, slug);
-      if (nr === asked.current) { last.current = { of, page }; setWaits(false); } // a late answer is not the last one
-      return page;
-    } catch (e) {
-      // What somebody types can be half done, like an address without its end: until it is whole, the page stays as it was.
-      if (!entry || last.current?.of !== of || !(e instanceof ApiError) || isSignedOut(e)) throw e;
-      if (nr === asked.current) setWaits(true);
-      return last.current.page;
-    }
-  }, [slug, path, version, as, JSON.stringify(entry)]);
-  return { ...page, waits };
+      return stillPage(html, slug);
+    };
+    const show = (page: StillPage, nr: number) => { if (now.current === of && !(there() && nr <= came.current!.nr)) { came.current = { of, nr, page }; draw(); } };
+    void read(entry).then((page) => show(page, nr), async (error) => {
+      // What somebody types can be half done, like an address without its end. With nothing to stand still, the page comes as it is saved.
+      if (entry && !there() && error instanceof ApiError && !isSignedOut(error) && !isCutOff(error)) await read({ id: entry.id }).then((page) => show(page, 0), () => undefined);
+      if (now.current !== of || nr < (refused.current?.nr ?? 0) || (isSignedOut(error) && came.current)) return;
+      refused.current = { of, nr, error };
+      draw();
+    });
+  }, [of, version, JSON.stringify(entry), again]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nr = refused.current?.nr ?? 0, error = refused.current?.of === of && nr >= (came.current?.nr ?? 0) ? refused.current.error : undefined, cut = isCutOff(error);
+  // The browser tells when its own line is back; when only the server was away, nobody does.
+  useEffect(() => {
+    if (!cut) return;
+    const timer = setTimeout(reload, 5000);
+    window.addEventListener('online', reload);
+    return () => { clearTimeout(timer); window.removeEventListener('online', reload); };
+  }, [cut, nr]);
+  const waits = entry && (cut || came.current?.of === of) && error instanceof ApiError ? t(cut ? 'preview.offline' : 'preview.waits') : undefined;
+  return { data: error && !waits ? undefined : came.current?.page, error: waits ? undefined : error, waits, cut, reload };
 }
 
 const EMPTY = '<!doctype html><html><head></head><body></body></html>';
 /** Nothing in the picture can be pressed; the wheel and a finger still scroll it. */
-const STILL = 'body{pointer-events:none}.kz-dock{display:none!important}body.has-dock{padding-bottom:0!important}';
+const STILL = 'body{pointer-events:none}:is(.kz-dock,.kz-toc-go){display:none!important}body.has-dock{padding-bottom:0!important}';
 /** The page, and the open menu of a phone, which hangs over it. */
 const heightOf = (doc: Document) => {
   const nav = doc.querySelector('.kzh-menu[open]>nav');
@@ -115,7 +127,7 @@ export function LivePage({ page, width, title, css = '', faces, own, edit, fill,
   useEffect(() => {
     const { text, page } = sheets.current;
     if (!shown || text === undefined || was === now) return;
-    const [a, b] = [was, now].map((x) => ownPictures(x, slug)) as [string, string];
+    const [a, b] = [was, now].map((x) => ownCss(x, slug)) as [string, string];
     page?.replaceSync(a && text.includes(a) ? text.replace(a, () => b) : `${text}\n${b}`);
     return () => page?.replaceSync(text);
   }, [was, now, shown, slug]);

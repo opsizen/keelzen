@@ -1,9 +1,10 @@
-// The canonical origin of a site: https://<settings.primaryDomain>, else the first mapped domain. Canonical links,
+// The canonical origin of a site: https://<settings.primaryDomain>, else the first of its domains (Instance.sites). Canonical links,
 // og:url, JSON-LD, sitemap, robots, llms.txt and the static export all use it. What a person has to trust uses trustedOrigin.
 import type { Platform } from './platform.js';
 import type { Settings } from './schema.js';
 import type { Site } from './site.js';
-import { mainDomain } from './domain.js';
+import { sayCall } from './calls.js';
+import { mainDomain, ownAddress } from './domain.js';
 import { normHost } from './instance.js';
 
 /** meta: the domains that were taken off the site (site.domains.remove). */
@@ -37,17 +38,31 @@ export function trustedOrigin(domains: string[], settings?: Pick<Settings, 'prim
 export const mappedDomains = (platform: Platform, slug: string): string[] => platform.instance.sites().find((s) => s.slug === slug)?.domains ?? [];
 
 /** Local and test hosts are never redirected to the primary domain. */
-const localHost = (h: string) => h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.test') || /^[\d.]+$/.test(h) || h.includes(':') || h.startsWith('[');
+export const localHost = (h: string): boolean => h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.test') || /^[\d.]+$/.test(h) || h.includes(':') || h.startsWith('[');
 
 /**
- * Where a page request should be redirected (301) to reach the primary domain, or undefined. Only for hosts mapped to the
- * site (never unknown, local or IP hosts) when settings.redirectToPrimary is on.
+ * The origin of the primary domain when a page request came to another name of the site and has to go there (301), else undefined. Only when settings.redirectToPrimary
+ * is on, and only for hosts mapped to the site and for the primary one with "www." or without it, which a proxy in front often brings along; never for unknown,
+ * local or IP hosts: under those a new installation is set up.
  */
-export function primaryRedirect(platform: Platform, slug: string, settings: Pick<Settings, 'primaryDomain' | 'redirectToPrimary'>, hostHeader: string | undefined, pathAndQuery: string): string | undefined {
+export function primaryRedirect(platform: Platform, slug: string, settings: Pick<Settings, 'primaryDomain' | 'redirectToPrimary'>, hostHeader: string | undefined): string | undefined {
   const { primaryDomain: primary, redirectToPrimary } = withoutRemoved(platform, slug, settings);
   if (!primary || !redirectToPrimary || !hostHeader) return undefined;
   const host = normHost(hostHeader);
   if (!host || host === primary || localHost(host)) return undefined;
-  if (!mappedDomains(platform, slug).includes(host)) return undefined;
-  return `https://${primary}${pathAndQuery}`;
+  if (host !== `www.${primary}` && primary !== `www.${host}` && !mappedDomains(platform, slug).includes(host)) return undefined;
+  return `https://${primary}`;
+}
+
+/**
+ * What to say of a main address that is none of the `domains` of the site, with "www." or without it: with a slip there the visitors of all its names end up
+ * with somebody else. Not while it has only local ones: under the main address then stands a copy.
+ */
+export function strangeMain(domains: string[], { primaryDomain: to, redirectToPrimary }: Pick<Settings, 'primaryDomain' | 'redirectToPrimary'>) {
+  const known = domains.filter((d) => !localHost(d));
+  if (!to || !known.length || ownAddress(`https://${to}`, known) === '/') return undefined;
+  return {
+    code: 'domain_not_mapped', data: { to }, message: `The main address ${to} (primaryDomain) is none of the domains of the site (${known.join(', ')}). After publish ${redirectToPrimary ? 'visitors of all of them are sent there' : 'canonical links, shared links and the sitemap lead there'}.`,
+    fix: `When it belongs to the site, an admin adds it with ${sayCall('site.domains.add', { domain: to })}; else set the right one with ${sayCall('site.update', { patch: { primaryDomain: known[0] } })}.`,
+  };
 }

@@ -19,7 +19,9 @@ a{color:inherit}
 label{display:grid;gap:.3rem;margin:1rem 0;font-weight:600}
 small{color:#5d6b77;font-weight:400}
 summary{margin:1rem 0;cursor:pointer;text-decoration:underline}
-input{width:100%;font:inherit;font-weight:400;color:inherit;padding:.55rem .7rem;border:1px solid #cbc4b5;border-radius:6px}
+input,select{width:100%;font:inherit;font-weight:400;color:inherit;padding:.55rem .7rem;border:1px solid #cbc4b5;border-radius:6px;background:#fff}
+.en{display:none}
+select:has([data-en]:checked)+.en{display:block}
 button{font:inherit;font-weight:600;padding:.6rem 1.2rem;border:0;border-radius:6px;background:#0b1e2d;color:#fff;cursor:pointer}
 button:hover{background:#34475a}
 .quiet{border:1px solid #cbc4b5;background:#fff;color:#0b1e2d}
@@ -49,12 +51,14 @@ pre{margin:.5rem 0 1rem;padding:.8rem 1rem;white-space:pre-wrap}${BREAKS[lang] ?
 const COMPOUNDS = '\nmain{hyphens:auto;hyphenate-limit-chars:12 4 4}code,pre,dd,a,strong,button,.err{hyphens:manual}';
 const BREAKS: Record<string, string> = { de: COMPOUNDS, nb: COMPOUNDS, ja: '\nmain{line-break:strict}h1,legend,button{word-break:auto-phrase}' };
 
+/** The languages that the browser names, the best first. */
+export const acceptedLanguages = (c: Context): string[] => (c.req.header('accept-language') ?? '').split(',').map((x) => { const [tag, q] = x.trim().split(/\s*;\s*q=/); return { tag: tag!, q: q === undefined ? 1 : Number(q) || 0 }; }).filter((x) => x.q > 0).sort((a, b) => b.q - a.q).map((x) => x.tag);
 /**
  * The language of such a page: the one that the link asks for (`wish`), else the first of the browser's that Keelzen speaks. A browser
  * names a language again without its place, "zh-TW,zh": that is no wish for the simplified characters which "zh" alone stands for.
  */
 export function pageLocale(c: Context, wish?: string): string {
-  const accepted = (c.req.header('accept-language') ?? '').split(',').map((x) => { const [tag, q] = x.trim().split(/\s*;\s*q=/); return { tag: tag!, q: q === undefined ? 1 : Number(q) || 0 }; }).filter((x) => x.q > 0).sort((a, b) => b.q - a.q).map((x) => x.tag);
+  const accepted = acceptedLanguages(c);
   const traditional = accepted.some(isTraditional);
   for (const tag of [...(wish ?? '').split(' '), ...accepted.filter((x) => !(traditional && x.toLowerCase() === 'zh'))]) {
     const id = uiLocale(tag);

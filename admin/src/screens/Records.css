@@ -1,18 +1,19 @@
-/* A list as a sheet: every cell is a field. On a phone name and price stay in one line, the rest is in the dialog of the entry. So are the columns
-   that have no room: .r0 is the one that always stays, the price, and of .r1 to .r3 the last gives way first. */
+/* A list as a sheet: every cell is a field. On a phone name and price stay in one line, whose menu switches the entry off; the rest is in the dialog of
+   the entry. So are the columns that have no room: .r0 is the one that always stays, the price, and of .r1 to .r3 the last gives way first. */
 .sheet-t th{padding-inline:14px;white-space:normal}.sheet-t th.c-text{overflow-wrap:anywhere}.sheet-t td{padding:3px 4px}
 .c-title{min-width:140px;width:30%}tr:not(:has(.c-text)) .c-title{width:auto}.c-title .cell{font-weight:600}.c-text{min-width:120px}.c-money{width:150px}.c-money.r0{min-width:150px}.c-number{width:96px}.c-on,.c-more,.c-pic{width:1px}.c-number,.c-number .cell{text-align:end}th.c-money{text-align:end}.c-number,.c-money{font-variant-numeric:tabular-nums}.off .cell{color:var(--muted)}
 .priced{display:grid;grid-template-columns:minmax(auto,1fr) 90px;align-items:center;gap:8px}.was{text-align:end;white-space:nowrap}.money{justify-content:flex-end;gap:2px;font-weight:600;cursor:text}.money.after{flex-direction:row-reverse;justify-content:flex-start}.money i{font-style:normal;color:var(--muted);font-weight:400}.money input{width:6ch;text-align:end}
 @supports (field-sizing:content){.money input{width:auto;min-width:2ch;field-sizing:content}}
 .sheet-t .date{gap:0}.sheet-t .date small{padding:0 10px 6px}
-.sheet-t .moved .cell{background-color:var(--keel-soft);border-color:color-mix(in srgb,var(--keel) 35%,transparent)}
-.sheet-t .cell:is([aria-invalid=true],:has([aria-invalid=true])){border-color:var(--bad);background-color:var(--bad-soft,var(--surface))}.c-title .not-live{margin:0 0 6px 10px}
+.sheet-t .cell:is([aria-invalid=true],:has([aria-invalid=true])){border-color:var(--bad);background-color:var(--bad-soft,var(--surface))}.c-title :is(.tag,.not-live){margin:0 0 6px 10px}
 .many{display:grid;gap:10px;padding:10px;width:290px;max-width:calc(100vw - 48px)}.many .inp{width:90px}
 @container room (max-width:880px){.sheet-t .r3{display:none}}@container room (max-width:740px){.sheet-t .r2{display:none}}
 @container room (max-width:610px){.sheet-t:has(.c-pic) .r1{display:none}}@container room (max-width:550px){.sheet-t .r1{display:none}}
-.rec-on{padding-block:12px;border-block:1px solid var(--line)}details>.grid{margin-top:14px}
+.sheet-t tr:has(+.elsewhere-r) td{border-bottom:0}.sheet-t .elsewhere-r td{padding:0 14px 8px}.elsewhere-r .elsewhere{justify-content:flex-end}
+.rec-on{display:grid;gap:6px;padding-block:12px;border-block:1px solid var(--line)}details>.grid{margin-top:14px}
 @media (max-width:760px){
   .sheet-t thead{display:none}.sheet-t,.sheet-t tbody{display:block}.sheet-t tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:0 4px;padding:6px 4px 6px 6px;border-bottom:1px solid var(--line)}.sheet-t tr:last-child{border:0}.sheet-t td{display:none;padding:0;border:0;width:auto}
   .sheet-t :is(.c-title,.c-money.r0,.c-pic,.c-more){display:block;min-width:0;grid-row:1}.sheet-t .c-pic{grid-column:1}.sheet-t .c-title{grid-column:2}.sheet-t .c-money{grid-column:3}.sheet-t .c-more{grid-column:4}
+  .sheet-t tr:has(+.elsewhere-r){padding-bottom:0;border:0}.sheet-t .elsewhere-r td{display:block;grid-column:1/-1;padding:0 8px 4px}.elsewhere-r .elsewhere{justify-content:flex-start}
   .sheet-t .cell{min-height:46px;font-size:16px;padding-inline:8px}.sheet-t textarea.cell{padding-block:11px}.c-money .cell{border-color:var(--line-2);background-color:var(--surface)}.priced{grid-template-columns:auto 92px}
 }

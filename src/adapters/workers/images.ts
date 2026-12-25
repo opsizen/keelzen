@@ -8,6 +8,7 @@ const streamOf = (body: Uint8Array) => new Response(body as unknown as BodyInit)
 
 export class BindingImages implements Images {
   readonly canTransform = true;
+  readonly counted = true;
   constructor(private readonly binding: ImagesBinding, private readonly log: NonNullable<Ports['log']>) {}
 
   async probe(body: Uint8Array): Promise<ImageInfo | null> {

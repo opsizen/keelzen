@@ -13,34 +13,37 @@ import { VERSION, type Platform } from '../core/platform.js';
 import { PREVIEWS, loadPublished, previewData, type Preview } from '../core/publish.js';
 import { acceptLead, legacyWire } from '../core/leads.js';
 import { parseLeadBody } from '../core/lead-body.js';
-import { forVisitors, pageSent, visitorLocale, WIRE } from '../core/forms.js';
+import { forVisitors, pageSent, validTimeZone, visitorLocale, WIRE } from '../core/forms.js';
 import { isFontFile } from '../core/fonts.js';
-import { fileQuery, sniff, uploadLimits } from '../core/media.js';
+import { fileQuery, isMediaAddress, sniff, uploadLimits, variantWidths } from '../core/media.js';
 import { sendOriginal } from '../core/originals.js';
-import { ensureVariant } from '../core/variants.js';
+import type { Size } from '../core/variants.js';
 import { rangeOf } from './range.js';
 import { hashPassword, passwordProblem } from '../core/password.js';
-import { sha256Hex } from '../core/sha256.js';
-import { escAttr, escHtml, htmlPattern, tryDecode } from '../core/util.js';
+import { sha256Bytes, sha256Hex } from '../core/sha256.js';
+import { base64Encode, escAttr, escHtml, htmlPattern, tryDecode } from '../core/util.js';
 import { handleMcp, inputJsonSchema } from '../mcp/server.js';
 import { mountOAuth, type Helpers } from './oauth.js';
 import { mountPeople, passwordError } from './people.js';
+import { mountSearch } from './search.js';
 import { PREVIEW_SANDBOX, mountSiteFiles } from './site-files.js';
 import { TOPICS, skillMd, topicMd } from '../mcp/skill.js';
 import { EXAMPLES } from '../core/starter.js';
 import { renderPath, urlTableOf } from '../render/page.js';
-import { previewMedia } from '../render/preview-media.js';
+import { frameAlone, previewMedia } from '../render/preview-media.js';
 import { llmsTxt, robotsTxt, sitemapXml } from '../render/seo.js';
-import { LEGACY_SITE_JS_PATH, SITE_JS, SITE_JS_PATH } from '../render/assets.js';
+import { LEGACY_SITE_JS_PATH, PLATFORM_JS } from '../render/assets.js';
 import { canonicalOrigin, primaryRedirect } from '../core/origin.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
 import type { MediaItem } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
-import { pageLocale, platformPage, unpublishedPage } from './platform-page.js';
+import { acceptedLanguages, pageLocale, platformPage, unpublishedPage } from './platform-page.js';
 import { t } from '../i18n/access.js';
-import { textLocale } from '../i18n/index.js';
+import { langTag, languageName, textLocale, uiLocale } from '../i18n/index.js';
+import { LANGUAGES, isLanguage, languageFor } from '../i18n/offered.js';
 import type { Site } from '../core/site.js';
+import { serverUse, shortAddress, withQuery } from '../core/urls.js';
 
 export interface AppOptions {
   /** Client IP for rate limits (the adapter knows the socket and trusted proxies). */
@@ -48,8 +51,8 @@ export interface AppOptions {
 }
 
 /** Previews: like public pages, but with an origin of their own, away from the admin's; and a look at the draft is no visit, so no
- * analytics. Safari does not take the server for 'self' on such a page, so the address that forms send to is named. */
-const previewCsp = (origin: string) => `${pageCsp()}; connect-src 'self' ${origin}/_kz/lead; frame-ancestors 'self'; ${PREVIEW_SANDBOX}`;
+ * analytics. Safari does not take the server for 'self' on such a page, so the addresses of forms and of the search are named. */
+const previewCsp = (origin: string) => `${pageCsp()}; connect-src 'self' ${origin}/_kz/lead ${origin}/_kz/search/; frame-ancestors 'self'; ${PREVIEW_SANDBOX}`;
 const STRICT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 /** Admin UI: own scripts and styles only (constructed stylesheets are allowed by CSP), API on the same origin, preview frames. */
 const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -118,6 +121,9 @@ function requestOrigin(c: Context): string {
   return `${proto === 'https' ? 'https' : 'http'}://${host}`;
 }
 
+/** What goes along behind the "?" when an address leads on, as it was sent. */
+const queryOf = (c: Context, along: (part: string) => boolean): string => new URL(c.req.url).search.slice(1).split('&').filter(along).join('&');
+
 export function createApp(platform: Platform, opts: AppOptions = {}) {
   const app = new Hono();
   const publicCsp = `${pageCsp(platform.opts.analytics)}; frame-ancestors 'self'`;
@@ -153,8 +159,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   });
 
   // ---- platform assets ----
-  app.get(SITE_JS_PATH, (c) => c.body(SITE_JS, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': IMMUTABLE }));
-  app.get(LEGACY_SITE_JS_PATH, (c) => c.body(SITE_JS, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' }));
+  for (const [path, js] of Object.entries(PLATFORM_JS)) app.get(path, (c) => c.body(js, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': path === LEGACY_SITE_JS_PATH ? 'public, max-age=3600' : IMMUTABLE }));
   app.get('/_kz/fonts/:file', async (c) => {
     const file = c.req.param('file');
     if (!isFontFile(file)) return c.notFound();
@@ -206,7 +211,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       return c.redirect(`${safeBack(r.page)}#kz-sent-${encodeURIComponent(r.form)}`, 303);
     } catch (e) {
       if (!(e instanceof KzError)) throw e;
-      const status = e.code === 'rate_limited' ? 429 : 400;
+      const status = e.code === 'rate_limited' ? 429 : e.code === 'internal' ? 500 : 400;
       if (wantsJson) return c.json({ ok: false, error: e.toJSON() }, status);
       const items = Object.values(e.fields ?? {});
       const list = items.length > 1 ? `<ul>${items.map((m) => `<li>${escHtml(m)}</li>`).join('')}</ul>` : '';
@@ -327,9 +332,12 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const res = renderPath(shown, path, { origin: domainOrigin(slug, c, shown.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
     if (res.type === 'redirect') return previewRedirect(c, previewUrl(c, slug, res.location), res.status);
     if (res.type === 'file') return c.body(res.body, res.status, { ...headers, 'content-type': res.contentType });
-    // The tickets for its files and forms end with what opened this page: the token or the session.
+    // ?frame=2: the second frame of the page by itself. No script can run beside it, so that page needs no sandbox, and the other website works as on the published page.
+    const nr = Number(c.req.query('frame')), alone = nr ? frameAlone(res.html, nr) : undefined;
+    if (alone) return c.html(alone, 200, { ...headers, 'content-security-policy': `${STRICT_CSP}; frame-src https:`, 'referrer-policy': SECURITY_HEADERS['referrer-policy'] });
+    // The tickets for its files, forms and search end with what opened this page: the token or the session.
     const ticket = (use: TicketUse) => platform.instance.previewTicket(actor.session ?? actor.id, slug, PREVIEW_TTL_MS, use)?.value;
-    return c.html(previewMedia(res.html, shown, { site: slug === siteOf(c) ? undefined : slug, ticket: ticket('files'), forms: ticket('forms') }), res.status, headers);
+    return c.html(previewMedia(res.html, shown, { site: slug === siteOf(c) ? undefined : slug, ticket: ticket('files'), forms: ticket('forms'), search: ticket('search'), as: previewAs(c), alone: c.req.header('sec-fetch-dest') === 'iframe' ? undefined : `${previewUrl(c, slug, path)}&frame=` }), res.status, headers);
   });
 
   // ---- admin UI (static build; hash routing, so only files and index.html are served) ----
@@ -356,8 +364,9 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   });
 
   // ---- first-run setup ----
-  const setupHeaders = { 'content-security-policy': STRICT_CSP, 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' };
+  const setupHeaders = { 'content-security-policy': `${STRICT_CSP}; script-src 'sha256-${base64Encode(sha256Bytes(ZONE_JS))}'`, 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' };
   const oneSite = platform.ports.registry.maxSites === 1;
+  const askSetup = (c: Context, L: string, status: 200 | 400 | 403, typed: Typed, error?: string) => c.html(setupPage(L, { oneSite, browser: languageFor(acceptedLanguages(c)), typed, error }), status, setupHeaders);
   /** Without a key a stranger could take the installation, so nobody can set it up then. How to get one on this runtime, with its commands, is in English. */
   const setupRefused = (L: string) => (platform.opts.setupKey ? undefined : platform.opts.setupRefused ? setupRefusedPage('en', platform.opts.setupRefused) : setupRefusedPage(L, t(L, 'setup.no_key')));
   // ?key= fills in the setup key, so the address printed at start is all a newcomer needs.
@@ -366,7 +375,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const L = pageLocale(c);
     const refused = setupRefused(L);
     if (refused) return c.html(refused, 403, setupHeaders);
-    return c.html(setupPage(L, { oneSite, typed: { key: c.req.query('key') } }), 200, setupHeaders);
+    return askSetup(c, L, 200, { key: c.req.query('key') });
   });
   app.post('/_kz/setup', async (c) => {
     if (!platform.setupOpen) return jsonError(c, 409, 'setup_done', 'This instance is already set up.', 'Use an admin token with site.create.');
@@ -374,10 +383,11 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const refused = setupRefused(L);
     if (refused) return c.html(refused, 403, setupHeaders);
     const form = Object.fromEntries(new URLSearchParams(await readLimited(c.req.raw, 8192)));
-    if (form.key !== platform.opts.setupKey) return c.html(setupPage(L, { oneSite, typed: { ...form, key: undefined }, error: t(L, form.key ? 'setup.err.key_wrong' : 'setup.err.key_missing') }), 403, setupHeaders);
+    if (form.key !== platform.opts.setupKey) return askSetup(c, L, 403, { ...form, key: undefined }, t(L, form.key ? 'setup.err.key_wrong' : 'setup.err.key_missing'));
     const name = (form.name ?? '').trim().slice(0, 120);
     const slug = (form.slug ?? '').trim().toLowerCase();
     try {
+      if (!name) throw new KzError('field_required', 'The website has no name.', 'Fill in "name".', 'name');
       const me = { name: (form.person ?? '').trim(), email: (form.email ?? '').trim(), password: form.password ?? '' };
       const wanted = !!(me.name || me.email || me.password);
       let password: string | undefined;
@@ -393,7 +403,11 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       const person = password ? platform.people.add({ ...me, role: 'admin', site: null, password }) : undefined;
       let site: Site;
       try {
-        site = createSite(platform, 'setup', { slug, name, domains: form.domain ? [form.domain] : [] });
+        if (form.locale && !isLanguage(form.locale)) throw new KzError('invalid_locales', `"${form.locale}" is no language tag.`, 'Send one like "en", "vi" or "es-MX".', 'locale');
+        const timezone = form.timezone && validTimeZone(form.timezone) ? form.timezone : undefined;
+        site = createSite(platform, 'setup', { slug, name, domains: form.domain ? [form.domain] : [], ...(form.locale ? { locales: [form.locale] } : {}), timezone });
+        // Nobody has chosen it: what knows better may set another one (commands/import.ts).
+        if (timezone) site.setMeta('timezone_of_browser', timezone);
       } catch (e) {
         if (person) platform.people.forget(person.id);
         throw e;
@@ -403,7 +417,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       if (person) people.start(c, person, false);
       return c.html(setupDone(L, requestOrigin(c), site, token, person?.email), 200, { 'content-security-policy': STRICT_CSP, 'cache-control': 'no-store' });
     } catch (e) {
-      if (e instanceof KzError) return c.html(setupPage(L, { oneSite, typed: form, error: setupError(L, e) }), 400, setupHeaders);
+      if (e instanceof KzError) return askSetup(c, L, 400, form, setupError(L, e));
       throw e;
     }
   });
@@ -423,15 +437,16 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     return platform.instance.hasSite(named) && seesDraft(c, named) ? { slug: named, guest: true } : undefined;
   };
   mountSiteFiles(app, platform, { from: mediaSite, seesDraft, headers: SECURITY_HEADERS, immutable: IMMUTABLE });
+  mountSearch(app, platform, { siteOf, previewAs, headers: SECURITY_HEADERS, immutable: IMMUTABLE });
   // An address without a file can be that of an old one, with a redirect: files go first, like pages do. The answer is kept by no cache
   // either (noMedia). Not for ?site=: the target is an address of the site of the host.
   app.get('/media/*', async (c, next) => {
     await next();
     const slug = siteOf(c);
-    if (c.res.status !== 404 || !slug || (c.req.query('site') ?? slug) !== slug) return;
+    if (c.res.status !== 404 || !slug || !isMediaAddress(c.req.path) || (c.req.query('site') ?? slug) !== slug) return;
     const live = loadPublished(platform.site(slug));
-    const r = live && urlTableOf(live).redirectOf(c.req.path);
-    if (r) c.res = c.redirect(r.to, r.code as any);
+    const hop = live && urlTableOf(live).redirectOf(c.req.path);
+    if (hop) c.res = hop.to === undefined ? sitePage(c, slug, live) : c.redirect(withQuery(hop.to, queryOf(c, (x) => !/^(?:v|site|ticket)=/.test(x))), hop.code as any);
   });
   app.get('/media/_v/:sha/:file', async (c) => {
     const m = /^(\d{2,4})\.(avif|webp)$/.exec(c.req.param('file'));
@@ -445,14 +460,20 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const live = [...(loadPublished(site)?.media.values() ?? [])].find(named);
     const item = live ?? (seesDraft(c, slug) ? site.mediaList().find(named) : undefined);
     const w = Number(m[1]);
-    if (!item || !(item.width && (w === item.width || (w < item.width && [480, 800, 1200, 1600, 2000].includes(w))))) return noMedia(c);
-    const body = await ensureVariant(platform, slug, item, w, m[2] as 'avif' | 'webp');
-    const original = `/media/${item.path}?v=${sha}`;
-    if (!body) return c.redirect(fileQuery(original, { site: guest ? slug : undefined, ticket: c.req.query('ticket') }), 302);
+    if (!item || !variantWidths(item).includes(w)) return noMedia(c);
+    const size: Size = { site, item, width: w, fmt: m[2] as 'avif' | 'webp' };
+    const body = await platform.sizes.stored(size);
+    if (!body) {
+      // Nobody waits until it is made. No cache keeps the way to what stands in for it: the size is there soon.
+      platform.sizes.ask(size);
+      c.header('cache-control', 'no-store');
+      return c.redirect(fileQuery(await platform.sizes.standIn(size), { site: guest ? slug : undefined, ticket: c.req.query('ticket') }), 302);
+    }
     // Cloudflare Images answers with WebP or JPEG when a picture is too big for AVIF: name what the bytes are.
     return c.body(body as unknown as ArrayBuffer, 200, { 'content-type': sniff(body) ?? `image/${m[2]}`, 'cache-control': live && !guest ? IMMUTABLE : 'no-store', ...SECURITY_HEADERS });
   });
-  app.get('/media/*', async (c) => {
+  app.get('/media/*', async (c, next) => {
+    if (!isMediaAddress(c.req.path)) return next(); // a page, like that of an article called "media"
     const path = tryDecode(c.req.path.slice('/media/'.length));
     if (path === undefined) return c.notFound();
     const from = mediaSite(c);
@@ -518,6 +539,41 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   app.get('/robots.txt', publicFile('robots'));
   app.get('/llms.txt', publicFile('llms'));
 
+  /** The published page at the address of the request, where that address leads, or the page of the site that says that nothing is there. */
+  const sitePage = (c: Context, slug: string, live: SiteData): Response => {
+    const url = new URL(c.req.url);
+    const sent = url.searchParams.get('sent') ?? undefined;
+    const asked = urlTableOf(live).shortIn(c.req.path + url.search) ?? c.req.path;
+    // The page names its origin (canonical link, og:url, JSON-LD), and without a domain that is what the client sent as Host.
+    const origin = domainOrigin(slug, c, live.settings);
+    // The footer names the current year.
+    const key = `${slug}:${live.snapshotId}:${live.scriptsFrom ?? ''}:${platform.now().getUTCFullYear()}:${origin}:${asked}`;
+    const cached = sent ? undefined : platform.pageCache.get(key);
+    let out = cached;
+    if (!out) {
+      const res = renderPath(live, asked, { origin, canTransform: platform.ports.images.canTransform, now: platform.now(), sent });
+      if (res.type === 'redirect') out = { status: res.status, body: '', type: 'redirect', headers: { location: res.location } };
+      else {
+        const [body, type] = res.type === 'file' ? [res.body, res.contentType] : [res.html, 'text/html; charset=utf-8'];
+        out = { status: res.status, body, type, headers: { etag: `"${live.snapshotId}-${sha256Hex(body).slice(0, 16)}"` } };
+      }
+      if (!sent) platform.pageCache.set(key, out, ['site:' + slug], out.body.length + 200);
+    }
+    // Another name of the site sends people to its main one, in the same step to where the address leads there; the addresses of the server answer under each.
+    const main = (serverUse(c.req.path) ? undefined : primaryRedirect(platform, slug, live.settings, c.req.header('host'))) ?? '';
+    if (main && out.type !== 'redirect') out = { status: 301, body: '', type: 'redirect', headers: { location: url.pathname } };
+    if (out.type === 'redirect') {
+      const to = withQuery(out.headers!.location!, queryOf(c, (x) => shortAddress(`${c.req.path}?${x}`) !== asked));
+      // Asked again each time, like the pages: a browser that kept it would go in a circle after the owner has changed the setting or the redirect.
+      c.header('cache-control', 'public, max-age=0, must-revalidate');
+      return c.redirect(to.startsWith('/') ? main + to : to, out.status as any);
+    }
+    const etag = out.headers?.etag;
+    const headers = { 'content-type': out.type, 'cache-control': sent ? 'no-store' : 'public, max-age=0, must-revalidate', 'content-security-policy': publicCsp, ...SECURITY_HEADERS, ...(etag && !sent ? { etag } : {}) };
+    if (etag && !sent && c.req.header('if-none-match') === etag) return c.body(null, 304, headers);
+    if (c.req.method === 'HEAD') return c.body(null, out.status as any, headers);
+    return c.body(out.body, out.status as any, headers);
+  };
   app.on(['GET', 'HEAD'], '*', (c) => {
     const slug = siteOf(c);
     if (!slug) {
@@ -527,31 +583,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const site: Site = platform.site(slug);
     const live = loadPublished(site);
     if (!live) return c.html(unpublishedPage(site.settings().defaultLocale), 503, { 'retry-after': '300', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'content-security-policy': STRICT_CSP });
-    const url = new URL(c.req.url);
-    const toPrimary = primaryRedirect(platform, slug, live.settings, c.req.header('host'), url.pathname + url.search);
-    if (toPrimary) return c.redirect(toPrimary, 301);
-    const sent = url.searchParams.get('sent') ?? undefined;
-    // The page names its origin (canonical link, og:url, JSON-LD), and without a domain that is what the client sent as Host.
-    const origin = domainOrigin(slug, c, live.settings);
-    // The footer names the current year.
-    const key = `${slug}:${live.snapshotId}:${live.scriptsFrom ?? ''}:${platform.now().getUTCFullYear()}:${origin}:${c.req.path}`;
-    const cached = sent ? undefined : platform.pageCache.get(key);
-    let out = cached;
-    if (!out) {
-      const res = renderPath(live, c.req.path, { origin, canTransform: platform.ports.images.canTransform, now: platform.now(), sent });
-      if (res.type === 'redirect') out = { status: res.status, body: '', type: 'redirect', headers: { location: res.location } };
-      else {
-        const [body, type] = res.type === 'file' ? [res.body, res.contentType] : [res.html, 'text/html; charset=utf-8'];
-        out = { status: res.status, body, type, headers: { etag: `"${live.snapshotId}-${sha256Hex(body).slice(0, 16)}"` } };
-      }
-      if (!sent) platform.pageCache.set(key, out, ['site:' + slug], out.body.length + 200);
-    }
-    if (out.type === 'redirect') return c.redirect(out.headers!.location!, out.status as any);
-    const etag = out.headers?.etag;
-    const headers = { 'content-type': out.type, 'cache-control': sent ? 'no-store' : 'public, max-age=0, must-revalidate', 'content-security-policy': publicCsp, ...SECURITY_HEADERS, ...(etag && !sent ? { etag } : {}) };
-    if (etag && !sent && c.req.header('if-none-match') === etag) return c.body(null, 304, headers);
-    if (c.req.method === 'HEAD') return c.body(null, out.status as any, headers);
-    return c.body(out.body, out.status as any, headers);
+    return sitePage(c, slug, live);
   });
 
   app.onError((err, c) => {
@@ -563,6 +595,10 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   return app;
 }
 
+/** The time zone of the browser. Without JavaScript the site begins with UTC. */
+const ZONE_JS = "try{document.forms[0].elements.timezone.value=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch{}";
+/** The name of a language on a page in `L`, as the start of a line. */
+const nameOf = (id: string, L: string) => { const name = languageName(id, langTag(L)); return name.charAt(0).toLocaleUpperCase(L) + name.slice(1); };
 /** What a refusal says on the setup page: the words for it there, else those of the server. */
 function setupError(L: string, e: KzError): string {
   const key = `setup.err.${e.code}`, words = t(L, key);
@@ -573,13 +609,17 @@ function setupRefusedPage(L: string, why: string): string {
   return platformPage(t(L, 'setup.title'), `<h1>${escHtml(t(L, 'setup.no_key.title'))}</h1><p>${escHtml(why)}</p>`, L);
 }
 
-/** `typed`: what the fields hold, so that an error does not cost what was written. */
-function setupPage(L: string, { oneSite, typed, error }: { oneSite: boolean; typed: Partial<Record<'name' | 'slug' | 'domain' | 'person' | 'email' | 'key', string>>; error?: string }): string {
+/** What the fields hold, so that an error does not cost what was written. */
+type Typed = Partial<Record<'name' | 'locale' | 'slug' | 'domain' | 'person' | 'email' | 'key', string>>;
+/** `browser`: the language of the browser, which is the one of the website until somebody chooses another one. */
+function setupPage(L: string, { oneSite, browser, typed, error }: { oneSite: boolean; browser: string; typed: Typed; error?: string }): string {
+  const locale = typed.locale || browser, offered = [...new Set([...LANGUAGES, browser, ...(isLanguage(locale) ? [locale] : [])])].map((id) => ({ id, name: nameOf(id, L) })).sort((a, b) => a.name.localeCompare(b.name, L));
   const value = (field: keyof typeof typed) => (typed[field] ? ` value="${escAttr(typed[field])}"` : '');
   const say = (key: string) => escHtml(t(L, key));
   return platformPage(t(L, 'setup.title'), `<h1>${say('setup.title')}</h1><p>${say(oneSite ? 'setup.one_site' : 'setup.first_site')}</p>${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}
 <form method="post" action="/_kz/setup">
 <label>${say('setup.name')}<input name="name" required maxlength="120" placeholder="${EXAMPLES.bakery.name}"${value('name')}></label>
+<label>${say('setup.language')} <small>${say('setup.language_hint')}</small><select name="locale">${offered.map((x) => `<option value="${x.id}"${uiLocale(x.id) ? '' : ' data-en'}${x.id === locale ? ' selected' : ''}>${escHtml(x.name)}</option>`).join('')}</select><small class="en">${say('setup.language_en')}</small></label>
 <label>${say('setup.slug')} <small>${say('setup.slug_hint')}</small><input name="slug" required pattern="${htmlPattern('[A-Za-z0-9][A-Za-z0-9-]{0,47}')}" placeholder="${EXAMPLES.bakery.slug}"${value('slug')}></label>
 <label>${say('setup.domain')} <small>${say('setup.domain_hint')}</small><input name="domain" placeholder="example.com"${value('domain')}></label>
 <fieldset><legend>${say('setup.sign_in')}</legend>
@@ -588,13 +628,15 @@ function setupPage(L: string, { oneSite, typed, error }: { oneSite: boolean; typ
 <label>${say('connect.email')}<input name="email" type="email" maxlength="254" autocomplete="username"${value('email')}></label>
 <label>${say('connect.password')} <small>${say('setup.password_hint')}</small><input name="password" type="password" minlength="12" autocomplete="new-password"></label></fieldset>
 <label>${say('setup.key')} <small>${say('setup.key_hint')}</small><input name="key" type="password" required${value('key')}></label>
-<button type="submit">${say('setup.create')}</button></form>`, L);
+<input type="hidden" name="timezone"><button type="submit">${say('setup.create')}</button></form><script>${ZONE_JS}</script>`, L);
 }
 
 function setupDone(L: string, origin: string, site: Site, token: string, email?: string): string {
   /** `parts`: HTML for the placeholders of the text. */
   const say = (key: string, parts: Record<string, string> = {}) => escHtml(t(L, key)).replace(/\{(\w+)\}/g, (m, k: string) => parts[k] ?? m);
-  return platformPage(t(L, 'setup.done'), `<h1>${say('setup.done.site', { site: escHtml(site.settings().name) })}</h1>
+  const { name, defaultLocale, timezone } = site.settings();
+  return platformPage(t(L, 'setup.done'), `<h1>${say('setup.done.site', { site: escHtml(name) })}</h1>
+<p>${say('setup.done.language', { language: escHtml(languageName(defaultLocale, langTag(L))), zone: escHtml(timezone) })}</p>
 ${email ? `<p>${say('setup.done.signed_in', { email: `<strong>${escHtml(email)}</strong>` })} <a href="/admin/">${say('setup.done.open')}</a></p>
 <p>${say('setup.done.agents')}</p>
 ` : ''}<p><strong>${say('setup.done.token')}</strong></p><pre>${escHtml(token)}</pre>

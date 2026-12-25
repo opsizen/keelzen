@@ -3,7 +3,7 @@
 // SQLite caps a value at 2 MB) and unchanged records are shared between snapshots. Rollback repoints `meta.published`.
 import { sha256Hex } from './sha256.js';
 import { sectionCopy } from './html/ops.js';
-import { freeName, stableJson } from './util.js';
+import { freeName, sameJson, stableJson } from './util.js';
 import { lastRevision, REVISIONS } from './db-schema.js';
 import { fail } from './errors.js';
 import { hasScope, type Actor } from './instance.js';
@@ -11,9 +11,9 @@ import { scriptHash, type SiteScript } from './scripts.js';
 import type { SiteFont } from './site-fonts.js';
 import { SettingsSchema, TokensSchema, type Entry, type FormDef, type ItemType, type MediaItem, type MenuItem, type Page, type Redirect } from './schema.js';
 import { newStep, type ComponentRec, type Site, type SiteData } from './site.js';
-import { refGroups } from './refs.js';
-import { changedSince, checkUndo, different, firstWith, inData, inWords, settle, usesLost, type Target } from './undo.js';
-import { autoRedirects, buildUrlTable, inLoop, routesOf, type Route } from './urls.js';
+import { refGroups, refTargets, uncircled } from './refs.js';
+import { changedSince, checkUndo, different, firstWith, inData, inWords, noteRestore, settle, usesLost, withLanguagesOf, type Target } from './undo.js';
+import { autoRedirects, buildUrlTable, inLoop, isBack, pathIn, readablePath, routesOf, samePlaces, type Route, type UrlTable } from './urls.js';
 import { keyOf, listingIt, useKey, useText, type UsedBy } from './used-on.js';
 import { normalizeFormDef } from './forms.js';
 import { readStored, storedComponent, storedEntry, storedForm, storedHtml, storedSettings, storedTokens } from './stored.js';
@@ -69,14 +69,15 @@ function recordsOf(d: SiteData): Map<string, unknown> {
 
 /** Store the records of the draft; returns their hashes. */
 function storeManifest(site: Site, d: SiteData): Manifest {
+  const types = () => d.types;
   const stored = (key: string, value: any): unknown => {
     switch (key.split(':')[0]) {
       case 'settings': return storedSettings(value);
       case 'tokens': return storedTokens(value, d.fonts);
       case 'form': return storedForm(value, d.settings.business);
-      case 'section': return storedHtml(value);
-      case 'component': return storedComponent(value);
-      case 'entry': return storedEntry(value);
+      case 'section': return storedHtml(value, types);
+      case 'component': return storedComponent(value, types);
+      case 'entry': return storedEntry(value, types);
       case 'type': return site.storedType(key.slice('type:'.length));
       default: return value;
     }
@@ -156,17 +157,25 @@ export function loadPublished(site: Site): SiteData | null {
   return id === null ? null : loadSnapshot(site, id, Number(site.meta(LIVE_SCRIPTS) ?? id));
 }
 
+/** The live view when somebody has loaded it and it is still in memory. */
+export function loadedLive(site: Site): SiteData | undefined {
+  const data = viewCache.get(site)?.data;
+  return data && data.snapshotId === publishedId(site) ? data : undefined;
+}
+
 /** Redirects that a publish of `draft` adds or changes, because pages moved. */
-const movedRedirects = (prev: SiteData | null, draft: SiteData): Redirect[] => autoRedirects(prev ? buildUrlTable(prev) : undefined, buildUrlTable(draft), draft.redirects);
+const movedRedirects = (prev: SiteData | null, draft: SiteData): Redirect[] => (!prev || samePlaces(prev, draft, 'status') ? [] : autoRedirects(buildUrlTable(prev), buildUrlTable(draft), draft.redirects, draft.settings.locales));
 /** The draft with those redirects, without writing them. */
-const withMoved = (prev: SiteData | null, draft: SiteData): SiteData => {
-  const moved = movedRedirects(prev, draft);
-  return moved.length ? { ...draft, redirects: [...new Map([...draft.redirects, ...moved].map((r) => [r.from, r])).values()] } : draft;
-};
+const withMoved = (draft: SiteData, moved: Redirect[]): SiteData => (moved.length ? { ...draft, redirects: [...new Map([...draft.redirects, ...moved].map((r) => [r.from, r])).values()] } : draft);
+/** What a publish now would make of the draft. Whoever judges or shows it takes this: a link to the old address of a moved page leads on. */
+export function nextVersion(site: Site, live = loadPublished(site)): SiteData {
+  const draft = site.loadDraft();
+  return withMoved(draft, movedRedirects(live, draft));
+}
 
 /** The draft as visitors will see it after a publish: without the pages and entries that are drafts, with the redirects of moved pages. */
 export function visitorDraft(site: Site): SiteData {
-  const draft = withMoved(loadPublished(site), site.loadDraft());
+  const draft = nextVersion(site);
   const live = <T extends Page | Entry>(list: T[]) => list.filter((x) => x.status === 'published');
   return { ...draft, pages: live(draft.pages), entries: live(draft.entries) };
 }
@@ -188,6 +197,8 @@ export interface PendingRecord {
   type?: string;
   /** For a section: what shows it, like "page:home" or "entry:first-article"; of several the one that had it first. */
   on?: string;
+  /** Where a redirect leads; not for an address that is gone for good. */
+  to?: string;
   /** Saved after the review that was sent (checkReview). */
   sinceReview?: true;
 }
@@ -202,7 +213,7 @@ function singleRecords(d: SiteData): Map<string, unknown> {
   const m = recordsOf(d);
   m.delete('redirects');
   m.delete('media');
-  for (const r of d.redirects) m.set('redirect:' + r.from, r);
+  for (const r of d.redirects) if (!isBack(r)) m.set('redirect:' + r.from, r);
   for (const f of d.media.values()) m.set('media:' + f.path, f);
   return m;
 }
@@ -221,6 +232,7 @@ function describeRecord(site: Site, key: string, value: unknown, d: SiteData): P
     }
     case 'type': case 'font': return { kind, id, title: (value as ItemType | SiteFont).name };
     case 'menu': { const [name, locale] = id.split(':'); return { kind, id: name!, locale }; }
+    case 'redirect': { const { to } = value as Redirect; return { kind, id, ...(to ? { to } : {}) }; }
     default: return { kind, id };
   }
 }
@@ -233,22 +245,26 @@ function contentOf(key: string, value: unknown): string {
   if (key === 'settings') return bodyOf({ ...(value as SiteData['settings']), notifications: undefined });
   if (key.startsWith('type:')) return bodyOf({ ...(value as ItemType), order: undefined });
   if (!/^(page|entry):/.test(key)) return bodyOf(value);
-  const { updatedAt: _at, ...rest } = value as Page | Entry;
-  return bodyOf(rest);
+  return bodyOf({ ...(value as Page | Entry), updatedAt: undefined, textAt: undefined });
 }
 
+/** The last list of each site, which holds until something is written: the admin asks for it every minute, and a publish looks at it once more. */
+const lists = new WeakMap<Site, { of: string; list: Pending }>();
 /** What publishing now would add to, change on and remove from the live site. Reads only. */
 export function pending(site: Site): Pending {
+  const of = site.db.version(), had = lists.get(site);
+  if (had?.of === of) return had.list;
   // Read before the draft: what another process saves while this one reads counts as saved after the review.
   const last = lastRevision(site.db);
   const liveId = publishedId(site);
   const live = loadPublished(site);
-  const draft = withMoved(live, site.loadDraft());
+  const draft = nextVersion(site, live);
   const now = singleRecords(draft);
   const was = live ? singleRecords(live) : new Map<string, unknown>();
   const out: Pending = { live: liveId, added: [], changed: [], removed: [], review: '' };
   const parts: [string, string | null][] = [];
   for (const [key, value] of now) {
+    if (sameJson(value, was.get(key))) continue; // nearly all of them
     const content = contentOf(key, value);
     if (was.has(key) && content === contentOf(key, was.get(key))) continue;
     out[was.has(key) ? 'changed' : 'added'].push(describeRecord(site, key, value, draft));
@@ -261,6 +277,7 @@ export function pending(site: Site): Pending {
   }
   parts.sort(([a], [b]) => (a < b ? -1 : 1));
   out.review = `${last}-${sha256Hex(JSON.stringify([out.live, parts])).slice(0, 16)}`;
+  lists.set(site, { of, list: out });
   return out;
 }
 
@@ -345,8 +362,8 @@ export function publish(site: Site, by: string, message: string, guard: PublishG
     if (guard.reviewed) checkReviewed(site, guard.reviewed);
     const prev = loadPublished(site);
     let draft = site.loadDraft();
-    guard.check?.(draft);
     const added = movedRedirects(prev, draft);
+    guard.check?.(withMoved(draft, added));
     if (added.length) {
       // Nobody's step: an undo after a publish takes back the last edit, not these.
       site.marked(newStep(), () => { for (const r of added) site.putRedirect(by, r); });
@@ -400,10 +417,10 @@ export function snapshots(site: Site, limit: number, before = Number.MAX_SAFE_IN
 }
 
 /**
- * A record that a restore kept or removed. `slug`: a kept draft that had to give its address to a page or entry of the snapshot.
- * `parent`: a kept draft that is a top-level page now, because its parent is gone or is below it in the snapshot.
+ * A record that a restore kept or removed. `slug`, `path`: a kept draft that had to give its address to a page or entry of the snapshot, `path`
+ * when it was one of its own. `parent`: a kept draft that is a top-level page or category now, because its parent is gone or is below it in the snapshot.
  */
-export interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; parent?: { was: string; title?: string } }
+export interface RestoredRecord extends PendingRecord { slug?: { was: string; now: string }; path?: { was: string; now: string | null }; parent?: { was: string; title?: string } }
 /** `locales`: languages that stay on for the kept drafts written in them, although the snapshot does not have them. */
 export interface Restored extends ScriptsAnswer { kept: RestoredRecord[]; removed: RestoredRecord[]; locales?: string[] }
 
@@ -434,12 +451,13 @@ function referred(back: Entry[], drafts: Entry[], now: Entry[], types: Map<strin
  * Replace the draft with the content of a snapshot. Pages and entries that have status draft now stay, with what they show and
  * the languages they are written in: a snapshot never holds drafts, so it can neither say that they are gone nor bring their
  * text back. Entries that a ref field needs stay as well when the snapshot does not have them, like the category of a draft
- * article. Media files, fonts, sections and the notification settings stay too, and the scripts unless an admin restores (ScriptsAnswer).
+ * article. Media files, fonts, sections and the notification settings stay too, the scripts unless an admin restores (ScriptsAnswer), and
+ * the automatic redirects to what the snapshot has: somebody may know an address from since. When it has other languages, what stays goes along.
  */
 export function restoreDraft(site: Site, by: Actor, id: number): Restored {
   const snapshot = loadSnapshot(site, id);
   return site.db.transaction(() => {
-    const now = site.loadDraft();
+    const there = site.loadDraft(), now = withLanguagesOf(site, snapshot.settings).is;
     const draftsOf = <T extends Page | Entry>(list: T[]) => list.filter((x) => x.status === 'draft');
     const pages = draftsOf(now.pages), entries = draftsOf(now.entries);
     // What comes back: the snapshot without the pages and entries that are drafts now, and without the sections that only those show.
@@ -465,6 +483,7 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
     const shows = (html: string) => {
       for (const [, tag, name] of html.matchAll(/<kz-(component|form)\b[^>]*?\sname="([^"]+)"/g)) keep(tag as 'component' | 'form', name);
       for (const [, type] of html.matchAll(/<kz-slot\b[^>]*?\sof="([^"]+)"/g)) keep('type', type);
+      for (const [, card] of html.matchAll(/<kz-slot\b[^>]*?\scard="([^"]+)"/g)) keep('component', card);
     };
     // And the ones that ref fields of the snapshot point to, when it was published without them.
     for (const t of d.types.values()) for (const f of t.fields) keep('type', f.to);
@@ -511,40 +530,57 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
     const entryAt = (e: Entry) => `${e.type}|${e.locale}|${e.slug}`;
     const backPages = [...still, ...place('page', d.pages.filter(moved).map(toTop), still, pageAt)];
     let keptPages = place('page', pages.map((p) => toTop(withCopies(p))), backPages, pageAt);
-    let keptEntries = place('entry', entries.map(withCopies), d.entries, entryAt);
+    const types = new Map([...d.types, ...[...extra.values()].flatMap((t): [string, ItemType][] => (t.entity === 'type' ? [[t.id, t.value as ItemType]] : []))]);
+    // The same for categories below others.
+    const linked = uncircled({ types, entries: [...entries.map(withCopies), ...d.entries] });
+    const backEntries = linked.slice(entries.length);
+    let keptEntries = place('entry', linked.slice(0, entries.length), backEntries, entryAt);
 
     // Notification settings work at once, without a publish, and setting them needs admin (notifications.set): those of now stay.
     // A language that is off gives its pages no address, so those of the kept drafts stay on.
-    const locales = [...new Set([...pages, ...entries].map((x) => x.locale))].filter((L) => now.settings.locales.includes(L) && !d.settings.locales.includes(L));
-    const settings = { ...d.settings, locales: [...d.settings.locales, ...locales], notifications: now.settings.notifications };
+    const locales = [...new Set([...pages, ...entries].map((x) => x.locale))].filter((L) => there.settings.locales.includes(L) && !d.settings.locales.includes(L));
+    const settings = { ...d.settings, locales: [...d.settings.locales, ...locales], notifications: there.settings.notifications };
 
     // And the first right to an address. Different slugs can lead to the same one: "/blog/spring" is an article, or a page below
     // /blog. Each kept draft in turn gets an address that nothing before it has, a page before its subpages, which move with it.
-    const types = new Map([...d.types, ...[...extra.values()].flatMap((t): [string, ItemType][] => (t.entity === 'type' ? [[t.id, t.value as ItemType]] : []))]);
-    const routes = () => routesOf({ settings, types, pages: [...backPages, ...keptPages], entries: [...d.entries, ...keptEntries] }, { drafts: true });
+    const routes = () => routesOf({ settings, types, pages: [...backPages, ...keptPages], entries: [...backEntries, ...keptEntries] }, { drafts: true });
     const routeKey = (r: Pick<Route, 'kind' | 'id'>) => `${r.kind}:${r.id}`;
-    const settled = new Set([...backPages.map((p) => `page:${p.id}`), ...d.entries.map((e) => `entry:${e.id}`)]);
+    const settled = new Set([...backPages.map((p) => `page:${p.id}`), ...backEntries.map((e) => `entry:${e.id}`)]);
     const withSlug = <T extends Page | Entry>(list: T[], id: string, slug: string) => list.map((x) => (x.id === id ? { ...x, slug } : x));
+    const lostPaths = new Map<string, string>();
     let at = routes();
+    const pathOf = (key: string) => at.find((x) => routeKey(x) === key)?.path;
     for (const r of at.filter((x) => !settled.has(routeKey(x))).sort((a, b) => Number(a.kind === 'entry') - Number(b.kind === 'entry') || a.path.length - b.path.length)) {
-      const pathNow = () => at.find((x) => routeKey(x) === routeKey(r))!.path;
       const taken = new Set(at.filter((x) => settled.has(routeKey(x))).map((x) => x.path));
+      const hidden = () => { const path = pathOf(routeKey(r)); return path !== undefined && taken.has(path); };
       settled.add(routeKey(r));
-      if (!taken.has(pathNow())) continue;
+      if (!hidden()) continue;
       const page = r.kind === 'page' ? keptPages.find((p) => p.id === r.id) : undefined;
-      const entry = r.kind === 'entry' ? keptEntries.find((e) => e.id === r.id) : undefined;
+      let entry = r.kind === 'entry' ? keptEntries.find((e) => e.id === r.id) : undefined;
+      // One of its own gives way to the one of the type.
+      if (entry?.path) {
+        lostPaths.set(routeKey(r), entry.path);
+        const { path: _, ...rest } = entry;
+        entry = rest;
+        keptEntries = keptEntries.map((e) => (e.id === r.id ? rest : e));
+        at = routes();
+        if (!hidden()) continue;
+      }
       // Where the address is made of the id alone, another slug does not change it.
       if (entry && !types.get(entry.type)!.url!.includes('{slug}')) continue;
       const was = slugs.get(routeKey(r))?.was ?? (page ?? entry)!.slug;
-      const used = new Set(page ? [...backPages, ...keptPages].map(pageAt) : [...d.entries, ...keptEntries].map(entryAt));
+      const used = new Set(page ? [...backPages, ...keptPages].map(pageAt) : [...backEntries, ...keptEntries].map(entryAt));
       const next = draftName(was || 'home', (slug) => {
         if (used.has(page ? pageAt({ ...page, slug }) : entryAt({ ...entry!, slug }))) return true;
         if (page) keptPages = withSlug(keptPages, r.id, slug); else keptEntries = withSlug(keptEntries, r.id, slug);
         at = routes();
-        return taken.has(pathNow());
+        return hidden();
       });
       slugs.set(routeKey(r), { was, now: next });
     }
+
+    const [before, after] = [now, { ...d, settings, types, pages: [...backPages, ...keptPages], entries: [...backEntries, ...keptEntries] }].map((x) => buildUrlTable(x, { drafts: true })) as [UrlTable, UrlTable];
+    const known = new Set(d.redirects.map((r) => r.from)), since = now.redirects.flatMap((r) => { const to = r.auto && !known.has(r.from) ? pathIn(before, after, readablePath(r.to)) : undefined; return to === undefined ? [] : [{ ...r, to }]; });
 
     const of = (entity: string, list: Iterable<[string, unknown]>): Target[] => [...list].map(([key, value]) => ({ entity, id: key, value }));
     const byId = <T extends { id: string }>(list: T[]) => list.map((x): [string, T] => [x.id, x]);
@@ -556,18 +592,22 @@ export function restoreDraft(site: Site, by: Actor, id: number): Restored {
     ];
     const lasting = (v: SiteData): Target[] => [{ entity: 'settings', id: 'site', value: v.settings }, { entity: 'tokens', id: 'site', value: v.tokens }, ...of('section', v.sections), ...of('media', v.media), ...of('font', v.fonts)];
     const keyOf = (t: Target) => `${t.entity}:${t.id}`;
-    const wanted = [...removable(d, [...backPages, ...keptPages], [...d.entries, ...keptEntries]), ...extra.values()];
+    const wanted = [...removable({ ...d, redirects: [...d.redirects, ...since] }, [...backPages, ...keptPages], [...backEntries, ...keptEntries]), ...extra.values()];
     const names = new Set(wanted.map(keyOf));
-    const have = removable(now, now.pages, now.entries);
+    const have = removable(there, there.pages, there.entries), own = new Set([...keptPages, ...keptEntries].flatMap((x) => x.sections.filter((s) => !d.sections.has(s) && !copies.has(s))));
     const gone = have.filter((t) => !names.has(keyOf(t)));
-    const current = new Map([...have, ...lasting(now)].map((t) => [keyOf(t), t.value]));
+    const current = new Map([...have, ...lasting(there)].map((t) => [keyOf(t), t.value]));
     // Not checked: the drafts have made room above, and a snapshot in which two share an address must still come back. validate names them.
-    site.asOne(() => settle(site, by, [...gone.map((t) => ({ ...t, value: undefined })), ...different([...wanted, ...of('section', copies), ...lasting({ ...d, settings })], (t) => current.get(keyOf(t)))]), { check: false });
-    const topped = new Map(pages.filter(moved).map((p) => [p.id, p.parent!])), titles = new Map([...now.pages, ...d.pages].map((p) => [p.id, p.title]));
+    site.asOne(() => settle(site, by, [...gone.map((t) => ({ ...t, value: undefined })), ...different([...wanted, ...of('section', copies), ...of('section', [...now.sections].filter(([s]) => own.has(s))), ...lasting({ ...d, settings })], (t) => current.get(keyOf(t)))]), { check: false });
+    noteRestore(site, id);
+    const titles = new Map([...now.pages, ...d.pages].map((p) => [p.id, p.title]));
+    const topped = new Map<string, RestoredRecord['parent']>(pages.filter(moved).map((p) => [`page:${p.id}`, { was: p.parent!, title: titles.get(p.parent!) }]));
+    entries.forEach((e, i) => { const [up] = e.fields.parent === linked[i]!.fields.parent ? [] : refTargets(now.entries, e.type, e.fields.parent, e.locale); if (up) topped.set(`entry:${e.id}`, { was: up.id, title: up.title }); });
     const describe = (t: Target): RestoredRecord => ({
       ...describeRecord(site, keyOf(t), t.value, now),
       ...(slugs.has(keyOf(t)) ? { slug: slugs.get(keyOf(t))! } : {}),
-      ...(topped.has(t.id) && t.entity === 'page' ? { parent: { was: topped.get(t.id)!, title: titles.get(topped.get(t.id)!) } } : {}),
+      ...(lostPaths.has(keyOf(t)) ? { path: { was: lostPaths.get(keyOf(t))!, now: pathOf(keyOf(t)) ?? null } } : {}),
+      ...(topped.has(keyOf(t)) ? { parent: topped.get(keyOf(t)) } : {}),
     });
     return {
       kept: [...of('page', byId(keptPages)), ...of('entry', byId(keptEntries)), ...of('section', copies), ...extra.values()].map(describe), removed: gone.map(describe),

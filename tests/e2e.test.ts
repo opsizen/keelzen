@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
+import { emptyFor, twinsIn } from '../src/adapters/node/copy-folder.js';
 import { exportSite } from '../src/export/static.js';
 import { sha256Hex } from '../src/core/sha256.js';
-import { makeEnv, type Env } from './helpers.js';
+import { makeEnv, whenMade, type Env } from './helpers.js';
 
 let env: Env | undefined;
 afterEach(() => { env?.close(); env = undefined; });
@@ -78,7 +81,7 @@ describe('media and images', () => {
     expect(html).toContain('width="1000" height="600"');
     const m = /\/media\/_v\/[a-f0-9]{16}\/800\.webp/.exec(html);
     expect(m).toBeTruthy();
-    const vr = await env.get(m![0]);
+    const vr = await whenMade(() => env!.get(m![0]));
     expect(vr.status).toBe(200);
     expect(vr.headers.get('content-type')).toBe('image/webp');
     const meta = await sharp(Buffer.from(await vr.arrayBuffer())).metadata();
@@ -109,5 +112,22 @@ describe('static export', () => {
     const b = await run();
     for (const f of ['index.html', 'about.html', 'vi.html', '404.html', 'sitemap.xml', 'robots.txt', 'llms.txt', '_redirects', '_kz/site.js']) expect(a.has(f), f).toBe(true);
     expect([...a.entries()]).toEqual([...b.entries()]);
+  });
+
+  it('a disk that takes two names for one when only their capitals differ gets no copy, and the former one stays', async () => {
+    env = await makeEnv();
+    await env.ok('blog.setup');
+    await env.ok('entries.create', { type: 'article', title: 'Old', path: '/Blog/old', fields: { body: '<p>Old</p>' } });
+    await env.ok('publish', { force: true });
+    const dir = path.join(env.dir, 'copy'), written: string[] = [];
+    const copy = (oneForBoth: boolean) => exportSite(env!.platform, 'demo', async (p) => { written.push(p); }, { before: (files) => emptyFor(dir, files, () => oneForBoth) });
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'index.html'), 'the former copy');
+    await expect(copy(true)).rejects.toMatchObject({ code: 'capitals_only', data: { path: '/Blog/old', to: expect.stringMatching(/^\/blog\//) } });
+    expect([written, fs.readdirSync(dir)]).toEqual([[], ['index.html']]);
+    await copy(false);
+    expect(written).toEqual(expect.arrayContaining(['Blog/old.html', 'blog/feed.xml']));
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect([twinsIn(['media/Photo.jpg', 'media/photo.jpg']), twinsIn(['Blog.html', 'blog/a.html', 'blog/a/b.html'])]).toEqual([['media/Photo.jpg', 'media/photo.jpg'], undefined]);
   });
 });

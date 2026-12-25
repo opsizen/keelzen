@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { MAX_BUNDLE_BYTES, workerBundle } from '../src/adapters/node/deploy-cloudflare.js';
 import { inviteMessage } from '../src/core/invite-mail.js';
 import { autoReplyEmail, displayValue, leadEmail } from '../src/core/notify.js';
+import type { FormsFile } from '../src/deploy/cloudflare/shared.js';
 import { handle, resetCaches } from '../src/deploy/cloudflare/worker.js';
 import { t as accessText } from '../src/i18n/access.js';
 import type { FormDef, FormField } from '../src/core/forms.js';
@@ -31,6 +32,19 @@ function problems(en: Dict, texts: Dict): string[] {
     ...Object.entries(texts).filter(([, v]) => typeof v !== 'string' || !v.trim() || v !== v.trim() || /[<>]|&\w+;/.test(v)).map(([k]) => `${k}: empty, with spaces around it, or with HTML`),
   ];
 }
+
+it('a page and an entry say in which languages they are shown', async () => {
+  env = await makeEnv();
+  await env.ok('site.update', { patch: { locales: ['en', 'ja'] } });
+  await env.ok('types.set', { id: 'cut', def: { name: 'Cuts', fields: [] } });
+  await env.ok('entries.create', { type: 'cut', id: 'fringe', title: 'Fringe', status: 'draft' });
+  await env.ok('entries.create', { type: 'cut', id: 'fringe-ja', title: '前髪カット', locale: 'ja', translationOf: 'fringe' });
+  await env.ok('pages.create', { id: 'prices', title: 'Prices', slug: 'prices' });
+  await env.ok('pages.translate', { id: 'prices', locale: 'ja' });
+  await env.ok('pages.update', { id: 'prices', status: 'draft' });
+  const of = async (name: string, id: string) => (await env!.ok(name, { id })).translations.map((x: { locale: string; status: string }) => [x.locale, x.status]);
+  expect([await of('entries.get', 'fringe'), await of('pages.get', 'prices')]).toEqual(Array(2).fill([['en', 'draft'], ['ja', 'published']]));
+});
 
 describe('the files of the languages', () => {
   const root = path.join(import.meta.dirname, '..', 'src', 'i18n');
@@ -188,6 +202,28 @@ describe('a site in one of the languages', () => {
     const r = await e.run('site.update', { patch: { locales: ['zh-Hant'] } });
     expect(JSON.stringify(r.error)).toContain('zh-TW');
   });
+
+  it('from right to left has its pages laid out that way, where phone numbers and the English texts keep their order; pages in the other languages stay as they are', async () => {
+    const e = env = await makeEnv({ locales: ['en', 'ar'], now: () => new Date('2026-12-22T08:00:00Z') });
+    await e.ok('site.update', { patch: { business: { phone: '+97145550100', phoneDisplay: '+971 4 555 0100' } } });
+    await e.ok('forms.create', { id: 'ask', fields: [{ name: 'email', type: 'email', label: 'Email', required: true }] });
+    await e.ok('pages.create', { id: 'reach', slug: 'reach', title: 'Contact' });
+    await e.ok('sections.create', { id: 'reach-us', page: 'reach', html: '<section data-kz-section="reach-us" class="kz-section"><span class="kz-eyebrow">Since 1998</span><h1>Contact</h1><ul class="kz-list-check"><li class="text-right">Every day</li></ul><kz-slot name="contact"></kz-slot><kz-form name="ask"></kz-form></section>' });
+    await e.ok('pages.translate', { id: 'reach', locale: 'ar' });
+    await e.ok('publish');
+    const refused = async (locale: string) => (await (await e.app.request('/_kz/lead', { method: 'POST', headers: { host: 'demo.test', accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ _form: 'ask', _kz_locale: locale }) })).json() as any).error.message;
+    const held = (text: string) => `\u2066${text}\u2069`, name = '\u2068Demo Salon\u2069';
+    const left = ['<html lang="en">', '.kz-list-check li{position:relative;padding-left:1.8rem}', 'letter-spacing:.12em', '>+971 4 555 0100</a>', '© 2026 Demo Salon. All rights reserved.'];
+    const right = ['<html lang="ar" dir="rtl">', '.kz-list-check li{position:relative;padding-right:1.8rem}', 'letter-spacing:0', '><bdi dir="ltr">+971 4 555 0100</bdi></a>', held(`© 2026 ${name}. All rights reserved.`)];
+    for (const [path, has, not] of [['/reach', left, right], ['/ar/reach', right, left]] as const) {
+      const html = await (await e.get(path)).text();
+      expect(has.filter((x) => !html.includes(x)), path).toEqual([]);
+      expect(not.filter((x) => html.includes(x)), path).toEqual([]);
+      expect(html, path).toContain('.text-right{text-align:right}'); // whoever writes a side on the page means it
+      expect(html, path).toContain('>Send</button>');
+    }
+    expect([await refused('en'), await refused('ar')]).toEqual(['Please fill in “Email”.', held('Please fill in “\u2068Email\u2069”.')]);
+  });
 });
 
 it('a text for the same language with another region stands on the button, before one in another language', async () => {
@@ -220,7 +256,7 @@ it('a text in a language that is off is kept and reaches no visitor; one that is
   const reply = () => { const s = e.platform.site('demo').settings(); return autoReplyEmail(e.platform.site('demo').forms().get('ask')! as FormDef, { fields: { email: 'ann@example.com', way: 'tram' }, locale: 'en', page: '/book', createdAt: '2026-12-22T09:00:00+01:00' }, s)!; };
   // As long as the language is on, its text is better than none.
   expect((await read()).match(/Norsk [\p{L}-]+/gu)).toEqual(expect.arrayContaining(['Norsk knapp', 'Norsk bunn', 'Norsk linje', 'Norsk nivå', 'Norsk e-post', 'Norsk keramikk']));
-  await e.ok('site.update', { patch: { locales: ['en', 'de'] } });
+  await e.ok('site.update', { patch: { locales: ['en', 'de'] }, formerLocales: { nb: 'hide' } });
   await e.ok('publish');
   const html = await read();
   expect(html).not.toContain('Norsk');
@@ -233,7 +269,7 @@ it('a text in a language that is off is kept and reaches no visitor; one that is
   await e.ok('site.update', { patch: { locales: ['en', 'nb', 'de'], header: { cta: { label: { de: 'Termin' } } } } });
   await e.ok('publish');
   expect(await (await e.get('/nb')).text()).toContain('>Norsk knapp</a>');
-  await e.ok('site.update', { patch: { locales: ['en', 'de'] } });
+  await e.ok('site.update', { patch: { locales: ['en', 'de'] }, formerLocales: { nb: 'hide' } });
   await e.ok('publish');
   // The bar takes the button of the header when its own has no text here.
   expect((await (await e.get('/book')).text()).match(/<a class="kz-btn primary[^>]*>Termin<\/a>/g)).toHaveLength(2);
@@ -311,10 +347,10 @@ it('an invitation is in the language of the site, its date too, or all of it in 
 
 describe('the Worker of a static site', () => {
   const file = { version: 1 as const, site: { slug: 'demo', name: 'Demo', defaultLocale: 'en', locales: ['en', 'de', 'zh-TW'], timezone: 'Europe/Berlin' }, forms: [{ id: 'contact', fields: [{ name: 'email', type: 'email' as const, label: 'Email', required: true }] }] };
-  const post = async (body: Record<string, string>, over = {}) => {
+  const post = async (body: Record<string, string>, over = {}, forms: FormsFile = file) => {
     resetCaches();
     const db = { prepare: () => ({ bind() { return this; } }), batch: async () => [{ results: [{ n: 1000 }] }, { results: [{ n: 1 }] }], ...over };
-    const r = await handle(new Request('https://demo.test/_kz/lead', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }), { DB: db, ASSETS: {} } as any, { waitUntil: () => undefined }, { forms: file });
+    const r = await handle(new Request('https://demo.test/_kz/lead', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }), { DB: db, ASSETS: {} } as any, { waitUntil: () => undefined }, { forms });
     return r.text();
   };
 
@@ -323,7 +359,10 @@ describe('the Worker of a static site', () => {
     expect(says(await post({ _form: 'contact', _kz_locale: 'de', email: 'nope' }))).toEqual(['de', t('de', 'lead.err.email')]);
     expect(says(await post({ _form: 'gone', _kz_locale: 'de' }))).toEqual(['de', t('de', 'lead.unknown_form')]);
     expect(says(await post({ _form: 'contact', _kz_locale: 'de', email: 'ann@example.com' }))).toEqual(['de', t('de', 'lead.rate_limited')]);
-    expect(says(await post({ _form: 'contact', _kz_locale: 'de', email: 'ann@example.com' }, { batch: async () => { throw new Error('no database'); } }))).toEqual(['de', t('de', 'form.error')]);
+    const failed = async (forms?: FormsFile) => says(await post({ _form: 'contact', _kz_locale: 'de', email: 'ann@example.com' }, { batch: async () => { throw new Error('no database'); } }, forms));
+    expect(await failed()).toEqual(['de', t('de', 'form.error')]);
+    expect(await failed({ ...file, site: { ...file.site, phone: '+49 30 555010' } })).toEqual(['de', t('de', 'form.error_call')]);
+    expect(await failed({ ...file, forms: [{ ...file.forms[0]!, failure: { de: 'Bitte schreiben Sie uns.' } }] })).toEqual(['de', 'Bitte schreiben Sie uns.']);
     expect(says(await post({ _form: 'contact', _kz_locale: 'zh-TW', email: 'nope' }))).toEqual(['en', 'Please enter a valid email address.']);
   });
 

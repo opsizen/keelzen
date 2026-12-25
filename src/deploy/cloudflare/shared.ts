@@ -27,7 +27,7 @@ export const D1_SCHEMA: string[] = [
  */
 export interface FormsFile {
   version: 1;
-  site: { slug: string; name: string; defaultLocale: string; locales: string[]; timezone: string };
+  site: { slug: string; name: string; defaultLocale: string; locales: string[]; timezone: string; phone?: string };
   forms: ResolvedForm[];
 }
 

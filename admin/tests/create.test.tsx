@@ -14,6 +14,7 @@ import type { ItemType } from '../src/screens/shared';
 import { FormModal } from '../src/ui/FormModal';
 import { MediaPicker } from '../src/ui/Pictures';
 import { ConfirmProvider, Field, ToastProvider } from '../src/ui/kit';
+import { stage } from './stage';
 
 vi.mock('../src/ui/BodyEditor', () => ({ default: ({ label }: { label: string }) => <textarea aria-label={label} /> }));
 
@@ -70,6 +71,8 @@ describe('a refusal is said at the field of the dialog', () => {
     ['New page, a slug with a wrong letter', <Pages />, newPage, 'pages.create', { code: 'invalid_input', field: 'slug', data: [{ field: 'slug', message: 'Slug: lowercase …' }] }, 'Address', 'Use only the letters a to z, digits and hyphens'],
     ['a translation', <Pages />, async () => { await press('“Services” in Vietnamese'); write('Address', 'dich-vu'); }, 'pages.translate', { code: 'slug_taken', field: 'slug', data: holder('page', 'Dịch vụ') }, 'Address', 'The page “Dịch vụ” has this address already.'],
     ['New entry, the address of an entry', <Records type={team} />, newEntry, 'entries.create', { code: 'slug_taken', field: 'slug', data: holder('entry', 'Robin R.') }, 'Address', 'The entry “Robin R.” has this address already.'],
+    ['New entry, a whole address that an entry has', <Records type={team} />, async () => { await newEntry(); write('Address', '/people/robin/'); }, 'entries.create', { code: 'address_taken', field: 'path', data: { path: '/people/robin', ...holder('entry', 'Robin R.') } }, 'Address', 'The entry “Robin R.” has this address already.'],
+    ['New entry, a whole address of another language', <Records type={team} />, async () => { await newEntry(); write('Address', '/vi/robin'); }, 'entries.create', { code: 'address_language', field: 'path', data: { path: '/vi/robin', starts: '/vi/' } }, 'Address', 'Addresses that start with /vi/ are for another language.'],
     ['New entry, a required field', <Records type={team} />, newEntry, 'entries.create', { code: 'field_required', field: 'fields.role' }, 'Role', 'Fill in this field.'],
     ['New site, the id of a site', <Sites />, newSite, 'site.create', { code: 'site_exists', field: 'slug' }, 'Site id', 'Another site has this id already.'],
     ['New site, the domain of a site', <Sites />, newSite, 'site.create', { code: 'domain_taken', field: 'domain', data: { site: 'demo' } }, 'Domain', 'The site “demo” has this domain already.'],
@@ -152,6 +155,16 @@ it('a site is created without a currency unless the person names one', async () 
   expect(sent[1].currency).toBe('EUR');
 });
 
+it('another website begins in the language of the browser', async () => {
+  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['de-AT', 'de', 'en']);
+  const { sent, allow } = open(<Sites />, 'site.create', { code: 'network', message: 'No.' });
+  allow();
+  await newSite();
+  expect(field('Languages').value).toBe('de');
+  send();
+  await waitFor(() => expect(sent).toEqual([expect.objectContaining({ locales: ['de'] })]));
+});
+
 describe('a refusal on a screen speaks to a person too', () => {
   const said = () => [...document.querySelectorAll('.toast, .note, .has-err')].map((x) => x.textContent).join(' ');
 
@@ -161,7 +174,8 @@ describe('a refusal on a screen speaks to a person too', () => {
     await press(/^Save$/);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect((await screen.findAllByText('Fill in “Text”.')).map((x) => !!x.closest('.toast'))).toEqual(expect.arrayContaining([true, false]));
-    expect(screen.getByText('Fill in this field.').closest('.has-err')!.textContent).toMatch(/^Text \*/);
+    const marked = screen.getByText('Fill in this field.').closest('.has-err')!;
+    expect([marked.textContent, marked.contains(document.activeElement)]).toEqual([expect.stringMatching(/^Text \*/), true]);
     expect(said()).not.toMatch(/fields\.|"body"/);
   });
 
@@ -175,6 +189,26 @@ describe('a refusal on a screen speaks to a person too', () => {
     expect(texts.map((x) => !!x.closest('.has-err')).sort()).toEqual([false, true]);
     expect(said()).not.toMatch(/Words for agents|a\.command/);
   });
+});
+
+it('an article shows the whole address that it has of its own, changes it, and goes back to the normal one', async () => {
+  const own = { id: 'a', type: 'posts', locale: 'en', group: 'a', slug: 'first-steps', title: 'First steps', status: 'published', order: 0, fields: { body: '<p>Text</p>' }, path: '/guides/web/first-steps', ownPath: true, updatedAt: 'v1' };
+  const { sent } = stage(<ArticleEditor id="a" />, { types: [posts], settings: { trailingSlash: true }, answers: { 'entries.get': own, 'entries.update': ({ path, slug }: any) => ({ ...own, slug: slug ?? own.slug, path: path ?? `/blog/${slug ?? own.slug}`, ownPath: !!path, updatedAt: 'v2' }) } });
+  const address = async () => (await screen.findByLabelText(/^Address/)) as HTMLInputElement, change = async (value: string) => fireEvent.change(await address(), { target: { value } });
+  const save = async (n: number) => { await press(/^Save$/); await waitFor(() => expect(sent('entries.update')).toHaveLength(n)); const { id: _, ifUpdatedAt: __, ...more } = sent('entries.update')[n - 1]; return more; };
+  expect((await address()).value).toBe('/guides/web/first-steps/');
+  // As the bar of a browser gives it.
+  await change('https://old.example/gi%E1%BA%A3i-ph%C3%A1p/first/?utm_source=x');
+  expect((await address()).value).toBe('/giải-pháp/first');
+  expect(await save(1)).toEqual({ path: '/giải-pháp/first' });
+  await press('Go back to /blog/first-steps/');
+  expect((await address()).value).toBe('first-steps');
+  expect(await save(2)).toEqual({ path: null });
+  await press('Write the whole address yourself');
+  expect((await address()).value).toBe('/blog/first-steps/');
+  await change('');
+  await change('steps');
+  expect(await save(3)).toEqual({ slug: 'steps' });
 });
 
 it('the dialogs say which address it will be when nobody writes one, and leave it to the server then', async () => {

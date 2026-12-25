@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { api, ApiError } from '../src/lib/api';
+import { langName } from '../src/lib/langs';
 import { hostOf, isLanguage, languageNames, timeIn } from '../src/lib/places';
 import { mayLeave } from '../src/lib/router';
+import { CloudflarePanel } from '../src/screens/CloudflarePanel';
 import Settings from '../src/screens/Settings';
 import { press, stage, write } from './stage';
 
@@ -66,9 +68,10 @@ describe('languages and region', () => {
   it('a language is added and taken out by its name; the main one stays', async () => {
     const { saved } = open({ locales: ['en', 'es'] });
     expect([button('Remove English'), button('Remove Spanish')!.tagName]).toEqual([null, 'BUTTON']);
+    write(field('Add a language'), 'vi');
+    expect(screen.getByText(/in the new language are yours to write/)).toBeTruthy();
     await press('Remove Spanish');
     expect(screen.getByText(/no longer see the pages in the language you took out/)).toBeTruthy();
-    write(field('Add a language'), 'vi');
     write(field('Add a language'), '?');
     write(field('Code of the language'), 'Norsk');
     expect((button('Add')! as HTMLButtonElement).disabled).toBe(true);
@@ -76,6 +79,66 @@ describe('languages and region', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[0]!);
     await save(1, saved);
     expect(saved()[0].locales).toEqual(['en', 'vi', 'nn']);
+  });
+  const at = (id: string, locale: string, title: string, group = id) => ({ id, locale, slug: id, title, status: 'published', path: `/${id}`, group, sections: [] });
+  const former = (name: string) => screen.findByLabelText(new RegExp(`^What is written in ${name}`)) as Promise<HTMLSelectElement>;
+  const choices = (el: HTMLSelectElement) => [el.selectedOptions[0]!.text, [...el.options].map((o) => o.text)];
+  it('a website with one language gets another one in its place, and what is written counts as that', async () => {
+    const pages = [at('home', 'en', 'Trang chủ'), at('about', 'en', 'Giới thiệu')];
+    const { saved, sent, answers } = open({}, { answers: { 'pages.list': { pages }, 'site.update': { version: 'v2', warnings: ['x'], notes: [{ code: 'language_moved', from: 'en', to: 'vi' }] } } });
+    const main = field(/^Main language/) as unknown as HTMLSelectElement;
+    expect([main.value, main.options.length > 50]).toEqual(['en', true]);
+    write(main, 'vi');
+    const what = await former('English');
+    expect(choices(what)).toEqual(['Counts as Vietnamese from now on', ['Visitors do not see it', 'Counts as Vietnamese from now on']]);
+    expect(what.closest('.field')!.textContent).toContain('2 pages: Trang chủ and Giới thiệuThe texts stay as they are.');
+    expect(screen.queryByText(/no longer see the pages in the language you took out|yours to write/)).toBe(null);
+    (answers['pages.list'] as any).pages = pages.map((x) => ({ ...x, locale: 'vi' }));
+    await save(1, saved);
+    expect(sent('site.update')[0]).toMatchObject({ patch: { locales: ['vi'], defaultLocale: 'vi' }, formerLocales: { en: 'vi' } });
+    expect(await screen.findByText('What was written in English counts as Vietnamese now. The texts are the same.')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByLabelText(/^What is written in English/)).toBe(null));
+  });
+  it('a language with something written in it goes only when the person knows what, or says which language it is', async () => {
+    const uses = [{ entity: 'page', id: 'om', title: 'Om oss' }, { entity: 'menu', id: 'main:nb' }, { entity: 'settings', id: 'tagline' }].map((x) => ({ ...x, gone: { entity: 'settings', id: 'locales' } }));
+    const { saved, sent } = open({ locales: ['en', 'nb'] }, { answers: {
+      'pages.list': { pages: [at('home', 'en', 'Home'), at('om', 'nb', 'Om oss'), at('team', 'en', 'Team'), at('team-nb', 'nb', 'Folk', 'team')] },
+      'site.update': (x: any) => { if (!x.patch.locales.includes('nb') && !x.formerLocales) throw new ApiError({ code: 'language_in_use', message: 'no', data: { locales: ['nb'], total: 3, uses } }); return { version: 'v2' }; },
+    } });
+    await press('Remove Norwegian Bokmål');
+    // Not English: the page "Team" is there in both.
+    expect(choices(await former('Norwegian Bokmål'))).toEqual(['Visitors do not see it', ['Visitors do not see it']]);
+    await press('Save');
+    expect(await screen.findByText('Visitors will no longer see what is written in Norwegian Bokmål: Om oss, Menu: At the top, and Tagline. It stays stored, and is back when you add the language again.')).toBeTruthy();
+    await press('Cancel');
+    await waitFor(() => expect(button('Take the language out')).toBe(null));
+    expect(saved()).toHaveLength(1);
+    await press('Save');
+    await press('Take the language out');
+    await waitFor(() => expect(sent('site.update')).toHaveLength(3));
+    expect(sent('site.update')[2]).toMatchObject({ patch: { locales: ['en'] }, formerLocales: { nb: 'hide' } });
+  });
+  it('what is there in both languages is named, also an article that the screen does not know', async () => {
+    const both = ['Balayage', 'Gel'].map((title) => ({ entity: 'entry', id: title, title }));
+    open({ locales: ['en', 'vi'] }, { answers: {
+      'pages.list': { pages: [at('home', 'en', 'Home')] },
+      'site.update': (x: any) => { if (x.formerLocales?.en === 'vi') throw new ApiError({ code: 'translation_exists', message: 'no', field: 'formerLocales.en', data: { total: 7, both } }); return { version: 'v2' }; },
+    } });
+    write(field(/^Main language/), 'vi');
+    await press('Remove English');
+    const what = await former('English');
+    expect(what.value).toBe('vi');
+    await press('Save');
+    await waitFor(() => expect(what.closest('.field')!.querySelector('.err')?.textContent).toBe('These are there in both languages: Balayage, Gel, and 2 more. Delete one of each, or choose “Visitors do not see it”.'));
+  });
+  it('a website from before whose home page is in a language that it does not have says so, and what is there can count as the main one', async () => {
+    const { sent } = open({ locales: ['de'], defaultLocale: 'de' }, { answers: { 'pages.list': { pages: [at('home', 'en', 'Start')] }, 'site.update': { version: 'v1' } } });
+    const what = await former('English');
+    expect(what.value).toBe('hide');
+    write(what, 'de');
+    await press('Save');
+    // The settings stay as they are: there is nothing else to send.
+    await waitFor(() => expect(sent('site.update')[0]).toEqual({ patch: {}, ifVersion: 'v1', formerLocales: { en: 'de' } }));
   });
   it('a currency is chosen by its name, and can be none', async () => {
     const { saved } = open();
@@ -94,7 +157,8 @@ describe('languages and region', () => {
   it('knows a language code and the host in an address', () => {
     expect(['en', 'es-MX', 'EN', 'english', 'e'].map(isLanguage)).toEqual([true, true, false, false, false]);
     expect(['https://www.Example.com/shop?a=1', ' example.com ', 'http://example.com'].map(hostOf)).toEqual(['www.example.com', 'example.com', 'example.com']);
-    expect([languageNames('vi')('es'), timeIn('Nowhere/None', 'en')]).toEqual(['Tiếng Tây Ban Nha', undefined]);
+    // With a capital on its own, and small within a sentence, where the language writes it so.
+    expect([languageNames('vi')('es'), langName('es', 'vi'), langName('es', 'de'), timeIn('Nowhere/None', 'en')]).toEqual(['Tiếng Tây Ban Nha', 'tiếng Tây Ban Nha', 'Spanisch', undefined]);
   });
 });
 
@@ -167,6 +231,50 @@ describe('the buttons', () => {
     expect(await screen.findByText('Choose where it leads.')).toBeTruthy();
     expect(saved()).toHaveLength(1);
   });
+});
+
+describe('the search at the top', () => {
+  const page = (locale: string, path: string, title: string, search?: true) => ({ id: path, locale, slug: path, title, status: 'published', path, group: title === 'Home' ? 'home' : 'blog', sections: [], search });
+  const select = () => field(/^Search at the top/) as unknown as HTMLSelectElement;
+  const choices = () => [...select().options].map((o) => o.text);
+  it('leads to a page that shows results, one for all languages, and is off until somebody chooses it', async () => {
+    const { saved, now, show } = open({ locales: ['en', 'vi'] }, { answers: { 'pages.list': { pages: [page('en', '/', 'Home'), page('vi', '/vi/blog', 'Bài viết', true), page('en', '/blog', 'Blog', true)] } } });
+    await waitFor(() => expect(choices()).toEqual(['No search', 'Blog']));
+    write(select(), '/blog');
+    await save(1, saved);
+    expect(saved()[0].header).toEqual({ search: '/blog' });
+    now.settings.header = { search: '/vi/blog' };
+    show();
+    expect(select().value).toBe('/blog');
+    write(select(), '');
+    await save(2, saved);
+    expect(saved()[1].header).toEqual({ search: null });
+    for (const [search, said] of [['/', /^The search at the top leads to \/, but that page has no search/], ['/gone', 'No page has this address.']] as const) {
+      now.settings.header = { search };
+      show();
+      expect([choices().at(-1), !!screen.getByText(said)]).toEqual([search, true]);
+    }
+  });
+  it('says what is missing when no page shows results', async () => {
+    open({}, { answers: { 'pages.list': { pages: [page('en', '/', 'Home')] } } });
+    expect(await screen.findByText('None of your pages has a search yet. Your assistant can add one.')).toBeTruthy();
+    expect(select().disabled).toBe(true);
+  });
+});
+
+it('a refused save leads to the marked field and brings it out from under the bar with Save, with its message', async () => {
+  let y = 0; // happy-dom lays nothing out: the field ends 10 pixels above the edge of the window, the bar 16, and it is 80 tall
+  const at = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 900, height: bottom - top }) as DOMRect;
+  vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, by: number) => { y += by; }) as typeof scrollBy);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.matches('.saver') ? at(innerHeight - 96, innerHeight - 16) : this.closest('.has-err') ? at(innerHeight - 90 - y, innerHeight - 10 - y) : at(0, 0);
+  });
+  open({ dock: { enabled: true } });
+  write(within(screen.getByRole('group', { name: 'Bar at the bottom of phones' })).getByRole('textbox'), 'Call us');
+  await press('Save');
+  const message = await screen.findByText('Choose where it leads.'), marked = message.closest('.has-err')!;
+  expect(marked.contains(document.activeElement)).toBe(true);
+  expect(marked.getBoundingClientRect().bottom).toBeLessThan(innerHeight - 96);
 });
 
 describe('the last line of every page', () => {
@@ -243,6 +351,32 @@ describe('the texts for a wrong address', () => {
   });
 });
 
+describe('the page for a wrong address', () => {
+  const page = (id: string, locale: string, slug: string, title: string, more = {}) => ({ id, locale, slug, title, status: 'published', path: `/${slug}`, group: id.replace('-vi', ''), sections: [], ...more });
+  const select = () => field('Page to show') as unknown as HTMLSelectElement;
+  it('is any of the site but the home page, and the texts wait for whoever goes back to them', async () => {
+    const pages = [page('home', 'en', '', 'Home'), page('lost-vi', 'vi', 'lac-duong', 'Lạc đường?'), page('lost', 'en', 'lost', 'Lost page')];
+    const { saved, now, show } = open({ locales: ['en', 'vi'], notFound: { title: 'Lost?' } }, { answers: { 'pages.list': { pages } } });
+    await waitFor(() => expect([...select().options].map((o) => o.text)).toEqual(['None, only the text below', 'Lost page']));
+    write(select(), 'lost');
+    expect([screen.queryByLabelText('Heading'), !!screen.getByText(/^Visitors see this page at every wrong address/)]).toEqual([null, true]);
+    await save(1, saved);
+    expect(saved()[0]).toEqual({ notFoundPage: 'lost' });
+    now.settings.notFoundPage = 'gone';
+    show();
+    expect(select().selectedOptions[0]!.text).toBe('gone');
+    write(select(), '');
+    expect(field('Heading').value).toBe('Lost?');
+    await save(2, saved);
+    expect(saved()[1].notFoundPage).toBe(null);
+  });
+  it('has no address, so no link can lead there', async () => {
+    open({ notFoundPage: 'lost', header: { cta: { label: 'Go', href: '/lost' } } }, { answers: { 'pages.list': { pages: [page('home', 'en', '', 'Home'), page('lost', 'en', 'lost', 'Lost page', { notFound: true })] } } });
+    expect(await screen.findByText('No page has this address.')).toBeTruthy();
+    await waitFor(() => expect(select().selectedOptions[0]!.text).toBe('Lost page'));
+  });
+});
+
 it('the fade between pages can be switched on and off', async () => {
   const { saved, now, show } = open();
   const box = () => screen.getByRole('checkbox', { name: /^Fade from one page to the next/ }) as HTMLInputElement;
@@ -272,6 +406,13 @@ describe('the address of the website', () => {
     expect(sent('site.domains.add')).toEqual([{ domain: 'www.example.com' }, { domain: 'www.example.com' }]);
     expect(sent('site.update')).toEqual([]);
   });
+  it('before the first publish it says that the website opens there after that', async () => {
+    const { calls } = open({}, { scopes: ['admin'], answers: { 'site.domains.add': {}, 'publish.pending': { live: null, added: [], changed: [], removed: [], review: '1-a' } } });
+    await waitFor(() => expect(calls.some(([name]) => name === 'publish.pending')).toBe(true));
+    write(field(/^Add an address/), 'www.example.com');
+    await press('Add');
+    expect((await screen.findByText(/^www\.example\.com is added\./)).textContent).toMatch(/leads to this server and you have published\.$/);
+  });
   it('goes away after a question', async () => {
     const { sent } = open({}, { scopes: ['admin'], domains: ['example.com'] });
     await press('Remove example.com');
@@ -287,11 +428,48 @@ describe('the address of the website', () => {
     await save(1, saved);
     expect(saved()[0]).toMatchObject({ primaryDomain: 'www.example.com', redirectToPrimary: true });
   });
+  it('says what counts at once and what waits for a publish', () => {
+    open({}, { domains: ['example.com', 'www.example.com'] });
+    expect(screen.getByText(/Adding or removing an address works at once\.$/)).toBeTruthy();
+    expect(field(/^Main address/).closest('.field')!.textContent).toMatch(/goes live once you save and publish\.$/);
+  });
   it('stays out of what is saved while nobody chose a main one', async () => {
     const { saved } = open({}, { domains: ['example.com', 'www.example.com'] });
     write(field('Name of the website'), 'New name');
     await save(1, saved);
-    expect(Object.keys(saved()[0])).not.toContain('primaryDomain');
+    for (const x of ['primaryDomain', 'trailingSlash']) expect(Object.keys(saved()[0])).not.toContain(x);
+  });
+  it('alone, the same name with or without www can lead there', async () => {
+    const { saved } = open({}, { domains: ['www.example.com'] });
+    fireEvent.click(field('Send visitors of example.com to www.example.com'));
+    await save(1, saved);
+    expect(saved()[0]).toMatchObject({ primaryDomain: 'www.example.com', redirectToPrimary: true });
+  });
+  it('alone on a server with other websites it says that the other name has to be added too', () => {
+    const said = () => field(/^Send visitors of/).closest('label')!.textContent;
+    open({}, { domains: ['example.com'], everyName: false });
+    expect(said()).toMatch(/^Send visitors of www\.example\.com to example\.com.*www\.example\.com must be in the list above too/);
+    cleanup();
+    open({}, { domains: ['example.com', 'www.example.com'], everyName: false });
+    expect(said()).toBe('Send visitors of the other addresses there');
+  });
+  it('that is no address of the website is said once more when others are to lead there', async () => {
+    const to = 'typo.example.org';
+    const { saved } = open({ primaryDomain: to }, { domains: ['example.com'], answers: { 'site.update': { version: 'b', warnings: ['x'], notes: [{ code: 'domain_not_mapped', to }] } } });
+    fireEvent.click(field(`Send visitors of www.${to} to ${to}`));
+    await save(1, saved);
+    expect(await screen.findByText(/^The main address typo\.example\.org does not belong to this website/)).toBeTruthy();
+  });
+  it('ends with a slash when those of a former website did, also before it has a domain', async () => {
+    const { saved, now, show } = open();
+    fireEvent.click(field(/^Addresses end with a slash/));
+    await save(1, saved);
+    expect(saved()[0].trailingSlash).toBe(true);
+    now.settings.trailingSlash = true;
+    show();
+    fireEvent.click(field(/^Addresses end with a slash/));
+    await save(2, saved);
+    expect(saved()[1].trailingSlash).toBe(null);
   });
 });
 
@@ -308,4 +486,12 @@ it('the website is deleted only when somebody typed its id', async () => {
   fireEvent.click(go);
   await waitFor(() => expect(deleted).toEqual([['site.delete', { slug: 'demo', confirm: 'demo' }]]));
   await waitFor(() => expect(location.hash).toBe('#/sites'));
+});
+
+it('the copy at Cloudflare says what it does not have: redirects, and the smaller sizes of damaged pictures', async () => {
+  const left = { redirectsLeft: [{ why: 'Gone for good.', from: ['/a', '/b'] }], picturesLeft: [{ path: 'photo.jpg', why: 'The file ends too early.' }] };
+  stage(<CloudflarePanel liveSnapshot={1} />, { answers: { 'deploy.cloudflare.get': { workerName: 'kz-demo', domains: [], prerequisites: [] }, 'deploy.cloudflare.publish': { dryRun: true, files: 3, bytes: 1000, snapshot: 1, ...left } } });
+  await press('Dry run');
+  await screen.findByText('1 picture is damaged, so the copy has it only in its original size. Upload it again.');
+  for (const said of ['photo.jpg', '2 redirects do not fully work in the copy at Cloudflare.']) expect(screen.getByText(said)).toBeTruthy();
 });

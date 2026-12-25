@@ -44,12 +44,27 @@ export function isPrivateAddress(ip: string): boolean {
 export const forbiddenUrl = (field?: string): never => {
   throw new KzError('url_forbidden', 'Only public http/https addresses can be fetched.', 'Use a public URL (a real Internet domain); internal addresses, localhost and private IPs are blocked.', field);
 };
-export const fetchFailed = (field?: string, why = 'could not connect or timed out'): never => {
-  throw new KzError('fetch_failed', `Could not fetch the URL (${why}).`, 'Check that the URL opens in a browser, then try again.', field);
+/** `why`: what the server itself has said; whoever reads the error finds it in `data.why` too. */
+export const fetchFailed = (field?: string, why?: string): never => {
+  throw new KzError('fetch_failed', `Could not fetch the URL (${why ?? 'could not connect or timed out'}).`, 'Check that the URL opens in a browser, then try again.', field, why && { why });
 };
 export const tooLarge = (maxBytes: number, field?: string): never => {
   throw new KzError('too_large', 'The response is too large.', `Use a file smaller than ${Math.round(maxBytes / 1048576)} MB.`, field);
 };
+
+/**
+ * A text without the names and passwords in its addresses: "https://ann:secret@example.com/" → "https://…@example.com/". `address`: it is one as a whole. Then all before
+ * its last "@" goes, also where somebody has left out "https://" or the password has signs that stand in no address.
+ */
+export function withoutPasswords(text: string, address = /^[^\s<>"{}]*$/.test(text)): string {
+  const start = /^\s*(?:https?:)?[\\/]*/i.exec(text)![0].length, end = address && !/^\s*mailto:/i.test(text) ? text.lastIndexOf('@') : -1;
+  if (end > start && text.slice(start, end).includes(':')) return `${text.slice(0, start)}…${text.slice(end)}`;
+  return text.replace(/([\\/]{2})[^\s\\/?#]*@/g, '$1…@');
+}
+
+/** The headers for the next address of a redirect: a sign-in is for the website that it was given for, and never goes to another one. */
+export const headersFor = (next: URL, from: URL, headers: Record<string, string>): Record<string, string> =>
+  (next.origin === from.origin ? headers : Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(?:authorization|cookie)$/i.test(name))));
 
 /** Static URL check (no DNS): http/https, no credentials, public host name or public IP literal. */
 export function assertPublicHttpUrl(raw: string | URL, field?: string, opts: { allowPrivate?: boolean } = {}): URL {

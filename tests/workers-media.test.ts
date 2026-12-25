@@ -11,8 +11,7 @@ import { BindingImages } from '../src/adapters/workers/images.js';
 import type { ImagesBinding } from '../src/adapters/workers/types.js';
 import { NodeSqlite } from '../src/adapters/node/sqlite.js';
 import { sha256Hex, sha256HexNative } from '../src/core/sha256.js';
-import { ensureVariant } from '../src/core/variants.js';
-import { makeEnv, run } from './helpers.js';
+import { makeEnv, run, whenMade } from './helpers.js';
 import { script, setUp, sharp, simDir, startSim, type Sim } from './workers-sim.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -80,9 +79,14 @@ describe('pictures on Workers', () => {
 
     const { html, loaded } = await showAndLoad(s, ok, ['photo.jpg', 'logo.png']);
     expect(html).toContain('<picture>');
-    const sizes = loaded.filter((l) => l.url.startsWith('/media/_v/'));
-    expect(sizes.map((l) => l.type)).toEqual(expect.arrayContaining(['image/avif', 'image/webp']));
-    expect(Math.max(...sizes.map((l) => l.size))).toBeLessThan(100_000);
+    // Nobody waits for Cloudflare Images: whoever is early gets the file itself, or the one size that was made after the upload.
+    const sizes = loaded.filter((l) => l.url.startsWith('/media/_v/')), made = [];
+    for (const l of sizes) {
+      const r = await whenMade(() => fetch(s.url + l.url, { redirect: 'manual' }));
+      made.push({ type: r.headers.get('content-type'), size: (await r.arrayBuffer()).byteLength });
+    }
+    expect(made.map((l) => l.type)).toEqual(expect.arrayContaining(['image/avif', 'image/webp']));
+    expect(Math.max(...made.map((l) => l.size))).toBeLessThan(100_000);
     expect(sha256Hex(await bytesOf(`${s.url}/media/photo.jpg`))).toBe(sha256Hex(photo));
     expect(sha256Hex(await bytesOf(`${s.url}/media/logo.png`))).toBe(sha256Hex(logo));
   });
@@ -167,6 +171,22 @@ describe('pictures on Workers', () => {
     // What the texts promise is true: 5 MB in one request, and a 4 MB part.
     await ok('media.upload', { path: 'five.jpg', data: Buffer.from(await jpeg(5 * 1024 * 1024)).toString('base64') });
     await ok('media.uploadChunk', { index: 0, data: Buffer.from(noise(4 * 1024 * 1024)).toString('base64') });
+  });
+
+  it('a page below /media/ is no picture: it comes from the object each time, with the headers of pages and what stands behind the "?"', async () => {
+    const { s, ok } = await start({ images: false });
+    await ok('blog.setup', {});
+    const { id } = await ok('entries.create', { type: 'article', title: 'Story', path: '/media/story', fields: { body: '<p>First words</p>' } });
+    await ok('pages.create', { slug: 'media', title: 'Media' });
+    await ok('publish');
+    const headers = async (path: string) => { const r = await fetch(s.url + path); await r.body?.cancel(); return [r.status, ...['content-type', 'cache-control', 'content-security-policy', 'cf-cache-status'].map((x) => r.headers.get(x))]; };
+    for (const path of ['/media', '/media/story']) expect(await headers(path), path).toEqual(await headers('/blog'));
+    expect(await (await fetch(`${s.url}/media/story`)).text()).toContain('First words');
+    await ok('entries.update', { id, fields: { body: '<p>Other words</p>' } });
+    await ok('publish');
+    expect(await (await fetch(`${s.url}/media/story`)).text()).toContain('Other words');
+    const moved = await fetch(`${s.url}/media/2019/story?utm_source=mail`, { redirect: 'manual' });
+    expect([moved.status, moved.headers.get('location')]).toEqual([301, '/media/story?utm_source=mail']);
   });
 
   it('the front Worker answers a picture from its cache the second time, also parts of it and revalidations', async () => {
@@ -279,6 +299,7 @@ describe('parts of the media path', () => {
       input: () => ({ transform(o) { asked.push(o); return this; }, output: async (o) => { asked.push(o); return { response: () => new Response('made') }; } }),
     };
     const images = new BindingImages(binding, () => undefined);
+    expect(images.counted).toBe(true);
     const photo = await png(20);
     expect(new TextDecoder().decode((await images.resize(photo, { width: 480, format: 'webp', quality: 78 }))!)).toBe('made');
     await images.resize(photo, { width: 180, format: 'png', icon: true });
@@ -296,10 +317,10 @@ describe('parts of the media path', () => {
     Object.assign(env.platform.ports.images, { canTransform: true, resize: async () => { await during(); return webp; } });
     const item = await env.ok('media.upload', { path: 'a.png', data: Buffer.from(await png()).toString('base64') });
     await env.ok('publish');
-    expect((await env.get(`/media/_v/${item.sha.slice(0, 16)}/480.avif`)).headers.get('content-type')).toBe('image/webp');
+    expect((await whenMade(() => env.get(`/media/_v/${item.sha.slice(0, 16)}/480.avif`))).headers.get('content-type')).toBe('image/webp');
     const other = await env.ok('media.upload', { path: 'b.png', data: Buffer.from(await png(700)).toString('base64') });
     during = async () => env.platform.instance.removeSite('demo');
-    await ensureVariant(env.platform, 'demo', other, 800, 'webp');
+    await env.platform.sizes.make({ site: env.platform.site('demo'), item: other, width: 800, fmt: 'webp' });
     expect(await env.platform.ports.blob.list('sites/demo/variants/')).not.toContain(`sites/demo/variants/${other.sha.slice(0, 16)}/800.webp`);
   });
 

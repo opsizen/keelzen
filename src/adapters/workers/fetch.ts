@@ -4,9 +4,11 @@
 import type { FetchedResponse, Fetcher, SafeFetchOptions } from '../../core/ports.js';
 import { VERSION } from '../../generated/version.js';
 import { KzError } from '../../core/errors.js';
-import { assertPublicHttpUrl, fetchFailed, tooLarge } from '../../core/net.js';
+import { assertPublicHttpUrl, fetchFailed, headersFor, tooLarge } from '../../core/net.js';
 
 export class WorkersFetcher implements Fetcher {
+  /** The free plan allows 50 in one request, and each step of a redirect is one. */
+  readonly perCall = 40;
   constructor(private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init)) {}
 
   private async once(u: URL, o: { method: string; headers: Record<string, string>; body?: string | Uint8Array; maxBytes: number; field?: string }, signal: AbortSignal): Promise<FetchedResponse> {
@@ -46,10 +48,11 @@ export class WorkersFetcher implements Fetcher {
     let u = assertPublicHttpUrl(raw, opts.field);
     let method = opts.method ?? 'GET';
     let body = opts.body;
+    let headers = opts.headers ?? {};
     for (let hop = 0; ; hop++) {
       let res: FetchedResponse;
       try {
-        res = await this.once(u, { method, headers: opts.headers ?? {}, body, maxBytes, field: opts.field }, signal);
+        res = await this.once(u, { method, headers, body, maxBytes, field: opts.field }, signal);
       } catch (e) {
         if (e instanceof KzError) throw e;
         return fetchFailed(opts.field);
@@ -58,6 +61,7 @@ export class WorkersFetcher implements Fetcher {
       if (hop >= maxRedirects) return fetchFailed(opts.field, 'too many redirects');
       let next: URL;
       try { next = new URL(res.headers.location, u); } catch { return fetchFailed(opts.field); }
+      headers = headersFor(next, u, headers);
       u = assertPublicHttpUrl(next, opts.field);
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET';

@@ -1,6 +1,7 @@
 // The page as a still picture that can be clicked. A preview frame with the scripts of the site has an origin of its own, so nothing outside can
 // tell what somebody clicks in it. This one has no scripts at all: the admin reads it, finds the text under the pointer and writes into it
 // what somebody types. The page is drawn at its full height, so what is measured by the height of the window gets the height of a real one.
+import { FRAME_CSS, cssForFrames, frameNote } from '../../../src/core/frames';
 import { siteMedia } from '../../../src/core/media';
 import { siteFile } from './api';
 import type { Face } from './look';
@@ -36,8 +37,8 @@ export function dress(root: Element): void {
 
 const FACE = /@font-face\{[^}]*?url\(["']?(\/_kz\/site\/[^)"'?]+)[^}]*\}/g;
 const said = (rule: string, name: string) => new RegExp(`${name}:([^;}]+)`).exec(rule)?.[1]?.replace(/^"|"$/g, '');
-/** Pictures in a stylesheet, from the draft of this site. */
-export const ownPictures = (css: string, site: string) => css.replace(/(["'(\s])(\/media\/[^"')\s]+)/g, (_, before: string, src: string) => before + siteMedia(src, site));
+/** A stylesheet of the site for a still page: its pictures from the draft, and its rules for frames for what stands in their place. */
+export const ownCss = (css: string, site: string) => cssForFrames(css).replace(/(["'(\s])(\/media\/[^"')\s]+)/g, (_, before: string, src: string) => before + siteMedia(src, site));
 
 /** A page in parts: its stylesheet, the fonts of the site in it, which `loadFaces` loads, and its body without anything that runs. */
 export interface StillPage { css: string; faces: Face[]; body: HTMLElement; lang: string }
@@ -46,8 +47,12 @@ export function stillPage(html: string, site: string): StillPage {
   let css = '';
   const plain = html.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, rules: string) => { css += rules + '\n'; return ''; }).replace(TAG, (tag) => tag.replace(/\sstyle=/g, ' data-style='));
   const doc = new DOMParser().parseFromString(plain, 'text/html');
-  for (const el of doc.querySelectorAll('script,link,template,object,embed,.kz-skip')) el.remove();
-  for (const el of doc.querySelectorAll('iframe')) for (const name of ['src', 'srcdoc']) el.removeAttribute(name);
+  for (const el of doc.querySelectorAll('script,noscript,link,template,object,embed,.kz-skip')) el.remove();
+  for (const el of doc.querySelectorAll('iframe')) {
+    const note = frameNote(Object.fromEntries([...el.attributes].map((a) => [a.name, a.value])), doc.documentElement.lang);
+    if (note) el.outerHTML = note.replace(' style=', ' data-style=');
+    else for (const name of ['src', 'srcdoc']) el.removeAttribute(name);
+  }
   for (const el of doc.querySelectorAll('video,audio')) { el.removeAttribute('autoplay'); el.setAttribute('preload', 'none'); }
   for (const el of doc.querySelectorAll('[src],[srcset],[poster]')) {
     for (const name of ['src', 'poster']) { const v = el.getAttribute(name); if (v) el.setAttribute(name, siteMedia(v, site)); }
@@ -56,7 +61,7 @@ export function stillPage(html: string, site: string): StillPage {
     el.removeAttribute('loading');
   }
   const faces = [...css.matchAll(FACE)].map((m): Face => ({ family: said(m[0], 'font-family') ?? '', src: m[1]!, weight: said(m[0], 'font-weight') ?? '400', style: said(m[0], 'font-style') ?? 'normal', range: said(m[0], 'unicode-range') }));
-  return { css: ownPictures(css.replace(FACE, ''), site), faces, body: doc.body, lang: doc.documentElement.lang };
+  return { css: FRAME_CSS + ownCss(css.replace(FACE, ''), site), faces, body: doc.body, lang: doc.documentElement.lang };
 }
 
 /**
@@ -114,7 +119,7 @@ export function locate(root: Element, groups: TextGroup[]): Map<string, Text | H
   const out = new Map<string, Text | HTMLImageElement>();
   const texts: Text[] = [];
   const walk = root.ownerDocument.createTreeWalker(root, 4 /* text */);
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (collapse(n.nodeValue!)) texts.push(n as Text);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (collapse(n.nodeValue!) && !n.parentElement!.closest('kz-frame')) texts.push(n as Text);
   const pictures = [...root.querySelectorAll('img')];
   let at = 0, pic = 0;
   for (const f of groups.flatMap((g) => g.fields)) {

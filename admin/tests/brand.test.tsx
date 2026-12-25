@@ -8,7 +8,8 @@ import en from '../src/i18n/en.json';
 import viTexts from '../src/i18n/vi.json';
 import { saveLang } from '../src/i18n';
 import { tokenStore } from '../src/lib/api';
-import { contrastRatio } from '../src/screens/shared';
+import { contrastOn } from '../src/lib/plate';
+import { contrastRatio, hexToRgb } from '../src/screens/shared';
 import { Btn, ConfirmProvider, useConfirm } from '../src/ui/kit';
 import { HUES } from '../src/ui/parts';
 
@@ -62,11 +63,18 @@ describe('colours', () => {
     for (const [, rule] of css.matchAll(/\.tbl[^{}]*\{([^}]*)\}/g)) expect(rule).not.toContain('--bg');
     for (const ground of ['surface', 'surface-2']) expect(light[ground]).not.toBe('#f7f4ee');
   });
-  it('behind a picture that light comes through are two greys: a white and a black logo read on both, any other on one of them', () => {
+  it('behind a picture that light comes through are two greys: a white and a black logo read on both, and one that does not gets a plate that it reads on', () => {
     const greys = [...new Set(/--clear:([^;]+);/.exec(css)![1]!.match(/#[0-9a-f]{6}/g))];
     expect(greys).toHaveLength(2);
     for (const grey of greys) for (const logo of [white, '#000000']) expect(contrastRatio(logo, grey), `${logo} on ${grey}`).toBeGreaterThan(2.6);
     expect(contrastRatio(greys[0]!, greys[1]!)).toBeGreaterThan(2);
+    /** A logo in which light comes through half of the picture. */
+    const logo = (...tones: string[]) => tones.flatMap((x) => [...hexToRgb(x)!, 255, 0, 0, 0, 0]), on = (picture: number[], ...ground: string[]) => contrastOn(picture, ground.map((x) => hexToRgb(x)!))!;
+    const plates = ['on-hull', 'hull-2'].map((x) => { expect(dark[x] ?? light[x]).toBe(light[x]); return light[x]!; });
+    for (const [tone, reads] of [[white, true], ['#000000', true], ['#c23c20', false], ['#2f8f83', false]] as const) expect(on(logo(tone), ...greys) >= 3, tone).toBe(reads);
+    for (let i = 0; i < 256; i++) { const tone = `#${i.toString(16).padStart(2, '0').repeat(3)}`; expect(Math.max(...plates.map((x) => on(logo(tone), x))), tone).toBeGreaterThan(3); }
+    // What most of the picture has counts, and one that covers its ground needs none.
+    expect([on(logo('#000000', '#000000', '#c23c20'), ...greys) >= 3, on(logo('#000000', '#c23c20', '#c23c20'), ...greys) >= 3, on([...hexToRgb('#c23c20')!, 255], ...greys)]).toEqual([true, false, undefined]);
     for (const [name, rule] of [['src/styles/parts.css', /\.diff img\{[^}]*var\(--clear\)/], ['src/ui/Pictures.css', /img\.clear\{[^}]*var\(--ground,var\(--clear\)\)/], ['src/screens/Media.css', /\.file-v img\{[^}]*var\(--clear\)/]] as const) expect(file(name)).toMatch(rule);
   });
   it.each([['light', light], ['dark', { ...light, ...dark }]])('small text has a contrast of 4.5:1 or better (%s)', (_, c) => {

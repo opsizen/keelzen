@@ -2,7 +2,7 @@
 import type { Browser, Page } from 'playwright-core';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { makeEnv, type Env } from './helpers.js';
+import { makeEnv, whenMade, type Env } from './helpers.js';
 
 const { findChrome } = await import(new URL('../scripts/smoke.mjs', import.meta.url).href) as { findChrome: () => string | undefined };
 const chrome = findChrome();
@@ -186,7 +186,7 @@ describe.skipIf(!chrome)('in a browser', () => {
     try {
       await page.route('**/*', async (route) => {
         const url = new URL(route.request().url());
-        const res = await env!.get(url.pathname + url.search);
+        const res = await whenMade(() => env!.get(url.pathname + url.search));
         await route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
       });
       await page.goto('/');

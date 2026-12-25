@@ -122,6 +122,12 @@ describe('Workers fetcher', () => {
     expect(calls.length).toBe(1);
   });
 
+  it('gives a sign-in to no other website that a redirect leads to', async () => {
+    const { f, calls } = fetcher((url) => (url.endsWith('/x') ? to('/y') : url.endsWith('/y') ? to('https://b.example.net/z') : new Response('hello')));
+    await f.safeFetch('https://a.example.com/x', { headers: { authorization: 'Basic eA==', 'x-a': '1' } });
+    expect(calls.map((c) => [new Headers(c.init.headers).get('authorization'), new Headers(c.init.headers).get('x-a')])).toEqual([['Basic eA==', '1'], ['Basic eA==', '1'], [null, '1']]);
+  });
+
   it('stops endless redirects and answers above the byte cap', async () => {
     await expect(fetcher(() => to('/again')).f.safeFetch('https://a.example.com/')).rejects.toMatchObject({ code: 'fetch_failed' });
     await expect(fetcher(() => new Response('x'.repeat(2000))).f.safeFetch('https://a.example.com/', { maxBytes: 1000 })).rejects.toMatchObject({ code: 'too_large' });

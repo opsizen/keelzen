@@ -3,14 +3,13 @@
 // Every call written as `tool_name {json}` works on a new site when they run from top to bottom; tests/guide.test.ts does that.
 import { z } from 'zod';
 import { define, listCommands, o } from '../commands/registry.js';
-import { SLOT_DOCS } from '../render/expand.js';
 import { PRESETS } from '../core/tokens.js';
 import { fontCatalog } from '../core/fonts.js';
 import { VERSION } from '../core/platform.js';
 import { uploadLimits } from '../core/media.js';
 import { EXAMPLES } from '../core/starter.js';
 import * as topics from './guide/index.js';
-import { call, type Place, type Topic } from './guide/topic.js';
+import { call, slotLines, type Place, type Topic } from './guide/topic.js';
 
 export const TOPICS: Topic[] = Object.values(topics);
 
@@ -123,8 +122,8 @@ map first; a trade its services, area and a way to ask for a price; a practice i
 page per thing people search for is better than one long page. Before you start on one of these, read its topic (§8): a form for
 appointments \`forms\`, a blog \`blog\`, many prices \`price-list\`, a second language \`languages\`.
 
-**A site without English**: set \`locales\` and \`defaultLocale\` first, create its home page (slug \`""\`, an \`id\` of its own) and delete the
-page \`home\`.
+**A site in another language** than \`site_get\` shows: first set \`locales\` to that one alone (\`["vi"]\`) and \`defaultLocale\` with it. The page
+\`home\` that is there belongs to it then.
 
 The example is ${SHOP}, an invented repair shop. The calls run as they are, in this order; use the owner's facts and words instead.
 
@@ -192,13 +191,13 @@ For anything else (an older change, a live site that must be right at once, the 
 - **Settings** (\`site_get\` / \`site_update\`): name, tagline, description, \`locales\` (default \`["en"]\`), \`defaultLocale\`, \`currency\`
   (of the prices, like \`"EUR"\`; set it only when the owner named it: it is told to search engines as accepted, and prices without it are
   shown in USD), \`timezone\`, \`business\` (schema.org type, phone, email, address, geo, hours, hoursUnlisted, mapEmbed,
-  directionsUrl, sameAs; with \`country\` in the address, like \`"JP"\`, it is written the way of that country), \`header\` (menu, sticky, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones), \`notFound\` (404 page: title, text, button),
-  \`announcement\` (text, href, until ISO), \`seo\`, \`logo\`, \`icon\`, \`primaryDomain\`, \`redirectToPrimary\`.
+  directionsUrl, sameAs; with \`country\` in the address, like \`"JP"\`, it is written the way of that country), \`header\` (menu, sticky, search, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones), \`notFound\` (404 page: title, text, button; or \`notFoundPage\`, a page of the site),
+  \`announcement\` (text, href, until ISO), \`seo\`, \`logo\`, \`icon\`, \`primaryDomain\`, \`redirectToPrimary\`, \`trailingSlash\`.
 - **Site icon**: a square PNG (512×512) or SVG in the media, set as \`icon\` (\`"/media/brand/icon.png"\`). Keelzen makes the favicon,
   touch icon, manifest and head links from it.
 - **Primary domain**: \`site_update {"patch":{"primaryDomain":"example.com"}}\` is the address in canonical and
-  shared links, the sitemap and the static export, whatever host served the page. \`redirectToPrimary: true\` also redirects the other
-  mapped domains (www, old ones) to it on the Node server.
+  shared links, the sitemap and the static export, whatever host served the page. \`redirectToPrimary: true\` also leads visitors
+  of the other names (www, old ones) there, but not on a static host.
 - **Opening hours**: \`business.hours\` rows \`{days:["Mo","Tu"], opens:"10:00", closes:"19:00"}\` (several rows per day = split shifts)
   or \`{days:["Su"], closed:true}\`. Days no row names show "Closed" — unless \`business.hoursUnlisted: "unknown"\`, which leaves them
   out everywhere (never invent a closing day). A booking form then needs \`booking.closedMessage\` for the days without hours.
@@ -228,8 +227,8 @@ For anything else (an older change, a live site that must be right at once, the 
   next parts with \`upload\`; last part \`done:true\` + \`path\`). Max 15 MB per file. \`"overwrite":true\` replaces a file; the old one stays for \`undo\` and \`rollback\`. Alt text per locale:
   \`media_update\` with \`alt\` \`{"en":"…","vi":"…"}\` for each \`<img>\` without its own.
 - **Video** (\`<kz-video>\`) and **motion** while people scroll (\`data-kz-in="up"\`): read topic \`motion\`.
-- **Publish** stores an immutable snapshot. Changed paths get automatic 301 redirects; for addresses of a former website, also
-  of files (\`/media/old.pdf\`): \`redirects_set {"from":"/prices.html","to":"/services"}\`.
+- **Publish** stores an immutable snapshot. Changed paths get automatic 301 redirects; more with \`redirects_set\`. Before a website moves
+  here from elsewhere, read topic \`former-website\`: its addresses can stay. A blog on WordPress comes with one tool: topic \`import\`.
 
 ## 5. Render-time tags (always write the closing tag)
 
@@ -247,7 +246,8 @@ For anything else (an older change, a live site that must be right at once, the 
   \`<kz-tabs of="page" label="Prices" all="All"></kz-tabs>\` makes tabs of the sections of the page whose root has \`id\` and
   \`data-tab="Label"\`; "All" is open first.
 - \`<kz-money value="35"></kz-money>\` — a price in the site currency and page locale.
-${SLOT_DOCS.map((s) => `- \`<kz-slot name="${s.name}"></kz-slot>\` — ${s.desc}${Object.keys(s.attrs).length ? ' Attributes: ' + Object.entries(s.attrs).map(([k, v]) => `\`${k}\` (${v})`).join(', ') + '.' : ''}`).join('\n')}
+${slotLines()}
+- A search of this website for visitors, topic \`search\`. On the page of an article: its contents, the articles beside it and related ones, topic \`blog\`.
 
 ## 6. Classes (\`classes_list\` for all)
 

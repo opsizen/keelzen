@@ -88,14 +88,15 @@ async function undoTo(on: On, revision: number): Promise<void> {
 async function allOf(on: On): Promise<void> {
   const { commands: list } = await (await fetch(`${on.url}/api/commands`, { headers: { authorization: `Bearer ${on.token}` } })).json() as { commands: { name: string; write: boolean; input: { required?: string[] } }[] };
   for (const c of list) if (!c.write && !c.input.required?.length && c.name !== 'deploy.cloudflare.preflight') await on.cmd(c.name);
-  const { pages } = await on.cmd('pages.list');
-  for (const p of pages) { await on.cmd('pages.get', { id: p.id }); await on.cmd('preview.render', { path: p.path }); }
+  const all = (await on.cmd('pages.list')).pages, pages = all.filter((p: any) => p.path); // one in a language that is off has no address
+  for (const p of all) await on.cmd('pages.get', { id: p.id });
+  for (const p of pages) await on.cmd('preview.render', { path: p.path });
   for (const f of (await on.cmd('forms.list')).forms) await on.cmd('forms.get', { id: f.id });
   for (const s of (await on.cmd('sections.list')).sections) await on.cmd('sections.get', { id: s.id });
   for (const r of (await on.cmd('revisions.list', { limit: 200, withBodies: true })).revisions) await on.cmd('revisions.get', { id: r.id });
   for (const l of (await on.cmd('leads.list')).leads) await on.cmd('leads.get', { id: l.id });
   const { entries } = await on.cmd('entries.list', { type: 'article' });
-  for (const at of [...pages, ...entries].filter((x: any) => x.status === 'published').map((x: any) => x.path)) await page(on, at);
+  for (const at of [...pages, ...entries].filter((x: any) => x.status === 'published' && !x.notFound).map((x: any) => x.path)) await page(on, at);
   await page(on, '/nothing', 404);
 }
 

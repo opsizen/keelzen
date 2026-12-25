@@ -4,11 +4,14 @@ import { tagOf } from '../i18n';
 // The browser takes long to make a format: one for each language.
 const names = new Map<string, Intl.DisplayNames>();
 
+/** As within a sentence. */
 export function langName(locale: string, lang: string): string {
   try {
     const of = names.get(lang) ?? new Intl.DisplayNames([tagOf(lang)], { type: 'language' });
     names.set(lang, of);
-    return of.of(locale) ?? locale;
+    const name = of.of(locale) ?? locale;
+    // In Vietnamese every name begins with the word for "language", which the browser writes with a capital.
+    return lang === 'vi' && name !== locale ? name.charAt(0).toLowerCase() + name.slice(1) : name;
   } catch { return locale; }
 }
 /** With a capital, for the start of a row, a tag or a choice: many languages write the names of days and languages small. */

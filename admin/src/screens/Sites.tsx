@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useTyped } from '../lib/editing';
+import { languageFor } from '../lib/places';
 import { useSession, type SiteName } from '../lib/session';
 import { siteHref } from '../lib/router';
 import { useI18n } from '../i18n';
@@ -63,7 +64,7 @@ export default function Sites() {
 function CreateSite({ there, onClose, onDone }: { there: string[]; onClose: () => void; onDone: () => void }) {
   const { t } = useI18n();
   const { errs, busy, create } = useCreate(['name', 'slug', 'locales', 'currency', 'timezone', 'domain', 'domains']);
-  const { form: f, set: change, dirty } = useTyped({ name: '', slug: '', locales: 'en', currency: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', domain: '', preset: '' });
+  const { form: f, set: change, dirty } = useTyped({ name: '', slug: '', locales: languageFor(navigator.languages), currency: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', domain: '', preset: '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => change({ [k]: e.target.value });
   // The id of a site has room for 48 characters.
   const slug = f.slug || (f.name.trim() ? addressFor(slugify(f.name).slice(0, 44), 'site', (x) => there.includes(x), there.length + 1) : '');

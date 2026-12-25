@@ -1,7 +1,8 @@
-/* Redirects: old address, arrow, new page, state; and the line to add one. The list to choose a page from (ui/PagePick) is used here only. */
-.redir-add{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 190px auto;gap:14px;align-items:start;padding:18px 20px}.redir-add>.btn{margin-top:25px}
-.redir>li{display:grid;grid-template-columns:minmax(0,1.1fr) 16px minmax(0,1fr) minmax(130px,.8fr) auto;gap:4px 16px;padding-block:9px}.redir>li>.ic{color:var(--muted)}.redir-b{font-weight:600}.redir-b small{display:block}.redir-d{gap:0}
-.pasted{max-height:320px;overflow:auto;margin-top:16px}.pasted>li{grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr) 150px}
+/* Redirects: old address, arrow, new page, state; and the line to add one, with the choices below it. The list to choose a page from (ui/PagePick) is used here only. */
+.redir-add{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 190px auto;gap:14px;align-items:start;padding:18px 20px}.redir-add>.btn{grid-area:1/4;margin-top:25px}.redir-add>.redir-m{grid-area:2/1/auto/-1}
+.redir-m{display:flex;flex-wrap:wrap;gap:4px 28px}
+.redir>li{display:grid;grid-template-columns:minmax(0,1.1fr) 16px minmax(0,1fr) minmax(130px,.8fr) auto;gap:4px 16px;padding-block:9px}.redir>li>.ic{color:var(--muted)}.redir-b{font-weight:600}:is(.redir-a,.redir-b) small{display:block}.redir-d{gap:0}
+.pasted{max-height:320px;overflow:auto;margin-top:16px}.pasted>li{grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr) minmax(150px,.9fr)}.pasted .tag{white-space:normal}
 .pages-m{width:100%;max-height:290px;overflow:auto}.pages-m .at{background:var(--surface-2)}
-@container deck (max-width:820px){.redir-add{grid-template-columns:minmax(0,1fr)}.redir-add>.btn{margin:0}}
+@container deck (max-width:820px){.redir-add{grid-template-columns:minmax(0,1fr)}.redir-add>:is(.btn,.redir-m){grid-area:auto;margin:0}}
 @media (max-width:760px){.redir>li,.pasted>li{grid-template-columns:16px minmax(0,1fr) auto}.redir-a{grid-column:1/3}.redir>li>.ic{grid-column:1}.redir-b{grid-column:2}.redir-d{grid-column:3;grid-row:1/3}.redir-s{grid-column:2/-1}.redir-s:empty{display:none}}

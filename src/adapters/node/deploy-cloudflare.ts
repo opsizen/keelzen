@@ -9,8 +9,10 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { exportSite } from '../../export/static.js';
+import type { RedirectsLeft } from '../../export/redirects.js';
+import { exportSite, type PicturesLeft } from '../../export/static.js';
 import { mappedDomains, trustedOrigin, withoutRemoved } from '../../core/origin.js';
+import { emptyFor } from './copy-folder.js';
 import { loadPublished } from '../../core/publish.js';
 import { fail, KzError } from '../../core/errors.js';
 import type { RunCtx } from '../../commands/registry.js';
@@ -115,7 +117,11 @@ export interface Prepared {
   exportHash: string;
   recipients: string[];
   prerequisites: string[];
+  redirectsLeft: RedirectsLeft;
+  picturesLeft: PicturesLeft;
 }
+/** What the copy does not have of the redirects and pictures of the site, for the answer. */
+const leftOf = ({ redirectsLeft, picturesLeft }: Prepared) => ({ ...(redirectsLeft.length ? { redirectsLeft } : {}), ...(picturesLeft.length ? { picturesLeft } : {}) });
 
 function applyOverrides(cfg: CfConfig, o: CfPreflightOptions): CfConfig {
   return { ...cfg, ...(o.accountId ? { accountId: o.accountId } : {}), ...(o.workerName ? { workerName: o.workerName } : {}), ...(o.domains?.length ? { domains: o.domains } : {}) };
@@ -126,8 +132,6 @@ export async function prepare(ctx: RunCtx, cfg: CfConfig, o: { outDir?: string; 
   if (o.outDir && fs.existsSync(dir) && fs.readdirSync(dir).length && !fs.existsSync(path.join(dir, 'wrangler.jsonc')))
     fail('out_not_empty', `${dir} is not empty and is not a previous Keelzen Cloudflare build.`, 'Pass an empty or new directory.');
   const pub = path.join(dir, 'public');
-  fs.rmSync(pub, { recursive: true, force: true });
-  fs.mkdirSync(pub, { recursive: true });
   const write = (p: string, body: string | Uint8Array) => {
     const f = path.join(pub, ...p.split('/'));
     fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -137,7 +141,7 @@ export async function prepare(ctx: RunCtx, cfg: CfConfig, o: { outDir?: string; 
   const live = loadPublished(ctx.site)?.settings;
   const primary = cfg.domains.find((d) => d === live?.primaryDomain) ?? (live && withoutRemoved(ctx.platform, ctx.site.slug, live).primaryDomain);
   const origin = primary ? `https://${primary}` : cfg.domains[0] ? `https://${cfg.domains[0]}` : undefined;
-  const res = await exportSite(ctx.platform, ctx.site.slug, async (p, b) => write(p, b), { origin, analytics: cfg.analytics });
+  const res = await exportSite(ctx.platform, ctx.site.slug, async (p, b) => write(p, b), { origin, analytics: cfg.analytics, before: (files) => emptyFor(pub, files) });
 
   // Forms carry the effective recipients: embed them in the Worker module and keep them out of the public assets.
   const formsPath = path.join(pub, '_kz', 'forms.json');
@@ -171,7 +175,7 @@ export async function prepare(ctx: RunCtx, cfg: CfConfig, o: { outDir?: string; 
     h.update(p + '\0' + crypto.createHash('sha256').update(body).digest('hex') + '\n');
   }
   h.update('worker\0' + crypto.createHash('sha256').update(bundle).digest('hex'));
-  return { dir, configPath, config, cfg, bundleBytes, workerBytes: Buffer.byteLength(bundle), files: all.length, bytes, snapshot: res.snapshot, origin: res.origin, exportHash: h.digest('hex'), recipients, prerequisites: [...prerequisites(ctx.site.slug, cfg, recipients), ...(cfg.email.provider === 'none' || cfg.email.to.length ? [] : res.warnings)] };
+  return { dir, configPath, config, cfg, bundleBytes, workerBytes: Buffer.byteLength(bundle), files: all.length, bytes, snapshot: res.snapshot, origin: res.origin, exportHash: h.digest('hex'), recipients, prerequisites: [...prerequisites(ctx.site.slug, cfg, recipients), ...(cfg.email.provider === 'none' || cfg.email.to.length ? [] : res.warnings)], redirectsLeft: res.redirectsLeft, picturesLeft: res.picturesLeft };
 }
 
 // ---------------------------------------------------------------- deployer
@@ -211,7 +215,7 @@ export const nodeCloudflareDeployer: CloudflareDeployer = {
       return {
         dryRun: true, dir: p.dir, worker: p.config.name, domains: cfg.domains, snapshot: p.snapshot, origin: p.origin, files: p.files, bytes: p.bytes,
         bundleBytes: p.bundleBytes, workerBytes: p.workerBytes, exportHash: p.exportHash, unchanged: p.exportHash === stored.lastExportHash, recipients: p.recipients,
-        prerequisites: p.prerequisites, wranglerCheck, config: p.config,
+        prerequisites: p.prerequisites, ...leftOf(p), wranglerCheck, config: p.config,
       };
     }
     const c = creds(cfg, o.accountId);
@@ -229,7 +233,7 @@ export const nodeCloudflareDeployer: CloudflareDeployer = {
       if (r.code !== 0) throw new KzError('deploy_failed', `wrangler deploy failed (exit ${r.code}). Nothing changed for visitors.`, 'Read the output, fix the cause (often token permissions or a DNS conflict for a custom domain) and deploy again. Run deploy.cloudflare.preflight.', undefined, { output: tail(r) });
       const { versionId, urls } = parseDeployOutput(p.dir, r);
       const saved = writeCfConfig(ctx.site, { ...withD1, accountId: c.accountId, lastVersion: versionId, lastDeployedAt: ctx.site.iso(), lastExportHash: p.exportHash, lastSnapshot: p.snapshot, lastUrls: urls });
-      return { deployed: true, worker: workerNameOf(ctx.site.slug, saved), versionId: versionId ?? null, urls, snapshot: p.snapshot, files: p.files, bundleBytes: p.bundleBytes, exportHash: p.exportHash, d1: saved.d1, rollback: versionId ? `keelzen deploy cloudflare --site ${ctx.site.slug} --rollback <previous version id>` : undefined };
+      return { deployed: true, worker: workerNameOf(ctx.site.slug, saved), versionId: versionId ?? null, urls, snapshot: p.snapshot, files: p.files, bundleBytes: p.bundleBytes, exportHash: p.exportHash, d1: saved.d1, ...leftOf(p), rollback: versionId ? `keelzen deploy cloudflare --site ${ctx.site.slug} --rollback <previous version id>` : undefined };
     } finally {
       cleanup(p, !!o.outDir);
     }

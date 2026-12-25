@@ -4,8 +4,8 @@
 // Layout never jumps: field errors sit in the label row, the status line keeps its height.
 import { getAttr } from '../core/html/ops.js';
 import { escAttr, escHtml, htmlPattern } from '../core/util.js';
-import { formatTime, pick, t, type Languages } from '../i18n/index.js';
-import { dateLimits, resolveFormDef, slotTimes, WIRE, type FormField, type ResolvedForm } from '../core/forms.js';
+import { formatTime, onPage as t, pick, type Languages } from '../i18n/index.js';
+import { dateLimits, failureText, resolveFormDef, slotTimes, WIRE, type FormField, type ResolvedForm } from '../core/forms.js';
 import { formEntries } from '../core/form-data.js';
 import type { RenderCtx } from './expand.js';
 
@@ -138,9 +138,9 @@ export function formHtml(ctx: RenderCtx, el: Node): string {
   }
 
   out.push(`<div class="kz-hp" aria-hidden="true"><label>Leave this empty<input name="${WIRE.honeypot}" tabindex="-1" autocomplete="off"></label></div>`);
-  out.push(`<input type="hidden" name="${WIRE.form}" value="${escAttr(name)}"><input type="hidden" name="${WIRE.locale}" value="${escAttr(L)}"><input type="hidden" name="${WIRE.page}" value="${escAttr(ctx.pagePath)}">`);
+  out.push(`<input type="hidden" name="${WIRE.form}" value="${escAttr(name)}"><input type="hidden" name="${WIRE.locale}" value="${escAttr(L)}"><input type="hidden" name="${WIRE.page}" value="${escAttr(ctx.table.href(ctx.pagePath))}">`);
   out.push(`<div class="kz-fld kz-form-foot"><button class="kz-btn primary block" type="submit">${escHtml(getAttr(el, 'submit') ?? (P(def.submitLabel) || t(L, 'form.submit')))}</button>`);
-  out.push(`<p class="kz-form-msg${sent ? ' ok' : ''}" role="status" aria-live="polite" data-ok="${escAttr(success)}" data-err="${escAttr(t(L, 'form.error'))}" data-sending="${escAttr(t(L, 'form.sending'))}" data-fix="${escAttr(t(L, 'lead.err.summary'))}">${sent ? escHtml(success) : firstOfName ? `<span class="kz-sent" id="kz-sent-${escAttr(name)}">${escHtml(success)}</span>` : ''}</p></div>`);
+  out.push(`<p class="kz-form-msg${sent ? ' ok' : ''}" role="status" aria-live="polite" data-ok="${escAttr(success)}" data-err="${escAttr(failureText(def, L, ctx.data.settings, ctx.data.settings.business.phone))}" data-sending="${escAttr(t(L, 'form.sending'))}" data-fix="${escAttr(t(L, 'lead.err.summary'))}">${sent ? escHtml(success) : firstOfName ? `<span class="kz-sent" id="kz-sent-${escAttr(name)}">${escHtml(success)}</span>` : ''}</p></div>`);
   out.push('</form>');
   return out.join('');
 }

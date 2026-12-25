@@ -331,6 +331,15 @@ describe('keelzen deploy cloudflare (node)', () => {
     // deterministic
     const again = await t.ok('deploy.cloudflare.publish', { dryRun: true, domains: ['demo.test'], outDir: out, skipWranglerCheck: true });
     expect(again.exportHash).toBe(r.exportHash);
+    // It says what the host does not do of the redirects, and which picture has no smaller sizes.
+    for (const what of ['redirectsLeft', 'picturesLeft']) expect(r).not.toHaveProperty(what);
+    await t.ok('redirects.set', { from: '/gone', code: 410 });
+    await t.ok('media.upload', { path: 'damaged.png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' });
+    Object.assign(t.platform.ports.images, { canTransform: true, resize: async () => { throw new Error('An invented error.'); } });
+    await t.ok('publish');
+    expect(await t.ok('deploy.cloudflare.publish', { dryRun: true, outDir: out, skipWranglerCheck: true })).toMatchObject({
+      redirectsLeft: [{ why: expect.stringContaining('410'), from: ['/gone'] }], picturesLeft: [{ path: 'damaged.png', why: expect.stringContaining('An invented error.') }],
+    });
   });
 
   it('allows the Cloudflare Web Analytics beacon in the deployed CSP unless analytics is none', async () => {

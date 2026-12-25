@@ -6,6 +6,7 @@ import { ended, formOf, kindName, KINDS, lastDayOf, mistakes, overnight, patchOf
 import { writeContact, writeHours, writeLine, type Contact } from '../lib/chrome';
 import { useSaveKey, useSettingsForm, useUnsaved } from '../lib/editing';
 import { dayName, span, useSiteFmt, useToday } from '../lib/fmt';
+import { toMarked } from '../lib/focus';
 import { langName, rowOf, rowSign, upper } from '../lib/langs';
 import { hourName, longDay, nowIn } from '../lib/moments';
 import { refused } from '../lib/refused';
@@ -71,7 +72,7 @@ export default function Business() {
   const found = tried ? mistakes(f, base, st) : {};
   const err: Err = (field) => (found[field] ? t(found[field], { from: time('00:00'), to: time('23:59') }) : refusal[field]);
   // On a phone the field can be out of sight.
-  useLayoutEffect(() => { if (tried) box.current?.querySelector<HTMLElement>('[aria-invalid=true],.has-err input,.has-err select,.note.bad')?.focus(); }, [tried, refusal]);
+  useLayoutEffect(() => { if (tried) toMarked(box.current); }, [tried, refusal]);
 
   const save = async () => {
     if (busy || !canEdit || !dirty) return;
@@ -97,7 +98,7 @@ export default function Business() {
   return (
     <div className="with-side">
       <div className="main-c" ref={box}>
-        <PageHead title={t('nav.business')} sub={now && <Today of={now} />} actions={canEdit && <Btn kind="pri" icon="calendar" onClick={() => setAsking(true)}>{t('business.day')}</Btn>} />
+        <PageHead unsavedIn={[]} title={t('nav.business')} sub={now && <Today of={now} />} actions={canEdit && <Btn kind="pri" icon="calendar" onClick={() => setAsking(true)}>{t('business.day')}</Btn>} />
         <fieldset disabled={!canEdit} className="biz" onKeyDown={(e) => { if (e.key === 'Enter' && !e.defaultPrevented && (e.target as HTMLElement).matches('input:not([type=checkbox])')) void save(); }}>
           <Card title={t('business.hours')} actions={<Waiting of={['settings:hours']} />} pad={false}>
             <Week canEdit={canEdit} days={f.days} was={base.days} tz={tz} time={time} error={err} onChange={(days) => set({ days })} />

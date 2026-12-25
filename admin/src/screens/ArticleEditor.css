@@ -7,8 +7,8 @@
 .write-s.row{flex:0 1 auto;min-width:8px;height:20px;flex-wrap:wrap;overflow:hidden;color:var(--muted);line-height:20px;white-space:nowrap}.write-s i{flex:none;width:8px;height:8px;margin-block:6px;border-radius:50%;background:var(--ok)}.write-s.un i{background:var(--signal)}
 .write-b{padding:44px clamp(20px,6cqi,72px) 60px}.write-b>fieldset{max-width:720px;margin-inline:auto}
 .title,.lead{width:100%;resize:none;field-sizing:content}.title{font:720 36px/1.2 var(--f);letter-spacing:var(--tight)}.title::placeholder{color:var(--line-2)}.lead{color:var(--ink-2);font-size:18px}
-.write-b .rich{border:0}.write-b .rich .ProseMirror{min-height:360px;padding:18px 0;font-size:17px;line-height:1.7}.write-b .tools{top:122px;border:1px solid var(--line);border-radius:var(--r-s);box-shadow:var(--sh)}
+.write-b .rich{border:0}.write-b .rich .ProseMirror{min-height:360px;padding:18px 0;font-size:17px;line-height:1.7}.write-b .tools{top:128px;border:1px solid var(--line);border-radius:var(--r-s);box-shadow:var(--sh)}
 .write-b .field:has(.rich-box)>.lbl{display:none}.write-b .rich-box>.seg{align-self:flex-end;border:0}.write-b .rich-box>.seg button{min-height:28px;padding:3px 10px;border:0;border-radius:var(--r-s)}.write-b .rich-box>.seg .on{background:var(--surface-2);color:var(--ink)}
 .side-w .box{padding:18px}.side-w .field:has(.cover) :is(.pic-thumb,.mono){display:none}.cover{width:100%;aspect-ratio:3/2;border-radius:var(--r);background:var(--surface-2)}
 @media (max-width:1180px){.write-h{margin-inline:-24px;padding-inline:24px}}
-@media (max-width:760px){.write-h{top:58px;flex-wrap:wrap;gap:4px 8px;margin:-18px -14px 0;padding:10px 14px}.write-h .back{min-width:32px;min-height:44px}.write-s.row{order:1;flex-basis:100%}.write-b{margin-inline:-2px;padding:22px 16px 40px}.title{font-size:27px}}
+@media (max-width:760px){.write-h{top:58px;flex-wrap:wrap;gap:4px 8px;margin:-18px -14px 0;padding:10px 14px}.write-h .back{min-width:32px;min-height:44px}.write-s.row{order:1;flex-basis:100%}.write-b{margin-inline:-2px;padding:22px 16px 40px}.write-b .tools{top:146px}.title{font-size:27px}}

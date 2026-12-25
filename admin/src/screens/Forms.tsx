@@ -10,12 +10,14 @@ import { Btn, Card, CopyBtn, Empty, ErrorBox, Field, Loading, PageHead, Switch, 
 import { Tile } from '../ui/parts';
 import { LeadMail, type Notifications } from './LeadMail';
 import { loc, same, type Localized, type PageSummary } from './shared';
+import { failureText } from '../../../src/core/forms';
+import { t as siteText } from '../../../src/i18n';
 
 interface FormRow { id: string; kind: string; fields: string[]; usedOn: string[]; embed: string }
 interface FormField { name: string; type: string; label: Localized; required?: boolean; [k: string]: unknown }
-interface FormDef { id: string; fields: FormField[]; submitLabel?: Localized; success?: Localized }
+interface FormDef { id: string; fields: FormField[]; submitLabel?: Localized; success?: Localized; failure?: Localized }
 /** What can be changed here. */
-const PARTS = ['fields', 'submitLabel', 'success'] as const;
+const PARTS = ['fields', 'submitLabel', 'success', 'failure'] as const;
 
 export default function Forms() {
   const t = useT();
@@ -63,7 +65,9 @@ function Edit({ form, onClose, onSaved }: { form: FormRow; onClose: () => void; 
   const [was, setWas] = useState<FormDef>();
   const [f, setF] = useState<FormDef>();
   const load = useLoad(() => site.call<{ form: FormDef }>('forms.get', { id: form.id }).then((r) => { setWas(r.form); setF(r.form); return r.form; }), [form.id]);
-  const main = site.info!.settings.defaultLocale;
+  const { settings } = site.info!, main = settings.defaultLocale;
+  /** What visitors read about the form that they sent, and what they read there while nothing is written. */
+  const said = [['success', 'forms.success', siteText(locale, 'form.sent')], ['failure', 'forms.failure', failureText(undefined, locale, settings, (settings.business as { phone?: string } | undefined)?.phone)]] as const;
   /** The text in the language that is open; the other languages stay. */
   const put = (v: Localized | undefined, text: string): Localized => (typeof v === 'object' ? { ...v, [locale]: text } : locale === main ? text : { [main]: v ?? '', [locale]: text });
   const field = (i: number, patch: Partial<FormField>) => setF((x) => x && { ...x, fields: x.fields.map((y, j) => (j === i ? { ...y, ...patch } : y)) });
@@ -89,8 +93,10 @@ function Edit({ form, onClose, onSaved }: { form: FormRow; onClose: () => void; 
         </table></div>
         <div className="grid g2">
           <Field label={t('forms.button')}><input className="inp" readOnly={!can} value={loc(f.submitLabel, locale)} onChange={(e) => setF({ ...f, submitLabel: put(f.submitLabel, e.target.value) })} /></Field>
-          <Field label={t('forms.success')}><textarea className="inp grows" rows={2} readOnly={!can} value={loc(f.success, locale)} onChange={(e) => setF({ ...f, success: put(f.success, e.target.value) })} /></Field>
         </div>
+        <div className="grid g2">{said.map(([k, label, standard]) => (
+          <Field key={k} label={t(label)}><textarea className="inp grows" rows={2} readOnly={!can} placeholder={standard} value={loc(f[k], locale)} onChange={(e) => setF({ ...f, [k]: put(f[k], e.target.value) })} /></Field>
+        ))}</div>
         <p className="row wrap hint">{t('forms.embed')} <code>{form.embed}</code> <CopyBtn text={form.embed} /></p>
       </>}
     </FormModal>

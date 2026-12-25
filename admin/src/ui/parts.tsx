@@ -1,19 +1,22 @@
 // Parts that show who and what: people and assistants, kinds of content, the picture of the site, old and new values, a panel at the side.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ImgHTMLAttributes, type ReactNode } from 'react';
 import type { DayCode, HoursSource } from '../../../src/core/hours';
 import { siteMedia } from '../../../src/core/media';
 import { previewUrl } from '../lib/api';
 import { kindName, lastDayOf, zoneOf } from '../lib/business';
 import { plain, type Detail } from '../lib/details';
 import { dayName, hoursByDay, useSiteFmt, useToday } from '../lib/fmt';
-import { rowOf, upper } from '../lib/langs';
+import { langName, rowOf, upper } from '../lib/langs';
 import { useLiveMaybe } from '../lib/live';
 import { isAbout, type Kind } from '../lib/log';
 import { currencyNames, languageNames } from '../lib/places';
+import { plate } from '../lib/plate';
+import { shownElsewhere, type Shown } from '../lib/records';
 import { useSession, useSite } from '../lib/session';
+import { useLook } from '../lib/theme';
 import { isProgram, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
-import { dayIn } from '../screens/shared';
+import { dayIn, type InLanguage } from '../screens/shared';
 import { Icon, useOpenDialog } from './kit';
 
 const KIND_ICON: Record<Kind, string> = { page: 'page', article: 'news', item: 'tag', media: 'image', site: 'store', design: 'palette' };
@@ -102,6 +105,13 @@ export function SideLook({ of }: { of: { id: string; title: string; path: string
   return <aside className="side-c side-look"><div className="look"><p className="look-h"><b className="clamp">{of.title}</b><span>{t('list.draft')}</span></p><SitePicture path={of.path} width={1280} ratio={0.8} version={of.id} as={of.status === 'draft' ? undefined : 'visitor'} /></div></aside>;
 }
 
+/** A picture that light may come through, like a logo: it can be read whatever it stands on. */
+export function Pic(p: ImgHTMLAttributes<HTMLImageElement>) {
+  const look = useLook(), ref = useRef<HTMLImageElement>(null);
+  useEffect(() => { if (ref.current!.complete) plate(ref.current!); }, [look]);
+  return <img {...p} ref={ref} onLoad={(e) => plate(e.currentTarget)} />;
+}
+
 /** The old and the new value of one thing. */
 export function Diff({ detail: d }: { detail: Detail }) {
   const { t, lang } = useI18n();
@@ -126,7 +136,7 @@ export function Diff({ detail: d }: { detail: Detail }) {
       default: return String(plain(v) ?? '') || null;
     }
   };
-  const show = (v: unknown) => (d.as === 'picture' && typeof v === 'string' && /^(\/|https?:)/.test(v) ? <img src={siteMedia(v, slug)} alt={v.split('/').at(-1)} title={v.split('/').at(-1)} /> : text(v));
+  const show = (v: unknown) => (d.as === 'picture' && typeof v === 'string' && /^(\/|https?:)/.test(v) ? <Pic src={siteMedia(v, slug)} alt={v.split('/').at(-1)} title={v.split('/').at(-1)} /> : text(v));
   const [a, b] = [show(d.before), show(d.after)];
   return <span className={'diff' + (d.as === 'text' ? ' long' : '')}>{a !== null && <del>{a}</del>}{b !== null ? <ins>{b}</ins> : <ins className="none">{t('log.emptied')}</ins>}</span>;
 }
@@ -190,6 +200,20 @@ export function NotLive({ of, className = '' }: { of: string | string[]; classNa
   const change = live?.changes.find((c) => [of].flat().some((x) => isAbout(c, x)));
   if (!live || !change) return null;
   return <button type="button" className={`not-live ${className}`} onClick={() => live.openPanel(true, change.key)}>{t(change.act === 'added' ? 'state.notLive' : 'state.waits')}</button>;
+}
+
+/** Where a page or an article is shown in other languages. Nothing for one that was off from the start: a copy that waits for its translation is meant to be. */
+export function useElsewhere(x: { locale: string; status: string; translations?: InLanguage[] } | null): InLanguage[] {
+  const { locales } = useSite().info!.settings;
+  const wasOn = useRef(false);
+  wasOn.current ||= x?.status === 'published';
+  return x && wasOn.current ? shownElsewhere(x.translations ?? [], x.locale, locales) : [];
+}
+/** Beside the switch of something that somebody switched off in one language only: where visitors still see it, and a tick that switches it off there too, with the same Save. */
+export function StillShown({ at, is, onChange }: { at: { locale: string }[]; is: Shown; onChange: (is: Shown) => void }) {
+  const { t, lang } = useI18n();
+  if (is === 'published' || !at.length) return null;
+  return <div className="row wrap elsewhere"><span className="row"><Icon name="globe" size={16} /><span>{t('list.still', { languages: at.map((x) => langName(x.locale, lang)) })}</span></span><label className="check"><input type="checkbox" checked={is === 'draftAll'} onChange={(e) => onChange(e.target.checked ? 'draftAll' : 'draft')} />{t('list.offThere')}</label></div>;
 }
 
 /** Line drawings for places where nothing is yet, in the manner of the ship's drawings of the brand. */

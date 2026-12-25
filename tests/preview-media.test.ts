@@ -1,11 +1,12 @@
-// One admin for several sites: the draft of a site is opened on the host of another one, and its pictures have to be its own.
+// One admin for several sites: the draft of a site is opened on the host of another one, and its pictures have to be its own. And what a preview has in
+// place of a frame.
 import { afterEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import { createSite } from '../src/commands/site.js';
 import { execute } from '../src/commands/index.js';
 import { siteMedia } from '../src/core/media.js';
 import { previewMedia } from '../src/render/preview-media.js';
-import { ADMIN, makeEnv, type Env } from './helpers.js';
+import { ADMIN, makeEnv, whenMade, type Env } from './helpers.js';
 
 let env: Env | undefined;
 afterEach(() => { env?.close(); env = undefined; });
@@ -25,7 +26,7 @@ const signIn = async (token: string, site: string, host: string) => {
   const r = await env!.app.request('/_kz/preview-entry', { method: 'POST', headers: { host, authorization: `Bearer ${token}`, 'x-keelzen-site': site } });
   expect(r.status).toBe(200);
   const jar = r.headers.getSetCookie().map((c) => ({ pair: c.split(';')[0]!, path: /; Path=([^;]+)/.exec(c)![1]! }));
-  return (p: string) => env!.get(p, host, { cookie: jar.filter((c) => p.startsWith(c.path + '/')).map((c) => c.pair).join('; ') });
+  return (p: string, more: Record<string, string> = {}) => env!.get(p, host, { cookie: jar.filter((c) => p.startsWith(c.path + '/')).map((c) => c.pair).join('; '), ...more });
 };
 /** Every /media/ address that the page loads or links. */
 const addresses = (html: string) => [...new Set([...html.matchAll(/(?<=["'(\s])\/media\/[^\s"'()]+/g)].map((m) => m[0].replace(/&amp;/g, '&')))];
@@ -71,7 +72,7 @@ describe('the draft of a site on the host of another one', () => {
     ];
     for (const u of urls) {
       expect(u).toContain('site=second');
-      const r = await editor(u);
+      const r = await whenMade(() => editor(u));
       expect([u, r.status, cacheOf(r)]).toEqual([u, 200, 'no-store']);
       const got = await bytes(r);
       if (u.startsWith('/media/_v/')) expect((await sharp(got).stats()).dominant.g, u).toBeGreaterThan(150);
@@ -96,7 +97,7 @@ describe('the draft of a site on the host of another one', () => {
     await second('publish');
     const editor = await signIn(env!.token(['read'], null), 'second', 'demo.test');
     for (const u of ['/media/blog/cover.png', `/media/blog/cover.png?v=${v}`, `/media/_v/${v}/480.webp`]) {
-      const visitor = await env!.get(u, 'second.test');
+      const visitor = await whenMade(() => env!.get(u, 'second.test'));
       expect([u, visitor.status, cacheOf(visitor)]).toEqual([u, 200, expect.stringContaining('public')]);
       const named = siteMedia(u, 'second');
       expect((await env!.get(named)).status, named).toBe(404);
@@ -139,5 +140,36 @@ describe('previewMedia', () => {
 <video poster="/media/a.png${site && '?' + site}"></video><svg><image xlink:href="/media/a.svg${site && '?' + site}#x"/></svg>
 <a href="/media-kit">Kit</a> <a href='https://example.com/media/a.png'>Other</a> /media/a.png &copy; </body></html>`;
     expect(previewMedia(page('', ''), none, { site: 'second' })).toBe(page('site=second', '&amp;site=second'));
+  });
+});
+
+describe('a frame of another website', () => {
+  it('says in a preview what it is, with the size of the frame, and opens by itself from a tab; visitors get the frame', async () => {
+    env = await makeEnv();
+    const video = '<iframe class="film" src="https://www.video.example/embed/7?a=1&amp;b=2" title="How we work" width="560" height="50%" allowfullscreen=""></iframe>';
+    await env.ok('theme.setCss', { css: '.film-box iframe{width:80%}.my-iframe{width:70%}' });
+    await env.ok('sections.create', { id: 'home-film', page: 'home', html: `<section data-kz-section="home-film" class="kz-section"><div class="kz-container film-box my-iframe">${video}</div></section>` });
+    const open = await signIn(env.token(['read'], null), 'demo', 'demo.test'), at = '/_kz/preview/?site=demo&as=visitor';
+    const tab = await open(at), html = await tab.text(), inAdmin = await (await open(at, { 'sec-fetch-dest': 'iframe' })).text();
+    const link = '<a href="/_kz/preview/?site=demo&amp;as=visitor&amp;frame=1">Show it now</a>', words = '<b>How we work</b><span>This part comes from video.example and shows on the published page.</span>';
+    expect(html).toContain(`style="--kz-frame-width:560px;--kz-frame-height:50%;"><span>${words}${link}</span></kz-frame>`);
+    expect(inAdmin).toContain(`<span>${words}</span></kz-frame>`);
+    for (const x of [html, inAdmin]) {
+      expect(x).not.toContain('<iframe');
+      expect(x).toContain('.film-box :is(iframe,kz-frame){width:80%}.my-iframe{width:70%}');
+    }
+    // By itself it is a page without a sandbox, in which nothing but the other website can run.
+    const alone = await open(`${at}&frame=1`), [policy, sandboxed] = [alone, tab].map((r) => r.headers.get('content-security-policy')!);
+    expect(await alone.text()).toMatch(new RegExp(`<body>${video.replace(/[?]/g, '\\?')}</body></html>$`));
+    expect(policy).toMatch(/^default-src 'none'; .*frame-ancestors 'none'; frame-src https:$/);
+    expect(policy).not.toMatch(/script-src|sandbox/);
+    expect(sandboxed).toMatch(/; sandbox allow-scripts allow-forms allow-popups allow-modals$/);
+    expect(alone.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect((await open(`${at}&frame=2`)).headers.get('content-security-policy')).toBe(sandboxed);
+    expect((await env.get('/_kz/preview/?site=demo&frame=1')).status).toBe(401);
+
+    expect((await env.ok('preview.render', { path: '/', full: true })).html).toContain(video);
+    await env.ok('publish');
+    expect(await (await env.get('/')).text()).toContain(video);
   });
 });

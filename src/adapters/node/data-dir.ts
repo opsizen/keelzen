@@ -18,6 +18,9 @@ export function prepareDataDir(dataDir: string): void {
   }
 }
 
+/** Whether the disk has a gigabyte to spare. A full one stops every save, so what can be made again another day leaves that much. */
+export const hasRoom = (dataDir: string): Promise<boolean> => fs.promises.statfs(dataDir).then((d) => d.bavail * d.bsize > 1e9, () => true);
+
 function message(dataDir: string, failed: string, code: string): string {
   const lines = [`Keelzen cannot write to its data folder ${dataDir} (${code}: ${failed}).`];
   if (code === 'EROFS') lines.push('The folder is mounted read-only; mount it so that it can be written to.');

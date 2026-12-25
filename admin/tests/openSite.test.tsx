@@ -66,8 +66,13 @@ describe('the top left and the list of websites below it', () => {
     await press('Remove');
     await waitFor(() => expect(top()).toEqual(['Rose Salon', 'www.example.com']));
     expect(list()[0]).toEqual(top());
+    // The main one stays that when another comes, also one that stands before it in the alphabet.
     write(/^Add an address/, 'a.example');
     await press('Add');
+    await screen.findByRole('button', { name: 'Remove a.example' });
+    expect([top(), list()[0]]).toEqual([['Rose Salon', 'www.example.com'], ['Rose Salon', 'www.example.com']]);
+    await press('Remove www.example.com');
+    await press('Remove');
     await waitFor(() => expect(top()).toEqual(['Rose Salon', 'a.example']));
     expect(list()[0]).toEqual(top());
   });
@@ -114,7 +119,7 @@ describe('a form that is open while others change the website', () => {
     await settings();
     write('Name of the website', 'Rose Salon');
     for (const name of [/^Tagline \(English\)/, 'Last line of every page (English)', 'Heading', 'Text (English)']) write(name, 'Open every day');
-    await env.ok('site.update', { patch: { currency: 'EUR', timezone: 'Europe/Oslo', ...texts('Open all week', 'Mở cửa hằng ngày') } }, kim);
+    await env.ok('site.update', { patch: { name: 'Kim Salon', currency: 'EUR', timezone: 'Europe/Oslo', ...texts('Open all week', 'Mở cửa hằng ngày') } }, kim);
     await meanwhile();
     await over('Overwrite');
     await waitFor(async () => expect((await stored()).name).toBe('Rose Salon'));
@@ -126,14 +131,14 @@ describe('a form that is open while others change the website', () => {
     await open(env, <Seo />, { route: 'seo' });
     await press('For all pages');
     write(/^General text of the website/, 'Hair and nails.');
-    await env.ok('site.update', { patch: { description: { vi: 'Tóc và móng.' } } }, kim);
+    await env.ok('site.update', { patch: { description: { en: 'Hair by Kim.', vi: 'Tóc và móng.' } } }, kim);
     await meanwhile();
     await over('Overwrite');
     await waitFor(async () => expect((await stored()).description).toEqual({ en: 'Hair and nails.', vi: 'Tóc và móng.' }));
   });
 
   it('leaves the text of a language that is switched off', async () => {
-    await env.ok('site.update', { patch: { tagline: { en: 'Hair', vi: 'Tóc' }, locales: ['en'] } });
+    await env.ok('site.update', { patch: { tagline: { en: 'Hair', vi: 'Tóc' }, locales: ['en'] }, formerLocales: { vi: 'hide' } });
     await settings();
     write(/^Tagline/, 'Hair and nails');
     await press('Save');
@@ -158,8 +163,6 @@ describe('a form that is open while others change the website', () => {
     write(/^General text of the website/, 'Hair and nails in the old town.');
     await env.ok('site.update', { patch: { seo: { noindex: true, titleTemplate: '%site: %s' } } }, kim);
     await press('Save');
-    await screen.findByText(/^Kim changed the settings/);
-    await press('Overwrite');
     await waitFor(async () => expect((await stored()).description).toEqual({ en: 'Hair and nails in the old town.', vi: '' }));
     expect((await stored()).seo).toEqual({ noindex: true, titleTemplate: '%site: %s' });
   });
@@ -176,7 +179,7 @@ describe('a form that is open while others change the website', () => {
     expect(field('Name of the website').value).toBe('Rose Salon');
     down = 0;
     await back();
-    await waitFor(() => expect(top()).toEqual(['Demo Salon', 'a.example']));
+    await screen.findByRole('button', { name: 'Remove a.example' });
     expect(field('Name of the website').value).toBe('Rose Salon');
   });
 
@@ -185,7 +188,7 @@ describe('a form that is open while others change the website', () => {
     const { sent } = await open(env, <Text />);
     const language = () => document.querySelector('i')!.textContent;
     await press('Write');
-    await env.ok('site.update', { patch: { locales: ['en'] } }, kim);
+    await env.ok('site.update', { patch: { locales: ['en'] }, formerLocales: { vi: 'hide' } }, kim);
     const read = sent('site.get').length;
     await back();
     await waitFor(() => expect(sent('site.get').length).toBeGreaterThan(read));
@@ -221,7 +224,7 @@ it.each([['Hours & contact', Business], ['All lists', Lists]])('the screen %s re
 describe('an address is taken off the website', () => {
   const question = async () => within(await screen.findByRole('dialog')).getByText(/^Remove /).textContent;
   const answer = async (name: string) => { fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name })); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); };
-  const plain = 'Remove example.com? Visitors no longer reach the website there.';
+  const plain = 'Remove example.com? Visitors may no longer reach the website there.';
 
   it.each<[string, React.ReactNode, string]>([['the settings', <Settings />, 'settings'], ['the list of websites', <Sites />, '']])('in %s: the question says which one takes the place of the main one', async (_name, ui, route) => {
     await env.ok('site.update', { patch: { primaryDomain: 'www.example.com' } });
@@ -230,7 +233,7 @@ describe('an address is taken off the website', () => {
     expect(await question()).toBe(plain);
     await answer('Cancel');
     await press('Remove www.example.com');
-    expect(await question()).toBe('Remove the main address www.example.com? Visitors no longer reach the website there. example.com takes its place.');
+    expect(await question()).toBe('Remove the main address www.example.com? Visitors may no longer reach the website there. example.com takes its place.');
     await answer('Remove');
     await waitFor(async () => expect((await env.ok('site.get')).domains).toEqual(['example.com']));
     await press('Remove example.com');
@@ -264,7 +267,7 @@ describe('an address is taken off the website', () => {
     await settings();
     await press(/^1 change is not live yet/);
     await press('Undo: Main address');
-    await screen.findByText('www.example.com no longer leads to this website. It becomes the main address again when you add it.');
+    await screen.findByText('www.example.com is no longer an address of this website. It becomes the main address again when you add it.');
     expect([top()[1], field(/^Main address/).value, (await stored()).primaryDomain]).toEqual(['example.com', 'example.com', undefined]);
   });
 });

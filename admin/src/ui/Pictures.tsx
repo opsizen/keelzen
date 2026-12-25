@@ -11,6 +11,7 @@ import { useT } from '../i18n';
 import { draftSrc, type MediaItem } from '../screens/shared';
 import { FormModal, useCreate } from './FormModal';
 import { Btn, Empty, ErrorBox, Field, Icon, Loading, useLoad } from './kit';
+import { Pic } from './parts';
 import './Pictures.css';
 
 export interface Picked { src: string; alt: string }
@@ -22,7 +23,8 @@ export const fileName = (path: string) => { const n = path.replace(/[?#].*$/, ''
 export function Thumb({ m }: { m: MediaItem }) {
   const { slug } = useSite();
   // A small picture of its own would be made for it, so only a big one gets one. Light may come through every kind but a photo.
-  if (m.mime.startsWith('image/')) return <img className={m.mime === 'image/jpeg' ? undefined : 'clear'} src={isRaster(m.mime) && (m.width ?? 0) > 480 ? siteMedia(variantUrl(m.sha, 480, 'webp'), slug) : draftSrc(m, slug)} alt="" loading="lazy" decoding="async" />;
+  const Img = m.mime === 'image/jpeg' ? 'img' : Pic;
+  if (m.mime.startsWith('image/')) return <Img className={Img === Pic ? 'clear' : undefined} src={isRaster(m.mime) && (m.width ?? 0) > 480 ? siteMedia(variantUrl(m.sha, 480, 'webp'), slug) : draftSrc(m, slug)} alt="" loading="lazy" decoding="async" />;
   if (isVideo(m.mime)) return <span className="film"><video src={draftSrc(m, slug) + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" /><Icon name="play" size={20} /></span>;
   return <span className="file"><Icon name="page" size={28} />{m.mime.split('/')[1]!.replace(/\+.*/, '').toUpperCase()}</span>;
 }
@@ -132,7 +134,7 @@ export function PictureInput({ value, onChange, onPick, url, required, types, la
   const site = useSite();
   const [open, setOpen] = useState(false);
   const thumb = /^(\/media\/|https:\/\/)./.test(value);
-  const inner = thumb ? <img src={siteMedia(value, site.slug)} alt="" /> : <Icon name="image" size={22} />;
+  const inner = thumb ? <Pic src={siteMedia(value, site.slug)} alt="" /> : <Icon name="image" size={22} />;
   return (
     <div className="row pic" style={thumb ? onGround(ground) : undefined}>
       {readOnly ? <span className="mid pic-thumb">{inner}</span> : <button type="button" className="mid pic-thumb" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(true)}>{inner}</button>}

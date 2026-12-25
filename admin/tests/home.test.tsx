@@ -8,6 +8,7 @@ import { Home } from '../src/screens/Home';
 import Business from '../src/screens/Business';
 import Forms from '../src/screens/Forms';
 import Requests from '../src/screens/Requests';
+import type { ItemType } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 import { widths } from './stage';
 
@@ -15,7 +16,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const LIVE = '2027-01-01T00:00:00Z';
 const lead = (id: string, name: string, status = 'new') => ({ id, form: 'booking', fields: { name, phone: '(555) 555-0100', service: 'Gel Manicure', date: '2027-01-09', time: '10:30', message: 'A soft pink?' }, locale: 'en', page: '/book', source: {}, createdAt: LIVE, status, notes: '' });
 
-function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?: boolean; answer?: (name: string, input: any) => any; scopes?: any[]; mail?: boolean; settings?: Record<string, unknown> } = {}) {
+function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?: boolean; answer?: (name: string, input: any) => any; scopes?: any[]; mail?: boolean; settings?: Record<string, unknown>; types?: ItemType[] } = {}) {
   const calls: [string, any][] = [];
   let leads = o.leads ?? [];
   const call = async (name: string, input: any = {}): Promise<any> => {
@@ -32,7 +33,7 @@ function open(ui: React.ReactNode, o: { leads?: any[]; pending?: any; published?
     }
   };
   const settings = { name: 'Demo Studio', locales: ['en', 'es'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', ...o.settings };
-  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: ['demo.example'], published: 1 }, types: [], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'es', setLocale: () => {}, call: call as SiteState['call'] };
+  const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: ['demo.example'], published: 1 }, types: o.types ?? [], error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'es', setLocale: () => {}, call: call as SiteState['call'] };
   const names = ['publish.pending', 'revisions.list', 'history.list', 'validate', 'leads.list', 'leads.update', 'leads.delete', 'pages.update', 'site.update', 'forms.update', 'publish', ...(o.mail ? ['notifications.get'] : [])].map((name) => ({ name, title: '', scope: name === 'publish' ? 'publish' as const : 'content' as const, write: true }));
   const Panel = () => <i data-testid="panel">{JSON.stringify(useLive().panel)}</i>;
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: o.scopes ?? ['publish'], site: 'demo' }, names, () => {})}><SiteCtx.Provider value={site}><LiveProvider>{ui}<Panel /></LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
@@ -137,6 +138,24 @@ describe('Home', () => {
     const button = { code: 'button_language', message: 'For agents.', fix: 'For agents.', where: 'settings.header.cta', data: { text: 'Đặt lịch' } };
     expect((await lines(link('about'), icon, button))[0]![0]).toMatch(/Đặt lịch.* and 2 moreFix$/);
   });
+  it('counts the prices that are shown, with the range of the same ones, and names the last article that is', async () => {
+    const types = [{ id: 'price', name: 'Prices', fields: [{ name: 'price', label: 'Price', type: 'money' }] }, { id: 'news', name: 'News', kind: 'article', fields: [] }] as unknown as ItemType[];
+    const price = (price: number, status = 'published') => ({ id: String(price), status, fields: { price } }), news = (date: string, status = 'published') => ({ id: date, status, date, fields: {} });
+    const lists: Record<string, unknown[]> = { price: [price(5, 'draft'), price(45), price(60), price(900, 'draft')], news: [news('2026-11-03'), news('2026-12-24', 'draft')] };
+    open(<Home />, { types, answer: (name, input) => (name === 'entries.list' ? { entries: lists[input.type] } : undefined) });
+    expect(await screen.findByText('2 prices, $45 to $60')).toBeTruthy();
+    expect(screen.getByText(/^Last one: /).textContent).toMatch(/Nov 3/);
+  });
+  it('does not call the next article the first one when there are drafts, nor before it knows', async () => {
+    const types = [{ id: 'news', name: 'News', kind: 'article', fields: [] }] as unknown as ItemType[];
+    let read = () => {};
+    const reading = new Promise<void>((r) => { read = r; });
+    open(<Home />, { types, answer: (name) => (name === 'entries.list' ? reading.then(() => ({ entries: [{ id: 'a', status: 'draft', date: '2026-12-24', fields: {} }] })) : undefined) });
+    const way = (await screen.findByText('Write an article')).parentElement!;
+    expect(way.textContent!.trim()).toBe('Write an article');
+    read();
+    await waitFor(() => expect(way.textContent).toBe('Write an articleDrafts: 1'));
+  });
   it('a new site shows its next step instead', async () => {
     open(<Home />, { published: false });
     await screen.findByText('A few steps, and visitors can come.');
@@ -208,10 +227,14 @@ it('who may not switch the email on is told who can', async () => {
 });
 it('a form: a new text in one language keeps the others', async () => {
   const form = { id: 'contact', fields: [{ name: 'name', type: 'text', label: 'Your name', required: true }], submitLabel: { en: 'Send', es: 'Enviar' } };
-  const { sent } = open(<Forms />, { answer: (name) => (name === 'forms.list' ? { forms: [{ id: 'contact', kind: 'contact', fields: [], usedOn: [], embed: '<kz-form name="contact"></kz-form>' }] } : name === 'forms.get' ? { form } : undefined) });
+  const { sent } = open(<Forms />, { settings: { business: { phone: '+34 900 000 000' } }, answer: (name) => (name === 'forms.list' ? { forms: [{ id: 'contact', kind: 'contact', fields: [], usedOn: [], embed: '<kz-form name="contact"></kz-form>' }] } : name === 'forms.get' ? { form } : undefined) });
   await press('Edit');
   fireEvent.change(await screen.findByLabelText('Question 1'), { target: { value: 'Su nombre' } });
   fireEvent.change(screen.getByLabelText('Text on the button'), { target: { value: 'Mandar' } });
+  // Where nothing is written the field shows what visitors read.
+  const [sentText, failure] = ['What visitors read after sending', 'What visitors read if sending fails'].map((x) => screen.getByLabelText<HTMLTextAreaElement>(x));
+  expect([sentText, failure].map((x) => x!.placeholder)).toEqual(['Gracias. Hemos recibido tu mensaje.', 'Algo salió mal. Inténtalo de nuevo o llámanos.']);
+  fireEvent.change(failure!, { target: { value: 'Escríbenos, por favor.' } });
   await press('Save');
-  await waitFor(() => expect(sent('forms.update')).toEqual([{ id: 'contact', patch: { fields: [{ name: 'name', type: 'text', label: { en: 'Your name', es: 'Su nombre' }, required: true }], submitLabel: { en: 'Send', es: 'Mandar' } } }]));
+  await waitFor(() => expect(sent('forms.update')).toEqual([{ id: 'contact', patch: { fields: [{ name: 'name', type: 'text', label: { en: 'Your name', es: 'Su nombre' }, required: true }], submitLabel: { en: 'Send', es: 'Mandar' }, failure: { en: '', es: 'Escríbenos, por favor.' } } }]));
 });

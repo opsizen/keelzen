@@ -45,9 +45,9 @@ export function copyOf(html: string, others: string[]): string {
 }
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-/** A new section: a heading with a text, with a picture beside it, or with the button that the site has at its top. */
-export function layout(more: { picture?: Pick<MediaItem, 'src'> & { alt?: string }; button?: { label: string; href: string } } = {}): string {
-  const html = newSection;
+/** A new section for a page in `locale`: a heading with a text, with a picture beside it, or with the button that the site has at its top. */
+export function layout(locale: string, more: { picture?: Pick<MediaItem, 'src'> & { alt?: string }; button?: { label: string; href: string } } = {}): string {
+  const html = newSection(locale);
   if (more.button) return html.replace('</p>\n', `</p>\n    <div class="kz-cluster"><a class="kz-btn primary" href="${attr(more.button.href)}">${attr(more.button.label)}</a></div>\n`);
   if (!more.picture) return html;
   return html.replace('kz-container kz-stack', 'kz-container kz-split').replace('    <h2>', '    <div class="kz-stack">\n    <h2>')

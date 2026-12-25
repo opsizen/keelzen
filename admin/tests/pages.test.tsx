@@ -1,14 +1,15 @@
 // The parts under the page editor and the files: the page as a still picture, names and copies of sections, the tree of pages.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { below, pageTree, slugOfNew, slugOfTranslation } from '../src/lib/pageTree';
 import { sectionTexts } from '../src/lib/sectionText';
 import { copyOf, isHidden, layout, nameOf, sourcesOf } from '../src/lib/sections';
 import { dress, fieldAt, locate, pageHtml, show, stillCss, stillPage } from '../src/lib/still';
 import { findFiles } from '../src/ui/Pictures';
+import PageEdit from '../src/screens/PageEdit';
 import Pages from '../src/screens/Pages';
 import type { MediaItem, PageSummary } from '../src/screens/shared';
-import { stage } from './stage';
+import { press, stage } from './stage';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -24,6 +25,16 @@ describe('the page as a still picture', () => {
     expect(page.body.querySelector('[style]')).toBe(null);
     dress(page.body);
     expect(page.body.querySelector<HTMLElement>('section')!.style.color).toBe('red');
+  });
+  it('says in place of a frame what it is, with its size, and never takes these words for those of the section', () => {
+    const section = '<section><iframe src="https://www.video.example/7" title="What we do" width="560"></iframe><p>What we do</p></section>';
+    const { body, css } = stillPage(`<!doctype html><html lang="de"><head><style>.x iframe{height:9rem}.iframe{background:url(/media/iframe.png)}</style></head><body>${section}</body></html>`, 'demo');
+    expect(body.querySelector('iframe')).toBe(null);
+    const note = body.querySelector<HTMLElement>('kz-frame')!;
+    expect(note.textContent).toBe('What we doDieser Teil kommt von video.example und erscheint auf der veröffentlichten Seite.');
+    dress(body);
+    expect([note.style.getPropertyValue('--kz-frame-width'), css.includes('.x :is(iframe,kz-frame){height:9rem}.iframe{background:url(/media/iframe.png?site=demo)}')]).toEqual(['560px', true]);
+    expect(fieldAt(body.querySelector('p')!, locate(body.querySelector('section')!, sectionTexts(section)))).toBeDefined();
   });
   it('is asked for whole, also as visitors have it, at the address that another one leads to', async () => {
     const sent: any[] = [];
@@ -66,9 +77,21 @@ describe('a section', () => {
     expect(copyOf(html, [html, copyOf(html, [html])])).toContain('id="more-3"');
   });
   it('starts with a text, with a picture or with a button', () => {
-    expect(sectionTexts(layout()).map((g) => g.kind)).toEqual(['heading', 'paragraph']);
-    expect(sectionTexts(layout({ picture: { src: '/media/a.jpg', alt: 'A "b"' } })).at(-1)!.fields.map((f) => f.value)).toEqual(['/media/a.jpg', 'A "b"']);
-    expect(sectionTexts(layout({ button: { label: 'Book', href: '/contact' } })).at(-1)).toMatchObject({ kind: 'button', text: 'Book' });
+    expect(sectionTexts(layout('en')).map((g) => g.kind)).toEqual(['heading', 'paragraph']);
+    expect(sectionTexts(layout('en', { picture: { src: '/media/a.jpg', alt: 'A "b"' } })).at(-1)!.fields.map((f) => f.value)).toEqual(['/media/a.jpg', 'A "b"']);
+    expect(sectionTexts(layout('en', { button: { label: 'Book', href: '/contact' } })).at(-1)).toMatchObject({ kind: 'button', text: 'Book' });
+  });
+  it('a new one speaks the language of its page, whatever the admin shows, and its button leads to a page in it', async () => {
+    const { sent } = stage(<PageEdit id="yoyaku" />, { settings: { locales: ['nb', 'ja'], defaultLocale: 'nb', header: { cta: { label: { nb: 'Bestill', ja: '予約する' }, href: '/kontakt#form' } } }, locale: 'nb', answers: {
+      'pages.get': { ...page('yoyaku', { locale: 'ja', path: '/ja/yoyaku' }), translations: [], seo: {} }, 'sections.create': { id: 'new' },
+      'pages.list': { pages: [page('kontakt', { locale: 'nb' }), page('yoyaku', { locale: 'ja', path: '/ja/yoyaku', group: 'kontakt' })] },
+    } });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sections' }));
+    await press('Add section');
+    await press('Text and the button “予約する”');
+    await waitFor(() => expect(sent('sections.create')).toHaveLength(1));
+    const fields = sectionTexts(sent('sections.create')[0].html).flatMap((g) => g.fields.map((f) => f.value));
+    expect(fields).toEqual(['新しいセクション', 'ここに文章を入力してください。', '予約する', '/ja/yoyaku#form']);
   });
 });
 

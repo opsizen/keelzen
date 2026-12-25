@@ -52,6 +52,7 @@ describe('changes in words', () => {
   it('a text is named by the page it stands on, a redirect by its old address, a menu by its entries', () => {
     expect(of([rev({ entity: 'section', entityId: 'hero', before: '<h1>Old</h1><p>Same</p>', after: '<h1>New</h1><p>Same</p>' })])).toEqual([['Start', 'changed', [['area.section', 'Old', 'New']]]]);
     expect(of([rev({ entity: 'redirect', entityId: '/old', before: null, after: JSON.stringify({ from: '/old', to: '/new', code: 301 }) })])).toEqual([['/old', 'added', [['redirects.to', undefined, '/new']]]]);
+    expect(of([rev({ entity: 'redirect', entityId: '/old/*', before: null, after: JSON.stringify({ from: '/old/*', to: '/caf%C3%A9/*', code: 301 }) })])).toEqual([['/old/…', 'added', [['redirects.to', undefined, '/café/…']]]]);
     expect(of([rev({ entity: 'menu', entityId: 'main:en', before: JSON.stringify([{ label: 'A', href: '/a' }]), after: JSON.stringify([{ label: 'A', href: '/a' }, { label: 'B', href: '/b' }]) })])[0]![2]).toEqual([[undefined, 'A', 'A · B']]);
   });
   it('each part of the settings is one thing, and goes back alone', () => {
@@ -59,6 +60,11 @@ describe('changes in words', () => {
     const list = piecesOf([rev({ entity: 'settings', entityId: 'site', before: JSON.stringify(was), after: JSON.stringify(is) })], [], new Map());
     expect(list.map((p) => [p.key, p.patch])).toEqual([['settings:name', { name: 'Demo' }], ['settings:currency', { currency: 'USD' }], ['settings:seo', { seo: { image: null } }]]);
     expect(atPatch(list[2]!.patch!, is)).toEqual(['/media/a.jpg']);
+  });
+  it('the languages that changed twice are one thing, from the first change to the last', () => {
+    const at = (id: string, locale: string) => JSON.stringify({ id, locale, title: id, status: 'published' }), turned = (step: string, from: string, to: string) => ['om', 'hus'].map((id) => rev({ entity: 'page', entityId: id, step, before: at(id, from), after: at(id, to) }));
+    const list = [...turned('s', 'nb', 'en'), ...turned('t', 'en', 'vi')], [piece, ...rest] = piecesOf([...list].reverse(), [], new Map());
+    expect([piece!.key, piece!.details, [piece!.first, piece!.last].map((r) => list.indexOf(r)), rest]).toEqual(['settings:languages', [{ as: 'languages', before: 'nb', after: 'vi' }], [0, 2], []]);
   });
   it('one command is one step', () => {
     expect(stepsOf([rev({ step: 'x' }), rev({ step: 'x' }), rev({}), rev({})]).map((x) => x.length)).toEqual([2, 1, 1]);
@@ -106,17 +112,21 @@ describe('the list of versions', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Winter prices' })).toBeTruthy();
   });
   it('without any it says so, and what stops a publish stands on top with its fix', async () => {
-    let asked = 0;
-    open({ answers: { 'history.list': { live: null, snapshots: [] }, validate: () => { asked++; return { errors: [{ code: 'duplicate_path', message: 'Two pages have /about.', fix: 'Call pages.update {json}.', where: 'page:a', data: { at: { kind: 'page', id: 'a', title: 'About' }, by: { kind: 'page', id: 'b', title: 'Team' }, path: '/about' } }, { code: 'x', message: 'No x.', fix: 'Call x.', where: 'page:b' }], warnings: [] }; } } });
+    let asked = 0, wait: Promise<void> | undefined, done = () => {};
+    open({ answers: { 'history.list': { live: null, snapshots: [] }, validate: async () => { asked++; await wait; return { errors: [{ code: 'duplicate_path', message: 'Two pages have /about.', fix: 'Call pages.update {json}.', where: 'page:a', data: { at: { kind: 'page', id: 'a', title: 'About' }, by: { kind: 'page', id: 'b', title: 'Team' }, path: '/about' } }, { code: 'x', message: 'No x.', fix: 'Call x.', where: 'page:b' }], warnings: [] }; } } });
     await screen.findByText(/When you publish for the first time/);
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('“About” and “Team” have the same address: /about.');
     expect(alert.textContent).not.toContain('pages.update');
     expect(within(alert).getByRole('link', { name: 'About' }).getAttribute('href')).toBe('#/s/demo/pages/a');
     expect(within(alert).getByText('No x. Call x. (x, page:b)').closest('details')!.open).toBe(false);
-    const before = asked;
+    const before = asked, grey = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' }).disabled;
+    wait = new Promise((r) => { done = r; });
     await press('Check again');
     await waitFor(() => expect(asked).toBe(before + 1));
+    expect(grey()).toBe(true);
+    done();
+    await waitFor(() => expect(grey()).toBe(false));
   });
   it('reads on past the first answer when somebody wants older versions, and as far as the version in the address', async () => {
     const all = Array.from({ length: 450 }, (_, i) => version(450 - i, { createdAt: new Date(Date.UTC(2027, 0, 1) - i * 864e5).toISOString(), message: `Version ${450 - i}`, published: !i }));
@@ -162,13 +172,14 @@ describe('going back to a version', () => {
   it('takes later changes back too when somebody wants that, and says what did not come back as it was', async () => {
     const { sent } = await back({ answers: { rollback: { live: 1, previous: 3 }, 'history.restore': {
       restoredFrom: 1, locales: ['vi'], removed: [{ kind: 'page', id: 'done', title: 'Done', locale: 'en' }],
-      kept: [{ kind: 'page', id: 'offers-2', title: 'New offers', locale: 'en', slug: { was: 'offers', now: 'offers-draft' } }, { kind: 'page', id: 'gioi-thieu', title: 'Giới thiệu', locale: 'vi', parent: { was: 'team' } }],
+      kept: [{ kind: 'page', id: 'offers-2', title: 'New offers', locale: 'en', slug: { was: 'offers', now: 'offers-draft' } }, { kind: 'page', id: 'gioi-thieu', title: 'Giới thiệu', locale: 'vi', parent: { was: 'team' } }, { kind: 'entry', id: 'care', type: 'article', title: 'Care', locale: 'en', path: { was: '/guides/care', now: '/blog/care' } }],
     } } });
     fireEvent.click(screen.getByRole('radio', { name: /^Undo them too/ }));
     await press('Go back to this version');
     const text = (await screen.findByText(/this draft is now at offers-draft/)).closest('dialog')!.textContent!;
     expect(text).toContain('because a draft is written in them: Vietnamese.');
-    expect(text).toContain('It cannot stay under the page team');
+    expect(text).toContain('It cannot stay under team');
+    expect(text).toContain('has the address /guides/care again, so this draft is now at /blog/care.');
     expect(text).toContain('Done');
     expect(sent('rollback').length + sent('history.restore').length).toBe(2);
     expect(sent('history.restore')).toEqual([{ snapshot: 1 }]);
@@ -234,6 +245,38 @@ describe('all changes', () => {
     await screen.findByText(/^Undone/);
     expect(sent('batch').map((x) => [x.ifUnchanged, x.ops[0]])).toEqual([2, revs[2]!.id].map((revision) => [{ revision, records: ['section:offers-hero', 'page:offers'], undoes: [1, 2], patches: [], uses: [] }, { cmd: 'revisions.revert', input: { id: 1, force: true, keepSections: true, with: [2] } }]));
   });
+  it('what was written in a language that the website does not have goes back to it as one, also after somebody changed one of the pages', async () => {
+    n = 0;
+    const at = (id: string, locale: string, title = id) => JSON.stringify({ id, locale, title, status: 'published', sections: [] }), page = (id: string) => ({ entity: 'page', entityId: id });
+    const turned = (step: string, from: string, to: string, ...ids: string[]) => ids.map((id) => rev({ ...page(id), step, before: at(id, from), after: at(id, to) })), named = (id: string) => rev({ ...page(id), step: id, before: at(id, 'en'), after: at(id, 'en', 'Team'), ...KIM });
+    // Of two pages it was taken back and put back since: nothing of that goes away, only what Kim wrote.
+    const revs = [...turned('s', 'nb', 'en', 'folk', 'om', 'hus'), ...turned('u', 'en', 'nb', 'folk', 'hus'), named('om'), ...turned('v', 'nb', 'en', 'folk', 'hus'), named('folk')];
+    const { sent } = open({ route: 'history/changes', answers: { 'revisions.list': { revisions: [...revs].reverse(), next: null }, 'revisions.get': { now: at('folk', 'en', 'Team'), uses: [], undone: false, newer: revs.filter((r) => r.id > 1 && r.entityId === 'folk'), sameCommand: [revs[1], revs[2]] }, 'revisions.revert': { revision: 10 } } });
+    await press('Undo: Languages');
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('It was changed 2 more times after that, by Kim. Those changes go away too.');
+    expect([dialog.getByText('Norwegian Bokmål').tagName, dialog.getByText('English').tagName]).toEqual(['INS', 'DEL']);
+    fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
+    await screen.findByText(/^Undone/);
+    expect(sent('revisions.revert')).toEqual([{ id: 1, force: true, keepSections: true, with: [2, 3] }]);
+  });
+  it('a change of the languages goes back as it was with all that went along, as long as nothing else came to that, and then by its values', async () => {
+    const set = (locale: string) => JSON.stringify({ name: 'Demo', defaultLocale: locale, locales: ['en', 'vi'] }), link = (to: string) => `<p><a href="${to}">About</a></p>`, about = { entity: 'section', entityId: 'home-1' };
+    for (const later of [false, true]) {
+      n = 0;
+      const revs = [rev({ ...about, step: 's', before: link('/about'), after: link('/en/about') }), rev({ entity: 'settings', entityId: 'site', step: 's', before: set('en'), after: set('vi') })];
+      if (later) revs.push(rev({ ...about, before: link('/en/about'), after: '<p>Hello</p>', ...KIM }));
+      const { sent } = open({ route: 'history/changes', answers: { 'revisions.list': { revisions: [...revs].reverse(), next: null }, 'revisions.get': { now: set('vi'), uses: [], undone: false, newer: [], sameCommand: [revs[0]] }, 'revisions.revert': { revision: 10 } } });
+      await press('Undo: Languages');
+      const dialog = within(await screen.findByRole('dialog'));
+      await dialog.findByText('Visitors see it only when you publish.');
+      expect([dialog.queryByRole('alert'), dialog.queryByText(/^Changed in the same step/)]).toEqual([null, null]);
+      fireEvent.click(dialog.getByRole('button', { name: 'Undo' }));
+      await screen.findByText(/^Undone/);
+      expect(sent('batch').map((x) => x.ops[0])).toEqual([later ? { cmd: 'site.update', input: { patch: { defaultLocale: 'en' } } } : { cmd: 'revisions.revert', input: { id: 2, force: true, keepSections: true, with: [1] } }]);
+      cleanup();
+    }
+  });
   it('something new that is used elsewhere by now: the dialog names where, and a place that comes meanwhile is asked about', async () => {
     n = 0;
     const page = (id: string, title: string) => ({ entity: 'page', id, title, gone: { entity: 'section', id: 'offer', title: 'Winter offer' } });
@@ -245,10 +288,10 @@ describe('all changes', () => {
     } });
     await press('Undo: Section “Winter offer” on “Start”');
     const dialog = within(await screen.findByRole('dialog'));
-    await dialog.findByText('“Winter offer” is also used here by now: Team. After the undo it is missing there.');
+    await dialog.findByText('“Winter offer” is also used here by now: Team. It will be missing there.');
     uses.push(page('prices', 'Prices'));
     fireEvent.click(dialog.getByRole('button', { name: 'Undo anyway' }));
-    const question = within((await screen.findByText('“Winter offer” is also used here by now: Prices. After the undo it is missing there.')).closest('dialog')!);
+    const question = within((await screen.findByText('“Winter offer” is also used here by now: Prices. It will be missing there.')).closest('dialog')!);
     expect(sent('batch')).toHaveLength(1);
     fireEvent.click(question.getByRole('button', { name: 'Undo anyway' }));
     await screen.findByText(/^Undone/);

@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NodeSqlite } from '../src/adapters/node/sqlite.js';
+import { define, o, type SlowCtx } from '../src/commands/registry.js';
 import { hero, makeEnv, type Env } from './helpers.js';
 
 let env: Env;
@@ -133,5 +134,30 @@ describe('a save over a version that was not read', () => {
     s.putPage = () => { delete s.putPage; throw new Error('disk full'); };
     expect((await env.run('sections.create', { id: 'half', page: 'about', html: hero('half', 'Half') })).ok).toBe(false);
     expect(site().section('half')).toBeUndefined();
+  });
+
+  it('nobody waits for a command that waits for another computer, and all that it stores is one step', async () => {
+    await start();
+    let answer!: () => void;
+    const answered = new Promise<void>((done) => { answer = done; });
+    define({
+      name: 'test.slow', title: 'Slow', description: 'Slow', scope: 'content', write: true, slow: true, input: o({}),
+      async run(ctx) {
+        const { save, site } = ctx as SlowCtx, name = (page: string, title: string) => save(() => site.putPage('test', { ...site.page(page)!, title }));
+        await name('about', 'Slow');
+        await answered;
+        await name('home', 'Slow');
+      },
+    });
+    const slow = env.run('test.slow');
+    // With the lock held this would never come back.
+    await env.ok('sections.update', { id: 's', html: hero('s', 'Meanwhile') }, { id: 'ann', name: 'ann', scopes: ['admin'], site: null, via: 'mcp' });
+    answer();
+    expect(await slow).toMatchObject({ ok: true });
+    expect([site().page('about')!.title, site().page('home')!.title]).toEqual(['Slow', 'Slow']);
+    await env.ok('undo');
+    expect([site().page('about')!.title, site().page('home')!.title]).not.toContain('Slow');
+    expect(site().section('s')).toContain('Meanwhile');
+    expect((await env.run('batch', { ops: [{ cmd: 'test.slow', input: {} }] })).error.code).toBe('batch_slow');
   });
 });

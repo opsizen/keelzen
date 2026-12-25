@@ -77,7 +77,7 @@ button.link{display:inline-flex;gap:6px;min-height:32px;color:var(--ink-2);font-
 /* `.sift`: the choices and the search over a list */
 .sift{gap:10px 16px}.sift .find-in{flex:1 1 160px}
 /* choices in one line: they scroll, they never wrap */
-.picks,.tabs{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none}.picks{flex-wrap:wrap;padding:2px;margin:-2px}.picks button{border:1px solid var(--line-2);border-radius:99px;white-space:nowrap}.picks span{opacity:.75;font-variant-numeric:tabular-nums}
+.picks,.tabs{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none}.picks{flex-wrap:wrap;padding:2px;margin:-2px}.picks button{border:1px solid var(--line-2);border-radius:99px;white-space:nowrap}.picks span{opacity:.75;font-variant-numeric:tabular-nums}.picks i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--signal)}
 :is(.seg,.picks) .on{background:var(--ink);color:var(--surface)}.picks .on{border-color:var(--ink)}.picks:has(>:only-child){display:none}
 .tabs{gap:22px;border-bottom:1px solid var(--line)}.tabs>*{flex:none;padding:10px 0;border-bottom:2px solid transparent;color:var(--muted);font-weight:600}.tabs>:is(:hover,.on){color:var(--ink)}.tabs>.on{border-color:var(--ink)}
 
@@ -86,6 +86,8 @@ fieldset{margin:0;padding:0;border:0}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}.lbl,legend{padding:0;color:var(--ink-2);font-size:13px;font-weight:600}
 .inp{width:100%;min-width:0;padding:8px 12px;background-color:var(--surface);color:var(--ink);font:400 14px/1.4 var(--f)}
 .inp:hover:not(:disabled,:read-only){border-color:var(--muted)}.inp:disabled,.inp:read-only:not(select){background-color:var(--surface-2);color:var(--ink-2);opacity:1}::placeholder{color:var(--muted);opacity:1}
+/* typed and not saved yet: yellow, like the sign for it above an article. Red is for a mistake alone */
+.moved :is(.cell,.inp){background-color:var(--warn-soft);border-color:color-mix(in srgb,var(--signal) 60%,transparent)}
 .inp:focus,.find-in:focus-within,.cell:is(:focus,:focus-within){border-color:var(--ink);outline:0;background-color:var(--surface);box-shadow:var(--ring)}
 .inp.sm{width:auto;min-height:34px;padding-block:5px;font-size:13px}.inp.bad,.has-err .inp{border-color:var(--bad)}
 /* a day, and under the field the same day in words */
@@ -96,17 +98,21 @@ textarea.inp{resize:vertical}.grows{field-sizing:content;max-height:420px}@suppo
 /* a field without a frame of its own: the part around it has one */
 .bare,.find-in input,.pal-in input{min-width:0;padding:0;border:0;outline:0;background:none;color:inherit;font:inherit}
 select{appearance:none;background:var(--i-down) right 10px center no-repeat}select.inp{padding-inline-end:32px;text-overflow:ellipsis}
-::-webkit-calendar-picker-indicator{width:18px;height:18px;padding:0;background:var(--i-day) center/18px no-repeat;cursor:pointer}[type=time]::-webkit-calendar-picker-indicator{background-image:var(--i-hour)}
+::-webkit-calendar-picker-indicator{width:18px;height:18px;padding:0;background:var(--i-day) center/18px no-repeat;cursor:pointer}[type=time]::-webkit-calendar-picker-indicator{background-image:var(--i-hour)}[list]::-webkit-calendar-picker-indicator{background:none}
 [type=checkbox],[type=radio]{appearance:none;flex:none;display:grid;place-items:center;width:20px;height:20px;margin:0;border:1.5px solid var(--muted);border-radius:5px;background:var(--surface);cursor:pointer}[type=radio]{border-radius:50%}
 input:checked{border-color:var(--ink);background:var(--ink)}[type]:checked::before{content:"";width:14px;height:14px;background:var(--surface);mask:var(--i-tick) center/contain}[type=radio]:checked::before{width:8px;height:8px;border-radius:50%;mask:none}
 .check{gap:10px;min-height:32px;cursor:pointer}
+/* a long list of them, as high as ten and a half, so that one sees that it goes on */
+.checks{height:344px;margin:-4px -4px 2px;padding:4px;overflow:auto}
+/* beside a switch: where the same is still shown */
+.elsewhere{gap:0 14px;color:var(--ink-2);font-size:13px;line-height:1.4}.elsewhere>.row{align-items:flex-start}
 :is(fieldset,.field):has(>.choice){gap:8px}.choice{display:flex;gap:12px;padding:12px 14px;border:1px solid var(--line-2);border-radius:var(--r);cursor:pointer}.choice b{display:block}.choice:hover{border-color:var(--muted)}.choice:has(:checked),:is(.choice,.file-c).on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 /* on or off: a checkbox with a knob. Its transparent edge makes it large enough for a thumb */
 input[role=switch]{width:54px;height:38px;padding:3px;border:8px solid transparent;border-radius:99px;background:var(--line-2) padding-box;justify-items:start}input[role=switch]:checked{background-color:var(--ok);justify-items:end}input[role=switch]:focus-visible{outline-offset:-6px}[role=switch][type]::before{content:"";width:16px;height:16px;border-radius:50%;background:#fff;mask:none}
 .find-in{max-width:340px;padding:0 12px;background:var(--surface);color:var(--muted)}.find-in input{flex:1;padding:8px 0;color:var(--ink)}
 .secret{position:relative}.secret .inp{padding-inline-end:92px}.secret button{position:absolute;inset-block:4px;inset-inline-end:4px;padding:0 12px;border-radius:4px;background:var(--surface-2);font-weight:600;font-size:13px}
-/* what is not saved yet, with the way to save it; stays at the lower edge */
-.saver{position:sticky;bottom:16px;z-index:8;gap:10px;padding:10px 10px 10px 20px;border-radius:var(--r-l);font-weight:600;line-height:1.3}.saver .grow{flex:1}.saver .btn{--b:none;--h:color-mix(in srgb,var(--surface) 14%,transparent);border-color:transparent;color:inherit}.saver .btn.pri{--b:var(--surface);--h:var(--line);color:var(--ink)}
+/* what is not saved yet, with the way to save it; stays at the lower edge. Where the buttons leave no room for the words, they go below them */
+.saver{position:sticky;bottom:16px;z-index:8;flex-wrap:wrap;gap:10px;padding:10px 10px 10px 20px;border-radius:var(--r-l);font-weight:600;line-height:1.3}.saver .grow{flex:1 1 110px}.saver>:last-child{margin-inline-start:auto}.saver .btn{--b:none;--h:color-mix(in srgb,var(--surface) 14%,transparent);border-color:transparent;color:inherit}.saver .btn.pri{--b:var(--surface);--h:var(--line);color:var(--ink)}
 .saver,.toast{background:var(--ink);color:var(--surface);box-shadow:var(--sh-l);animation:up .16s ease-out}
 
 /* tables and rows. `room`: what a table has for itself, beside the menu and what stands at its side; it goes by that, not by the window */
@@ -146,7 +152,7 @@ summary{display:flex;align-items:center;gap:10px;width:max-content;max-width:100
 /* old and new values, and the picture of the site */
 .diff{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-variant-numeric:tabular-nums}.diff del,.diff-l,.diff ins.none{color:var(--muted)}.diff ins{text-decoration:none;font-weight:650}.diff ins.none{font-weight:400;font-style:italic}
 .diff del+ins::before{content:"→";margin-inline-end:10px;color:var(--muted);font-weight:400}.diff.long{display:grid}.diff.long ins::before{content:none!important}.diff-l{min-width:78px}.diff img{width:54px;height:40px;object-fit:cover;border-radius:5px;background:var(--clear)}
-iframe{display:block;border:0;background:#fff;transform-origin:0 0}.site-pic,.preview-box{position:relative;overflow:hidden}.site-pic iframe{position:absolute;top:0;left:0;pointer-events:none}.pv-bar{padding:8px 8px 8px 12px;border-bottom:1px solid var(--line)}.pv-says{position:absolute;inset:0 0 auto;z-index:1;margin:0;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface);color:var(--ink-2);font-size:13px}
+iframe{display:block;border:0;background:#fff;transform-origin:0 0}.site-pic{position:relative;overflow:hidden}.site-pic iframe{position:absolute;top:0;left:0;pointer-events:none}.pv-bar{padding:8px 8px 8px 12px;border-bottom:1px solid var(--line)}.pv-bar .grow{flex-basis:90px}.pv-in{display:flex;flex-direction:column;height:760px}.pv-says{margin:0;padding:8px 12px;border-bottom:1px solid var(--line);color:var(--ink-2);font-size:13px}.preview-box{flex:1;min-height:0;overflow:hidden}
 .look{flex:none;margin:0;overflow:hidden}.look-h{display:grid;padding:12px 16px;border-bottom:1px solid var(--line)}
 
 /* over the page: a question or a short form in the middle, a panel at the end side, a menu under its button */

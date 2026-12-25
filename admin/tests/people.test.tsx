@@ -311,10 +311,11 @@ it('the journal shows the name of a person without the id', () => {
 });
 
 it('the preview of a page in the admin never has scripts and this origin together: those of the site could use the admin around it', async () => {
-  const { Preview } = await import('../src/ui/Preview');
-  (window as any).happyDOM.settings.disableIframePageLoading = true;
+  const { Preview } = await import('../src/ui/Preview'), { stage } = await import('./stage');
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  render(<Preview site="rose" path="/" version={1} />);
-  const may = document.querySelector('iframe')!.getAttribute('sandbox')!.split(' ');
-  expect(may.includes('allow-scripts') && may.includes('allow-same-origin')).toBe(false);
+  stage(<Preview site="demo" path="/blog/a" version={1} typed={{ id: 'a' }} />);
+  const may = () => document.querySelector('iframe')!.getAttribute('sandbox')!.split(' ');
+  expect(may()).toEqual(['allow-same-origin']);
+  press('As a visitor');
+  expect(may()).toEqual(['allow-scripts']);
 });

@@ -9,36 +9,42 @@ import { iconLinks } from '../core/site-icon.js';
 import { scriptsFor, scriptUrl } from '../core/scripts.js';
 import { firstFiles } from '../core/site-fonts.js';
 import { tokensCss } from '../core/tokens.js';
-import { pick, t, textFor } from '../i18n/index.js';
+import { isRightToLeft, onPage as t, pick, textFor } from '../i18n/index.js';
 import { currencyOf, type Entry, type Page } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
-import { buildUrlTable, normPath, pagedPath, parsePaged, type Route, type UrlTable } from '../core/urls.js';
-import { articleMeta, articleOf, blogPostingLd, feedOf, feedTitle, feedXml, summaryOf } from './blog.js';
+import { askedAs, buildUrlTable, isNotFoundPage, localePrefix, normPath, pagedPath, parsePaged, readablePath, writtenPath, type Route, type UrlTable } from '../core/urls.js';
+import { articleMeta, articleOf, blogPostingLd, categoriesAbove, feedOf, feedTitle, feedXml, summaryOf } from './blog.js';
 import { announcementHtml, dockHtml, footerHtml, headerHtml } from './chrome.js';
-import { addressLine, breadcrumbHtml, expandHtml, type Crumb, type RenderCtx, type Warning } from './expand.js';
+import { addressLine, breadcrumbHtml, componentHtml, expandHtml, type Crumb, type RenderCtx, type Warning } from './expand.js';
 import { sharePicture, shareTags, type SharePicture } from './share.js';
 import { SITE_JS_PATH } from './assets.js';
 import { motionHtml } from './motion.js';
 import { videoLd } from './video.js';
 import { motionCss } from '../core/motion.js';
+import { verificationTags } from '../core/verification.js';
 
 export interface RenderOpts {
   /** Absolute origin for canonical URLs and JSON-LD ("https://example.com"). */
   origin: string;
   canTransform: boolean;
+  /** Pictures by their hash that have no smaller sizes all the same. */
+  unsized?: ReadonlySet<string>;
   now: Date;
   /** Draft preview: noindex, drafts visible. */
   preview?: boolean;
   /** ?sent=<form>: no-JS form posts before the #kz-sent-<form> redirect (old links keep working). */
   sent?: string;
+  /** false: without the styles in its head, for whoever reads what the page says. They are most of its letters. */
+  styles?: boolean;
 }
 
 export type RenderResult =
   /** `pages`: how many pages the lists on it have (1 without paging). */
-  | { type: 'page'; status: 200 | 404; html: string; warnings: Warning[]; route: Route | null; pages: number }
+  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; route: Route | null; pages: number }
   /** A feed. */
   | { type: 'file'; status: 200; body: string; contentType: string }
-  |{ type: 'redirect'; status: number; location: string };
+  /** What stood behind the "?" of the request goes along, which whoever answers it adds. */
+  | { type: 'redirect'; status: number; location: string };
 
 const cssCache = new WeakMap<SiteData, { head: string; own: string; preload: string[] }>();
 /** Token variables + @font-face rules and the stylesheet of a site (the parts of the inline CSS that do not depend on the page). */
@@ -52,10 +58,10 @@ function siteHeadCss(d: SiteData): { head: string; own: string; preload: string[
   return c;
 }
 
-/** Full inline CSS: tokens, fonts, base CSS (pruned to the classes in `pageHtml` when given) and the site stylesheet. */
-export function siteCss(d: SiteData, pageHtml?: string): { css: string; preload: string[] } {
+/** Full inline CSS: tokens, fonts, base CSS (pruned to the classes in `pageHtml` when given, and turned for a page that is read from right to left) and the site stylesheet. */
+export function siteCss(d: SiteData, pageHtml?: string, rightToLeft?: boolean): { css: string; preload: string[] } {
   const h = siteHeadCss(d);
-  const base = pageHtml === undefined ? baseCss() : baseCssFor(classesInHtml(pageHtml));
+  const base = pageHtml === undefined ? baseCss() : baseCssFor(classesInHtml(pageHtml), rightToLeft);
   return { css: h.head + base + motionCss(pageHtml, !!d.settings.pageTransitions) + h.own, preload: h.preload };
 }
 
@@ -65,14 +71,14 @@ function firstView(body: string): { heading: string; text: string } {
   return { heading: plain(/<h1[\s>][\s\S]*?<\/h1>|<h2[\s>][\s\S]*?<\/h2>/.exec(body)?.[0] ?? ''), text: plain(body.slice(0, 40_000)).slice(0, 1000) };
 }
 
-const tableCache = new WeakMap<SiteData, { live: UrlTable; drafts: UrlTable }>();
+const tableCache = new WeakMap<SiteData, { live?: UrlTable; drafts?: UrlTable }>();
 export function urlTableOf(d: SiteData, drafts = false): UrlTable {
-  let c = tableCache.get(d);
-  if (!c) {
-    c = { live: buildUrlTable(d), drafts: buildUrlTable(d, { drafts: true }) };
-    tableCache.set(d, c);
-  }
-  return drafts ? c.drafts : c.live;
+  const kept = tableCache.get(d) ?? {}, which = drafts ? 'drafts' : 'live';
+  if (kept[which]) return kept[which];
+  const table = (kept[which] = buildUrlTable(d, { drafts }));
+  table.pagesOf = (r) => pageCount(d, table, r);
+  tableCache.set(d, kept);
+  return table;
 }
 
 const ld = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
@@ -136,6 +142,7 @@ function crumbsFor(d: SiteData, table: UrlTable, route: Route): Crumb[] {
   } else {
     const blog = feedOf(d, table, route)?.page;
     if (blog && blog.path !== homePath) out.push({ name: d.pages.find((p) => p.id === blog.id)?.navTitle ?? blog.title, path: blog.path });
+    for (const c of categoriesAbove(d, table, d.entries.find((e) => e.id === route.id)!)) out.push({ name: c.title, path: table.pathOf('entry', c.id)! });
     out.push({ name: route.title, path: route.path });
   }
   return out;
@@ -161,15 +168,17 @@ function entryMain(ctx: RenderCtx, e: Entry): string {
   const tdef = ctx.data.types.get(e.type);
   const tpl = tdef?.template ? ctx.data.components.get(tdef.template) : undefined;
   if (tdef?.template && !tpl) ctx.warnings.push({ code: 'component_missing', message: `No component "${tdef.template}" (template of ${e.type})` });
-  const head = tpl ? expandHtml(tpl.html, ctx) : `<section class="kz-section tight"><div class="kz-container kz-stack">${breadcrumbHtml(ctx)}<h1>${escHtml(e.title)}</h1></div></section>`;
+  ctx.shared = {};
+  const head = tpl ? componentHtml(ctx, tpl) : `<section class="kz-section tight"><div class="kz-container kz-stack">${breadcrumbHtml(ctx)}<h1>${escHtml(e.title)}</h1></div></section>`;
+  ctx.shared = undefined;
   ctx.below = true;
   return head + sectionsHtml(ctx, e.sections);
 }
 
-export function documentHtml(ctx: RenderCtx, o: { title: string; description: string; canonical: string; noindex: boolean; main: string; picture?: SharePicture; jsonld: unknown[]; origin: string; article?: [string, string][]; feed?: { href: string; title: string } }): string {
+export function documentHtml(ctx: RenderCtx, o: { title: string; description: string; canonical: string; noindex: boolean; main: string; picture?: SharePicture; jsonld: unknown[]; origin: string; article?: [string, string][]; feed?: { href: string; title: string }; home?: boolean; styles?: boolean }): string {
   const d = ctx.data;
   const s = d.settings;
-  const L = ctx.locale;
+  const L = ctx.locale, rightToLeft = isRightToLeft(L);
   const dock = dockHtml(ctx);
   const body = [
     `<a class="kz-skip" href="#main">${escHtml(t(L, 'skip_to_content'))}</a>`,
@@ -178,9 +187,10 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
     `<main id="main">${motionHtml(ctx, o.main)}</main>`,
     footerHtml(ctx),
     dock,
+    ...(ctx.overlays?.values() ?? []),
   ].filter(Boolean).join('\n');
-  const css = siteCss(d, body + (dock ? ' class="has-dock"' : ''));
-  if (ctx.css?.size) css.css += '\n' + [...ctx.css].join('\n');
+  const styles = o.styles !== false, css = styles ? siteCss(d, body + (dock ? ' class="has-dock"' : ''), rightToLeft) : { css: '', preload: [] };
+  if (styles && ctx.css?.size) css.css += '\n' + [...ctx.css].join('\n');
   // Page 2 of a list in one language is not the translation of page 2 in another.
   const alts = ctx.route && ctx.page === 1 ? ctx.table.alternates(ctx.route) : [];
   const head: string[] = [
@@ -189,8 +199,9 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
     `<title>${escHtml(o.title)}</title>`,
     o.description ? `<meta name="description" content="${escAttr(o.description)}">` : '',
     o.noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${escAttr(o.canonical)}">`,
-    ...(alts.length > 1 && !o.noindex ? [...alts.map((r) => `<link rel="alternate" hreflang="${escAttr(r.locale)}" href="${escAttr(o.origin + r.path)}">`), `<link rel="alternate" hreflang="x-default" href="${escAttr(o.origin + alts[0]!.path)}">`] : []),
+    ...(alts.length > 1 && !o.noindex ? [...alts.map((r) => `<link rel="alternate" hreflang="${escAttr(r.locale)}" href="${escAttr(o.origin + ctx.table.href(r.path))}">`), `<link rel="alternate" hreflang="x-default" href="${escAttr(o.origin + ctx.table.href(alts[0]!.path))}">`] : []),
     o.feed ? `<link rel="alternate" type="application/rss+xml" title="${escAttr(o.feed.title)}" href="${escAttr(o.feed.href)}">` : '',
+    ...(o.home ? verificationTags(s.seo.verification) : []),
     `<meta property="og:type" content="${o.article ? 'article' : 'website'}">`,
     ...(o.article ?? []).map(([p, v]) => `<meta property="${p}" content="${escAttr(v)}">`),
     `<meta property="og:title" content="${escAttr(o.title)}">`,
@@ -201,39 +212,45 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
     ...shareTags(o.picture),
     `<meta name="theme-color" content="${escAttr(d.tokens.colors.surface)}">`,
     ...iconLinks(d),
-    ...[...css.preload.map((f) => `/_kz/fonts/${f}`), ...(d.fonts.size ? firstFiles(d.tokens, d.fonts, firstView(body)) : [])].map((href) => `<link rel="preload" href="${href}" as="font" type="font/woff2" crossorigin>`),
+    ...[...css.preload.map((f) => `/_kz/fonts/${f}`), ...(styles && d.fonts.size ? firstFiles(d.tokens, d.fonts, firstView(body)) : [])].map((href) => `<link rel="preload" href="${href}" as="font" type="font/woff2" crossorigin>`),
     `<style>${cssForStyleTag(css.css)}</style>`,
     ...o.jsonld.map(ld),
-    `<script src="${SITE_JS_PATH}" defer></script>`,
+    ...[SITE_JS_PATH, ...(ctx.js ?? [])].map((src) => `<script src="${src}" defer></script>`),
     ...scriptsFor(d, body).map(([id, s]) => `<script src="${scriptUrl(id, s)}" defer></script>`),
   ].filter(Boolean);
-  return `<!doctype html>\n<html lang="${escAttr(L)}">\n<head>\n${head.join('\n')}\n</head>\n<body${dock ? ' class="has-dock"' : ''}>\n${body}\n</body>\n</html>\n`;
+  return `<!doctype html>\n<html lang="${escAttr(L)}"${rightToLeft ? ' dir="rtl"' : ''}>\n<head>\n${head.join('\n')}\n</head>\n<body${dock ? ' class="has-dock"' : ''}>\n${body}\n</body>\n</html>\n`;
 }
 
 /** <title> of a page without one of its own. One pass with a function: the texts may hold "%site", "$$" or "$&" themselves. */
 const titleFrom = (template: string, title: string, site: string) => template.replace(/%site|%s/g, (m) => (m === '%site' ? site : title));
 
 function newCtx(d: SiteData, table: UrlTable, route: Route | null, locale: string, opts: RenderOpts, pagePath: string, page = 1): RenderCtx {
-  return { data: d, table, route, locale, page, canTransform: opts.canTransform, crumbs: route ? crumbsFor(d, table, route) : [], imgSeen: 0, formSeen: 0, tabSeen: 0, faqs: [], warnings: [], pagePath, now: opts.now, sent: opts.sent };
+  return { data: d, table, route, locale, page, canTransform: opts.canTransform, unsized: opts.unsized, crumbs: route ? crumbsFor(d, table, route) : [], imgSeen: 0, formSeen: 0, tabSeen: 0, faqs: [], warnings: [], pagePath, now: opts.now, sent: opts.sent };
+}
+
+/** What the search knows of a page or an entry (search-index.ts): all between header and footer but for the breadcrumb, and of a list its first page. */
+export function contentHtml(d: SiteData, table: UrlTable, x: Page | Entry, now: Date): string {
+  const ctx: RenderCtx = { ...newCtx(d, table, null, x.locale, { origin: '', canTransform: false, now }, '/'), forSearch: true };
+  if (!('type' in x)) return sectionsHtml(ctx, x.sections);
+  ctx.entry = x;
+  return entryMain(ctx, x);
 }
 
 const pageCounts = new WeakMap<UrlTable, Map<string, number>>();
 /** How many pages the lists of a route have: 1 without paging. Known from the last time the route was rendered. */
 function pageCount(d: SiteData, table: UrlTable, route: Route): number {
-  if (!pageCounts.get(table)?.has(route.path)) renderRoute(d, table, route, { origin: '', canTransform: false, now: new Date(0) });
-  return pageCounts.get(table)!.get(route.path)!;
-}
-
-/** The route and number of a further page of a list ("/blog/page/2"); undefined when the list is not that long. */
-export function pagedRoute(d: SiteData, table: UrlTable, path: string): { route: Route; n: number } | undefined {
-  const at = parsePaged(path);
-  const route = at && table.route(at.base);
-  return route && at.n <= pageCount(d, table, route) ? { route, n: at.n } : undefined;
+  const counts = pageCounts.get(table) ?? new Map<string, number>();
+  if (!counts.has(route.path)) {
+    pageCounts.set(table, counts.set(route.path, Infinity)); // for a part of this page that asks while it is rendered
+    renderRoute(d, table, route, { origin: '', canTransform: false, now: new Date(0) });
+  }
+  return counts.get(route.path)!;
 }
 
 /** Render a route of the view; `page`: which page of its lists. */
 export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: RenderOpts, page = 1): RenderResult & { type: 'page' } {
   const s = d.settings;
+  const url = opts.origin + table.href(route.path);
   const path = pagedPath(route.path, page);
   const ctx = newCtx(d, table, route, route.locale, opts, path, page);
   let main: string;
@@ -253,7 +270,7 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
     seo = e.seo;
     title = e.title;
     const type = d.types.get(e.type)!;
-    if (type.kind) summary = summaryOf(type, e);
+    if (type.kind) summary = summaryOf(type, e, ctx.texts);
     if (type.kind === 'article') article = { entry: e, parts: articleOf(d, e) };
   }
   const pages = ctx.pages ?? 1;
@@ -266,55 +283,77 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
   const picture = sharePicture(ctx, opts.origin, [seo.image, article?.parts.cover, s.seo.image]);
   const description = seo.description ?? summary ?? pick(s.description, route.locale, s);
   const jsonld: unknown[] = [businessLd(d, opts.origin, route.locale)];
-  if (isHome) jsonld.push({ '@context': 'https://schema.org', '@type': 'WebSite', name: s.name, url: opts.origin + route.path, inLanguage: route.locale });
-  if (ctx.crumbs.length >= 2) jsonld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: ctx.crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: opts.origin + c.path })) });
+  if (isHome) jsonld.push({ '@context': 'https://schema.org', '@type': 'WebSite', name: s.name, url, inLanguage: route.locale });
+  if (ctx.crumbs.length >= 2) jsonld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: ctx.crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: opts.origin + table.href(c.path) })) });
   if (ctx.faqs.length) jsonld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: ctx.faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
   for (const v of ctx.videos ?? []) jsonld.push(videoLd(v, opts.origin));
   if (article) {
     // Search engines read an SVG too, so an article keeps its own cover here.
     const image = absUrl(opts.origin, mediaSrc(d, seo.image ?? article.parts.cover ?? '')) ?? picture?.url;
-    jsonld.push(blogPostingLd(d, table, article.entry, article.parts, { origin: opts.origin, url: opts.origin + route.path, image, description }));
+    jsonld.push(blogPostingLd(d, table, article.entry, article.parts, { origin: opts.origin, url, image, description }));
   }
   for (const block of seo.schema ?? []) jsonld.push({ '@context': 'https://schema.org', ...block });
   const feed = feedOf(d, table, route);
   const html = documentHtml(ctx, {
     title: page === 1 ? fullTitle : `${fullTitle} – ${t(route.locale, 'page_n', { n: page })}`, description,
-    canonical: seo.canonical && page === 1 ? absUrl(opts.origin, seo.canonical)! : opts.origin + path,
-    noindex: !!(opts.preview || seo.noindex || s.seo.noindex), main, picture, jsonld, origin: opts.origin,
+    canonical: absUrl(opts.origin, table.href((page === 1 && seo.canonical) || path))!,
+    noindex: !!(opts.preview || seo.noindex || s.seo.noindex), main, picture, jsonld, origin: opts.origin, home: isHome, styles: opts.styles,
     article: article && articleMeta(d, table, article.parts, opts.origin),
-    feed: feed && { href: opts.origin + feed.path, title: feedTitle(d, feed) },
+    feed: feed && { href: opts.origin + table.href(feed.path), title: feedTitle(d, feed) },
   });
   return { type: 'page', status: 200, html, warnings: ctx.warnings, route, pages };
 }
 
-/** 404 page in the locale of the path prefix, with the site's own texts (settings.notFound) or the standard ones. */
-export function renderNotFound(d: SiteData, table: UrlTable, path: string, opts: RenderOpts): RenderResult {
+/** The page of the site that stands at wrong addresses in a language (settings.notFoundPage), if there is one. */
+export const notFoundPage = (d: SiteData, locale: string, drafts = false): Page | undefined => d.pages.find((p) => p.locale === locale && isNotFoundPage(d.settings, p) && (drafts || p.status === 'published'));
+
+/**
+ * 404 page in the locale of the path prefix, also for what is gone for good (410): the page that the site has for it, else a title, a text and a button, with the
+ * site's own texts (settings.notFound) or the standard ones.
+ */
+export function renderNotFound(d: SiteData, table: UrlTable, path: string, opts: RenderOpts, status: 404 | 410 = 404): RenderResult & { type: 'page' } {
   const s = d.settings;
   const seg = normPath(path).split('/')[1] ?? '';
   const locale = s.locales.includes(seg) ? seg : s.defaultLocale;
   const ctx = newCtx(d, table, null, locale, opts, path);
+  const show = (title: string, main: string): RenderResult & { type: 'page' } => ({ type: 'page', status, html: documentHtml(ctx, { title, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin, styles: opts.styles }), warnings: ctx.warnings, route: null, pages: 1 });
+  const page = notFoundPage(d, locale, opts.preview);
+  if (page) return show(page.seo.title ?? titleFrom(s.seo.titleTemplate, page.title, s.name), sectionsHtml(ctx, page.sections));
   const home = locale === s.defaultLocale ? '/' : `/${locale}`;
   const own = (key: 'title' | 'text' | 'button') => textFor(s.notFound?.[key], locale).trim();
   const title = own('title') || t(locale, 'not_found.title');
-  const main = `<section class="kz-section"><div class="kz-container narrow kz-stack text-center items-center"><h1>${escHtml(title)}</h1><p class="kz-lead">${escHtml(own('text') || t(locale, 'not_found.body'))}</p><a class="kz-btn primary" href="${home}">${escHtml(own('button') || t(locale, 'not_found.back'))}</a></div></section>`;
-  const html = documentHtml(ctx, { title: `${title} | ${s.name}`, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin });
-  return { type: 'page', status: 404, html, warnings: [], route: null, pages: 1 };
+  return show(`${title} | ${s.name}`, `<section class="kz-section"><div class="kz-container narrow kz-stack text-center items-center"><h1>${escHtml(title)}</h1><p class="kz-lead">${escHtml(own('text') || t(locale, 'not_found.body'))}</p><a class="kz-btn primary" href="${escAttr(table.href(home))}">${escHtml(own('button') || t(locale, 'not_found.back'))}</a></div></section>`);
 }
 
-/** Resolve and render a request path: route, further page of a list or feed → 200, trailing slash → 301, redirect table → 301/302, else 404. */
+/** Every page of a view as visitors get it: each route with the further pages of its lists, and the page for wrong addresses in each language. */
+export function* everyPage(d: SiteData, opts: RenderOpts): Generator<RenderResult & { type: 'page' }> {
+  const table = urlTableOf(d);
+  for (const route of table.routes()) for (let n = 1, of = 1; n <= of; n++) {
+    const res = renderRoute(d, table, route, opts, n);
+    of = res.pages;
+    yield res;
+  }
+  for (const L of d.settings.locales) yield renderNotFound(d, table, `${localePrefix(L, d.settings.defaultLocale)}/404`, opts);
+}
+
+/**
+ * Resolve and render a request path: route, further page of a list or feed → 200, or 301 to the way the site writes its address; a redirect, or an address that stands
+ * for one page (UrlTable.near) → where it leads, or 410 when the redirect says that the address is gone; else 404. `rawPath` can also be a short address, "/?p=14907".
+ */
 export function renderPath(d: SiteData, rawPath: string, opts: RenderOpts): RenderResult {
   const table = urlTableOf(d, !!opts.preview);
-  const path = normPath(rawPath);
-  const route = table.route(path);
-  const feed = table.feeds.get(path);
-  const paged = route || feed ? undefined : pagedRoute(d, table, path);
-  if (path !== rawPath.split('?')[0] && (route || feed || paged)) return { type: 'redirect', status: 301, location: path };
-  if (route) return renderRoute(d, table, route, opts);
-  if (feed) return { type: 'file', status: 200, body: feedXml(d, table, feed, opts.origin), contentType: 'application/rss+xml; charset=utf-8' };
-  if (paged) return renderRoute(d, table, paged.route, opts, paged.n);
-  const r = table.redirectOf(path);
-  if (r) return { type: 'redirect', status: r.code, location: r.to };
-  return renderNotFound(d, table, path, opts);
+  const path = readablePath(rawPath);
+  if (!table.shortIn(rawPath) && table.has(path)) {
+    // The admin and agents ask for a preview by the path of the code, which has no slash at its end.
+    if (!askedAs(rawPath, table.href(path)) && !(opts.preview && askedAs(rawPath, writtenPath(path)))) return { type: 'redirect', status: 301, location: table.href(path) };
+    const route = table.route(path), feed = table.feeds.get(path);
+    if (!route && feed) return { type: 'file', status: 200, body: feedXml(d, table, feed, opts.origin), contentType: 'application/rss+xml; charset=utf-8' };
+    const { base, n } = (!route && parsePaged(path)) || { base: path, n: 1 };
+    return renderRoute(d, table, table.route(base)!, opts, n);
+  }
+  const hop = table.redirectOf(rawPath);
+  if (hop?.to !== undefined) return { type: 'redirect', status: hop.code, location: hop.to };
+  return renderNotFound(d, table, path, opts, hop ? 410 : 404);
 }
 
 export { addressLine };

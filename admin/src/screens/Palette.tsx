@@ -1,7 +1,7 @@
 // Search (Ctrl+K): things to do, screens, settings, pages, the records of every list, and requests by the customer. Arrow keys + Enter, Esc closes.
 // Screens are found by the words that people use for them, too: those stand in the i18n tables (find.*), and the English ones work in every language.
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { liveUrl } from '../lib/address';
+import { liveUrl, shownPath } from '../lib/address';
 import { api } from '../lib/api';
 import { SiteCtx, useSession, useSites } from '../lib/session';
 import { go, href, siteHref } from '../lib/router';
@@ -76,7 +76,7 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
       const many = new Set(pages?.map((p) => p.locale)).size > 1;
       for (const p of pages ?? []) {
         const language = p.locale.toUpperCase();
-        out.push({ key: 'page:' + p.id, label: p.title, hint: `${language} · ${p.path ?? p.id}`, icon: 'page', to: siteHref(site, 'pages', p.id) });
+        out.push({ key: 'page:' + p.id, label: p.title, hint: `${language} · ${p.path ? shownPath(ctx?.info, p.path) : p.id}`, icon: 'page', to: siteHref(site, 'pages', p.id) });
         p.sections.forEach((id, i) => out.push({ key: `sec:${p.id}:${id}`, id, label: titles?.get(id) ?? t('sections.nr', { nr: i + 1 }), hint: `${many ? `${language} · ` : ''}${t('palette.section')} · ${p.title}`, icon: 'layers', to: siteHref(site, 'pages', p.id, 'sections', id) }));
       }
     }

@@ -8,6 +8,7 @@ import { useUnsaved } from '../src/lib/editing';
 import { mayLeave } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import ArticleEditor from '../src/screens/ArticleEditor';
+import Business from '../src/screens/Business';
 import Design from '../src/screens/Design';
 import Records from '../src/screens/Records';
 import Media from '../src/screens/Media';
@@ -41,12 +42,12 @@ const article = { id: 'article', name: 'Article', kind: 'article', url: '/blog/{
 const tokens = defaultTokens('luxe');
 
 /** A site with one record of each kind. `before(name)` runs when a command arrives, before it is carried out. */
-function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = () => {}) {
+function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = () => {}, settings: object = {}) {
   const calls: [string, any][] = [];
   let stamp = 1;
   const db = {
     version: 'v1',
-    settings: { name: 'Demo', tagline: { en: 'Nails', vi: 'Salon' }, locales: ['en', 'vi'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', seo: {} } as any,
+    settings: { name: 'Demo', tagline: { en: 'Nails', vi: 'Salon' }, locales: ['en', 'vi'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC', seo: {}, ...settings } as any,
     page: { id: 'about', locale: 'en', slug: 'about', title: 'About', status: 'published', path: null, group: 'about', seo: { title: 'SEO about' }, sections: ['a', 'b'], translations: [], sectionOutlines: [], updatedAt: 'v1' } as any,
     entry: { id: 'cut', type: 'service', locale: 'en', group: 'cut', slug: 'cut', title: 'Cut', status: 'published', order: 0, path: null, date: '2027-01-31T08:00:00Z', fields: { note: 'Short' }, updatedAt: 'v1' } as any,
     menus: [{ name: 'main', locale: 'en', items: [{ label: 'Home', href: '/' }] }] as any[],
@@ -85,11 +86,11 @@ function open(ui: React.ReactNode, before: (name: string, db: any) => unknown = 
   const session = makeSession({ id: 't', name: 'n', scopes: ['admin'], site: 'demo' }, ['pages.create', 'pages.update', 'site.update', 'entries.create', 'entries.update', 'menus.set', 'media.update', 'redirects.set', 'tokens.update', 'sections.update', 'sections.patch', 'publish'].map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   let locale = 'en';
   const tree = () => {
-    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(db.settings), version: db.version, domains: [], published: 1 }, types: [service, article], error: undefined, reload: () => show(), renew: async () => {}, epoch: 0, locale, setLocale: () => {}, call };
+    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(db.settings), version: db.version, domains: [], published: 1 }, types: [service, article], error: undefined, reload: () => { void Promise.resolve().then(() => show()); }, renew: async () => {}, epoch: 0, locale, setLocale: () => {}, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}>{ui}</SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
   const view = render(tree());
-  const show = () => act(() => view.rerender(tree()));
+  const show = () => { if (view.container.isConnected) act(() => view.rerender(tree())); };
   return { db, sent: (name: string) => calls.filter(([n]) => n === name).map(([, input]) => input), language: (l: string) => { locale = l; show(); } };
 }
 const type = async (was: string, now: string) => fireEvent.change(await screen.findByDisplayValue(was), { target: { value: now } });
@@ -316,7 +317,7 @@ describe('typed text stays', () => {
 describe('settings that somebody else saved meanwhile', () => {
   const clash = (more: object = {}) => new ApiError({ code: 'settings_changed', message: 'The settings were saved again.', field: 'ifVersion', data: { by: 'ann (t1)', at: '2027-01-31T08:00:00Z' }, ...more });
   /** A server that compares the version. Ann saves when the first save arrives. */
-  const withAnn = (ui: React.ReactNode, theirs: object, error = clash()) => {
+  const withAnn = (ui: React.ReactNode, theirs: object, { error = clash(), before = {} }: { error?: ApiError; before?: object } = {}) => {
     let ann = false;
     const known: unknown[] = [];
     const site = open(ui, (name, db) => {
@@ -325,7 +326,7 @@ describe('settings that somebody else saved meanwhile', () => {
       known.push(site.sent('site.update').at(-1).ifVersion);
       if (known.at(-1) !== db.version) throw error;
       db.version = `v${Number(db.version.slice(1)) + 1}`;
-    });
+    }, before);
     return { ...site, known };
   };
   it.each<[string, React.ReactNode, string, string, (s: any) => unknown]>([
@@ -351,10 +352,35 @@ describe('settings that somebody else saved meanwhile', () => {
     expect(known).toEqual(['v1', 'v1', 'v2']);
   });
   it('without a name in the answer it says somebody else', async () => {
-    withAnn(<Settings />, { name: 'By Ann' }, clash({ data: undefined }));
+    withAnn(<Settings />, { name: 'By Ann' }, { error: clash({ data: undefined }) });
     await type('Demo', 'Mine');
     fireEvent.submit(document.querySelector('form')!);
     await screen.findByText(/^Somebody else changed the settings/);
+  });
+  const hours = (...closes: string[]) => closes.map((x, i) => ({ days: [['Mo', 'Tu'][i]], opens: '09:00', closes: x }));
+  const save = () => fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+  const at = (street: string, more: object = {}) => ({ business: { address: { street, ...more }, hours: hours('locality' in more ? '18:00' : '17:00') } });
+  it.each<[string, React.ReactNode, [was: string, now: string], object, object, shows: string[]]>([
+    ['another setting', <Settings />, ['Demo', 'Mine'], { timezone: 'Europe/Oslo' }, { name: 'Mine', timezone: 'Europe/Oslo' }, ['Mine', 'Europe/Oslo']],
+    ['the same text in another language', <Settings />, ['Nails', 'Mine'], { tagline: { en: 'Nails', vi: 'By Ann' } }, { tagline: { en: 'Mine', vi: 'By Ann' } }, ['Mine']],
+    ['the same field to the same text', <Settings />, ['Demo', 'Both'], { name: 'Both' }, { name: 'Both' }, ['Both']],
+    ['the town and the hours, and not the street', <Business />, ['Old Street', 'Mine'], at('Old Street', { locality: 'By Ann' }), at('Mine', { locality: 'By Ann' }), ['Mine', 'By Ann']],
+  ])('nobody is asked when they changed %s: both are stored, and shown', async (_what, ui, [was, mine], theirs, both, shows) => {
+    const { db, known } = withAnn(ui, theirs, { before: at('Old Street') });
+    await type(was, mine);
+    save();
+    await screen.findByText(/^Saved/, { selector: '.toast .grow' });
+    expect([known, screen.queryByText(/changed the settings/)]).toEqual([['v1', 'v2'], null]);
+    expect(db.settings).toMatchObject(both);
+    for (const x of shows) await screen.findByDisplayValue(x);
+  });
+  it('the week is one field: another day of theirs would be lost', async () => {
+    const { db } = withAnn(<Business />, { business: { hours: hours('17:00', '18:00') } }, { before: { business: { hours: hours('17:00', '17:00') } } });
+    fireEvent.change(await screen.findByLabelText('Monday: closes'), { target: { value: '16:00' } });
+    save();
+    await screen.findByText(/^ann \(t1\) changed the settings/);
+    await press('Cancel');
+    expect(db.settings.business.hours).toEqual(hours('17:00', '18:00'));
   });
 });
 

@@ -4,6 +4,7 @@
 // in it, but it can read neither the admin's key in the storage of the browser nor the admin window around it, and no cookie goes with what
 // it loads. So the addresses of draft files in a preview page carry a ticket (?ticket=) that opens these files and nothing else.
 import type { Context, Hono, Next } from 'hono';
+import { isMediaAddress } from '../core/media.js';
 import type { Platform } from '../core/platform.js';
 import { loadPublished } from '../core/publish.js';
 import { SITE_FILES, scriptHash, siteFile } from '../core/scripts.js';
@@ -34,7 +35,7 @@ export function mountSiteFiles(app: Hono, platform: Platform, { from, seesDraft,
     c.header('cache-control', 'no-store');
     c.header('access-control-allow-origin', '*');
   };
-  app.use('/media/*', forPreview);
+  app.use('/media/*', (c, next) => (isMediaAddress(c.req.path) ? forPreview(c, next) : next()));
   app.use(`${SITE_FILES}*`, forPreview);
 
   app.get(`${SITE_FILES}:file`, async (c) => {

@@ -1,17 +1,20 @@
 // The lists of a site: their order, the sheet with its cells, and the articles of a blog.
 import { Fragment } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { api } from '../src/lib/api';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { api, ApiError } from '../src/lib/api';
 import { LiveProvider } from '../src/lib/live';
 import { navAt, navGroups } from '../src/lib/nav';
-import { inOrder, place } from '../src/lib/records';
+import { asTree, inOrder, place } from '../src/lib/records';
+import { hasUnsaved } from '../src/lib/router';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
+import ArticleEditor from '../src/screens/ArticleEditor';
 import Blog from '../src/screens/Blog';
+import PageEdit from '../src/screens/PageEdit';
 import Records, { columns, pageOfList } from '../src/screens/Records';
 import type { Entry, ItemType, ShownOn, TypeField } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
-import { widths } from './stage';
+import { stage, widths } from './stage';
 
 afterEach(cleanup);
 
@@ -54,10 +57,10 @@ describe('the order of a list', () => {
 });
 
 /** A server that keeps entries and refuses to change those in `refuses`. */
-function open(ui: (types: ItemType[]) => React.ReactNode, o: { entries: Entry[]; types?: ItemType[]; refuses?: string[]; locales?: string[]; locale?: string; pending?: any; revisions?: any[] } ) {
+function open(ui: (types: ItemType[]) => React.ReactNode, o: { entries: Entry[]; types?: ItemType[]; refuses?: string[]; locales?: string[]; locale?: string; pending?: any; revisions?: any[]; reading?: Promise<void> } ) {
   const types = o.types ?? [prices];
   let entries = o.entries;
-  const batches: any[][] = [];
+  const batches: any[][] = [], sent: [string, any][] = [];
   const one = (name: string, input: any): any => {
     if (o.refuses?.includes(input.id)) { o.refuses = o.refuses.filter((x) => x !== input.id); entries = entries.map((e) => (e.id === input.id ? { ...e, updatedAt: 'v2', fields: { price: 44 } } : e)); return { ok: false, error: { code: 'entry_changed', message: 'no' } }; }
     if (name === 'entries.create') entries = [...entries, { ...entry(input.title), ...input, id: `new-${entries.length}` }];
@@ -65,8 +68,10 @@ function open(ui: (types: ItemType[]) => React.ReactNode, o: { entries: Entry[];
     return { ok: true, data: {} };
   };
   const call = async (name: string, input: any = {}): Promise<any> => {
+    if (['types.set', 'entries.update', 'entries.create'].includes(name)) { sent.push([name, input]); if (name !== 'types.set') return one(name, input).data; }
     switch (name) {
-      case 'entries.list': { const all = entries.filter((e) => e.type === input.type); const page = all.slice(input.offset, input.offset + 1000); return { entries: page, total: all.length, next: all.length > input.offset + 1000 ? input.offset + 1000 : null }; }
+      case 'types.list': return { types };
+      case 'entries.list': { await o.reading; const { offset = 0 } = input, all = entries.filter((e) => e.type === input.type); return { entries: all.slice(offset, offset + 1000), total: all.length, next: all.length > offset + 1000 ? offset + 1000 : null }; }
       case 'batch': batches.push(input.ops); return { results: input.ops.map((x: any) => one(x.cmd, x.input)) };
       case 'publish.pending': return o.pending ?? { live: 1, added: [], changed: [], removed: [], review: 'r' };
       case 'history.list': return { snapshots: [{ id: 1, createdAt: '2027-01-01T00:00:00Z', actor: 'Sam', message: '', published: true }] };
@@ -75,9 +80,9 @@ function open(ui: (types: ItemType[]) => React.ReactNode, o: { entries: Entry[];
   };
   const settings = { name: 'Demo', locales: o.locales ?? ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' };
   const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings, domains: ['demo.example'], published: 1 }, types, error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: o.locale ?? 'en', setLocale: () => {}, call: call as SiteState['call'] };
-  const commands = ['entries.create', 'entries.update', 'entries.delete', 'publish.pending', 'history.list', 'revisions.list'].map((name) => ({ name, title: '', scope: 'content' as const, write: true }));
+  const commands = ['entries.create', 'entries.update', 'entries.delete', 'types.set', 'publish.pending', 'history.list', 'revisions.list'].map((name) => ({ name, title: '', scope: 'content' as const, write: true }));
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, commands, () => {})}><SiteCtx.Provider value={site}><LiveProvider>{ui(types)}</LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
-  return { batches, now: () => entries };
+  return { batches, sent, now: () => entries };
 }
 const sheet = ([type]: ItemType[]) => <Records type={type!} />;
 const cell = async (label: string) => (await screen.findByLabelText(label)) as HTMLInputElement;
@@ -98,11 +103,48 @@ describe('the sheet', () => {
     expect(batches).toEqual([[{ cmd: 'entries.update', input: { id: 'gel', ifUpdatedAt: 'v1', fields: { price: 48 } } }]]);
     await waitFor(() => expect(screen.queryByText('Unsaved changes in 1 entry')).toBe(null));
   });
+  it('on a phone the menu of a line hides its entry and shows it again, and the line says so', async () => {
+    const { batches } = open(sheet, { entries: [entry('Gel', 1), entry('Dip', 2)] });
+    const row = async (name: string) => (await cell(`Name: ${name}`)).closest('tr')!, says = async () => [(await row('Gel')).className, (await row('Gel')).querySelector('.tag')?.textContent, (await row('Dip')).querySelector('.tag')];
+    const choose = async (what: string) => { await press('More for Gel'); await press(what); };
+    expect(await says()).toEqual(['', undefined, null]);
+    await choose('Hide');
+    expect([await says(), screen.queryByRole('button', { name: 'Hide' }), (await cell('Shown: Gel')).checked]).toEqual([['off', 'Hidden', null], null, false]);
+    await press('Save');
+    await waitFor(() => expect(batches).toEqual([[{ cmd: 'entries.update', input: { id: 'gel', ifUpdatedAt: 'v1', status: 'draft' } }]]));
+    await waitFor(() => expect(screen.queryByText(/^Unsaved changes/)).toBe(null));
+    expect(await says()).toEqual(['off', 'Hidden', null]);
+    await choose('Show');
+    expect(await says()).toEqual(['', undefined, null]);
+  });
+  it('shows what was saved, and never the old value again, while the list is read anew', async () => {
+    const o: Parameters<typeof open>[1] = { entries: [entry('Gel', 1)] }, { batches } = open(sheet, o), gel = await cell('Price: Gel');
+    await type('Price: Gel', '48');
+    let done = () => {};
+    o.reading = new Promise((r) => { done = r; });
+    await press('Save');
+    await waitFor(() => expect(batches).toHaveLength(1));
+    await act(async () => {});
+    expect(gel.value).toBe('48');
+    done();
+    await waitFor(() => expect(screen.queryByText('Unsaved changes in 1 entry')).toBe(null));
+    expect(gel.value).toBe('48');
+  });
+  it.each<[string, string, Partial<Entry>, object | undefined]>([
+    ['Visitors still see this price', 'of a price that they see', {}, undefined],
+    ['', 'of an entry that is switched off', { status: 'draft' }, undefined],
+    ['', 'before the first publish', {}, { live: null, added: [], changed: [], removed: [], review: 'r' }],
+  ])('says "%s" over the old price %s', async (said, _, more, pending) => {
+    open(sheet, { entries: [entry('Gel', 1, more)], pending });
+    await type('Price: Gel', '48');
+    await act(async () => {}); // what waits for a publish is there
+    expect(screen.getByText('$41').title).toBe(said);
+  });
   it('the page beside it is the one that visitors get with the next publish, without what is switched off; a draft shows itself', async () => {
-    (window as any).happyDOM.settings.disableIframePageLoading = true;
     const on = { kind: 'page' as const, id: 'prices', title: 'Prices', locale: 'en', path: '/prices' }, width = widths(390);
     onTestFinished(width.undo);
-    const src = async () => { await cell('Price: Gel'); width.to(390); return document.querySelector('iframe')!.getAttribute('src'); };
+    // The picture listens for its width a moment after the row is there.
+    const src = async () => { await cell('Price: Gel'); return waitFor(() => { width.to(390); return document.querySelector('iframe')!.getAttribute('src'); }); };
     open(sheet, { types: [{ ...prices, usedOn: [on] }], entries: [entry('Gel', 1)] });
     expect(await src()).toContain('/prices?site=demo&as=visitor');
     cleanup();
@@ -246,6 +288,70 @@ describe('the sheet', () => {
   });
 });
 
+describe('what is switched off in one language', () => {
+  const inJa = (e: Entry, status: Entry['status'] = 'published'): Entry => ({ ...e, id: `${e.id}-ja`, locale: 'ja', status });
+  const still = () => screen.queryAllByText(/^Still shown/).map((x) => x.textContent), tick = () => screen.getByLabelText<HTMLInputElement>('Switch off there too');
+  const gel = entry('Gel', 1), dip = entry('Dip', 2, { status: 'draft' });
+
+  it('says in the sheet where it is still shown, and one tick switches it off there with the same Save; a copy that waits for its text says nothing', async () => {
+    const { batches } = open(sheet, { locales: ['en', 'ja'], entries: [gel, inJa(gel), dip, inJa(dip)] });
+    const on = await cell('Shown: Gel');
+    expect(still()).toEqual([]);
+    fireEvent.click(on);
+    expect(still()).toEqual(['Still shown in Japanese.']);
+    fireEvent.click(tick());
+    screen.getByText('Unsaved changes in 2 entries');
+    fireEvent.click(on);
+    expect([still(), screen.queryByText(/^Unsaved changes/)]).toEqual([[], null]);
+    fireEvent.click(on);
+    await press('Save');
+    await waitFor(() => expect(screen.queryByText(/^Unsaved changes/)).toBe(null));
+    expect(still()).toEqual(['Still shown in Japanese.']); // saved, and it still is
+    fireEvent.click(tick());
+    await press('Save');
+    await waitFor(() => expect(still()).toEqual([]));
+    expect(batches.flat().map((x) => [x.input.id, x.input.status])).toEqual([['gel', 'draft'], ['gel-ja', 'draft']]);
+  });
+  const translations = ['en', 'ja', 'fr', 'de'].map((locale) => ({ id: locale === 'en' ? 'x' : `x-${locale}`, locale, status: 'published' })), x = { ...gel, id: 'x', translations };
+  const inAll = { entries: translations.slice(0, 3).map(({ id, locale }) => ({ ...x, id, locale })) };
+  it.each<[string, string, React.ReactNode, () => Promise<unknown>]>([
+    ['the dialog of an entry', 'entries.update', <Records type={prices} />, async () => { await press('More for Gel'); await press('Open all fields'); }],
+    ['a page', 'pages.update', <PageEdit id="x" />, async () => fireEvent.click(await screen.findByRole('tab', { name: 'Page details' }))],
+    ['an article', 'entries.update', <ArticleEditor id="x" />, async () => screen.findByDisplayValue('Gel')],
+  ])('%s says and does the same, with the languages in the order of the website', async (what, save, ui, start) => {
+    const { sent } = stage(ui, { settings: { locales: ['en', 'fr', 'ja'] }, types: [{ ...prices, kind: what === 'an article' ? 'article' : undefined }], answers: { 'entries.list': inAll, 'entries.get': x, 'pages.get': { ...x, seo: {}, sections: [] }, 'entries.update': x } });
+    await start();
+    fireEvent.click(screen.getAllByRole('switch').at(-1)!);
+    expect(still()).toEqual(['Still shown in French and Japanese.']); // the website has no German
+    fireEvent.click(tick());
+    await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!));
+    await waitFor(() => expect(sent(save).map((i) => [i.id, i.status])).toEqual([['x', 'draft'], ['x-fr', 'draft'], ['x-ja', 'draft']]));
+  });
+  it('the dialog of an entry does not say "Saved" when one of the languages stays on, and switches off the others', async () => {
+    const { sent } = stage(<Records type={prices} />, { settings: { locales: ['en', 'fr', 'ja'] }, types: [prices], answers: { 'entries.list': inAll, 'entries.update': ({ id }: Entry) => { if (id === 'x-fr') throw new ApiError({ code: 'not_found', message: 'No.' }); return x; } } });
+    await press('More for Gel');
+    await press('Open all fields');
+    fireEvent.click(screen.getAllByRole('switch').at(-1)!);
+    fireEvent.click(tick());
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!);
+    await waitFor(() => expect(document.querySelector('.toast')?.className).toBe('toast bad'));
+    expect([document.querySelector('dialog'), document.querySelector('.toast.ok'), sent('entries.update').map((i) => i.id)]).toEqual([null, null, ['x', 'x-fr', 'x-ja']]);
+  });
+  it.each<[string, string | undefined]>([['with a new title', 'Gel nails'], ['with nothing else changed', undefined]])('an article that is published after all, %s, stays on in every language, and nothing is left to save', async (_, title) => {
+    const { sent } = stage(<ArticleEditor id="x" />, { settings: { locales: ['en', 'ja'] }, types: [{ ...prices, kind: 'article' }], answers: { 'entries.get': x, 'entries.update': (i: Partial<Entry>) => ({ ...x, ...i }) } });
+    const field = await screen.findByDisplayValue('Gel'), on = () => screen.getByRole<HTMLInputElement>('switch').checked;
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(tick());
+    if (title) fireEvent.change(field, { target: { value: title } });
+    await press('Publish');
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Publish' }).disabled).toBe(false));
+    expect([on(), still(), screen.queryByText('Not saved yet'), screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled, hasUnsaved()]).toEqual([true, [], null, true, false]);
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await act(async () => {});
+    expect(sent('entries.update')).toEqual(title ? [{ id: 'x', ifUpdatedAt: 'v1', title }] : []);
+  });
+});
+
 describe('the blog', () => {
   const article = { id: 'article', name: 'Article', kind: 'article', url: '/blog/{slug}', fields: [{ name: 'categories', label: 'Categories', type: 'ref', to: 'category', many: true }] } as ItemType;
   const category = { id: 'category', name: 'Category', kind: 'category', sort: 'title', fields: [] } as ItemType;
@@ -261,6 +367,52 @@ describe('the blog', () => {
     expect(screen.getByText('Old').closest('li')!.textContent).toContain('Care');
     await press(/^Drafts/);
     expect(await rows()).toEqual(['Idea']);
+  });
+  const parent: TypeField = { name: 'parent', label: 'Parent category', type: 'ref', to: 'category' };
+  const nested = { ...category, fields: [parent] };
+  const below = (title: string, over?: string, o: Partial<Entry> = {}) => entry(title, 0, { type: 'category', fields: over ? { parent: over } : {}, ...o });
+  const choose = async (title: string) => { await press(`More for ${title}`); await press('Open all fields'); return screen.findByRole<HTMLSelectElement>('combobox', { name: 'Parent category' }); };
+  const send = () => fireEvent.submit(document.querySelector('#entry-form')!);
+  it('shows categories below those that they belong to, and offers as a parent only what does not stand below them', async () => {
+    const { sent } = open(sheet, { types: [nested], entries: [below('Openings', 'news'), below('Care'), below('News'), below('Grand openings', 'openings')] });
+    await cell('Name: Care');
+    expect(names()).toEqual(['Care', 'News', 'Openings', 'Grand openings']);
+    const field = await choose('News');
+    expect([...field.options].map((x) => x.textContent)).toEqual(['—', 'Care']);
+    expect(screen.queryByLabelText('Add to Parent category')).toBe(null);
+    fireEvent.change(field, { target: { value: 'care' } });
+    send();
+    await waitFor(() => expect(sent).toEqual([['entries.update', { id: 'news', ifUpdatedAt: 'v1', fields: { parent: 'care' } }]]));
+    await waitFor(() => expect(names()).toEqual(['Care', 'News', 'Openings', 'Grand openings']));
+  });
+  it('a blog from before gets the field with the first category that is put below another', async () => {
+    const { sent } = open(sheet, { types: [{ ...category, entries: 2, usedOn: [] }], entries: [below('News'), below('Openings')] });
+    fireEvent.change(await choose('Openings'), { target: { value: 'news' } });
+    send();
+    await waitFor(() => expect(sent.map(([name, x]) => [name, x.def ?? x.fields])).toEqual([['types.set', { name: 'Category', kind: 'category', sort: 'title', fields: [parent] }], ['entries.update', { parent: 'news' }]]));
+  });
+  it('a long list of tags has those of the article first, says what is like the typed one, and makes no second one of the same name', async () => {
+    const tags = ['Balcony', 'Bơ', 'Bò', 'Compost', 'Light', 'Pests', 'Pots', 'Seeds', 'Soil', 'Spring', 'Watering'];
+    const list = { ...category, fields: [{ name: 'tags', label: 'Tags', type: 'ref', to: 'tag', many: true }] } as ItemType;
+    const { sent } = open(sheet, { types: [list, { ...category, id: 'tag' }], entries: [below('News', undefined, { fields: { tags: ['watering'] } }), ...tags.map((x) => entry(x, 0, { type: 'tag' }))] });
+    await cell('Name: News');
+    await press('More for News');
+    await press('Open all fields');
+    const names = () => [...document.querySelectorAll('.checks label')].map((x) => x.textContent);
+    await waitFor(() => expect(names()).toEqual(['Watering', ...tags.slice(0, -1)]));
+    const field = screen.getByPlaceholderText<HTMLInputElement>('Add to Tags');
+    const type = (value: string) => fireEvent.change(field, { target: { value } });
+    type('bo');
+    expect(names()).toEqual(['Bơ', 'Bò']);
+    type('SPRING');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect([names().slice(0, 3), field.value, sent]).toEqual([['Spring', 'Watering', 'Balcony'], '', []]);
+    send();
+    await waitFor(() => expect(sent).toEqual([['entries.update', expect.objectContaining({ fields: { tags: ['watering', 'spring'] } })]]));
+  });
+  it('categories that an older version let stand in a circle are all there', () => {
+    const all = [below('A', 'b'), below('B', 'a'), below('C', 'a'), below('D')];
+    expect(asTree(all).map((x) => [x.entry.title, x.depth])).toEqual([['A', 0], ['B', 0], ['C', 0], ['D', 0]]);
   });
   it('its categories belong to it in the menu', () => {
     const at = (parts: string[]) => navAt(navGroups(() => true, [article, category, prices]), parts, [article, category, prices])?.item;

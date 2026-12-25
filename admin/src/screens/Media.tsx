@@ -12,7 +12,7 @@ import { useI18n, useT } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { useAround } from '../ui/Issues';
 import { Btn, CopyBtn, Empty, ErrorBox, Field, Icon, Loading, PageHead, useAction, useLoad, useRefusal, useToast } from '../ui/kit';
-import { Drawing, NotLive } from '../ui/parts';
+import { Drawing, NotLive, Pic } from '../ui/parts';
 import { fileName, findFiles, MediaGrid, Thumb, useDrop } from '../ui/Pictures';
 import { useUndoBar } from '../ui/UndoBar';
 import { useNamed } from '../ui/useTakeBack';
@@ -184,7 +184,7 @@ function EditMedia({ item, all, onClose, onSaved, onReplaced, onDelete }: { item
       footer={s.can('media.update') && <Btn kind="pri" busy={busy === 'save'} disabled={!alt.dirty} onClick={during('save', save)}>{t('common.save')}</Btn>}>
       <div className="grid g2 file-e">
         <div className="stack">
-          <div className="mid file-v">{isPicture(item) ? <img src={src} alt={alt.form[alt.def]} /> : isVideo(item.mime) ? <video src={src} controls playsInline preload="metadata" aria-label={item.path} /> : <Icon name="page" size={56} />}</div>
+          <div className="mid file-v">{isPicture(item) ? <Pic src={src} alt={alt.form[alt.def]} /> : isVideo(item.mime) ? <video src={src} controls playsInline preload="metadata" aria-label={item.path} /> : <Icon name="page" size={56} />}</div>
           <p className="sub">{[item.mime.split('/')[1]!.replace(/\+.*/, '').toUpperCase(), item.width ? `${item.width} × ${item.height}` : '', fmt.bytes(item.size), fmt.date(item.createdAt)].filter(Boolean).join(' · ')}</p>
           <div><NotLive of={'media:' + item.path} /></div>
           <div className="row wrap">

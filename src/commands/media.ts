@@ -1,20 +1,19 @@
-// Media: upload from a public URL (SSRF-safe fetch) or base64, list, alt text, delete. Variants (AVIF/WebP widths) are
-// generated lazily on first request through the Images port, and warmed in the background after upload.
+// Media: upload from a public URL (SSRF-safe fetch) or base64, list, alt text, delete. The smaller sizes of a picture are made when a page or an entry
+// shows it, or when somebody asks for them (core/variants.ts, render/ahead.ts).
 import { z } from 'zod';
 import { define, o } from './registry.js';
 import { fail } from '../core/errors.js';
 import { base64Decode, fileNameFor, randomHex, tryDecode } from '../core/util.js';
 import { sha256HexNative } from '../core/sha256.js';
-import { MAX_MEDIA_BYTES, MAX_PART_BYTES, MIME, extOf, isRaster, mediaKey, probeHeader, sniff, uploadLimits, validMediaPath, variantWidths } from '../core/media.js';
+import { MAX_MEDIA_BYTES, MAX_PART_BYTES, MIME, extOf, isRaster, mediaKey, probeHeader, sniff, uploadLimits, validMediaPath } from '../core/media.js';
 import { isFilm } from '../core/video.js';
 import { vectorsInDocument } from '../core/html/safe.js';
 import { localeStr, type MediaItem, type Settings } from '../core/schema.js';
 import type { Platform } from '../core/platform.js';
-import { ensureVariant } from '../core/variants.js';
 import { dropUnneededOriginals, keepReplaced } from '../core/originals.js';
 import type { Site } from '../core/site.js';
 
-const EXT_FOR: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'application/pdf': 'pdf', 'image/x-icon': 'ico', 'video/mp4': 'mp4', 'video/webm': 'webm' };
+export const EXT_FOR: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'application/pdf': 'pdf', 'image/x-icon': 'ico', 'video/mp4': 'mp4', 'video/webm': 'webm' };
 /** How a film from a phone or a camera becomes one that every browser plays. */
 const MAKE_MP4 = 'ffmpeg -i in.mov -an -vf scale=1280:-2 -c:v libx264 -crf 26 -pix_fmt yuv420p -movflags +faststart out.mp4';
 
@@ -32,9 +31,8 @@ export function withAlt(item: MediaItem, alt: AltInput, s: Settings, locale?: st
   for (const [l, text] of Object.entries(set)) {
     if (!s.locales.includes(l)) fail('unknown_locale', `The site has no locale "${l}".`, `Use one of: ${s.locales.join(', ')}.`, 'alt');
     const v = text.trim();
+    if (l !== s.defaultLocale && v) next.alts![l] = v; else delete next.alts![l];
     if (l === s.defaultLocale) { if (v) next.alt = v; else delete next.alt; }
-    else if (v) next.alts![l] = v;
-    else delete next.alts![l];
   }
   if (!Object.keys(next.alts!).length) delete next.alts;
   return next;
@@ -87,12 +85,7 @@ define({
     const item = input.alt === undefined ? stored : withAlt(stored, input.alt, ctx.site.settings());
     ctx.site.putMedia(ctx.actor.name, item);
     if (item.replaced) await dropUnneededOriginals(ctx.platform, ctx.site);
-    if (ctx.platform.ports.images.canTransform && isRaster(item.mime)) {
-      const platform = ctx.platform, slug = ctx.site.slug;
-      platform.ports.runner.defer('warm-variants', async () => {
-        for (const w of variantWidths(item.width)) for (const fmt of ['avif', 'webp'] as const) await ensureVariant(platform, slug, item, w, fmt);
-      });
-    }
+    ctx.platform.sizes.came(ctx.site, item);
     return { ...item, src: `/media/${item.path}` };
   },
 });
@@ -100,6 +93,15 @@ define({
 /** Parts of an unfinished chunked upload: `sites/<slug>/uploads/<upload id>/<part index, 4 digits>`. */
 const uploadPrefix = (slug: string, id: string) => `sites/${slug}/uploads/${id}/`;
 const UPLOAD_TTL_MS = 24 * 3600_000;
+
+/** An upload that nobody finished with done:true, part by part: a file that is read and not kept. undefined: there is none. */
+export async function uploadedParts(platform: Platform, slug: string, id: string): Promise<{ read(): AsyncGenerator<Uint8Array>; drop(): Promise<void> } | undefined> {
+  const { blob } = platform.ports, keys = await blob.list(uploadPrefix(slug, id));
+  return keys.length ? {
+    async *read() { for (const k of keys) yield (await blob.get(k))!.body; },
+    async drop() { for (const k of keys) await blob.delete(k); },
+  } : undefined;
+}
 
 /** Remove parts of uploads started more than a day ago (the id starts with its start time in base 36). */
 async function dropStaleUploads(platform: Platform, slug: string, now: number): Promise<void> {
@@ -113,7 +115,7 @@ async function dropStaleUploads(platform: Platform, slug: string, now: number): 
 
 define({
   name: 'media.uploadChunk', title: 'Upload a big media file in parts', scope: 'content', write: true,
-  description: 'For files on your machine that are too big for one request: split the file bytes into parts of at most 4 MB, send each part as base64 with index 0, 1, 2… The first call (no upload id) returns {upload}; send it with every next part. The last part carries done:true plus path (and alt, overwrite) and returns the stored media item, like media.upload. Parts can be re-sent (same index replaces). Unfinished uploads are deleted after 24 hours. Max 15 MB per file.',
+  description: 'For files on your machine that are too big for one request: split the file bytes into parts of at most 4 MB, send each part as base64 with index 0, 1, 2… The first call (no upload id) returns {upload}; send it with every next part. The last part carries done:true plus path (and alt, overwrite) and returns the stored media item, like media.upload. Parts can be re-sent (same index replaces). Unfinished uploads are deleted after 24 hours. Max 15 MB per file. The export file of a WordPress website, for import.wordpress, is sent without done:true; the upload id then stands for it.',
   input: o({
     upload: z.string().regex(/^up[0-9a-z]+-[0-9a-f]{12}$/).optional().describe('Upload id returned by the first part; omit on the first part.'),
     index: z.number().int().min(0).max(63).describe('Part number, starting at 0.'),
@@ -157,11 +159,7 @@ define({
     ctx.site.putMedia(ctx.actor.name, item);
     if (item.replaced) await dropUnneededOriginals(platform, ctx.site);
     for (const k of keys) await platform.ports.blob.delete(k);
-    if (platform.ports.images.canTransform && isRaster(item.mime)) {
-      platform.ports.runner.defer('warm-variants', async () => {
-        for (const w of variantWidths(item.width)) for (const fmt of ['avif', 'webp'] as const) await ensureVariant(platform, slug, item, w, fmt);
-      });
-    }
+    platform.sizes.came(ctx.site, item);
     return { ...item, src: `/media/${item.path}`, parts: keys.length };
   },
 });
@@ -171,8 +169,8 @@ define({
   input: o({ q: z.string().max(80).optional(), limit: z.number().int().min(1).max(1000).default(200) }),
   run(ctx, input) {
     const q = input.q?.toLowerCase();
-    const all = ctx.site.mediaList().filter((m) => !q || m.path.toLowerCase().includes(q) || [m.alt ?? '', ...Object.values(m.alts ?? {})].some((a) => a.toLowerCase().includes(q)));
-    return { total: all.length, media: all.slice(0, input.limit).map((m) => ({ ...m, src: `/media/${m.path}` })) };
+    const found = q ? ctx.site.mediaList().filter((m) => m.path.toLowerCase().includes(q) || [m.alt ?? '', ...Object.values(m.alts ?? {})].some((a) => a.toLowerCase().includes(q))) : undefined;
+    return { total: found?.length ?? ctx.site.mediaCount(), media: (found?.slice(0, input.limit) ?? ctx.site.mediaList(input.limit)).map((m) => ({ ...m, src: `/media/${m.path}` })) };
   },
 });
 

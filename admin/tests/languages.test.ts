@@ -5,6 +5,8 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import en from '../src/i18n/en.json';
 import { LANGS, makeFmt, tagOf, translate, type Dict } from '../src/i18n';
+import { failureText } from '../../src/core/forms';
+import { newSection } from '../../src/core/starter';
 import siteEn from '../../src/i18n/locales/en.json';
 import { SITE_TEXTS } from '../src/lib/siteTexts';
 
@@ -52,11 +54,16 @@ describe('the program', () => {
   });
   it('asks for no text of a site that the build leaves out', () => {
     const asked = [...code.matchAll(/\bsiteText\([^,()]+, '([\w.]+)'|'(not_found\.\w+)'/g)].map((m) => m[1] ?? m[2]!).flatMap((k) => (k.endsWith('.') ? Object.keys(siteEn).filter((x) => x.startsWith(k)) : [k]));
+    asked.push(...`${newSection}${failureText}`.match(/\b(?:starter|form)\.\w+/g)!); // what it has from the server
     expect(asked.length).toBeGreaterThan(12);
     expect(asked.filter((k) => !(k in siteEn) || !SITE_TEXTS.test(k))).toEqual([]);
   });
   it('glues no sentence together from two texts', () => {
     expect(code.match(/\$\{t\([^`]*?\)\}[ ,(]+\$\{t\(|\bt\([^()]*\) \+ ' ' \+/g) ?? []).toEqual([]);
+  });
+  it('puts no mark of its own behind a text: a sentence in Japanese, Chinese or Hindi has another full stop', () => {
+    expect(code.match(/\bt\((?:[^()]|\([^()]*\))*\)\}[.,;:!?]/g) ?? []).toEqual([]);
+    for (const id of ['ja', 'zh', 'hi']) expect(Object.entries(table(id)).filter(([, text]) => /[\u0900-\u097f\u3040-\u30ff\u3400-\u9fff」』”）]\.(?![\w{])/.test(text))).toEqual([]);
   });
   it('gives each text what its places ask for', () => {
     const wrong: string[] = [];
