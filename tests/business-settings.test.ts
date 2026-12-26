@@ -43,6 +43,33 @@ describe('a key with the scope "content"', () => {
     expect(data.openingHoursSpecification).toContainEqual({ '@type': 'OpeningHoursSpecification', dayOfWeek: ['https://schema.org/Sunday'], opens: '11:00', closes: '17:00' });
   });
 
+  it('days with the same hours are one row where a page asks for it, in its language, and always for search engines', async () => {
+    const locales = ['en', 'de', 'es', 'fr', 'hi', 'ja', 'nb', 'vi', 'zh'], rows = async (path: string) => [...(await (await env.get(path)).text()).matchAll(/<th scope="row">(.*?)<\/th><td>(.*?)<\/td>/g)].map((m) => [m[1], m[2]!.replace(/<\/?span>/g, '')] as string[]);
+    // A row for each day, as an agent may send them. Nobody said anything about Thursday, so it stands between two rows.
+    const [short, long] = [[{ opens: '09:00', closes: '12:00' }, { opens: '13:00', closes: '17:30' }], [{ opens: '09:00', closes: '17:30' }]];
+    const hours = [...['Mo', 'Tu'].flatMap((day) => long.map((x) => ({ days: [day], ...x }))), ...['We', 'Fr', 'Sa'].flatMap((day) => short.map((x) => ({ days: [day], ...x }))), { days: ['Su'], closed: true }];
+    await env.ok('site.update', { patch: { locales, footer: { note: '' }, business: { hours, hoursUnlisted: 'unknown' } } });
+    for (const locale of locales) {
+      const id = `hours-${locale}`;
+      await env.ok('pages.create', { id, slug: 'hours', title: 'Hours', locale, ...(locale === 'en' ? {} : { translationOf: 'hours-en' }) });
+      await env.ok('sections.create', { id, page: id, html: hero(id, 'Hours', '<kz-slot name="hours" group></kz-slot>') });
+    }
+    await env.ok('publish');
+    const all: Record<string, string[][]> = Object.fromEntries(await Promise.all(locales.map(async (L) => [L, (await rows(L === 'en' ? '/hours' : `/${L}/hours`)).slice(0, 4)])));
+    expect(all.en![0]![0]).toBe('Mon\u00a0–\u00a0Tue'); // a narrow card does not break it
+    for (const x of Object.values(all)) for (const row of x) row[0] = row[0]!.replaceAll('\u00a0', ' ');
+    expect(all.en).toEqual([['Mon – Tue', '9:00 AM – 5:30 PM'], ['Wed', '9:00 AM – 12:00 PM, 1:00 PM – 5:30 PM'], ['Fri – Sat', '9:00 AM – 12:00 PM, 1:00 PM – 5:30 PM'], ['Sun', 'Closed']]);
+    // How short a day is comes with Node: a newer one writes "Thứ 2".
+    expect(Object.fromEntries(Object.entries(all).map(([L, [first, , , last]]) => [L, [first![0], last![0]]]))).toEqual({
+      en: ['Mon – Tue', 'Sun'], de: ['Mo – Di', 'So'], es: ['Lun – mar', 'Dom'], fr: ['Lun. – mar.', 'Dim.'], hi: ['सोम – मंगल', 'रवि'], ja: ['月～火', '日'], nb: ['Man.–tir.', 'Søn.'], vi: [expect.stringMatching(/^Thứ? 2 – Thứ? 3$/), 'CN'], zh: ['周一 – 周二', '周日'],
+    });
+    // The table without that word, here in the footer, has each day as before.
+    expect((await rows('/hours')).slice(4).map(([day]) => day)).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Friday', 'Saturday', 'Sunday']);
+    const data = [...(await (await env.get('/hours')).text()).matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)].map((m) => JSON.parse(m[1]!)).find((x) => x['@type'] === 'NailSalon');
+    const days = (...names: string[]) => names.map((x) => `https://schema.org/${x}`);
+    expect(data.openingHoursSpecification.map((x: any) => [x.dayOfWeek, x.opens, x.closes])).toEqual([[days('Monday', 'Tuesday'), '09:00', '17:30'], [days('Wednesday', 'Friday', 'Saturday'), '09:00', '12:00'], [days('Wednesday', 'Friday', 'Saturday'), '13:00', '17:30']]);
+  });
+
   it('saves each of these fields, over HTTP and MCP', async () => {
     const token = env.token(['content']);
     const business: Record<string, unknown> = {
@@ -61,7 +88,7 @@ describe('a key with the scope "content"', () => {
   it('is refused every other setting, over HTTP and MCP, and nothing of the patch is stored', async () => {
     const other: Record<string, unknown> = {
       name: 'Other', tagline: 'Other', description: 'Other', locales: ['en', 'vi'], defaultLocale: 'vi', currency: 'EUR', timezone: 'Asia/Tokyo', home: 'other', primaryDomain: 'example.com', redirectToPrimary: true, trailingSlash: true,
-      icon: '/media/icon.png', logo: { text: 'Other' }, header: { sticky: false }, footer: { note: '' }, notFound: { title: 'Gone' }, notFoundPage: 'lost', dock: { enabled: true }, seo: { noindex: true }, css: 'a{color:red}', notifications: { provider: 'log' }, pageTransitions: true, somethingNew: 1,
+      icon: '/media/icon.png', logo: { text: 'Other' }, header: { sticky: false }, footer: { note: '' }, notFound: { title: 'Gone' }, gone: { title: 'Gone' }, notFoundPage: 'lost', dock: { enabled: true }, seo: { noindex: true }, css: 'a{color:red}', notifications: { provider: 'log' }, pageTransitions: true, somethingNew: 1,
     };
     const facts: Record<string, unknown> = { legalName: 'Other Ltd', priceRange: '$', sameAs: ['https://example.com'], somethingNew: 1 };
     // A setting that comes later has to be decided on here.
@@ -71,7 +98,7 @@ describe('a key with the scope "content"', () => {
     const before = await env.ok('site.get');
     for (const patch of [...Object.entries(other).map(([k, v]) => ({ [k]: v })), ...Object.entries(facts).map(([k, v]) => ({ business: { [k]: v } })), { business: null }, { business: { sameAs: null } }] as any[]) {
       const sent = { patch: { announcement: { text: 'Mine' }, ...patch, ...(patch.business ? { business: { phone: '1234', ...patch.business } } : {}) } };
-      for (const r of await overBoth(token, sent)) expect([r.ok, r.error?.code], JSON.stringify(patch)).toEqual([false, 'css' in patch ? 'use_theme_css' : patch.defaultLocale ? 'invalid_locales' : 'forbidden']);
+      for (const r of await overBoth(token, sent)) expect([r.ok, r.error?.code], JSON.stringify(patch)).toEqual([false, 'css' in patch ? 'use_theme_css' : patch.defaultLocale ? 'invalid_locales' : 'somethingNew' in { ...patch, ...patch.business } ? 'unknown_setting' : 'forbidden']);
     }
     expect(await env.ok('site.get')).toEqual(before);
     const { error } = await env.run('site.update', { patch: { business: { sameAs: [] } } }, as('content'));

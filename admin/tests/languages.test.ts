@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import en from '../src/i18n/en.json';
 import { LANGS, makeFmt, tagOf, translate, type Dict } from '../src/i18n';
 import { failureText } from '../../src/core/forms';
@@ -53,8 +53,9 @@ describe('the program', () => {
     expect([...texts(en)].filter((k) => !code.includes(`'${k}'`) && !code.includes(`\`${k}\``) && !code.includes(`k="${k}"`) && !built.some((p) => k.startsWith(p)))).toEqual([]);
   });
   it('asks for no text of a site that the build leaves out', () => {
-    const asked = [...code.matchAll(/\bsiteText\([^,()]+, '([\w.]+)'|'(not_found\.\w+)'/g)].map((m) => m[1] ?? m[2]!).flatMap((k) => (k.endsWith('.') ? Object.keys(siteEn).filter((x) => x.startsWith(k)) : [k]));
+    const asked = [...code.matchAll(/\bsiteText\([^,()]+, '([\w.]+)'/g)].map((m) => m[1]!).flatMap((k) => (k.endsWith('.') ? Object.keys(siteEn).filter((x) => x.startsWith(k)) : [k]));
     asked.push(...`${newSection}${failureText}`.match(/\b(?:starter|form)\.\w+/g)!); // what it has from the server
+    asked.push(...[...code.matchAll(/'(\w+(?:\.\w+)+)'/g)].map((m) => m[1]!).filter((k) => k in siteEn && !(k in en))); // what stands in a list, like the texts of Settings
     expect(asked.length).toBeGreaterThan(12);
     expect(asked.filter((k) => !(k in siteEn) || !SITE_TEXTS.test(k))).toEqual([]);
   });
@@ -93,8 +94,14 @@ describe('the program', () => {
   });
   it('writes numbers, money and days as the language does', () => {
     expect(code.match(/\.toLocale(Date|Time)?String\(|\.toFixed\(/g) ?? []).toEqual([]);
-    // An hour is written in one way, alone and with its day.
-    for (const l of LANGS) { const f = makeFmt(l.id, { timeZone: 'UTC' }), at = f.clock('09:30'); expect([l.id, f.weekday('2026-12-26', '09:30').includes(at) && f.time('2026-12-26T09:30:00Z') === at]).toEqual([l.id, true]); }
+    // An hour is written in one way, alone and with its day, in every region too.
+    const languages = vi.spyOn(navigator, 'languages', 'get');
+    for (const tag of [...LANGS.map((l) => l.id), 'en-GB', 'en-AU', 'en-CA', 'en-IN', 'en-ZA', 'de-AT', 'de-CH', 'es-MX', 'es-AR', 'fr-CA', 'fr-CH', 'zh-TW', 'zh-HK']) {
+      languages.mockReturnValue([tag]);
+      const f = makeFmt(tag.slice(0, 2), { timeZone: 'UTC' }), at = f.clock('09:30');
+      expect([tag, f.weekday('2026-12-26', '09:30').includes(at) && f.time('2026-12-26T09:30:00Z') === at]).toEqual([tag, true]);
+    }
+    languages.mockRestore();
   });
   it('lays out from start to end, not from left to right', () => {
     for (const f of files(root, /\.css$/)) {

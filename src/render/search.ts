@@ -35,7 +35,7 @@ export function searchHtml(ctx: RenderCtx, el: any): string {
   const L = ctx.locale, to = getAttr(el, 'results'), label = getAttr(el, 'label') || undefined;
   if (to !== undefined) return formHtml(ctx, resultsAt(ctx, to), label);
   (ctx.js ??= new Set()).add(SEARCH_JS_PATH);
-  const said = ['loading', 'found', 'none', 'near', 'meant', 'failed'].map((x) => ` data-${x}="${escAttr(t(L, `search.${x}`))}"`).join('');
+  const said = ['loading', 'found', 'partly', 'many', 'none', 'near', 'meant', 'failed'].map((x) => ` data-${x}="${escAttr(t(L, `search.${x}`))}"`).join('');
   return `<div class="kz-search" data-kz-search="${escAttr(searchPath(ctx.data, L))}">${formHtml(ctx, ctx.table.href(ctx.route?.path ?? normPath(ctx.pagePath)), label)}<noscript><p>${escHtml(t(L, 'search.no_script'))}</p></noscript><p class="kz-search-said" role="status"${said}></p><ol class="kz-search-list" hidden></ol>`
     + `<button class="kz-btn ghost kz-search-more" type="button" hidden>${escHtml(t(L, 'search.more'))}</button>`
     + '<template><li><a class="kz-search-title"></a><p class="kz-search-where"></p><p class="kz-search-text"></p></li></template></div>';

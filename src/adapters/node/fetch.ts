@@ -13,6 +13,13 @@ import { assertPublicHttpUrl, fetchFailed, forbiddenUrl, headersFor, isPrivateAd
 
 export interface Resolved { address: string; family: number }
 
+/** What is wrong with the certificate of a website. Any browser says it too, so this gives nothing away. */
+const unknown = 'its certificate is signed by nobody who is known', alone = 'its certificate comes without the one that has signed it';
+const CERTIFICATE: Record<string, string> = {
+  CERT_HAS_EXPIRED: 'its certificate has run out', CERT_NOT_YET_VALID: 'its certificate is not valid yet', ERR_TLS_CERT_ALTNAME_INVALID: 'its certificate is for another name',
+  DEPTH_ZERO_SELF_SIGNED_CERT: unknown, SELF_SIGNED_CERT_IN_CHAIN: unknown, UNABLE_TO_VERIFY_LEAF_SIGNATURE: alone, UNABLE_TO_GET_ISSUER_CERT: alone, UNABLE_TO_GET_ISSUER_CERT_LOCALLY: alone,
+};
+
 export class NodeFetcher implements Fetcher {
   constructor(private readonly opts: { allowPrivate?: boolean; resolve?: (host: string) => Promise<Resolved[]> } = {}) {}
 
@@ -70,7 +77,7 @@ export class NodeFetcher implements Fetcher {
         res.on('error', () => end(() => reject(new Error('stream'))));
       });
       const timer = setTimeout(() => { req.destroy(); end(() => reject(new Error('timeout'))); }, Math.max(1, deadline - Date.now()));
-      req.on('error', () => end(() => reject(new Error('connect'))));
+      req.on('error', (e) => end(() => reject(e)));
       if (o.body !== undefined) req.write(o.body);
       req.end();
     });
@@ -92,7 +99,7 @@ export class NodeFetcher implements Fetcher {
         res = await this.once(u, addr, { method, headers, body, maxBytes, field: opts.field }, deadline);
       } catch (e) {
         if (e instanceof KzError) throw e;
-        return fetchFailed(opts.field);
+        return fetchFailed(opts.field, CERTIFICATE[(e as NodeJS.ErrnoException).code ?? '']);
       }
       if (![301, 302, 303, 307, 308].includes(res.status) || !res.headers.location) return res;
       if (hop >= maxRedirects) return fetchFailed(opts.field, 'too many redirects');

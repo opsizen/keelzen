@@ -2,6 +2,7 @@
 // many, and a check against the live site.
 import { useMemo, useState } from 'react';
 import { isMediaAddress } from '../../../src/core/media';
+import { serverAnswers } from '../../../src/core/urls';
 import { shownPath } from '../lib/address';
 import { ApiError } from '../lib/api';
 import { useTyped, useUnsaved } from '../lib/editing';
@@ -47,20 +48,22 @@ export default function Redirects() {
   const byPath = useMemo(() => new Map((pages.data ?? []).map((a) => [a.path, a])), [pages.data]);
   /** What is wrong with a redirect, as far as the draft tells. */
   const missing = useMemo(() => new Set((live?.warnings ?? []).filter((w) => w.code === 'redirect_target_missing').map((w) => w.where.replace(/^redirect:/, ''))), [live?.warnings]);
-  const wrong = (r: Redirect): 'covered' | 'missing' | undefined => (byPath.get(r.from)?.draft === false ? 'covered' : missing.has(r.from) ? 'missing' : undefined);
+  const wrong = (r: Redirect): 'covered' | 'missing' | undefined => (r.state ? undefined : byPath.get(r.from)?.draft === false ? 'covered' : missing.has(r.from) ? 'missing' : undefined);
   const look = (r: Redirect) => !!wrong(r) || found[r.from] === 'gone';
   const q = typed.trim().toLowerCase();
   const kept = all.filter((r) => (only === 'look' ? look(r) : only === 'auto' ? r.auto : true)).filter((r) => !q || `${r.from} ${r.to} ${byPath.get(r.to)?.title ?? ''}`.toLowerCase().includes(q));
   const shown = kept.slice(0, max);
   /** Asks the live version for the old address, and for the page or file that it leads to. */
-  const check = async (rows: Redirect[]) => {
+  const check = async (all: Redirect[]) => {
+    const rows = all.filter((r) => !r.state);
     setChecking(true);
     const ask = (path: string) => site.call<{ status: number; location?: string }>('preview.render', { path, as: 'live' });
     const files = (start: string) => site.call<{ media: { path: string }[] }>('media.list', { q: start.slice(0, 80), limit: 1000 }).then((r) => r.media.map((m) => MEDIA + m.path).filter((x) => x.startsWith(MEDIA + start)));
     const seen = new Map<string, Promise<boolean>>();
     const there = (path: string, left = 5): Promise<boolean> => {
-      if (isOutside(path)) return Promise.resolve(true);
       const key = pathOf(path);
+      // What the server writes itself, like /sitemap.xml, is there and no page.
+      if (isOutside(path) || serverAnswers(key)) return Promise.resolve(true);
       if (!seen.has(key)) seen.set(key, (isMediaAddress(key) ? files(key.slice(MEDIA.length)).then((x) => x.includes(key)) : ask(key).then((r) => (r.location ? left > 0 && there(r.location, left - 1) : r.status < 400))).catch(() => false));
       return seen.get(key)!;
     };
@@ -71,22 +74,23 @@ export default function Redirects() {
         // A folder is asked for something in it that surely has no page; where that leads there is then none either. One that leads to files does so only for those that are there.
         const name = isFolder(to) && to.startsWith(MEDIA) ? (await files(to.slice(MEDIA.length, -1)))[0]?.slice(to.length - 1) : 'keelzen-check';
         const first = name ? await ask(from.replace(/\*$/, name)) : undefined;
-        const is: Found = !first ? 'gone' : code === GONE ? (first.status === GONE ? 'works' : 'notLive') : !first.location ? 'notLive' : isFolder(to) || await there(first.location) ? 'works' : 'gone';
+        // Whatever leads to something that is gone for good says so at once.
+        const is: Found = !first ? 'gone' : first.status === GONE ? 'works' : code === GONE || !first.location ? 'notLive' : isFolder(to) || await there(first.location) ? 'works' : 'gone';
         setFound((x) => ({ ...x, [from]: is }));
       }
     })), '');
     setChecking(false);
   };
   const changed = () => { setFound({}); list.reload(); };
-  const del = async ({ from }: Redirect) => { const name = shownAddress(from); if (await erase(['redirects.delete', { from }], { goes: [`redirect:${from}`], name, ask: t('redirects.confirmDelete', { from: name }) })) { toast(t('redirects.deleted')); changed(); } };
+  const del = async ({ from, state }: Redirect) => { const name = shownAddress(from); if (await erase(['redirects.delete', { from }], { goes: [`redirect:${from}`], name, ask: t(state === 'back' ? 'redirects.confirmBack' : 'redirects.confirmDelete', { from: name }) })) { toast(t('redirects.deleted')); changed(); } };
   const n = { '': all.length, look: all.filter(look).length, auto: all.filter((r) => r.auto).length };
   const state = (r: Redirect) => {
     const w = wrong(r), is = found[r.from];
     return (
       <>
         <NotLive of={`redirect:${r.from}`} />
-        {w ? <Tag kind="warn">{t('redirects.' + w)}</Tag> : is === 'gone' ? <Tag kind="bad">{t('redirects.missing')}</Tag> : is === 'works' ? <Tag kind="ok">{t('redirects.works')}</Tag> : is === 'notLive' && !live?.changes.some((c) => isAbout(c, `redirect:${r.from}`)) ? <Tag kind="warn">{t('redirects.noAnswer')}</Tag> : null}
-        {r.auto && <span className="sub" title={t('redirects.autoHint')}>{t('redirects.auto')}</span>}
+        {r.state ? <Tag>{t('redirects.' + r.state)}</Tag> : w ? <Tag kind="warn">{t('redirects.' + w)}</Tag> : is === 'gone' ? <Tag kind="bad">{t('redirects.missing')}</Tag> : is === 'works' ? <Tag kind="ok">{t('redirects.works')}</Tag> : is === 'notLive' && !live?.changes.some((c) => isAbout(c, `redirect:${r.from}`)) ? <Tag kind="warn">{t('redirects.noAnswer')}</Tag> : null}
+        {r.state ? <span className="sub">{t(`redirects.${r.state}Why`, { to: shownAddress(r.to) })}</span> : r.auto && <span className="sub" title={t('redirects.autoHint')}>{t('redirects.auto')}</span>}
         {(r.code === 302 || r.code === 307) && <span className="sub">{t('redirects.forNow')}</span>}
       </>
     );

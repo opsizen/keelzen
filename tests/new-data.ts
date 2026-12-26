@@ -26,6 +26,8 @@ interface NewThing {
   what: string;
   /** Only where it can be made. */
   only?: (on: On) => boolean;
+  /** It acts at once and is in no version of the site: what an older release takes back of it, no version brings again. */
+  atOnce?: true;
   /** Make it in the draft; it is published afterwards. */
   make(on: On): Promise<unknown>;
   /** What the version of today says about it: the same before and after the older release ran. It also looks for what `make` wrote; of the settings the test does that. */
@@ -60,6 +62,12 @@ const main = async (on: On, at: string) => /<main[^>]*>(.*)<\/main>/s.exec(await
 const drafted = async (on: On, path: string): Promise<string> => (await on.cmd('preview.render', { path })).html;
 /** The text of an article. The releases before 1.0.6 show less around it, and guess how wide the first picture in it is. */
 const textOf = async (on: On, at: string) => /<div class="kz-prose">(.*?)<div class="kz-cluster[^"]* kz-more">/s.exec(await main(on, at))![1]!.replace(/ sizes="[^"]*"/g, '');
+
+/** A blog on WordPress moves in from a file. */
+async function movedIn(on: On, file: object): Promise<void> {
+  const { upload } = await on.cmd('media.uploadChunk', { index: 0, data: Buffer.from(JSON.stringify(file)).toString('base64') });
+  for (let next: any = { cmd: 'import.wordpress', input: { source: { file: upload } } }; next.cmd === 'import.wordpress';) next = (await on.cmd(next.cmd, next.input)).next;
+}
 
 let visitors = 0;
 /** A visitor with a connection of their own books a time a week from now. */
@@ -112,7 +120,7 @@ export const NEW: NewThing[] = [
     },
   },
   {
-    since: '1.0.2', what: 'email about leads through Cloudflare', only: (on) => on.workers,
+    since: '1.0.2', what: 'email about leads through Cloudflare', only: (on) => on.workers, atOnce: true,
     make: (on) => on.cmd('notifications.set', { provider: 'cloudflare', from: 'Salon <website@example.com>', to: ['owner@example.com'] }),
     read: async (on) => { const { provider, from, to } = await on.cmd('notifications.get'); expect({ provider, from, to }).toMatchObject({ provider: 'cloudflare', to: ['owner@example.com'] }); return { provider, from, to }; },
     older: async (on) => expect(await on.cmd('notifications.get')).toMatchObject({ provider: 'none', to: ['owner@example.com'] }),
@@ -468,12 +476,13 @@ export const NEW: NewThing[] = [
           content: '<h1>The way up</h1><table><tr><td>Metres</td><td>900</td></tr></table><p>Up again.</p><iframe src="https://www.google.com/maps/embed?pb=1"></iframe>',
         }],
       };
-      const { upload } = await on.cmd('media.uploadChunk', { index: 0, data: Buffer.from(JSON.stringify(file)).toString('base64') });
-      for (let next: any = { cmd: 'import.wordpress', input: { source: { file: upload } } }; next.cmd === 'import.wordpress';) next = (await on.cmd(next.cmd, next.input)).next;
+      await movedIn(on, file);
+      // Not for good: the releases before 1.0.6 give what they put back with an undo the time of that.
+      expect((await on.cmd('entries.get', { id: 'article-over-the-pass' })).updatedAt).toBe('2020-06-07T08:09:10.000Z');
     },
     read: async (on) => {
-      const { path, updatedAt, fields } = await on.cmd('entries.get', { id: 'article-over-the-pass' });
-      expect([path, updatedAt]).toEqual(['/blog/over-the-pass', '2020-06-07T08:09:10.000Z']);
+      const { path, fields } = await on.cmd('entries.get', { id: 'article-over-the-pass' });
+      expect(path).toBe('/blog/over-the-pass');
       expect(await on.cmd('import.wordpress', { source: { file: '127.0.0.1:1' }, step: 'articles' })).toMatchObject({ made: 0, same: 1 });
       expect(await on.cmd('import.wordpress', { source: { file: '127.0.0.1:1' }, step: 'report' })).toMatchObject({ left: { map: 1 } });
       await page(on, '/?p=7', 301);
@@ -499,5 +508,31 @@ export const NEW: NewThing[] = [
       return [p, sections];
     },
     older: async (on) => { await page(on, '/nb/om-os', 404); },
+  },
+  {
+    since: '1.0.7', what: 'the words where something was removed for good',
+    make: async ({ cmd }) => {
+      await cmd('redirects.set', { from: '/spring-sale', code: 410 });
+      await cmd('site.update', { patch: { gone: { title: 'The sale is over', text: { en: 'See our prices.' } } } });
+    },
+    read: async (on) => {
+      const html = await page(on, '/spring-sale', 410);
+      expect(html).toContain('<strong>The sale is over</strong> See our prices.');
+      return html.includes('Or start again.');
+    },
+  },
+  {
+    since: '1.0.7', what: 'the mark that an article had in the feed of its former website',
+    make: async (on) => {
+      const old = 'http://127.0.0.1:2', posts = [{ id: 9, guid: `${old}/?p=9`, slug: 'along-the-river', link: `${old}/blog/along-the-river`, title: 'Along the river', excerpt: 'By the water.', date_gmt: '2021-05-04T10:00:00', content: '<p>Slowly.</p>' }];
+      await movedIn(on, { index: { name: 'Slow Walks', home: old, language: 'en-GB' }, posts });
+    },
+    read: async (on) => {
+      const { guid, seo } = await on.cmd('entries.get', { id: 'article-along-the-river' });
+      expect([guid, seo]).toEqual(['http://127.0.0.1:2/?p=9', {}]);
+      expect(await (await fetch(`${on.url}/blog/feed.xml`)).text()).toContain(`<guid isPermaLink="false">${guid}</guid>`);
+      return guid;
+    },
+    older: async (on) => { await on.cmd('entries.update', { id: 'article-along-the-river', fields: { summary: 'By the older release.' } }); },
   },
 ];

@@ -361,10 +361,10 @@ describe('G11 G12 serving performance and digits', () => {
     // The page for a wrong address, or for one that is gone, is as large as any other.
     await env.ok('redirects.set', { from: '/old', code: 410 });
     await env.ok('publish', { message: 'p' });
-    for (const [path, status] of [['/nowhere', 404], ['/old', 410]] as const) {
+    for (const [path, status, title] of [['/nowhere', 404, 'Page not found'], ['/old', 410, 'This page is gone']] as const) {
       const res = await fetch(new Request(`http://demo.test${path}`, { headers: { host: 'demo.test', 'accept-encoding': 'br' } }));
       expect([res.status, ...['content-encoding', 'vary', 'cache-control'].map((x) => res.headers.get(x))]).toEqual([status, 'br', 'Accept-Encoding', 'public, max-age=0, must-revalidate']);
-      expect(zlib.brotliDecompressSync(Buffer.from(await res.arrayBuffer())).toString()).toContain('<h1>Page not found</h1>');
+      expect(zlib.brotliDecompressSync(Buffer.from(await res.arrayBuffer())).toString()).toContain(`<h1>${title}</h1>`);
     }
   });
 

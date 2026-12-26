@@ -18,7 +18,7 @@ import type { Marked } from './reading.js';
 type Node = any;
 
 /** Articles in a feed: the newest ones. */
-export const FEED_ITEMS = 20;
+const FEED_ITEMS = 20;
 const EXCERPT = 200;
 
 export interface Article {
@@ -177,7 +177,9 @@ export function feedXml(d: SiteData, table: UrlTable, feed: Feed, origin: string
   const type = d.types.get(feed.type)!;
   const page = feed.page && d.pages.find((p) => p.id === feed.page!.id);
   const about = page?.seo.description || pick(s.description, L, s) || t(L, 'blog.description', { name: s.name });
-  const items = newestArticles(d, table, feed.type, L).slice(0, FEED_ITEMS).map((e) => {
+  // The articles that stood in the feed of a former website have their mark of there (Entry.guid). Older ones than these had left that feed: to its readers they would be new.
+  const newest = newestArticles(d, table, feed.type, L).slice(0, FEED_ITEMS), end = newest.map((e) => !!e.guid).lastIndexOf(true) + 1;
+  const items = newest.slice(0, end || FEED_ITEMS).map((e) => {
     const a = articleOf(d, e);
     const url = origin + table.hrefOf('entry', e.id)!;
     const summary = summaryOf(type, e);
@@ -185,8 +187,8 @@ export function feedXml(d: SiteData, table: UrlTable, feed: Feed, origin: string
       '<item>',
       `<title>${xml(e.title)}</title>`,
       `<link>${xml(url)}</link>`,
-      // Not the address: an article that gets a new slug must not come up as a new one in feed readers.
-      `<guid isPermaLink="false">${xml(`${origin.replace(/^https?:\/\//, '')}:${e.id}`)}</guid>`,
+      // Not the address: an article that gets a new slug must not come up as a new one in feed readers. Nor one that has moved here with its feed.
+      `<guid isPermaLink="false">${xml(e.guid ?? `${origin.replace(/^https?:\/\//, '')}:${e.id}`)}</guid>`,
       ...(summary ? [`<description>${xml(escHtml(summary))}</description>`] : []),
       ...(a.published ? [`<pubDate>${a.published.toUTCString()}</pubDate>`] : []),
       ...a.authors.map((x) => `<dc:creator>${xml(x.title)}</dc:creator>`),

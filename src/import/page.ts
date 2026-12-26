@@ -1,6 +1,7 @@
 // A public page of an old website: what it says in its head, and where the text of an article stands in it. For what an API does not tell.
 import { serialize } from 'parse5';
 import { childEls, getAttr } from '../core/html/ops.js';
+import { decodeHtml } from './entities.js';
 import { treeOf } from './html.js';
 import { pathOn } from './visits.js';
 
@@ -8,6 +9,8 @@ type Node = any;
 /** A page that is too broken to be read says nothing. */
 const read = (html: string): Node => { try { return treeOf(html, true); } catch { return { childNodes: [] }; } };
 const words = (s: string): string => s.replace(/[\s\u00a0\u200b]+/g, ' ').trim();
+/** A text without all that two copies of it may write in different ways. */
+export const letters = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const textOf = (n: Node): string => (n.nodeName === '#text' ? n.value : /^(?:script|style|noscript|template)$/.test(n.tagName) || !n.childNodes ? '' : n.childNodes.map(textOf).join(' '));
 
 /** What a page tells search engines about itself. */
@@ -50,6 +53,15 @@ export function headOf(html: string): PageHead {
   return out;
 }
 
+/**
+ * Whether this is the page of an article or a category. A website that is closed for building shows everybody the same page at each address, as if all were well. WordPress
+ * writes the number of the thing or its address on its page, and a theme its title.
+ */
+export function isPageOf(html: string, { id, title, path }: { id?: number; title: string; path: string }, home: string): boolean {
+  if (html.includes(title) || (id && new RegExp(`(?:\\b(?:postid|post|category|term)-|[?&;](?:p|cat)=)${id}\\b`).test(html)) || letters(decodeHtml(html.replace(/<[^<>]*>/g, ' '))).includes(letters(title))) return true;
+  const { canonical } = headOf(html);
+  return !!canonical && pathOn(home, canonical) === path;
+}
 /** The links of a page in their order. `path`: undefined for another website. */
 export function linksOn(html: string, home: string): { path?: string; text: string; rel: string }[] {
   const out: { path?: string; text: string; rel: string }[] = [];
@@ -57,11 +69,23 @@ export function linksOn(html: string, home: string): { path?: string; text: stri
   look(read(html));
   return out;
 }
-/** Who wrote the article of this page: the link to their own page, and the name that it shows or its head says. */
-export function authorOn(html: string, home: string): { name?: string; path?: string } {
+/**
+ * What a page says about somebody in the data that programs for search engines write into it (JSON-LD): the words of the person with this address or name. "": Yoast has
+ * the person and no words, and it takes all that WordPress has.
+ */
+function wordsOn(html: string, home: string, { name = '', path }: { name?: string; path?: string }): string | undefined {
+  const people: any[] = [], look = (x: any): void => { if (!x || typeof x !== 'object') return; if ([x['@type']].flat().includes('Person')) people.push(x); Object.values(x).forEach(look); };
+  // What is broken, or too deep to be read, says nothing.
+  for (const part of html.split(/<\/script/i)) try { look(JSON.parse(/<script\b[^<>]{0,300}\bapplication\/ld\+json\b[^<>]{0,300}>([^]*)/i.exec(part)?.[1] ?? '0')); } catch { /* the next one */ }
+  const own = people.filter((x) => (path && typeof x.url === 'string' && pathOn(home, x.url) === path) || (letters(name) && letters(decodeHtml(String(x.name ?? ''))) === letters(name)));
+  return own.map((x) => (typeof x.description === 'string' ? decodeHtml(x.description) : '')).find((x) => x) ?? (own.length && html.includes('yoast-schema-graph') ? '' : undefined);
+}
+/** Who wrote the article of this page: the link to their own page, the name that it shows or its head says, and the words about them where it has these as data. */
+export function authorOn(html: string, home: string): { name?: string; path?: string; about?: string } {
   const links = linksOn(html, home).filter((l) => l.path && (/\bauthor\b/.test(l.rel) || /\/author\/[^/]+$/.test(l.path))), { author } = headOf(html);
   const name = links.find((l) => l.text)?.text ?? (author && !/^https?:/.test(author) ? author : undefined);
-  return { ...(name ? { name } : {}), ...(links[0] ? { path: links[0].path } : {}) };
+  const who = { ...(name ? { name } : {}), ...(links[0] ? { path: links[0].path } : {}) }, about = wordsOn(html, home, who);
+  return { ...who, ...(about === undefined ? {} : { about }) };
 }
 
 /** The parts of a text in page builders and in the blocks of WordPress. */

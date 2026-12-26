@@ -10,7 +10,7 @@ import { emptyFor } from '../adapters/node/copy-folder.js';
 import { DataDirError, hasRoom } from '../adapters/node/data-dir.js';
 import { createNodePlatform } from '../adapters/node/platform.js';
 import { execute, listCommands } from '../commands/index.js';
-import { createSite } from '../commands/site.js';
+import { besideOthers, createSite } from '../commands/site.js';
 import { analyticsOf } from '../core/csp.js';
 import { lastRevision } from '../core/db-schema.js';
 import { KzError } from '../core/errors.js';
@@ -119,7 +119,7 @@ async function main(argv: string[]): Promise<number> {
       const { platform } = await platformOnly();
       const site = createSite(platform, 'cli', { slug: v.site, name: v.name, domains: v.domain ? [v.domain] : [], locales: v.locales?.split(',').map((s) => s.trim()), preset: v.preset });
       const { token, rec } = platform.instance.createToken('admin', ['admin'], null);
-      out({ site: site.slug, domains: v.domain ? [v.domain] : [], adminToken: token, tokenId: rec.id, note: 'Store the admin token now; it is not shown again. Visitors see the site from its first publish on.' });
+      out({ site: site.slug, domains: v.domain ? [v.domain] : [], adminToken: token, tokenId: rec.id, note: 'Store the admin token now; it is not shown again. Visitors see the site from its first publish on.', ...besideOthers(platform, site.slug) });
       platform.closeAll();
       return 0;
     }

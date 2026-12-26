@@ -101,7 +101,7 @@ export function oldBlog(at: string, o: { closed?: boolean } = {}): OldBlogSim {
       return { status: 200, total: list.length, json: list.slice((page - 1) * per, page * per).map((x) => (fields ? Object.fromEntries(Object.entries(x).filter(([k]) => fields.includes(k))) : x)) };
     };
     const show = (p: OldPost) => ({
-      id: p.id, link: at + p.path, slug: p.path.split('/').at(-2), date: day(p), date_gmt: utc(day(p)), modified_gmt: p.changed ?? utc(day(p)), title: { rendered: p.title }, content: { rendered: p.html, protected: !!p.locked }, excerpt: { rendered: p.excerpt || p.html ? `<p>${p.excerpt ?? p.begins ?? begin(p.html)}</p>` : '' },
+      id: p.id, guid: { rendered: `${at}/?p=${p.id}` }, link: at + p.path, slug: p.path.split('/').at(-2), date: day(p), date_gmt: utc(day(p)), modified_gmt: p.changed ?? utc(day(p)), title: { rendered: p.title }, content: { rendered: p.html, protected: !!p.locked }, excerpt: { rendered: p.excerpt || p.html ? `<p>${p.excerpt ?? p.begins ?? begin(p.html)}</p>` : '' },
       author: p.author, featured_media: p.cover ?? 0, categories: (p.categories ?? []).map((s) => categories.find((c) => c.slug === s)!.id), tags: (p.tags ?? []).map((s) => tags.find((c) => c.slug === s)!.id),
       yoast_head_json: { title: full(p), description: p.seo?.description, robots: { index: p.seo?.noindex ? 'noindex' : 'index' }, canonical: p.seo?.canonical ?? at + p.path },
       ...p.odd,
@@ -132,7 +132,7 @@ export function oldBlog(at: string, o: { closed?: boolean } = {}): OldBlogSim {
   const map = (urls: string[]) => `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${u}</loc></url>`).join('')}</urlset>`;
   const shown = (path: string): string | undefined => {
     const post = live().find((p) => decodeURI(p.path) === path), person = PEOPLE.find((p) => p.id === post?.author);
-    if (post) return html(full(post), `<main><article><h1>${post.title}</h1><p>By <a rel="author" href="${at}/author/${person!.slug}/">${person!.name}</a></p><div class="entry-content">${post.shown ?? post.html}</div></article></main>`, post.seo?.description ? `<meta name="description" content="${post.seo.description}">` : '');
+    if (post) return html(full(post), `<main><article><h1>${post.title}</h1><p>By <a rel="author" href="${at}/author/${person!.slug}/">${person!.name}</a></p><div class="entry-content">${post.shown ?? post.html}</div></article></main>`, `<link rel="canonical" href="${post.seo?.canonical ?? at + post.path}">${post.seo?.description ? `<meta name="description" content="${post.seo.description}">` : ''}`);
     if (path === '/') return html(NAME, '<h1>Hi</h1>', '<meta name="google-site-verification" content="abcDEF123">');
     if (path === '/journal/') return html(`Journal | ${NAME}`, list(0));
     if (path === '/journal/page/2/') return html('Journal', list(6));
@@ -167,7 +167,7 @@ export function oldBlog(at: string, o: { closed?: boolean } = {}): OldBlogSim {
     },
     xml() {
       const c = (s: string) => `<![CDATA[${s}]]>`, meta = (k: string, v: string | undefined, of = 'post') => (v ? `<wp:${of}meta><wp:meta_key>${c(k)}</wp:meta_key><wp:meta_value>${c(v)}</wp:meta_value></wp:${of}meta>` : '');
-      const item = (p: OldPost, type: string) => `<item><title>${c(p.title)}</title><link>${at}${p.path}</link><dc:creator>${c(PEOPLE.find((x) => x.id === p.author)?.login ?? '')}</dc:creator><content:encoded>${c(p.html)}</content:encoded><excerpt:encoded>${c(p.excerpt ?? '')}</excerpt:encoded>
+      const item = (p: OldPost, type: string) => `<item><title>${c(p.title)}</title><link>${at}${p.path}</link><guid isPermaLink="false">${at}/?p=${p.id}</guid><dc:creator>${c(PEOPLE.find((x) => x.id === p.author)?.login ?? '')}</dc:creator><content:encoded>${c(p.html)}</content:encoded><excerpt:encoded>${c(p.excerpt ?? '')}</excerpt:encoded>
         <wp:post_id>${p.id}</wp:post_id><wp:post_date>${c(day(p).replace('T', ' '))}</wp:post_date><wp:post_date_gmt>${c(utc(day(p)).replace('T', ' '))}</wp:post_date_gmt><wp:post_modified_gmt>${c((p.changed ?? utc(day(p))).replace('T', ' '))}</wp:post_modified_gmt><wp:post_name>${c(p.path.split('/').at(-2) ?? '')}</wp:post_name><wp:status>${c(p.status ?? 'publish')}</wp:status><wp:post_type>${c(type)}</wp:post_type><wp:post_password>${c(p.locked ? 'x' : '')}</wp:post_password>
         ${(p.categories ?? []).map((s) => `<category domain="category" nicename="${s}">${c(categories.find((x) => x.slug === s)!.name)}</category>`).join('')}${(p.tags ?? []).map((s) => `<category domain="post_tag" nicename="${s}">${c(tags.find((x) => x.slug === s)!.name)}</category>`).join('')}
         ${meta('_thumbnail_id', p.cover ? String(p.cover) : undefined)}${meta('_yoast_wpseo_title', p.seo?.title?.replace(`| ${NAME}`, '%%sep%% %%sitename%%'))}${meta('_yoast_wpseo_metadesc', p.seo?.description)}${meta('_yoast_wpseo_meta-robots-noindex', p.seo?.noindex ? '1' : undefined)}${(p.oldSlugs ?? []).map((s) => meta('_wp_old_slug', s)).join('')}${Object.entries(p.meta ?? {}).map(([k, v]) => meta(k, v)).join('')}</item>`;

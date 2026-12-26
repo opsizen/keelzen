@@ -1,5 +1,5 @@
 // UI strings: flat keyed tables per language (English is the source). Each browser keeps its own choice (localStorage).
-// Numbers, money and dates go through Intl with the site's currency and time zone.
+// Numbers, money and dates go through Intl with the site's currency and time zone, dates and times in the way of the person's region.
 import { createContext, useContext } from 'react';
 import en from './en.json';
 
@@ -10,6 +10,14 @@ export const LANGS: { id: string; name: string; tag?: string }[] = [
   { id: 'vi', name: 'Tiếng Việt' }, { id: 'ja', name: '日本語' }, { id: 'zh', name: '简体中文', tag: 'zh-Hans' }, { id: 'hi', name: 'हिन्दी' },
 ];
 export const tagOf = (id: string) => LANGS.find((l) => l.id === id)?.tag ?? id;
+/** The same for dates and times, with the region that the browser names beside this language: "8 Mar 2025, 21:46" with en-GB, "Mar 8, 2025, 9:46 PM" with en-US. */
+export function dateTag(id: string): string {
+  for (const [language, ...rest] of navigator.languages.map((l) => l.split('-'))) {
+    const region = rest.find((x) => /^([a-z]{2}|\d{3})$/i.test(x));
+    if (region && language!.toLowerCase() === id) return `${tagOf(id)}-${region}`;
+  }
+  return tagOf(id);
+}
 // English ships in the main bundle; each other language is a file of its own that loads when it is chosen.
 const files = import.meta.glob<{ default: Dict }>(['./*.json', '!./en.json']);
 const dicts: Record<string, Dict> = { en };
@@ -55,7 +63,9 @@ export type Vars = Record<string, string | number | string[]>;
 export function translate(lang: string, key: string, vars?: Vars): string {
   const s = template(lang, key, vars?.n);
   const write = (v: Vars[string]) => (typeof v === 'number' ? numberIn(lang, v) : Array.isArray(v) ? made(lists, lang, (tag) => new Intl.ListFormat(tag)).format(v) : v);
-  return vars ? s.replace(/\{(\w+)\}/g, (m: string, k: string) => (k in vars ? write(vars[k]!) : m)) : s;
+  if (!vars) return s;
+  // A sentence that ends with a time like "9:46 p.m." has its period already.
+  return s.replace(/\{(\w+)\}(\.(?![\w.]))?/g, (m: string, k: string, end = '') => { if (!(k in vars)) return m; const x = `${write(vars[k]!)}`; return x.endsWith('.') ? x : x + end; });
 }
 
 export interface Fmt {
@@ -84,7 +94,7 @@ export interface Fmt {
 const fmts = new Map<string, Fmt>();
 /** One for each language, time zone and currency. The browser takes long to make a format, so each is made when it is asked for the first time. */
 export function makeFmt(id: string, o: { timeZone?: string; currency?: string } = {}): Fmt {
-  const key = `${id} ${o.timeZone} ${o.currency}`;
+  const key = `${dateTag(id)} ${o.timeZone} ${o.currency}`;
   const known = fmts.get(key) ?? newFmt(id, o);
   fmts.set(key, known);
   return known;
@@ -92,18 +102,18 @@ export function makeFmt(id: string, o: { timeZone?: string; currency?: string } 
 const once = <T,>(make: () => T) => { let v: T | undefined; return () => (v ??= make()); };
 
 function newFmt(id: string, o: { timeZone?: string; currency?: string }): Fmt {
-  const lang = tagOf(id);
+  const lang = tagOf(id), when = dateTag(id);
   const zone = once(() => { try { new Intl.DateTimeFormat('en', { timeZone: o.timeZone }); return o.timeZone; } catch { return undefined; } });
-  const dt = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone() }));
-  const d = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: zone() }));
-  const utc = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'UTC' }));
-  const full = once(() => new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC' }));
-  const short = once(() => new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }));
-  const visit = once(() => new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short', hour: /^00/.test(plain().format(0)) ? '2-digit' : 'numeric', minute: '2-digit', timeZone: 'UTC' })); // 09:30 where a time alone is written so
-  const hour = once(() => new Intl.DateTimeFormat(lang, { timeStyle: 'short', timeZone: zone() }));
+  const dt = once(() => new Intl.DateTimeFormat(when, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone() }));
+  const d = once(() => new Intl.DateTimeFormat(when, { dateStyle: 'medium', timeZone: zone() }));
+  const utc = once(() => new Intl.DateTimeFormat(when, { dateStyle: 'medium', timeZone: 'UTC' }));
+  const full = once(() => new Intl.DateTimeFormat(when, { dateStyle: 'full', timeZone: 'UTC' }));
+  const short = once(() => new Intl.DateTimeFormat(when, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }));
+  const visit = once(() => new Intl.DateTimeFormat(when, { weekday: 'short', day: 'numeric', month: 'short', hour: /^00/.test(plain().format(0)) ? '2-digit' : 'numeric', minute: '2-digit', timeZone: 'UTC' })); // 09:30 where a time alone is written so
+  const hour = once(() => new Intl.DateTimeFormat(when, { timeStyle: 'short', timeZone: zone() }));
   const dayKey = once(() => new Intl.DateTimeFormat('en-CA', { timeZone: zone() }));
-  const head = once(() => new Intl.DateTimeFormat(lang, { weekday: 'long', day: 'numeric', month: 'long', timeZone: zone() }));
-  const plain = once(() => new Intl.DateTimeFormat(lang, { timeStyle: 'short', timeZone: 'UTC' }));
+  const head = once(() => new Intl.DateTimeFormat(when, { weekday: 'long', day: 'numeric', month: 'long', timeZone: zone() }));
+  const plain = once(() => new Intl.DateTimeFormat(when, { timeStyle: 'short', timeZone: 'UTC' }));
   const num = once(() => new Intl.NumberFormat(lang));
   const cash = once(() => { try { return new Intl.NumberFormat(lang, { style: 'currency', currency: o.currency || 'USD', currencyDisplay: 'narrowSymbol', trailingZeroDisplay: 'stripIfInteger' } as Intl.NumberFormatOptions); } catch { return num(); } });
   const size = (unit: string) => new Intl.NumberFormat(lang, { style: 'unit', unit, unitDisplay: unit === 'byte' ? 'long' : 'short', maximumFractionDigits: 1 });

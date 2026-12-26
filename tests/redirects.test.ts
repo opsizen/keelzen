@@ -82,7 +82,25 @@ describe('the redirect of a whole folder', () => {
   });
 });
 
-it('what is gone for good answers 410 with the not-found page of the site', async () => {
+it('many come at once: all of them, in one step that can be taken back, or none', async () => {
+  await start();
+  await live();
+  const list = async () => (await env.ok('redirects.list')).redirects.map((r: any) => [r.from, r.to, r.code]);
+  const redirects = [{ from: '/old-prices/', to: '/prices' }, { from: '/old/*', to: '/prices/*', code: 302 }, { from: '/summer-sale', code: 410 }];
+  const wrong = await env.run('redirects.set', { redirects: [...redirects, { from: '/ring', to: '/ring' }] });
+  expect(wrong.error).toMatchObject({ code: 'redirect_loop', message: '/ring: A redirect cannot point to itself.', field: 'redirects.3.to' });
+  expect(await list()).toEqual([]);
+  for (const beside of [{ from: '/a' }, { code: 302 }]) expect((await env.run('redirects.set', { ...beside, redirects })).error).toMatchObject({ code: 'invalid_input', field: Object.keys(beside)[0] });
+  expect((await env.run('redirects.set', { to: '/prices' })).error).toMatchObject({ code: 'invalid_input', field: 'from', fix: expect.stringContaining('"redirects":[') });
+  expect((await env.ok('redirects.set', { redirects })).redirects).toEqual([{ from: '/old-prices', to: '/prices', code: 301 }, { from: '/old/*', to: '/prices/*', code: 302 }, { from: '/summer-sale', to: '', code: 410 }]);
+  expect((await list()).sort()).toEqual([['/old-prices', '/prices', 301], ['/old/*', '/prices/*', 302], ['/summer-sale', '', 410]]);
+  await live();
+  expect([await answer('/old-prices'), await answer('/old/team'), (await answer('/summer-sale'))[0]]).toEqual([[301, '/prices'], [302, '/prices/team'], 410]);
+  await env.ok('undo');
+  expect(await list()).toEqual([]);
+});
+
+it('what is gone for good answers 410, and says so', async () => {
   await start();
   await env.ok('site.update', { patch: { notFound: { title: 'Not here' } } });
   expect(await env.ok('redirects.set', { from: '/summer-sale/', code: 410 })).toEqual({ from: '/summer-sale', to: '', code: 410 });
@@ -94,7 +112,7 @@ it('what is gone for good answers 410 with the not-found page of the site', asyn
   for (const at of ['/summer-sale', '/summer-sale/', '/2009', '/2009/03/x', '/media/old/x.pdf', '/moved-twice', '/2009/first-steps']) {
     const r = await env.get(at);
     expect([at, r.status, r.headers.get('location')]).toEqual([at, 410, null]);
-    expect(await r.text()).toContain('<h1>Not here</h1>');
+    expect(await r.text()).toContain('<h1>This page is gone</h1>');
   }
   expect(await answer('/2009/best')).toEqual([301, '/prices']);
   expect((await env.ok('preview.render', { path: '/summer-sale' })).status).toBe(410);
@@ -415,12 +433,15 @@ it('the check names links to what is gone, and folders that lead to nothing', as
   await set('/old/*', '/prices/*');
   await set('/x/*', '/nothing/*');
   await set('/?p=5', '/nowhere');
-  await env.ok('sections.create', { id: 'links', page: 'prices', html: hero('links', 'Links', ['/sale/2009', '/old/team', '/2018/first-steps', '/?p=5', '/nothing-at-all'].map((x) => `<a href="${x}">${x}</a>`).join(' ')) });
+  await set('/?p=20', '/sale/2010');
+  await env.ok('sections.create', { id: 'links', page: 'prices', html: hero('links', 'Links', ['/sale/2009', '/old/team', '/2018/first-steps', '/?p=5', '/index.php?p=20', '/?ref=5', '/?p=6', '/nothing-at-all'].map((x) => `<a href="${x}">${x}</a>`).join(' ')) });
   await env.ok('menus.set', { name: 'main', items: [{ label: 'Sale', href: '/sale' }] });
   const { errors, warnings } = await env.ok('validate');
   const found = (list: any[], code: string) => list.filter((x) => x.code === code).map((x) => [x.where, x.data.to]);
   expect(found(errors, 'broken_link')).toEqual([['page:prices', '/nothing-at-all']]);
-  expect(found(warnings, 'link_gone')).toEqual([['menu:main:en', '/sale'], ['page:prices', '/sale/2009']]);
+  expect(found(warnings, 'link_gone')).toEqual([['menu:main:en', '/sale'], ['page:prices', '/sale/2009'], ['page:prices', '/index.php?p=20']]);
+  // A short address that leads nowhere keeps nothing from going live: nobody was told of one before.
+  expect(warnings.filter((x: any) => x.code === 'broken_link')).toMatchObject([{ where: 'page:prices', message: 'Link to /?p=5 does not resolve.', fix: expect.stringMatching(/ \/\?p=5 leads to \/nowhere: /), data: { to: '/?p=5' } }]);
   expect(warnings.find((x: any) => x.code === 'link_gone')).toMatchObject({ message: 'Menu "main:en" links to /sale, which is gone for good.' });
   expect(warnings.filter((x: any) => x.code === 'redirect_target_missing').map((x: any) => x.data)).toEqual([{ from: '/?p=5', to: '/nowhere' }, { from: '/x/*', to: '/nothing/*' }]);
 });
@@ -454,6 +475,23 @@ it('a page that moves takes the redirects to it along, and leaves alone what is 
   expect(await answer('/?p=5')).toEqual([301, '/fees']);
 });
 
+it('the list says which ones wait for a word about an article that stayed behind, until there is one', async () => {
+  await start();
+  // As an import keeps them: the short address and a former one of an article that it did not bring.
+  for (const [from, to] of [['/?p=7', '/2018/roses'], ['/roses', '/2018/roses'], ['/?p=8', '/2018/first-steps'], ['/?p=9', '/prices'], ['/moved', '/nothing']] as const) env.platform.site('demo')!.putRedirect('test', { from, to, code: 301, auto: true });
+  await set('/typed', '/2018/roses');
+  // A page of another website of that name is not the one that is here.
+  await set('/prices', 'https://example.com/prices');
+  const states = async () => Object.fromEntries((await env.ok('redirects.list')).redirects.map((r: any) => [r.from, r.state]));
+  const none = { '/?p=8': undefined, '/?p=9': undefined, '/moved': undefined, '/typed': undefined, '/prices': undefined };
+  expect(await states()).toEqual({ ...none, '/?p=7': 'waiting', '/roses': 'waiting' });
+  await set('/2018/roses', undefined, 410);
+  expect(await states()).toEqual({ ...none, '/?p=7': undefined, '/roses': undefined, '/2018/roses': undefined });
+  await live();
+  // Then visitors read at each of them that it is gone.
+  for (const path of ['/?p=7', '/roses', '/typed']) expect(await env.ok('preview.render', { path, as: 'live' }), path).toMatchObject({ status: 410 });
+});
+
 it('the feed goes with the articles to another folder, and the redirects to it go along', async () => {
   await start();
   await set('/news/rss', '/blog/feed.xml');
@@ -470,8 +508,12 @@ it('the feed goes with the articles to another folder, and the redirects to it g
 describe('the static export', () => {
   const exported = async () => {
     let lines: string[] = [];
-    const { redirectsLeft } = await exportSite(env.platform, 'demo', async (path, body) => { if (path === '_redirects') lines = String(body).split('\n').filter(Boolean); }, { origin: 'https://demo.test' });
-    return { lines, left: Object.fromEntries(redirectsLeft.flatMap(({ why, from }) => from.map((x) => [x, why]))) };
+    const pages = new Map<string, string>();
+    const { redirectsLeft } = await exportSite(env.platform, 'demo', async (path, body) => {
+      if (path === '_redirects') lines = String(body).split('\n').filter(Boolean);
+      else if (path.endsWith('.html')) pages.set(path, String(body));
+    }, { origin: 'https://demo.test' });
+    return { lines, pages, left: Object.fromEntries(redirectsLeft.flatMap(({ why, from }) => from.map((x) => [x, why]))) };
   };
 
   /** What leads the endings of WordPress on, for every page. */
@@ -484,10 +526,12 @@ describe('the static export', () => {
       ['/prices', '/blog'], ['/prices/*', '/blog'], ['/ring', '/round'], ['/round', '/ring'], ['/r/*', '/r/r/*'], ['/?p=5', '/prices'], ['/gone', undefined, 410], ['/gone/*', undefined, 410], ['/*', '/'],
     ] as const) await set(from, to, code);
     await live();
-    const { lines, left } = await exported();
+    const { lines, pages, left } = await exported();
+    // The redirect of /prices, which has a page, may be kept in browsers: what leads there shows the page itself, as on a server.
+    expect([pages.get('old-prices.html') === pages.get('prices.html'), (await answer('/old-prices'))[0]]).toEqual([true, 200]);
     expect(lines).toEqual([
-      '/chain /prices#top 301', '/old-prices /prices 301', '/old.html https://example.com/x 301', '/old /prices 301', '/old/deep/er /prices#top 301', '/prices/ /prices 301', '/wp-content/uploads / 301', '/%E3%82%AC%E3%82%A4%E3%83%89 /prices#top 302',
-      '/chain/ /prices#top 301', '/old-prices/ /prices 301', '/old/ /prices 301', '/old/deep/er/ /prices#top 301', '/wp-content/uploads/ / 301',
+      '/chain /prices#top 301', '/old.html https://example.com/x 301', '/old /prices 301', '/old/deep/er /prices#top 301', '/prices/ /prices 301', '/wp-content/uploads / 301', '/%E3%82%AC%E3%82%A4%E3%83%89 /prices#top 302',
+      '/chain/ /prices#top 301', '/old/ /prices 301', '/old/deep/er/ /prices#top 301', '/wp-content/uploads/ / 301',
       '/%e3%82%ac%e3%82%a4%e3%83%89 /prices#top 302', '/%E3%82%AC%E3%82%A4%E3%83%89/ /prices#top 302', '/%e3%82%ac%e3%82%a4%e3%83%89/ /prices#top 302',
       // The home page and the blog go before "/*" also with these endings.
       ...[['/feed', '/blog/feed.xml'], ['/embed', '/'], ['/amp', '/'], ['/trackback', '/'], ['/blog/feed', '/blog/feed.xml']].flatMap(([from, to]) => [`${from} ${to} 301`, `${from}/ ${to} 301`]),

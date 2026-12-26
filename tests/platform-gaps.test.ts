@@ -225,6 +225,18 @@ describe('per-locale media alt text', () => {
     expect(env.platform.site('demo').media('salon.png')).toMatchObject({ alt: 'Salon', alts: { vi: 'Tiệm' } });
   });
 
+  it('the list of the files has pages, also what a search finds', async () => {
+    env = await makeEnv();
+    const data = (await png()).toString('base64');
+    for (const n of ['a', 'b', 'c', 'd', 'e']) await env.ok('media.upload', { path: `${n}.png`, data, alt: 'bd'.includes(n) ? 'The window' : 'The door' });
+    const list = async (x: object) => { const { media, ...page } = await env!.ok('media.list', x); return [media.map((m: any) => m.path[0]).join(''), page]; };
+    expect(await list({ limit: 2 })).toEqual(['ab', { total: 5, offset: 0, limit: 2, next: 2 }]);
+    expect(await list({ limit: 2, offset: 2 })).toEqual(['cd', { total: 5, offset: 2, limit: 2, next: 4 }]);
+    expect(await list({ limit: 2, offset: 4 })).toEqual(['e', { total: 5, offset: 4, limit: 2, next: null }]);
+    expect(await list({ offset: 9 })).toEqual(['', { total: 5, offset: 9, limit: 200, next: null }]);
+    expect([await list({ q: 'door', limit: 2 }), await list({ q: 'door', limit: 2, offset: 2 })]).toEqual([['ac', { total: 3, offset: 0, limit: 2, next: 2 }], ['e', { total: 3, offset: 2, limit: 2, next: null }]]);
+  });
+
   it('migrates a v2 site database additively and keeps existing alt text', async () => {
     env = await makeEnv();
     const db = env.platform.site('demo').db;

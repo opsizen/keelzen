@@ -1,12 +1,15 @@
 // The screen Settings: one form for what goes live with the next publish; addresses of the website and its deletion act at once.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { liveUrl } from '../src/lib/address';
 import { api, ApiError } from '../src/lib/api';
 import { langName } from '../src/lib/langs';
 import { hostOf, isLanguage, languageNames, timeIn } from '../src/lib/places';
 import { mayLeave } from '../src/lib/router';
 import { CloudflarePanel } from '../src/screens/CloudflarePanel';
 import Settings from '../src/screens/Settings';
+import Sites from '../src/screens/Sites';
+import { Shell } from '../src/shell/Shell';
 import { press, stage, write } from './stage';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -37,6 +40,26 @@ it('whoever may not change it reads it', () => {
   expect(field('Name of the website').closest('fieldset')!.disabled).toBe(true);
   expect([button('Add a language'), button('Delete the website')]).toEqual([null, null]);
   expect(screen.getByText('An admin of this server adds addresses.')).toBeTruthy();
+});
+
+it('the texts of each language can be written here: the language is chosen on this screen, nobody is asked, and what is typed stays', async () => {
+  const site = stage(<Shell><Settings /></Shell>, { route: 'settings', settings: { locales: ['en', 'fr'], tagline: { en: 'Hair and color' } }, scopes: ['design'] });
+  const gone = () => screen.getByRole('group', { name: /^What people read where something was removed for good/ });
+  const heading = () => within(gone()).getAllByRole('textbox')[0] as HTMLInputElement;
+  expect(gone().textContent).toContain('English');
+  write(heading(), 'The sale is over');
+  await press('French');
+  await waitFor(() => expect(site.now.locale).toBe('fr'));
+  site.show();
+  expect(gone().textContent).toContain('French');
+  expect([heading().value, screen.queryByRole('dialog')]).toEqual(['', null]);
+  // A tagline that this language does not have is not there as if it were its own: behind the empty field stands what its visitors read.
+  const tagline = screen.getByRole('textbox', { name: /^Tagline \(French\)/ }) as HTMLInputElement;
+  expect([tagline.value, tagline.placeholder]).toEqual(['', 'Hair and color']);
+  expect(screen.getByRole('group', { name: 'Last line of every page (French)' })).toBeTruthy();
+  write(heading(), 'La vente est terminée');
+  await press('Save');
+  await waitFor(() => expect(site.sent('site.update').map((x) => x.patch.gone)).toEqual([{ title: { en: 'The sale is over', fr: 'La vente est terminée' }, text: null }]));
 });
 
 describe('the logo', () => {
@@ -332,22 +355,38 @@ describe('the pages on social networks', () => {
   });
 });
 
+/** A field of the group with this name: the heading and the text stand in two of them. */
+const inGroup = (group: RegExp, name: string) => within(screen.getByRole('group', { name: group })).getByLabelText(name) as HTMLInputElement;
+const wrong = (name: string) => inGroup(/^What people read at a wrong address/, name);
+const gone = (name: string) => inGroup(/^What people read where something was removed for good/, name);
+
 describe('the texts for a wrong address', () => {
-  const all = () => ['Heading', 'Text', 'Button to the home page'].map(field);
+  const all = () => ['Heading', 'Text', 'Button to the home page'].map(wrong);
   it('show the standard ones as a hint, in the language that is open, and are saved only where the person wrote one', async () => {
     const { saved } = open({ locales: ['en', 'vi'] }, { locale: 'vi' });
     expect(all().map((x) => [x.value, x.placeholder])).toEqual([['', 'Không tìm thấy trang'], ['', 'Trang bạn tìm không tồn tại hoặc đã chuyển chỗ.'], ['', 'Về trang chủ']]);
-    write(field('Heading'), 'Lạc đường?');
+    write(wrong('Heading'), 'Lạc đường?');
     await save(1, saved);
-    expect(saved()[0].notFound).toEqual({ title: { en: '', vi: 'Lạc đường?' }, text: null, button: null });
+    expect(saved()[0]).toEqual({ notFound: { title: { en: '', vi: 'Lạc đường?' }, text: null, button: null } });
   });
   it('are changed only for the language that is open; an empty one is the standard one again', async () => {
     const { saved } = open({ locales: ['en', 'vi'], notFound: { title: 'Lost?', text: { en: 'Call us.' }, button: { vi: 'Trang đầu' } } });
     expect(all().map((x) => x.value)).toEqual(['Lost?', 'Call us.', '']);
-    write(field('Heading'), 'Gone');
-    write(field('Text'), '');
+    write(wrong('Heading'), 'Gone');
+    write(wrong('Text'), '');
     await save(1, saved);
     expect(saved()[0].notFound).toEqual({ title: { en: 'Gone', vi: 'Lost?' }, text: null });
+  });
+  it('are others where something was removed for good, also with a page of the site at wrong addresses', async () => {
+    const { saved } = open({ locales: ['en', 'vi'], notFoundPage: 'lost', gone: { text: { en: 'Ask us.' } } });
+    expect(['Heading', 'Text'].map(gone).map((x) => [x.value, x.placeholder])).toEqual([['', 'This page is gone'], ['Ask us.', 'It was removed for good and has not moved to another address.']]);
+    write(gone('Heading'), 'The sale is over');
+    await save(1, saved);
+    expect(saved()[0]).toEqual({ gone: { title: { en: 'The sale is over', vi: '' } } });
+    write(gone('Heading'), '');
+    write(gone('Text'), '');
+    await save(2, saved);
+    expect(saved()[1]).toEqual({ gone: null });
   });
 });
 
@@ -359,14 +398,14 @@ describe('the page for a wrong address', () => {
     const { saved, now, show } = open({ locales: ['en', 'vi'], notFound: { title: 'Lost?' } }, { answers: { 'pages.list': { pages } } });
     await waitFor(() => expect([...select().options].map((o) => o.text)).toEqual(['None, only the text below', 'Lost page']));
     write(select(), 'lost');
-    expect([screen.queryByLabelText('Heading'), !!screen.getByText(/^Visitors see this page at every wrong address/)]).toEqual([null, true]);
+    expect([screen.getAllByLabelText('Heading'), !!screen.getByText(/^Visitors see this page at every wrong address/)]).toEqual([[gone('Heading')], true]);
     await save(1, saved);
     expect(saved()[0]).toEqual({ notFoundPage: 'lost' });
     now.settings.notFoundPage = 'gone';
     show();
     expect(select().selectedOptions[0]!.text).toBe('gone');
     write(select(), '');
-    expect(field('Heading').value).toBe('Lost?');
+    expect(wrong('Heading').value).toBe('Lost?');
     await save(2, saved);
     expect(saved()[1].notFoundPage).toBe(null);
   });
@@ -453,6 +492,23 @@ describe('the address of the website', () => {
     open({}, { domains: ['example.com', 'www.example.com'], everyName: false });
     expect(said()).toBe('Send visitors of the other addresses there');
   });
+  it('on one\'s own computer opens where the admin does, with its port, and has no other name that could lead there', () => {
+    open({}, { domains: ['shop.localhost'] });
+    expect(screen.queryByLabelText(/^Send visitors/)).toBeNull();
+    cleanup();
+    open({}, { domains: ['example.com', '127.0.0.1', 'shop.localhost'] });
+    const { port } = location, leads = screen.getAllByRole('link').map((x) => x.getAttribute('href'));
+    expect(port).toMatch(/\d/);
+    expect(leads.filter((x) => /example\.com|127|shop/.test(x!))).toEqual(['https://example.com', `http://127.0.0.1:${port}`, `http://shop.localhost:${port}`]);
+    expect(liveUrl({ slug: 'demo', settings: { name: 'Demo' }, domains: ['shop.localhost'], published: 1 } as any, '/prices')).toBe(`http://shop.localhost:${port}/prices`);
+  });
+  it('is needed beside other websites: without one it says that visitors cannot open this one', () => {
+    open();
+    expect(screen.getByText('Your website has no address of its own yet.')).toBeTruthy();
+    cleanup();
+    open({}, { everyName: false });
+    expect(screen.getByText(/^Visitors cannot open this website\. .* each opens only at its own addresses\.$/)).toBeTruthy();
+  });
   it('that is no address of the website is said once more when others are to lead there', async () => {
     const to = 'typo.example.org';
     const { saved } = open({ primaryDomain: to }, { domains: ['example.com'], answers: { 'site.update': { version: 'b', warnings: ['x'], notes: [{ code: 'domain_not_mapped', to }] } } });
@@ -471,6 +527,22 @@ describe('the address of the website', () => {
     await save(2, saved);
     expect(saved()[1].trailingSlash).toBe(null);
   });
+});
+
+it('the list of websites says which of them visitors cannot open, and who makes another one reads that each needs its names', async () => {
+  const site = (slug: string, domains: string[], everyName = false) => ({ slug, name: slug, createdAt: '2027-01-01T00:00:00Z', domains, everyName });
+  const shut = async (...sites: object[]) => {
+    vi.spyOn(api, 'call').mockImplementation(async () => ({ sites }) as any);
+    stage(<Sites />, { answers: { 'site.create': {} } });
+    const rows = (await screen.findAllByRole('row')).slice(1), names = rows.filter((x) => x.textContent!.includes('Visitors cannot open this website.')).map((x) => x.querySelector('b')!.textContent);
+    await press('New site');
+    const hint = within(document.querySelector<HTMLElement>('dialog')!).queryByText(/each opens only at its own domains\. .* www\.$/);
+    cleanup();
+    return [names, !!hint];
+  };
+  expect(await shut(site('rose', []), site('lily', ['lily.example']))).toEqual([['rose'], true]);
+  expect(await shut(site('rose', [], true), site('lily', []))).toEqual([['lily'], true]); // the server takes the first for every other name
+  expect(await shut(site('rose', [], true))).toEqual([[], true]);
 });
 
 it('the website is deleted only when somebody typed its id', async () => {

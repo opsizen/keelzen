@@ -21,7 +21,7 @@ redirects that it has itself, from a plugin like Redirection, Yoast or Rank Math
 3. **Nothing to do** for an address that still ends with the slug of one article (\`/2018/09/first-steps/\`) or page, for one in capital
    letters or with \`/feed\`, \`/embed\`, \`/amp\`, \`/trackback\`, \`/comment-page-2\` or \`/page/9\` behind it, nor for one that you change
    here later: all lead on.
-4. **Redirects** for the rest (they go before what 3 says, a folder only after \`/feed\` and the others there), many in one \`batch\`:
+4. **Redirects** for the rest (they go before what 3 says, a folder only after \`/feed\` and the others there), up to 1,000 at once as \`redirects\`:
    - one address: \`${redirect('/prices.html', '/services')}\`
    - a folder, each address to the same one in another folder: \`${redirect('/news/*', '/blog/*')}\`; or all of it to one page, with a
      \`to\` without \`/*\`

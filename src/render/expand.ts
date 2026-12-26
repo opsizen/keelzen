@@ -5,10 +5,10 @@ import { escAttr, escHtml, slugify, tryDecode } from '../core/util.js';
 import { dangerousUrl } from '../core/html/safe.js';
 import { MAX_TABS } from '../core/css.js';
 import { icon } from '../core/icons.js';
-import { formatDate, formatMoney, formatTime, isRightToLeft, listSign, onPage as t, pick, rangeSign } from '../i18n/index.js';
+import { daysOfWeek, formatDate, formatMoney, formatTime, isRightToLeft, listSign, onPage as t, pick, rangeSign } from '../i18n/index.js';
 import { isShareable, mediaItem, mediaSrc, mediaUrl, MIN_SHARE_WIDTH, variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import { currencyOf, type Entry, type ItemType, type MediaItem } from '../core/schema.js';
-import { weekHours } from '../core/hours.js';
+import { DAY_CODES, daysTogether, weekHours } from '../core/hours.js';
 import { postalAddress } from '../core/address.js';
 import { PHONE } from '../core/video.js';
 import { formHtml } from './form.js';
@@ -30,6 +30,7 @@ export interface Crumb { name: string; path: string }
 /** `section`: the one of the page that it came from. `data`: names in the message, for validate. */
 export interface Warning { code: string; message: string; section?: string; data?: IssueData }
 interface Tag { name: string; classes: string[] }
+type Attr = { name: string; value: string };
 
 export interface RenderCtx {
   data: SiteData;
@@ -47,6 +48,8 @@ export interface RenderCtx {
   videos?: VideoRecord[];
   /** Set while rendering: the tag that is being expanded and those around it, from the inside out, also across components and cards. */
   around?: Tag[];
+  /** Set while rendering: what somebody typed without a slash at its beginning, by the address that it has on the page (UrlTable.fromRoot). */
+  typed?: Map<string, string>;
   /** Set while rendering: the first picture that is big enough to be the share picture (share.ts). */
   picture?: { src: string; alt?: string };
   formSeen: number;
@@ -197,20 +200,23 @@ function phoneSources(ctx: RenderCtx, src: string, o: { first: boolean; said?: s
 
 /**
  * <img> → <picture> AVIF/WebP + srcset + sizes + width/height; the first image loads with high priority, the rest lazily. mobile-src and
- * mobile-sizes: another picture for phones. `large`: it may open large (zoom.ts).
+ * mobile-sizes: another picture for phones. `large`: it may open large (zoom.ts). One whose address was typed without the first slash gets that address from the
+ * root and its alt text, and is as large as its author has made it: a width that somebody wrote alone counts there, and a style for it finds it.
  */
-export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }[], large = false): string {
+export function imgHtml(ctx: RenderCtx, attrsIn: Attr[], large = false): string {
   const a = new Map(attrsIn.map((x) => [x.name, x.value]));
-  const src = a.get('src') ?? '';
+  const said = a.get('src') ?? '', src = fromRoot(ctx, said), typed = src !== said;
   const path = /^\/media\/(?!_v\/)([^?#]+)(?:\?v=[0-9a-f]+)?$/.exec(src)?.[1];
-  const meta = path ? ctx.data.media.get(tryDecode(path) ?? '') : undefined;
-  if (path && !meta) ctx.warnings.push({ code: 'image_missing', message: `No media file ${src}`, data: { file: src } });
-  if (meta && (meta.replaced || ctx.data.snapshotId === null)) a.set('src', mediaUrl(meta, ctx.data.snapshotId === null));
+  const file = path ? ctx.data.media.get(tryDecode(path) ?? '') : undefined, meta = typed ? undefined : file;
+  // One that was typed so can also stand elsewhere, and nobody else would say that there is none.
+  if (!file && (path || typed)) ctx.warnings.push({ code: 'image_missing', message: `No media file ${said}`, data: { file: src } });
+  if (typed) a.set('src', src);
+  if (file && (file.replaced || ctx.data.snapshotId === null)) a.set('src', mediaUrl(file, ctx.data.snapshotId === null));
   const prio = a.get('data-kz-priority');
   a.delete('data-kz-priority');
   const first = prio ? prio === 'high' : ctx.imgSeen === 0;
   ctx.imgSeen++;
-  const metaAlt = meta ? mediaAlt(meta, ctx.locale) : undefined;
+  const metaAlt = file ? mediaAlt(file, ctx.locale) : undefined;
   if (!a.has('alt') && metaAlt) a.set('alt', metaAlt);
   if (meta && isShareable(meta.mime) && (meta.width ?? 0) >= MIN_SHARE_WIDTH) ctx.picture ??= { src, alt: a.get('alt') };
   const written = Number(a.get('width')) > 0 && Number(a.get('height')) > 0 ? Number(a.get('width')) : undefined;
@@ -226,7 +232,7 @@ export function imgHtml(ctx: RenderCtx, attrsIn: { name: string; value: string }
     a.delete('fetchpriority');
   }
   a.set('decoding', 'async');
-  const [own, phone, phoneOwn] = ['sizes', 'mobile-src', 'mobile-sizes'].map((name) => a.get(name)?.trim() || undefined);
+  const [own, other, phoneOwn] = ['sizes', 'mobile-src', 'mobile-sizes'].map((name) => a.get(name)?.trim() || undefined), phone = other && fromRoot(ctx, other);
   for (const name of ['sizes', 'mobile-src', 'mobile-sizes', 'srcset']) a.delete(name);
   const main = meta && widthsFor(ctx, meta).length ? sourcesOf(ctx, meta, { first, said: own, width: Number(a.get('width')) || meta.width! }) : undefined;
   const auto = !first && !!main && isAuto(main.sizes);
@@ -255,20 +261,20 @@ export function breadcrumbHtml(ctx: RenderCtx): string {
     .join('')}</ol></nav>`;
 }
 
-/** Opening hours table. Unknown days (business.hoursUnlisted "unknown") are left out; explicit closed rows say "Closed". */
-export function hoursHtml(ctx: RenderCtx): string {
+/** Opening hours table. Unknown days (business.hoursUnlisted "unknown") are left out; explicit closed rows say "Closed". `group`: one row for days that follow each other and have the same hours. */
+export function hoursHtml(ctx: RenderCtx, group = false): string {
   const b = ctx.data.settings.business;
   if (!(b.hours ?? []).length) return '';
-  const L = ctx.locale;
-  const rows = weekHours(b).filter((d) => d.state !== 'unknown');
+  const L = ctx.locale, week = weekHours(b), rows = (group ? daysTogether(week) : week.map((d) => [d])).filter(([d]) => d!.state !== 'unknown');
   if (!rows.length) return '';
   const to = rangeSign(L), sign = listSign(L);
-  return `<table class="kz-hours"><tbody>${rows.map((d) => {
+  return `<table class="kz-hours"><tbody>${rows.map((days) => {
+    const d = days[0]!, name = group ? daysOfWeek(DAY_CODES.indexOf(d.day), DAY_CODES.indexOf(days.at(-1)!.day), L) : t(L, 'days.' + d.day);
     const val = d.state === 'open' ? d.ranges.map((r) => escHtml(formatTime(r.opens, L) + to + formatTime(r.closes, L))) : [escHtml(t(L, 'closed'))];
     // Of several periods each is a box (.kz-hours td>span): it stays whole, and the next one can go below it. A <wbr> between them does nothing in
     // WebKit where the text around it must not wrap.
     const boxes = val.map((x, i) => `<span>${x}${i < val.length - 1 ? sign.trimEnd() : ''}</span>`).join(sign.slice(sign.trimEnd().length));
-    return `<tr><th scope="row">${escHtml(t(L, 'days.' + d.day))}</th><td>${val.length > 1 ? boxes : val[0]}</td></tr>`;
+    return `<tr><th scope="row">${escHtml(name)}</th><td>${val.length > 1 ? boxes : val[0]}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 
@@ -478,7 +484,7 @@ export function fieldHtml(ctx: RenderCtx, el: Node, depth = 0): string {
       if (text !== undefined && !there) ctx.warnings.push({ code: 'field_unknown', message: `<kz-field name="${name}" unless="${text}">: type "${e.type}" has no richtext field "${text}"` });
       // People often choose the first picture of a text as its cover, and see it once then.
       const first = there && picture && firstPicture(ctx.cardEntry ? parse(String(e.fields[text!] ?? '')) : markedTexts(ctx, e).get(text!)!.frag);
-      if (!/^\/media\//.test(String(v)) || (first && mediaItem(ctx.data, first) === picture)) return '';
+      if (!/^\/media\//.test(String(v)) || (first && mediaItem(ctx.data, fromRoot(ctx, first)) === picture)) return '';
       // On a card it is called like the article that its link opens. Above the text it is one more of its pictures, and says what somebody has written about it.
       const said = (there && picture && !ctx.cardEntry && mediaAlt(picture, L)) || e.title;
       return imgHtml(ctx, [{ name: 'src', value: String(v) }, { name: 'alt', value: getAttr(el, 'alt') ?? said }, { name: 'sizes', value: getAttr(el, 'sizes') ?? '' }]);
@@ -620,7 +626,7 @@ export const SLOT_DOCS: { name: string; desc: string; attrs: Record<string, stri
   { name: 'search', topic: 'search', desc: 'a field in which visitors search this website, with the results under it.', attrs: { results: 'address of a page with this slot: only the field, which leads there in the language of the reader', label: 'text of the field, like "Find a guide"' } },
   { name: 'breadcrumb', desc: 'Breadcrumb of the current page.', attrs: {} },
   { name: 'contact', desc: 'Address, phone, email list from site.business.', attrs: {} },
-  { name: 'hours', desc: 'Table of business.hours, day names and clock in the page language.', attrs: {} },
+  { name: 'hours', desc: 'Table of business.hours, day names and clock in the page language.', attrs: { group: 'one row for equal days: "Mon – Fri"' } },
   { name: 'map', desc: 'The iframe of business.mapEmbed, else the address with a "Get directions" button to directionsUrl or Google Maps, without a third-party frame.', attrs: { ratio: '16x9 (default), 4x3, 1x1', mode: '"embed" (default when mapEmbed is set) or "link"' } },
   { name: 'business', desc: 'One business value.', attrs: { field: 'name | phone | phone-link | email | address' } },
   { name: 'languages', desc: 'Links to this page in the other site locales.', attrs: {} },
@@ -637,7 +643,7 @@ function slotHtml(ctx: RenderCtx, el: Node, depth: number): string {
     case 'search': return searchHtml(ctx, el);
     case 'breadcrumb': return breadcrumbHtml(ctx);
     case 'contact': return contactHtml(ctx);
-    case 'hours': return hoursHtml(ctx);
+    case 'hours': return hoursHtml(ctx, getAttr(el, 'group') !== undefined);
     case 'languages': return languagesHtml(ctx);
     case 'year': return String(ctx.now.getUTCFullYear());
     case 'map': {
@@ -790,6 +796,21 @@ function needsScrollBox(ctx: RenderCtx, table: Node): boolean {
     && !around.some((x) => x.name === 'table' || x.classes.includes('kz-table-wrap'));
 }
 
+/** An address as it was typed on this page, from the root. */
+export function fromRoot(ctx: RenderCtx, typed: string): string {
+  const to = ctx.table.fromRoot(typed, ctx.route?.path ?? '/');
+  if (to !== typed) (ctx.typed ??= new Map()).set(to, typed);
+  return to;
+}
+/** Where a tag names the address of a page or a file. */
+const ADDRESS = /^(?:href|src|(?:form)?action|poster)$/;
+/** Each address of a srcset, "one.png 1x, two.png 2x", with the size behind it, as a browser takes the list apart. */
+const IN_SRCSET = /([^\s,](?:\S*[^\s,])?)(\s[^,]*)?/g;
+/** The attributes of a tag with those addresses from the root; undefined when they are written so. */
+function rootedAttrs(ctx: RenderCtx, attrs: Attr[]): Attr[] | undefined {
+  const rooted = attrs.map(({ name, value }) => ({ name, value: ADDRESS.test(name) ? fromRoot(ctx, value) : name === 'srcset' ? value.replace(IN_SRCSET, (_, to, size = '') => fromRoot(ctx, to) + size) : value }));
+  return rooted.some((a, i) => a.value !== attrs[i]!.value) ? rooted : undefined;
+}
 /** Where a tag that somebody wrote names an address that visitors go to. */
 const LINK_ATTR: Record<string, string> = { a: 'href', area: 'href', form: 'action' };
 /** Those addresses in a fragment, from the first to the last. */
@@ -801,7 +822,7 @@ const linksIn = (n: Node): string[] => childEls(n.tagName === 'template' ? n.con
  * The attributes of a tag with that address as visitors get it; undefined when it is written so. In a component a link leads to the language that is shown
  * (UrlTable.hrefIn), unless it says itself which one it leads to, or is one that an entry has ({field}).
  */
-function linkedAttrs(ctx: RenderCtx, el: Node, attrs: { name: string; value: string }[]): { name: string; value: string }[] | undefined {
+function linkedAttrs(ctx: RenderCtx, el: Node, attrs: Attr[]): Attr[] | undefined {
   const name = LINK_ATTR[el.tagName], link = attrs.find((a) => a.name === name);
   if (!link) return undefined;
   const own = !ctx.shared || getAttr(el, 'hreflang') || getAttr(el, 'lang') || getAttr(el, name!)?.startsWith('{');
@@ -839,7 +860,7 @@ function innerHtml(ctx: RenderCtx, el: Node, html: string, depth: number): strin
 /** Expand render-time tags in an HTML fragment. Pure and synchronous (runs the same on every runtime). `frag`: it is parsed already. */
 export function expandHtml(html: string, ctx: RenderCtx, depth = 0, frag: Node = parse(html)): string {
   const tasks: { start: number; end: number; el?: Node; make: () => string }[] = [];
-  if (ctx.shared) ctx.shared.several ??= ctx.table.inSeveral(linksIn(frag));
+  if (ctx.shared) ctx.shared.several ??= ctx.table.inSeveral(linksIn(frag).map((to) => fromRoot(ctx, to)));
   const visit = (n: Node) => {
     for (const el of childEls(n.tagName === 'template' ? n.content : n)) {
       const loc = el.sourceCodeLocation;
@@ -893,6 +914,7 @@ export function expandHtml(html: string, ctx: RenderCtx, depth = 0, frag: Node =
         if (loc.startTag) {
           const st = loc.startTag;
           let attrs = (tag === 'a' && pictureLink(ctx, el)) || (bindEntry && boundAttrs(ctx, el, bindEntry));
+          if (!tag.includes('-')) attrs = rootedAttrs(ctx, attrs ?? el.attrs) ?? attrs; // what an element of the site has there is for its script
           if (hasClass(el, 'kz-table-wrap')) {
             const has: { name: string }[] = attrs ?? el.attrs;
             attrs = [...(attrs ?? el.attrs), ...scrollBox(ctx, el).filter((a) => !has.some((x) => x.name === a.name))];

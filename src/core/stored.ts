@@ -130,16 +130,16 @@ const inFields = (fields: Entry['fields'], to: (html: string) => string): Entry[
  * one of the type and the slug. Beside the moment of the words stands the save that it belongs to: an older release may have written other words since;
  * `set`: somebody has set it.
  */
-export function storedEntry<T extends Pick<Entry, 'fields' | 'seo' | 'path' | 'textAt' | 'changedAt' | 'updatedAt'>>({ path, textAt, changedAt, ...e }: T, types: () => Map<string, ItemType>): Omit<T, 'path' | 'textAt' | 'changedAt'> {
-  const { laterPath: _path, laterText: _text, ...seo } = e.seo;
+export function storedEntry<T extends Pick<Entry, 'fields' | 'seo' | 'path' | 'guid' | 'textAt' | 'changedAt' | 'updatedAt'>>({ path, guid, textAt, changedAt, ...e }: T, types: () => Map<string, ItemType>): Omit<T, 'path' | 'guid' | 'textAt' | 'changedAt'> {
+  const { laterPath: _path, laterGuid: _guid, laterText: _text, ...seo } = e.seo;
   return {
     ...e, fields: inFields(e.fields, (html) => storedHtml(html, types)),
-    seo: path || textAt ? { ...seo, ...(path ? { laterPath: path } : {}), ...(textAt ? { laterText: { at: textAt, saved: e.updatedAt, ...(changedAt ? { set: true } : {}) } } : {}) } : seo,
+    seo: { ...seo, ...(path ? { laterPath: path } : {}), ...(guid ? { laterGuid: guid } : {}), ...(textAt ? { laterText: { at: textAt, saved: e.updatedAt, ...(changedAt ? { set: true } : {}) } } : {}) },
   };
 }
 function readEntry(e: Loose): Loose {
-  const { laterPath, laterText, ...seo } = e.seo ?? {};
-  return { ...e, fields: inFields(e.fields ?? {}, readHtml), seo, ...(laterPath ? { path: laterPath } : {}), ...(laterText && laterText.saved === e.updatedAt ? { textAt: laterText.at, ...(laterText.set ? { changedAt: laterText.at } : {}) } : {}) };
+  const { laterPath, laterGuid, laterText, ...seo } = e.seo ?? {};
+  return { ...e, fields: inFields(e.fields ?? {}, readHtml), seo, ...(laterPath ? { path: laterPath } : {}), ...(laterGuid ? { guid: laterGuid } : {}), ...(laterText && laterText.saved === e.updatedAt ? { textAt: laterText.at, ...(laterText.set ? { changedAt: laterText.at } : {}) } : {}) };
 }
 export const storedComponent = <T extends { html: string }>(c: T, types: () => Map<string, ItemType>): T => ({ ...c, html: storedHtml(c.html, types) });
 

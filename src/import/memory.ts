@@ -10,14 +10,14 @@ import { stableJson } from '../core/util.js';
 import type { Lost } from './clean.js';
 import { encoded, fileSource, keptAt, readAt, readKept } from './files.js';
 import { frontOf, type Plan } from './survey.js';
-import type { Visits } from './visits.js';
+import { noTrouble, type Heard, type Trouble, type Visits } from './visits.js';
 import { Rest, type OldBlog, type Source } from './wordpress.js';
 
 /**
- * `api`: address of its REST API; without one the articles come from a file. `skip`: articles that are to stay behind, by number, slug or address.
- * `keepSettings`: the settings of this website stay as they are.
+ * `api`: address of its REST API; without one the articles come from a file. `wordpress`: the website of that, where it is another one than that of the articles.
+ * `skip`: articles that are to stay behind, by number, slug or address. `keepSettings`: the settings of this website stay as they are.
  */
-export interface About { blog: OldBlog; plan: Plan; api?: string; skip?: string[]; keepSettings?: boolean }
+export interface About { blog: OldBlog; plan: Plan; api?: string; wordpress?: string; skip?: string[]; keepSettings?: boolean }
 const aboutAt = (site: string, host: string) => `${keptAt(site, host)}about.json`;
 export const knownBlog = (blob: Blob, site: string, host: string) => readKept<About>(blob, aboutAt(site, host));
 export async function keepBlog(blob: Blob, site: string, host: string, about: About): Promise<void> {
@@ -25,7 +25,27 @@ export async function keepBlog(blob: Blob, site: string, host: string, about: Ab
   // From now on nobody asks for what was read of the file before this one.
   for (const key of await blob.list(`${keptAt(site, host)}read/`)) if (!key.startsWith(readAt(site, about.blog))) await blob.delete(key);
 }
-export const sourceOf = (blob: Blob, site: string, { blog, api }: About, visits: Visits): Source => (api ? new Rest(visits, api).source(blog) : fileSource(blob, site, blog));
+export const sourceOf = (blob: Blob, site: string, { blog, api }: About, visits: Visits): Source => (api ? new Rest(visits, api, blog.most).source(blog) : fileSource(blob, site, blog));
+
+/**
+ * A first look that one call could not finish: the old website wanted a break, or had more to say than one call may ask for. The next one hears all of it again from here,
+ * and goes on behind it. `keyFor`: the website for which its key was given. `blog`: what a file has said, which was read already.
+ */
+export interface Begun { at: string; asked: string; keyFor?: string; heard: Heard; trouble: Trouble; blog?: OldBlog }
+export const begunAt = (site: string, host: string) => `${keptAt(site, host)}look.json`;
+/** So long an old website says the same. */
+const HOUR = 3600_000;
+export async function begunLook(blob: Blob, site: string, host: string): Promise<Begun | undefined> {
+  const had = await readKept<Begun>(blob, begunAt(site, host));
+  return had && Date.now() - Date.parse(had.at) < HOUR ? had : had?.blog && { ...had, at: new Date().toISOString(), heard: {}, trouble: noTrouble() };
+}
+
+/**
+ * What a call has heard of ten articles that it could not finish. The next one does not ask for it again, so each gets farther, however few requests an old website allows.
+ * `call`: the one that goes on with it.
+ */
+export interface Half { run: number; call: string; heard: Heard }
+export const halfAt = (site: string, host: string) => `${keptAt(site, host)}half.json`;
 
 /** 'left': an article that stayed behind because somebody said so (Behind). 'refused': one that could not come (Refused). */
 export type Kind = 'blog' | 'author' | 'category' | 'tag' | 'article' | 'left' | 'refused' | 'file' | 'link';
@@ -42,40 +62,58 @@ export interface Kept {
   slug?: string;
   /** Where the old website shows it too: below its other categories, and its further parts. */
   also?: string[];
+  /** The last of its addresses, while something else of the old website still has it here. */
+  waits?: string;
   lost?: Lost[];
   /** Files that are not here, with the reason and the words before them in the text, and files found under another name. */
   missing?: [address: string, why: string, after?: string][];
   took?: [address: string, instead: string][];
   /** Something else of it could not be reached, like its public page or the original of a small copy. */
   again?: boolean;
+  /** Nobody has said what it tells search engines: why its page did not come, or "" where that was not asked for. */
+  unsaid?: string;
   /** The run that has tried it the last time, and what it then wanted to store: when the next one wants the same, nobody has to store it again. */
   run?: number;
   want?: string;
   /** The website has printed its text; a file has it as somebody typed it. */
   printed?: true;
+  /** A category or a tag that no article here has had since the import made it. Its entry goes after the articles, and comes back with the first one that has it. */
+  unused?: true;
 }
 /**
- * A file of the old website: its path in the library, with the address where it was found when that names another file, or why it is not there. `once`: it had only one try
- * in its run. `more`: it may lie under other names, which nobody has tried yet.
+ * A file of the old website: its path in the library, with the address where it was found when that names another file, or why it is not there. `said: false`: it came
+ * without what the old library says about it, which it gets when that is known. `more`: it may lie under other names, which nobody has tried yet.
  */
-export type KeptFile = { path: string; took?: string; run?: number } | { why: string; run: number; once?: boolean; more?: boolean };
-/** An address of the old website that no page of the new one has: where it led there. */
-export interface KeptLink { status: number; to?: string; run?: number }
+export type KeptFile = { path: string; took?: string; run?: number; said?: false } | { why: string; run: number; more?: boolean };
+/** Whether this reason (Kept.missing) says that the old website does not have the file either. */
+export const isGoneThere = (why: string): boolean => /^HTTP (?:404|410)$|^is not in the old library$/.test(why);
+/** An address of the old website that no page of the new one has: where it led there. `why`: nobody could say. */
+export interface KeptLink { status: number; to?: string; why?: string; run?: number }
 /**
  * One way through the old website, from the first articles to the last. What could not be loaded is tried again in the next run and not before that: so each
  * call gets on, also with a server that never gives in. `next`: the call that goes on with it; any other one begins a new run. `hosts`: servers that refuse
- * files: how many in a row, how many breaks they had since the last file, and why they are not asked any more in this run. `slow`: see Visits.
+ * files: how many in a row, how many breaks they had since the last file, and why they are not asked any more in this run. `same`: each page of the list of articles
+ * showed the same ones, and that were not all. `then`: the step that comes next, from the first one on that changes this website to the end of the report. A new run that
+ * begins before that has it too.
  */
-export interface Run { id: number; next: string; hosts: Record<string, { no: number; breaks: number; rested?: boolean; shut?: string }>; slow?: Record<string, number> }
-/** What is kept of an article that stayed behind: its address there, when it has one of its own, what else led to it (Kept), and its date (oldDays). */
-export interface Behind extends Pick<Kept, 'formerSlugs' | 'slug' | 'also'> { path?: string; date?: string }
+export interface Run { id: number; next: string; hosts: Record<string, { no: number; breaks: number; rested?: boolean; shut?: string }>; trouble?: Trouble; same?: true; then?: string }
+/**
+ * What is kept of an article that stayed behind: its address there, when it has one of its own, what else led to it (Kept), and its date (oldDays). `called`: its slug where
+ * WordPress has only "/?p=12" for it. Nothing led to it by this name, but somebody can have left it out by it.
+ */
+export interface Behind extends Pick<Kept, 'formerSlugs' | 'slug' | 'also'> { path?: string; date?: string; called?: string }
 /** What did not come. `path`: its address there, whole where it has none of its own. `locked`: only visitors with a password can read it. */
 export interface Refused extends Behind { path: string; title: string; why: string; fix: string; locked?: boolean }
-/** The articles of the old website that are not here, by their numbers: left out, refused, or deleted here (`here`: the entries that there are). */
-export function stayedBehind(memory: Memory, here: ReadonlySet<string>): Map<string, Behind> {
+/** Where the check keeps the addresses that it has read. */
+export const addressesAt = (site: string, host: string) => `${keptAt(site, host)}addresses.json`;
+/** What it has met in the list of the old website and no import has read, like an article that came there since: its address by its number. */
+export interface Unmet { unmet?: Record<string, string> }
+/** The articles of the old website that are not here, by their numbers: left out, refused, deleted here (`here`: the entries that there are), or never read (Unmet). */
+export function stayedBehind(memory: Memory, here: ReadonlySet<string>, { unmet = {} }: Unmet = {}): Map<string, Behind> {
   const all = memory.all<Kept>('article'), out = new Map<string, Behind>();
   for (const [id, { entry, paths, formerSlugs, slug, also }] of all) if (!here.has(entry)) out.set(id, { path: paths?.at(-1), formerSlugs, slug, also });
   for (const [id, x] of [...memory.all<Behind>('left'), ...memory.all<Refused>('refused')]) if (!here.has(all.get(id)?.entry ?? '')) out.set(id, { ...x, path: x.path?.startsWith('/') ? x.path : undefined });
+  for (const [id, path] of Object.entries(unmet)) if (!all.has(id) && !out.has(id)) out.set(id, { path });
   return out;
 }
 /** The names by which the old website finds these today. */
@@ -149,10 +187,15 @@ export class Memory {
   /** The run that a call belongs to: the one that it goes on with, else a new one. `call`: what callOf says of it; undefined: whichever there is. */
   run(call?: string): Run {
     const had = this.get<Run>('blog', 'run');
-    return had && (call === undefined || had.next === call) ? had : { id: (had?.id ?? 0) + 1, next: '', hosts: {} };
+    return had && (call === undefined || had.next === call) ? had : { id: (had?.id ?? 0) + 1, next: '', hosts: {}, ...(had?.then ? { then: had.then } : {}) };
   }
 }
 /** A call of the step "articles", as a run remembers the one that goes on with it. */
 export const callOf = (page: number, replace: Iterable<string> = []): string => JSON.stringify([page, ...replace]);
+/** The call that goes on with an import before it has made its redirects. Until then nobody knows which old addresses lead nowhere. */
+export function goesOn({ next, then }: Partial<Run> = {}): { step: string; page?: number; replace?: string[] } | undefined {
+  const [page = 1, ...replace] = then === 'articles' && next ? JSON.parse(next) as [number, ...string[]] : [];
+  return then && ['blog', 'articles', 'redirects'].includes(then) ? { step: then, ...(page > 1 ? { page } : {}), ...(replace.length ? { replace } : {}) } : undefined;
+}
 /** An undo or an older version of the draft has taken the entry away, and nobody did it on purpose. */
 export const undone = (site: Site, id: string): boolean => wentBack(site, 'entry', id);

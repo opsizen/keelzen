@@ -95,6 +95,15 @@ export function rangeSign(locale: string): string {
   }
 }
 
+/** A day of the week, or the first and last of some, in few letters and on one line: Sat, Mon – Fri, 月～金. 0 is Monday. */
+export function daysOfWeek(first: number, last: number, locale: string): string {
+  const at = (day: number) => new Date(Date.UTC(2001, 0, 1 + day));
+  let f: Intl.DateTimeFormat;
+  try { f = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }); } catch { f = new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'UTC' }); }
+  const text = f.formatRange(at(first), at(last)).replace(/\s/g, '\u00a0');
+  return text.charAt(0).toLocaleUpperCase(f.resolvedOptions().locale) + text.slice(1);
+}
+
 /** What stands between values one after the other: "Cut, Colour", カット、カラー. */
 export const listSign = (locale: string) => (/^(ja|zh)\b/i.test(locale) ? '、' : ', ');
 

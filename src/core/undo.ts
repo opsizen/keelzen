@@ -6,6 +6,7 @@ import { normalizeFormDef, type FormDef } from './forms.js';
 import { hasScope, type Actor, type Scope } from './instance.js';
 import { inToday, twins, withLanguages, type Former, type NewLanguages } from './languages.js';
 import { sectionCopy, titleIn } from './html/ops.js';
+import { kindsOf } from './names.js';
 import { checkAbove, checkUnused, circled, nests } from './refs.js';
 import type { SiteScript } from './scripts.js';
 import { checkFonts, type SiteFont } from './site-fonts.js';
@@ -152,14 +153,8 @@ export function laterThan(site: Site, r: RevisionRow, rows = [r]): RevisionRow[]
 }
 
 /** Whether the settings can have a value at this path. A list counts as one value. */
-function isSetting([key, ...rest]: string[], schema: any = SettingsSchema): boolean {
-  const def = schema.def;
-  if (key === undefined) return true;
-  if (def.innerType) return isSetting([key, ...rest], def.innerType);
-  if (def.type === 'union') return def.options.some((x: unknown) => isSetting([key, ...rest], x));
-  if (def.type === 'record') return isSetting(rest, def.valueType);
-  return def.type === 'object' && Object.hasOwn(def.shape, key) && isSetting(rest, def.shape[key]);
-}
+const isSetting = ([key, ...rest]: string[], schema: Parameters<typeof kindsOf>[0] = SettingsSchema): boolean =>
+  key === undefined || kindsOf(schema).some(({ def }) => (def.type === 'record' ? isSetting(rest, def.valueType) : def.type === 'object' && Object.hasOwn(def.shape, key) && isSetting(rest, def.shape[key])));
 
 /**
  * The revisions after `id` that changed one of these records, oldest first; none of a record that is by now as it was then. `records`: as in the

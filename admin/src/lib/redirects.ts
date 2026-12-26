@@ -2,8 +2,11 @@
 import { ownAddress } from '../../../src/core/domain';
 import { readable, redirectStart } from '../../../src/core/urls';
 
-/** `from` with "/*" at its end is a whole folder; with one at the end of `to` too, each address in it leads to the same one there. Code 410, without `to`: gone for good. */
-export interface Redirect { from: string; to: string; code: number; auto?: boolean }
+/**
+ * `from` with "/*" at its end is a whole folder; with one at the end of `to` too, each address in it leads to the same one there. Code 410, without `to`: gone for good. `state`: why it is there
+ * although it leads nobody, for browsers that remember it (back), or until somebody says what becomes of `to` (waiting).
+ */
+export interface Redirect { from: string; to: string; code: number; auto?: boolean; state?: 'back' | 'waiting' }
 export const GONE = 410;
 /** An address of the site as it is in the draft. */
 export interface Address { path: string; title: string; draft?: boolean }

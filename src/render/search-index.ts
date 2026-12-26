@@ -1,6 +1,6 @@
 // The index that a visitor's browser searches in (search-js.ts): one file for each language, made of the pages and entries that can be opened and that
-// search engines may show. Of each it holds title, address, place, day, a short text, headings, and the words that tell most about its text; the whole
-// texts would be ten times as much. Portable, and made in small steps: a server has other visitors to answer meanwhile.
+// search engines may show. Of each it holds title, address, place, day, a short text, headings, and the words of its text, of a large website those that tell most
+// about it; the whole texts would be ten times as much. Portable, and made in small steps: a server has other visitors to answer meanwhile.
 import { dateValue, entryDay } from '../core/dates.js';
 import { UNREAD, getAttr, parse } from '../core/html/ops.js';
 import { refTargets } from '../core/refs.js';
@@ -18,12 +18,16 @@ type Node = any;
 const TEXT = 120;
 /** Headings that are kept: so wide in all, which is every one of about two thousand articles; of a website with more an equal part for each page, at least so wide. */
 const HEADINGS = 400_000, HEADINGS_EACH = 120;
-/** Words that are kept of the texts: so many in all, which is every word of a small website, and at least so many of each page. */
-const WORDS = 8000, WORDS_EACH = 24;
+/**
+ * What the words of the texts weigh, in letters: so much in all, which is every word of about 250 articles of 1,200 words and 100 KB for a browser, and at least so many words of each page.
+ * Where that is not enough the words on the most pages go first: they weigh most and tell least. Then each page has its next word in turn, as long as there is room,
+ * beginning with those that no other page has more often, so that hardly a word of the website is lost.
+ */
+const WORDS = 300_000, WORDS_EACH = 24;
 /** A word in a heading, or in the name of a category or an author, weighs as much as so many in the text. */
 const LOUD = 5;
-/** So many pages are read at a time. */
-const STEP = 3;
+/** So many pages are read at a time, and the words of so many are put in their order. */
+const STEP = 3, STEP_WORDS = 200;
 /** Kinds of entries whose page lists those that name them. */
 const LISTS = new Set<string | undefined>(['category', 'author']);
 
@@ -72,6 +76,50 @@ function wordsOf(text: string, cutter: Intl.Segmenter): string[] {
 }
 
 interface Row { title: string; path: string; place: string; day: string; at: number; text: string; heads: { text: string; wide: number; words: number[] }[]; /** By word how much it weighs here; 0: a visitor finds it in what is shown. */ words: Map<number, number> }
+
+/** The words of the index as text (WORDS). */
+async function wordsFor(rows: Row[], names: string[], pause: () => Promise<unknown>): Promise<{ words: string; common: string; often: string }> {
+  /** `on`: so many pages have it, `inText` of them only in the text. `weighs`: its line with all of these. `best`: the page where it is heaviest, with `most`. `at`: the pages that are kept. */
+  const all = names.map((name) => ({ name, on: 0, inText: 0, weighs: name.length + 1, last: 0, best: 0, most: 0, at: [] as number[], left: false }));
+  rows.forEach(({ words }, n) => {
+    for (const [id, weight] of words) {
+      const w = all[id]!;
+      w.on++;
+      if (!weight) continue;
+      w.inText++;
+      w.weighs += 1 + String(n - w.last).length;
+      w.last = n;
+      if (weight > w.most) Object.assign(w, { best: n, most: weight });
+    }
+  });
+  const known = all.filter((w) => w.inText), often = Math.max(10, rows.length / 4), half = Math.max(often, rows.length / 2);
+  let over = known.reduce((sum, w) => sum + w.weighs, -WORDS);
+  if (over > 0) for (const w of known.filter((w) => w.on > often).sort((a, b) => b.on - a.on)) if (over > 0) { w.left = true; over -= w.weighs; }
+
+  const telling: (typeof all)[] = [];
+  for (const { words } of rows) {
+    const n = telling.length, each = [...words].flatMap(([id, weight]) => { const w = all[id]!; return weight && !w.left ? [{ w, here: Number(w.best === n), score: weight * Math.log((rows.length + 1) / w.on) }] : []; });
+    telling.push(each.sort((a, b) => b.here - a.here || b.score - a.score || (a.w.name < b.w.name ? -1 : 1)).map((x) => x.w));
+    if (telling.length % STEP_WORDS === 0) await pause();
+  }
+  for (let nth = 0, room = WORDS, more = true; more && (over <= 0 || room > 0 || nth < WORDS_EACH); nth++) {
+    more = false;
+    telling.forEach((words, n) => {
+      const w = words[nth];
+      if (!w) return;
+      room -= (w.at.length ? 0 : w.name.length + 1) + 1 + String(Math.ceil(rows.length / w.inText)).length;
+      w.at.push(n);
+      more = true;
+    });
+  }
+  const leftOut = (which: (on: number) => boolean) => known.filter((w) => w.left && which(w.on)).map((w) => w.name).sort().join(' ');
+  return {
+    // In each line a word and the pages that have it in their text: the number of the first one, then the steps from one to the next, and a "+" where there are more than these.
+    words: known.filter((w) => w.at.length).map(({ name, at, inText }) => [name, ...at.sort((a, b) => a - b).map((n, i) => n - (at[i - 1] ?? 0)), ...(at.length < inText ? ['+'] : [])].join(' ')).sort().join('\n'),
+    // Those that are left out: on more than half of the pages, or on more than a quarter.
+    common: leftOut((on) => on > half), often: leftOut((on) => on <= half),
+  };
+}
 
 async function make(d: SiteData, locale: string, drafts: boolean, pause: () => Promise<unknown>): Promise<string> {
   const table = urlTableOf(d, drafts), tz = d.settings.timezone, home = localePrefix(locale, d.settings.defaultLocale), now = new Date(d.at);
@@ -124,26 +172,12 @@ async function make(d: SiteData, locale: string, drafts: boolean, pause: () => P
     for (const h of r.heads) for (const id of h.words) r.words.set(id, 0);
   }
 
-  const on = new Uint32Array(names.length);
-  for (const r of rows) for (const id of r.words.keys()) on[id]!++;
-  const often = Math.max(10, rows.length / 4), each = Math.max(WORDS_EACH, Math.floor(WORDS / rows.length));
-  const left = new Set<number>(), kept = new Map<string, number[]>();
-  rows.forEach(({ words }, n) => {
-    const telling: { word: string; score: number }[] = [];
-    for (const [id, weight] of words) if (weight && on[id]! > often) left.add(id); else if (weight) telling.push({ word: names[id]!, score: weight * Math.log((rows.length + 1) / on[id]!) });
-    telling.sort((a, b) => b.score - a.score || (a.word < b.word ? -1 : 1));
-    for (const { word } of telling.slice(0, each)) kept.set(word, [...(kept.get(word) ?? []), n]);
-  });
   const places = [...new Set(rows.map((r) => r.place).filter(Boolean))];
-  const half = Math.max(often, rows.length / 2), leftOut = (isIt: (pages: number) => boolean) => [...left].filter((id) => isIt(on[id]!)).map((id) => names[id]).sort().join(' ');
   return JSON.stringify({
     places,
     // Title, address, number of the place, day, text, headings.
     pages: rows.map((r) => [r.title, r.path, places.indexOf(r.place), r.day, r.text, r.heads.map((h) => h.text).join('\n')]),
-    // In each line a word and the pages that have it: the number of the first one, then the steps from one to the next.
-    words: [...kept].map(([word, at]) => [word, ...at.map((n, i) => n - (at[i - 1] ?? 0))].join(' ')).sort().join('\n'),
-    // Words that are left out because they are on more than half of the pages, or more than a quarter.
-    common: leftOut((pages) => pages > half), often: leftOut((pages) => pages <= half),
+    ...await wordsFor(rows, names, pause),
   });
 }
 

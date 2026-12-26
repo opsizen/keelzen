@@ -203,13 +203,34 @@ it('the check asks for something in a folder, and for what is gone', async () =>
   await waitFor(() => expect(['/blog/…', '/shop/…', '/sale', '/offers/…'].map((x) => line(x).querySelector('.redir-s')!.textContent)).toEqual(['Works', 'No page there', 'Works', 'Not on the live website']));
 });
 
-it('the check knows the files of the website, and asks a folder that leads to them for one that is there', async () => {
-  const live: Record<string, object> = { '/uploads/2019/a.jpg': { status: 301, location: '/media/old/2019/a.jpg' }, '/list.pdf': { status: 301, location: '/media/old/list.pdf' }, '/lost.pdf': { status: 301, location: '/media/lost.pdf' }, '/press': { status: 301, location: '/media/story' }, '/media/story': { status: 200 } };
+it('what leads to something that is gone for good works, and visitors read there that it is gone', async () => {
+  open([{ from: '/moved', to: '/sale', code: 301 }, { from: '/?p=7', to: '/2018/roses', code: 301, auto: true }], { 'preview.render': ({ path }: any) => (/^\/(?:moved|\?p=7)$/.test(path) ? { status: 410 } : { status: 404 }) });
+  await press('Check them');
+  await waitFor(() => expect(['/moved', '/?p=7'].map((x) => line(x).querySelector('.redir-s')!.textContent)).toEqual(['Works', 'WorksAdded by Keelzen']));
+  expect(screen.queryByRole('button', { name: /^Need a look/ })).toBe(null);
+});
+
+it('what is kept for browsers that remember it, and what waits for a word, need no look, and say so; the first is not deleted unwarned', async () => {
+  const { sent } = open([{ from: '/prices', to: '/fees', code: 301, auto: true, state: 'back' }, { from: '/fees', to: '/prices', code: 301, auto: true }, { from: '/?p=7', to: '/2018/roses', code: 301, auto: true, state: 'waiting' }], { 'preview.render': ({ path }: any) => (path === '/fees' ? { status: 301, location: '/prices' } : { status: path === '/prices' ? 200 : 404 }) });
+  const says = () => ['/prices', '/fees', '/?p=7'].map((x) => line(x).querySelector('.redir-s')!.textContent);
+  const [back, waits] = ['The page is back hereKept for visitors whose browser remembers the change.', 'Not decided yetLead /2018/roses on or mark it as gone for good, and this address follows.'];
+  await screen.findByText('/fees', { selector: '.redir-a' });
+  expect(says()).toEqual([back, 'Added by Keelzen', waits]);
+  await press('Check them');
+  await waitFor(() => expect(says()).toEqual([back, 'WorksAdded by Keelzen', waits]));
+  expect(sent('preview.render').map((x: any) => x.path)).toEqual(['/fees', '/prices']);
+  expect(screen.queryByRole('button', { name: /^Need a look/ })).toBe(null);
+  await press('Delete /prices');
+  await screen.findByText(/^Delete the redirect from \/prices\? The page is at this address again\. Visitors whose browser remembers the change find it only as long as this entry is here\./);
+});
+
+it('the check knows the files of the website and those that the server writes itself, and asks a folder that leads to them for one that is there', async () => {
+  const live: Record<string, object> = { '/uploads/2019/a.jpg': { status: 301, location: '/media/old/2019/a.jpg' }, '/list.pdf': { status: 301, location: '/media/old/list.pdf' }, '/lost.pdf': { status: 301, location: '/media/lost.pdf' }, '/press': { status: 301, location: '/media/story' }, '/media/story': { status: 200 }, '/sitemap_index.xml': { status: 301, location: '/sitemap.xml' }, '/sitemap.xml': { status: 404 } };
   const media = [{ path: 'an-old/x.jpg' }, { path: 'old/2019/a.jpg' }, { path: 'old/list.pdf' }];
-  open([{ from: '/uploads/*', to: '/media/old/*', code: 301 }, { from: '/empty/*', to: '/media/none/*', code: 301 }, { from: '/list.pdf', to: '/media/old/list.pdf', code: 301 }, { from: '/lost.pdf', to: '/media/lost.pdf', code: 301 }, { from: '/press', to: '/media/story', code: 301 }],
+  open([{ from: '/uploads/*', to: '/media/old/*', code: 301 }, { from: '/empty/*', to: '/media/none/*', code: 301 }, { from: '/list.pdf', to: '/media/old/list.pdf', code: 301 }, { from: '/lost.pdf', to: '/media/lost.pdf', code: 301 }, { from: '/press', to: '/media/story', code: 301 }, { from: '/sitemap_index.xml', to: '/sitemap.xml', code: 301 }],
     { 'preview.render': ({ path }: any) => live[path], 'media.list': ({ q }: any) => ({ media: media.filter((m) => m.path.includes(q)) }) });
   await press('Check them');
-  await waitFor(() => expect(['/uploads/…', '/empty/…', '/list.pdf', '/lost.pdf', '/press'].map((x) => line(x).querySelector('.redir-s')!.textContent)).toEqual(['Works', 'No page there', 'Works', 'No page there', 'Works']));
+  await waitFor(() => expect(['/uploads/…', '/empty/…', '/list.pdf', '/lost.pdf', '/press', '/sitemap_index.xml'].map((x) => line(x).querySelector('.redir-s')!.textContent)).toEqual(['Works', 'No page there', 'Works', 'No page there', 'Works', 'Works']));
 });
 
 it('is changed in a dialog and deleted after a question', async () => {

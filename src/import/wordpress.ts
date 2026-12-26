@@ -8,7 +8,7 @@ import { cleanText } from './clean.js';
 import { decodeHtml } from './entities.js';
 import { indexIn, numberFor, thingIn } from './fields.js';
 import { saysNoindex, type Head } from './page.js';
-import { jsonIn, pathOn, type Answer, type Visits } from './visits.js';
+import { hostOf, jsonIn, pathOn, reasonFor, textIn, type Answer, type Visits } from './visits.js';
 
 // ---------- as WordPress says it (src/import/fields.ts takes care that it is so) ----------
 
@@ -17,7 +17,7 @@ type WpText = string | { rendered?: string; raw?: string; protected?: boolean };
 interface WpHead { yoast_head_json?: Record<string, unknown>; aioseo_head_json?: Record<string, unknown>; head?: Head & { primary?: string } }
 export interface WpPost extends WpHead {
   id?: number; link?: string; slug?: string; status?: string; date?: string; date_gmt?: string; modified_gmt?: string;
-  title?: WpText; content?: WpText; excerpt?: WpText; author?: number; featured_media?: number; categories?: (number | string)[]; tags?: (number | string)[];
+  guid?: WpText; title?: WpText; content?: WpText; excerpt?: WpText; author?: number; featured_media?: number; categories?: (number | string)[]; tags?: (number | string)[];
   /** Only in a file: the slugs that the article had before, and the page builder that keeps its text elsewhere. */
   old_slugs?: string[]; built_by?: string;
 }
@@ -29,6 +29,8 @@ interface WpIndex {
   /** Only in a file: how many articles are published, as WordPress counts them itself. */
   articles?: number;
 }
+/** So many articles stand in the feed of WordPress, unless somebody there has chosen another number. */
+export const IN_FEED = 10;
 /** Whether most addresses end with a slash. */
 export const slashOf = (links: string[]): boolean => links.filter((x) => /[^/]\/$/.test(x)).length * 2 > links.length;
 /** What a file holds, or a piece of it: the lists of the REST API. */
@@ -51,7 +53,7 @@ export const slugOf = (s: string | undefined): string => (tryDecode(s ?? '') ?? 
 
 /** `id`: its number there, when it is known. `name` and `Person.name` are missing where the source does not say them. */
 /** `about`: "" when there is none, undefined when nothing says so. `head`: what it tells search engines, {} for nothing; undefined: nobody has said it. */
-export interface Term { slug: string; id?: number; name?: string; about?: string; parent?: string; path?: string; head?: Head }
+export interface Term { slug: string; id?: number; name?: string; about?: string; parent?: string; path?: string; head?: Head; /** Why its page did not come, on which alone this stands. */ unsaid?: string }
 export interface Person { id: number; name?: string; about?: string; path?: string; photo?: string; /** Address of an article of this author, which may say what is missing here. */ article?: string }
 export interface OldPage { id: number; path: string; title: string; /** Nothing is written on it: it may be the one with the list of articles. */ empty?: boolean }
 export interface OldFile { url: string; alt: string }
@@ -69,8 +71,8 @@ export interface OldArticle {
   builtBy?: string;
   /** Only for visitors with a password. */
   locked: boolean;
-  /** The old server fails when it is asked for the text. */
-  unread?: boolean;
+  /** Why the old server does not give the text. */
+  unread?: string;
   /** Written by hand. */
   excerpt: string;
   /** The time that readers see, with the offset of the old website. */
@@ -85,6 +87,10 @@ export interface OldArticle {
   tags: string[];
   head?: Head;
   formerSlugs: string[];
+  /** Its address there while it stayed behind, where that was another one. */
+  formerPath?: string;
+  /** What the feed there calls it (Entry.guid). */
+  guid?: string;
   /** Another one when somebody changed the article on the old website. */
   mark: string;
 }
@@ -113,6 +119,8 @@ export interface OldBlog {
   sign?: string;
   categories: Term[];
   tags: Term[];
+  /** The categories without an article, like the one that WordPress makes for every blog. They have an address there too. */
+  unused?: Term[];
   /** Those who have written articles. `noNames`: with this status the old website refuses to name them. */
   people: Person[];
   noNames?: number;
@@ -122,6 +130,8 @@ export interface OldBlog {
   perPage?: number;
   /** Addresses of the newest articles, the newest first. */
   newest: string[];
+  /** The numbers of those in its feed (IN_FEED). */
+  inFeed?: number[];
   /** Saved blocks, only in a file. */
   blocks?: Record<string, string>;
   /** Articles with next to nothing of their own to read. Of a big blog behind an API not all. */
@@ -132,8 +142,10 @@ export interface OldBlog {
   odd?: { n: number; first: string };
   /** The old website counts more articles than its file has. */
   counted?: number;
-  /** Lists that did not come whole, each with the reason. */
+  /** Lists and pages that did not come, each with the reason. */
   unread?: [what: string, why: string][];
+  /** Its API gives no more things on a page than so many. */
+  most?: number;
   /** Where the articles of a file are kept. Each reading has a folder of its own: when the next file is broken, this one is still whole. */
   reading?: string;
 }
@@ -151,6 +163,8 @@ export interface Source {
   files(ids: number[]): Promise<Library>;
   /** What categories or tags, a hundred at most, tell search engines, by their number; undefined: no answer. A file has this in its lists. */
   heads?(kind: 'categories' | 'tags', ids: number[]): Promise<Map<number, Head> | undefined>;
+  /** Why the last page could not be read: "HTTP 503". */
+  why?(): string;
 }
 export type Library = Map<number, OldFile | null>;
 
@@ -231,6 +245,7 @@ export function articleOf(p: WpPost, blog: Pick<OldBlog, 'home' | 'name' | 'sign
     excerpt: decodeHtml(raw(p.excerpt)), date: date ?? changed, ...(date ? {} : { noDate: p.date ?? '' }), changed,
     ...(p.featured_media ? { cover: p.featured_media } : {}), ...(p.author ? { author: p.author } : {}), categories: slugs(p.categories, blog.categories).sort((a, b) => rank(a) - rank(b)), tags: slugs(p.tags, blog.tags),
     ...(head ? { head } : {}), formerSlugs: [...new Set((p.old_slugs ?? []).map(slugOf))].filter((x) => x && x !== slugOf(p.slug) && !x.endsWith('__trashed')),
+    guid: decodeHtml(raw(p.guid)).trim() || undefined,
     // The same from a file and from the API, whose texts differ. Every change in WordPress gives an article a new time.
     mark: sha256Hex(stableJson([day(p.modified_gmt) ?? raw(p.content), title, path])).slice(0, 16),
   };
@@ -315,34 +330,69 @@ const listIn = <T>(a: Answer): T[] | undefined => { const x = a.status === 200 ?
 /** Not the types that are parts of the theme and of the editor. */
 export const PARTS_OF_WP = /^(?:post|page|attachment|nav_menu_item|custom_css|customize_changeset|oembed_cache|wp_.*|elementor_.*|e-.*|vc4_templates|vc_.*|acf-.*|rm_content_editor)$/;
 
-/** Bytes that one answer may have. */
-const ANSWER = 24 * 1024 * 1024;
+type Query = Record<string, string | number>;
+/** Why a list did not come. */
+const refusal = (a: Answer): string => (a.status !== 200 ? reasonFor(a) : /^\s*</.test(textIn(a)) ? 'a page in place of data' : 'a broken answer');
+
+/** Bytes that one answer may have, and things that a list may have: some websites answer every further page of one with something. */
+const ANSWER = 24 * 1024 * 1024, THINGS = 40_000;
 /** The REST API of one website. Nothing here throws: what cannot be read is undefined. */
 export class Rest {
-  /** `root`: "https://example.com/wp-json/", or "https://example.com/?rest_route=/" where addresses are plain. `room`: bytes that its lists may have together. */
-  constructor(private readonly visits: Visits, private readonly root: string, private room = Infinity) {}
-  ask(path: string, query: Record<string, string | number> = {}, max = ANSWER): Promise<Answer> {
+  /**
+   * `root`: "https://example.com/wp-json/", or "https://example.com/?rest_route=/" where addresses are plain. `most`: so many things it gives on a page. A plugin can allow
+   * fewer than WordPress. `room`: bytes that its lists may have together.
+   */
+  constructor(private readonly visits: Visits, private readonly root: string, private most = 100, private room = Infinity) {}
+  private closed = '';
+  private one(path: string, query: Query, max = ANSWER): Promise<Answer> {
     const q = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString();
     return this.visits.get(`${this.root}${path}${q && (this.root.includes('?') ? '&' : '?') + q}`, { signedIn: true, max, seconds: 25 });
   }
-  /** All of a list, a hundred at a time. `long`: it has not come to its end in one call. Some websites answer every further page with something. */
-  async all<T>(path: string, query: Record<string, string | number>): Promise<{ list: T[]; status: number; long?: true }> {
-    const list: T[] = [];
+  async ask(path: string, query: Query = {}, max = ANSWER): Promise<Answer> {
+    const per = Number(query.per_page ?? 1), a = await this.page(path, query, per, this.most, max);
+    // Refused where it is so many, and not behind the last page.
+    if (a.status === 400 && Number(query.page ?? 1) === 1) for (const most of [50, 20, 10].filter((x) => x < Math.min(per, this.most))) {
+      const b = await this.page(path, query, per, most, max);
+      if (b.status === 200) this.most = most;
+      if (b.status !== 400) return b;
+    }
+    return a;
+  }
+  /** A page of a list with `per` things, put together from smaller ones where the API gives no more than `most`. */
+  private async page(path: string, query: Query, per: number, most: number, max: number): Promise<Answer> {
+    const n = Math.ceil(per / most), all: unknown[] = [];
+    if (n < 2) return this.one(path, query, max);
+    let head: Answer | undefined;
+    for (let i = (Number(query.page ?? 1) - 1) * n + 1, last = i + n; i < last; i++) {
+      const a = await this.one(path, { ...query, per_page: most, page: i }, max), some = a.status === 200 ? jsonIn(a) : undefined, there = total(head ?? a);
+      if (!Array.isArray(some) || !some.length) { if (head && there === undefined) break; return a; }
+      head ??= a;
+      all.push(...some);
+      if (there === undefined ? some.length < most : i * most >= there) break;
+    }
+    return { ...head!, body: new TextEncoder().encode(JSON.stringify(all)) };
+  }
+  /** All of a list, a hundred at a time. `long`: it has more than there is room for here, or no end. `of`: it has so many, and shows the same ones on each page. */
+  async all<T extends { id?: number }>(path: string, query: Query): Promise<{ list: T[]; status: number; last: Answer; long?: true; of?: number }> {
+    const list: T[] = [], met = new Set<unknown>();
     for (let page = 1, there = 0; ; page++) {
       const a = await this.ask(path, { ...query, per_page: 100, page }, Math.min(ANSWER, this.room));
       this.room -= a.body.length;
-      if (a.tooBig || (!a.tries && page > 1 && this.visits.pause === undefined)) return { list, status: 0, long: true };
+      if (a.tooBig || list.length >= THINGS) return { list, status: 0, last: a, long: true };
       const some = listIn<T>(a);
       there = total(a) ?? there;
       // Behind the last page WordPress answers with 400. Before it that is a broken answer, and so is an empty list: what stands there would be missing without a word.
-      if (!some?.length && (page > 1 || there)) return { list, status: (page - 1) * 100 >= there && (some || a.status === 400) ? 200 : a.status === 200 ? 400 : a.status };
+      if (!some?.length && (page > 1 || there)) return { list, status: (page - 1) * 100 >= there && (some || a.status === 400) ? 200 : a.status === 200 ? 400 : a.status, last: a };
       // A page in place of the list is a refusal too.
-      if (!some) return { list, status: a.status === 200 ? 400 : a.status };
-      list.push(...some);
-      if (there ? page * 100 >= there : some.length < 100) return { list, status: 200 };
+      if (!some) return { list, status: a.status === 200 ? 400 : a.status, last: a };
+      const more = some.filter((x) => !met.has(x.id));
+      for (const x of more) { met.add(x.id); list.push(x); }
+      if (!more.length) return { list, status: 200, last: a, ...(there > list.length ? { of: there } : {}) };
+      // A page can have fewer than were asked for, and more can stand behind it.
+      if (there ? list.length >= there : some.length < 100) return { list, status: 200, last: a };
     }
   }
-  async count(path: string, query: Record<string, string | number> = {}): Promise<number | undefined> {
+  async count(path: string, query: Query = {}): Promise<number | undefined> {
     const a = await this.ask(path, { ...query, per_page: 1, _fields: 'id' });
     return a.status === 200 ? total(a) : undefined;
   }
@@ -363,11 +413,13 @@ export class Rest {
     return { people: [...all].map(([id, article]) => { const said = list.find((u) => u.id === id); return said ? personOf({ ...said, id }, home) : { id, article }; }), ...(status === 200 ? {} : { noNames: status }) };
   }
 
-  /** What there is, or the status with which the API refuses, or the list that is too `long`. `withKey`: signed in, so what is not public can be counted too. */
-  async blog(home: string, page: { lang?: string }, withKey: boolean): Promise<OldBlog | { closed: number; long?: string }> {
-    const front = await this.ask(''), first = await this.ask('wp/v2/posts', { per_page: 100, _fields: 'id,link,slug,date,date_gmt,categories,author' });
+  /** What there is, or the answer with which the API refuses, and why it does, or the list that is too `long`. `withKey`: signed in, so what is not public can be counted too. */
+  async blog(asked: string, page: { lang?: string }, withKey: boolean): Promise<OldBlog | { closed: Answer; why: string; long?: string }> {
+    const said = (a: Answer | undefined) => (a?.status === 200 ? jsonIn(a) : undefined), front = await this.ask(''), first = await this.ask('wp/v2/posts', { per_page: 100, _fields: 'id,link,slug,date,date_gmt,categories,author' });
     const newest = listIn<WpPost>(first), terms = { _fields: 'id,name,slug,parent,description,link,count' };
-    if (!newest) return { closed: first.status || front.status };
+    if (!newest) { const closed = first.status ? first : front; return { closed, why: refusal(closed) }; }
+    // Its articles can stand on another website than their WordPress.
+    const { home: there = asked } = indexIn<WpIndex>(said(front)), links = newest.flatMap((p) => p.link ?? []), home = URL.canParse(there) && hostOf(there) !== hostOf(asked) && links.filter((x) => pathOn(there, x) !== undefined).length * 2 > links.length ? there.replace(/(?<!\/)\/+$/, '') : asked;
     const [some, settings, categories, tags, writers, pages, pictures, comments, types] = await Promise.all([
       this.ask('wp/v2/posts', { per_page: 8, _fields: 'title,yoast_head_json,aioseo_head_json' }), withKey ? this.ask('wp/v2/settings') : undefined,
       this.all<WpTerm>('wp/v2/categories', terms), this.all<WpTerm>('wp/v2/tags', { ...terms, hide_empty: 'true' }),
@@ -376,11 +428,11 @@ export class Rest {
       this.count('wp/v2/media'), this.count('wp/v2/comments'), this.ask('wp/v2/types'),
     ]);
     const long = Object.entries({ categories, tags, pages }).filter(([, x]) => x.long).sort(([, a], [, b]) => b.list.length - a.list.length).map(([name, x]) => `${x.list.length} ${name}`)[0];
-    if (long) return { closed: 0, long };
+    if (long) return { closed: first, why: '', long };
     // An article without its categories is not the same article.
-    const shut = [categories, tags].find((x) => x.status !== 200);
-    if (shut) return { closed: shut.status };
-    const said = (a: Answer | undefined) => (a?.status === 200 ? jsonIn(a) : undefined), own = indexIn<WpIndex & { timezone?: string }>(said(settings)), { posts_per_page: perPage } = own;
+    const shut = [categories, tags].find((x) => x.status !== 200)?.last;
+    if (shut) return { closed: shut, why: refusal(shut) };
+    const own = indexIn<WpIndex & { timezone?: string }>(said(settings)), { posts_per_page: perPage } = own;
     const index: WpIndex = { ...indexIn<WpIndex>(said(front)), ...(own.timezone ? { timezone_string: own.timezone } : {}), ...(own.page_for_posts ? { page_for_posts: own.page_for_posts } : {}) };
     const other: Record<string, number> = {};
     for (const { slug, rest_base } of Object.values(said(types) ?? {}).map((x) => thingIn<{ slug?: string; rest_base?: string }>(x)).filter((x) => x.slug && !PARTS_OF_WP.test(x.slug)).slice(0, 6)) {
@@ -388,15 +440,16 @@ export class Rest {
       if (n) other[slug!] = n;
     }
     if (withKey) for (const status of ['draft', 'private', 'future']) { const n = await this.count('wp/v2/posts', { status }); if (n) other[`article: ${status}`] = n; }
-    const unread = Object.entries({ pages: pages.status, 'other kinds of content': said(types) || types.status !== 200 ? types.status : 400 }).flatMap(([what, status]): [string, string][] => (status === 200 ? [] : [[what, status === 400 ? 'a broken answer' : status ? `HTTP ${status}` : 'no answer']]));
+    const unread = [...[['pages', pages.status === 200 ? undefined : pages.last], ['other kinds of content', said(types) ? undefined : types]].flatMap(([what, a]): [string, string][] => (a ? [[what as string, refusal(a as Answer)]] : [])),
+      ...Object.entries({ categories, tags, pages }).flatMap(([what, { list, of }]): [string, string][] => (of ? [[`${of - list.length} of ${of} ${what}`, 'each page of the list shows the same ones']] : []))];
     const zone = zoneOf(index, page.lang, newest.flatMap((p) => momentOf(p.date, p.date_gmt) ?? []));
     const heads = (listIn<WpPost>(some) ?? []).map((p) => ({ title: decodeHtml(raw(p.title)), head: p.yoast_head_json ?? p.aioseo_head_json })), tail = tailOf(heads.map(({ title, head }) => ({ title, full: decodeHtml(String(head?.title ?? '')) })));
     return {
       home, name: decodeHtml(index.name ?? ''), about: decodeHtml(index.description ?? ''), ...(page.lang ? { language: page.lang } : {}), ...(zone ? { zone } : {}),
       articles: total(first) ?? newest.length, ...(pictures !== undefined ? { pictures } : {}), ...(comments ? { comments } : {}), other, slash: slashOf(newest.flatMap((p) => p.link ?? [])), heads: heads.some((x) => x.head), ...(tail && tail.trim() ? { tail } : {}),
-      categories: inUse(termsOf(categories.list, home), new Set(categories.list.flatMap((t) => (t.count === 0 ? [] : [t.id])))), tags: termsOf(tags.list, home), ...writers, ...(unread.length ? { unread } : {}),
+      ...inUse(termsOf(categories.list, home), new Set(categories.list.flatMap((t) => (t.count === 0 ? [] : [t.id])))), tags: termsOf(tags.list, home), ...writers, ...(unread.length ? { unread } : {}), ...(this.most < 100 ? { most: this.most } : {}),
       pages: pages.list.map((p) => ({ id: idOf(p), path: pathOn(home, p.link ?? '') ?? '/', title: decodeHtml(raw(p.title)), ...(raw(p.excerpt).trim() ? {} : { empty: true }) })),
-      ...(index.page_for_posts ? { listPage: index.page_for_posts } : {}), ...(perPage ? { perPage } : {}), newest: newest.flatMap((p) => pathOf(p, home) ?? []),
+      ...(index.page_for_posts ? { listPage: index.page_for_posts } : {}), ...(perPage ? { perPage } : {}), newest: newest.flatMap((p) => pathOf(p, home) ?? []), inFeed: newest.slice(0, IN_FEED).map(idOf),
     };
   }
 
@@ -405,16 +458,20 @@ export class Rest {
    * a list of others. The excerpts say which to look at: WordPress makes them of the first words and puts dots behind them when there are more. The rest is named
    * when it comes.
    */
-  async glance(blog: OldBlog): Promise<Pick<OldBlog, 'thin' | 'crowded'>> {
-    const short: [id: number, length: number][] = [], thin: Thin[] = [], dates: Dates[] = [], posts = async (query: Record<string, string | number>) => listIn<WpPost>(await this.ask('wp/v2/posts', query)) ?? [];
+  async glance(blog: OldBlog): Promise<Pick<OldBlog, 'thin' | 'crowded' | 'unread'>> {
+    const short: [id: number, length: number][] = [], thin: Thin[] = [], dates: Dates[] = [], shut = new Set<string>();
+    const posts = async (query: Query) => { const a = await this.ask('wp/v2/posts', query), list = listIn<WpPost>(a); if (!list) shut.add(refusal(a)); return list ?? []; };
+    const met = new Set<unknown>();
     for (let page = 1; page <= Math.min(5, Math.ceil(blog.articles / 100)); page++) for (const p of await posts({ orderby: 'id', order: 'asc', per_page: 100, page, _fields: 'id,excerpt,date,date_gmt,modified_gmt' })) {
+      if (met.has(p.id)) continue;
+      met.add(p.id);
       dates.push(datesOf(p));
       const said = decodeHtml(raw(p.excerpt)), own = plainText(said).length;
       if (p.id && own < 400 && (own < said.length || !/(?:…|\.{3})\]?$/.test(said))) short.push([p.id, own]);
     }
     const ids = short.sort((a, b) => a[1] - b[1]).slice(0, 60).map(([id]) => id);
     for (let i = 0; i < ids.length; i += 20) thin.push(...(await posts({ include: ids.slice(i, i + 20).join(), per_page: 20, _fields: 'id,link,slug,title,content' })).flatMap((p) => thinOf(articleOf(p, blog)) ?? []));
-    return { thin, crowded: crowdedDays(dates) };
+    return { thin, crowded: crowdedDays(dates), ...(shut.size ? { unread: [...(blog.unread ?? []), ['articles in the order of their numbers', [...shut].join(', ')]] } : {}) };
   }
 
   /** How many articles there are: Infinity where the old server does not say it, undefined where it does not answer. */
@@ -429,32 +486,34 @@ export class Rest {
   private async posts(n: number, per: number, fields: string): Promise<WpPost[] | undefined> {
     const a = await this.ask('wp/v2/posts', { orderby: 'id', order: 'asc', _fields: fields, per_page: per, page: n }), list = listIn<WpPost>(a);
     if (list?.length) return list;
+    this.closed = list ? 'an empty list' : refusal(a);
     const there = list || a.status === 400 ? await this.there() : undefined;
     return there === Infinity || (there !== undefined && there <= (n - 1) * per) ? [] : undefined;
   }
 
   source(blog: OldBlog): Source {
-    const names = 'id,link,slug,title,date,date_gmt', fields = `${names},modified_gmt,content,excerpt,author,featured_media,categories,tags,yoast_head_json,aioseo_head_json`;
+    const names = 'id,link,slug,title,date,date_gmt', fields = `${names},guid,modified_gmt,content,excerpt,author,featured_media,categories,tags,yoast_head_json,aioseo_head_json`;
     return {
       articles: async (n) => {
         const ten = await this.posts(n, PORTION, fields), before = (n - 1) * PORTION;
-        if (ten || this.visits.left <= 0) return ten?.map((p) => articleOf(p, blog));
+        if (ten || this.visits.missed) return ten?.map((p) => articleOf(p, blog));
         // One article with which the old server cannot cope must not keep the nine others back. Its name comes without the text.
-        const one = async (page: number, what: string) => { const list = listIn<WpPost>(await this.ask('wp/v2/posts', { orderby: 'id', order: 'asc', _fields: what, per_page: 1, page })), [post] = list ?? []; return post ? articleOf(post, blog) : list && null; };
+        const one = async (page: number, what: string) => { const a = await this.ask('wp/v2/posts', { orderby: 'id', order: 'asc', _fields: what, per_page: 1, page }), list = listIn<WpPost>(a), [post] = list ?? []; return { it: post ? articleOf(post, blog) : list && null, why: refusal(a) }; };
         const all = await this.visits.each(Array.from({ length: Math.min(PORTION, Math.max(0, (await this.there() ?? Infinity) - before)) }, (_, i) => before + i + 1), async (page) => {
-          const whole = await one(page, fields), name = whole ?? await one(page, names);
-          return whole || !name ? name : { ...name, unread: true };
+          const whole = await one(page, fields), name = whole.it ?? (await one(page, names)).it;
+          return whole.it || !name ? name : { ...name, unread: whole.why };
         });
         // Where the call may send no more, nobody knows what those are that did not come.
-        return all.every((x) => x !== undefined) || (this.visits.left > 0 && all.some((x) => x)) ? all.flatMap((x) => x ?? []) : undefined;
+        return all.every((x) => x !== undefined) || (!this.visits.missed && all.some((x) => x)) ? all.flatMap((x) => x ?? []) : undefined;
       },
       names: async (n) => (await this.posts(n, 100, 'id,link,title'))?.map((p) => nameOfPost(p, blog.home)),
+      why: () => this.closed,
       files: async (ids) => {
         const out: Library = new Map();
         for (let i = 0; i < ids.length; i += 100) {
           const some = ids.slice(i, i + 100), a = await this.ask('wp/v2/media', { include: some.join(), per_page: 100, _fields: 'id,source_url,alt_text' }), list = listIn<WpFile>(a);
-          // Closed to us is an answer too.
-          if (list || (a.status >= 400 && a.status < 500)) for (const id of some) out.set(id, null);
+          // Closed to us is an answer too. A break is none.
+          if (list || (a.status >= 400 && a.status < 500 && a.status !== 429)) for (const id of some) out.set(id, null);
           for (const f of list ?? []) if (f.id && f.source_url) out.set(f.id, { url: f.source_url, alt: decodeHtml(f.alt_text ?? '') });
         }
         return out;
@@ -466,9 +525,9 @@ export class Rest {
     };
   }
 }
-/** The terms that articles have (`used`: their numbers or slugs), and those above them. */
-export function inUse(terms: Term[], used: Set<number | string | undefined>): Term[] {
+/** The categories that articles have (`used`: their numbers or slugs) with those above them, and the others. */
+export function inUse(terms: Term[], used: Set<number | string | undefined>): Pick<OldBlog, 'categories' | 'unused'> {
   const bySlug = new Map(terms.map((t) => [t.slug, t])), keep = new Set<Term>();
   for (const t of terms) if (used.has(t.slug) || used.has(t.id ?? '')) for (let x: Term | undefined = t; x && !keep.has(x); x = bySlug.get(x.parent ?? '')) keep.add(x);
-  return terms.filter((t) => keep.has(t));
+  return { categories: terms.filter((t) => keep.has(t)), ...(keep.size < terms.length ? { unused: terms.filter((t) => !keep.has(t)) } : {}) };
 }

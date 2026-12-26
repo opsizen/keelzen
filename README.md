@@ -93,7 +93,7 @@ Keelzen has no settings file. It reads environment variables, and works without 
 | `HOST` | every address of the machine | Address the server listens on. `127.0.0.1` accepts only this machine, for example behind a proxy; programs then need `127.0.0.1` in the address, not `localhost`. |
 | `KEELZEN_DATA` | `./.data` (`/data` in Docker) | Folder with all data. |
 | `KEELZEN_SETUP_KEY` | made at the first start, kept in the data folder | Key that the first-run setup page asks for. |
-| `KEELZEN_DEFAULT_SITE` | the only site | Id of the site that answers requests for an unknown domain. |
+| `KEELZEN_DEFAULT_SITE` | the only site | Id of the site that answers requests for an unknown domain, when there are [several](#several-websites). |
 | `KEELZEN_TRUST_PROXY` | none | IP addresses of your reverse proxies, separated by commas, or `*` for any. Only they may tell the visitor's address (`X-Forwarded-For`), which limits form posts and sign-in tries per visitor. |
 | `KEELZEN_IMAGES` | `sharp` | `none` switches off the smaller AVIF/WebP sizes of pictures. They are also off when the optional package `sharp` is not installed; the server says so at start. |
 | `KEELZEN_ANALYTICS` | `none` | `cloudflare` lets public pages load the counter that [Cloudflare Web Analytics](docs/workers.md#web-analytics) adds when your domain runs through Cloudflare. On Workers this is the default. |
@@ -129,6 +129,14 @@ Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front o
 the server and add it in the admin: **Settings**, **Address of the website**. Point `www.example.com` there too, and tick **Send visitors of
 www.example.com to example.com**. When this Keelzen has several websites, add `www.example.com` as well. If your website was online before,
 the main address [stays the one that it had](docs/docker.md#go-live).
+
+### Several websites
+
+One Keelzen can hold several: **New site** on the screen **Sites** of the admin. While there is only one, it opens under every name that leads
+to the server. From the second on each opens only at its own addresses, the first one too, and under any other name, like `localhost` or the
+IP address, visitors read "Unknown site". So give every website all of its names, or name in `KEELZEN_DEFAULT_SITE` the one that is to open
+under all others. On your own computer add an address like `shop.localhost`: Chrome, Edge and Firefox open it at
+`http://shop.localhost:8080/`.
 
 ## Connect an agent
 
@@ -196,8 +204,9 @@ Open `http://localhost:8080/admin/` and sign in with email and password, or with
 At the top you see whether everything is live or how many changes are not; on a phone the changes that wait stand at the foot. **Publish**
 beside them lists them by the person who made them, with the old and the new values, and takes them live. **View site** opens what visitors
 have now. The admin speaks English, Spanish, French, German, Norwegian, Japanese, Chinese (simplified), Hindi and Vietnamese; each browser
-picks its own language. Ctrl+K finds a page, a section by its heading, or a price, and does things like publishing. In Safari before 16.4 (March
-2023) the admin opens too, but the page editor, **Design**, **Menus** and **Hours & contact** cannot show your website there.
+picks its own language, and dates and times follow its region, like "8 Mar 2025, 21:46" in British English. Ctrl+K finds a page, a section
+by its heading, or a price, and does things like publishing. The admin needs Safari 16.4 (March 2023) or newer: in an older one the page editor,
+**Design**, **Menus** and **Hours & contact** do not open, and the preview of an article takes with it what you have not saved.
 
 When somebody shares a link to your site, apps and social networks show a picture with it. Choose one for the whole site on the screen
 **Search engines** (PNG, JPEG, WebP or GIF, best 1200 × 630 pixels; an SVG is not shown), and another one there or in the details of any page.
@@ -225,6 +234,8 @@ names them: footer, contact page, booking forms made from the preset, and the da
 - A day is open with one or more periods, closed, or not listed; a day that is not listed does not show on the site. A period that ends after
   midnight says so. The menu of a day takes over the hours of the day before, or gives its own to every day.
 - Times are written in the way of your language and count in the time zone of the site (**Settings**). Visitors read them in the way of theirs.
+- On a page `<kz-slot name="hours"></kz-slot>` is a table with a row for each day. With `<kz-slot name="hours" group></kz-slot>` days that follow
+  each other and have the same hours share one: "Mon – Fri, 9:30 AM – 7:00 PM". Your assistant changes it for you.
 - The address goes the way of its country, so fill in **Country**, with a code like `JP`.
 - **Close or change a day** writes the line at the top for a holiday, and the line goes away by itself after the last day. It
   replaces a line that stands there already; write that one again afterwards.
@@ -301,7 +312,7 @@ your own heading, text and button for each language of the site. A field that yo
 the page. Agents send the same with `site.update`, and `"notFound": null` brings all the standard texts back:
 
 ```json
-{"patch":{"notFound":{"title":{"en":"This page is gone","es":"Esta página ya no existe"},"text":{"en":"Call us, or start again from the home page."},"button":{"en":"Home"}}}}
+{"patch":{"notFound":{"title":{"en":"Nothing here","es":"Aquí no hay nada"},"text":{"en":"Call us, or start again from the home page."},"button":{"en":"Home"}}}}
 ```
 
 A page of your website can stand there instead, with everything that you put on it, like a search field and your newest articles. Make the
@@ -311,6 +322,14 @@ page, and `null` brings the texts back:
 
 ```json
 {"patch":{"notFoundPage":"not-found"}}
+```
+
+Where you say under **Redirects** that something is gone for good, visitors read "This page is gone. It was removed for good and has not moved
+to another address." Your own words for it stand under **Settings**, **Pages** too, for each language. Where you chose a page for wrong
+addresses, they stand in one line above it:
+
+```json
+{"patch":{"gone":{"title":{"en":"The summer sale is over"},"text":{"en":"See what is new on the home page."}}}}
 ```
 
 ### Take a change back

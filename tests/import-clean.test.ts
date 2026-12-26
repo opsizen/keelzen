@@ -98,6 +98,17 @@ ${FILM}`],
     expect(c.html()).not.toMatch(/Contents|Casino|Share|track/);
   });
 
+  it('names what a plugin had around some words, and keeps these and the line above them', () => {
+    const c = clean('<p>Do this first:</p><p>[kg_tip_box color="green"]Mind the <strong>ice</strong>.[/kg_tip_box]</p><p>A [highlight]long[/highlight] [tooltip text="Its links"]chain[/tooltip] lasts.</p><p>[one_half]Left.[/one_half]</p><p>[members_only]Ask us.[/members_only]</p>');
+    expect(c.html()).toBe('<p>Do this first:</p>\n<p>Mind the <strong>ice</strong>.</p>\n<p>A long chain lasts.</p>\n<p>Left.</p>\n<p>Ask us.</p>');
+    expect(c.lost).toEqual([
+      { kind: 'shortcode', what: '[kg_tip_box color="green"]: only its words came', after: 'Do this first:' }, { kind: 'shortcode', what: '[tooltip text="Its links"]: only its words came', after: 'A long' },
+      { kind: 'shortcode', what: '[members_only]: only its words came', after: 'Left.' },
+    ]);
+    // It is no article with nothing in it.
+    expect(c.bare).toBe(false);
+  });
+
   it('takes no part of the text for a list of articles or goods, whatever its element is called', () => {
     const text = `<p>${'Air first, then look at the side of the tire. '.repeat(12)}<a href="https://pump.example/">A pump</a> helps.</p>`, more = `<p>${'Then ride. '.repeat(80)}</p>`;
     for (const name of ['blog-post-intro', 'product-review', 'post-list']) {

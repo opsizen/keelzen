@@ -1,5 +1,5 @@
 // Lists for the settings of a site, with names in the language of the admin: languages, currencies and time zones.
-import { tagOf } from '../i18n';
+import { dateTag, tagOf } from '../i18n';
 import { langName, upper } from './langs';
 
 export { LANGUAGES, isLanguage, languageFor } from '../../../src/i18n/offered';
@@ -16,7 +16,7 @@ export const currencies = () => all('currency');
 export const timeZones = () => all('timeZone');
 /** The time there now; undefined: there is no such zone. */
 export function timeIn(zone: string, lang: string): string | undefined {
-  try { return new Intl.DateTimeFormat(tagOf(lang), { timeStyle: 'short', timeZone: zone }).format(new Date()); } catch { return undefined; }
+  try { return new Intl.DateTimeFormat(dateTag(lang), { timeStyle: 'short', timeZone: zone }).format(new Date()); } catch { return undefined; }
 }
 /** The host name in what somebody pasted: "https://www.example.com/shop" is "www.example.com". */
 export const hostOf = (typed: string) => typed.trim().replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '').toLowerCase();

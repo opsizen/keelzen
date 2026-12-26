@@ -266,6 +266,11 @@ export class Site {
     return (type === undefined ? this.db.all<EntryRow>(`${all} ${order}`) : this.db.all<EntryRow>(`${all} WHERE type=? ${order}`, type)).map(entryFromRow);
   }
 
+  /** The entry of a type that has a slug in a language, by the index: an import makes some thousand new ones in a row. */
+  entryNamed(type: string, locale: string, slug: string): { id: string; title: string } | undefined {
+    return this.db.get<{ id: string; title: string }>('SELECT id, title FROM entries WHERE type=? AND locale=? AND slug=?', type, locale, slug);
+  }
+
   // ---- settings & tokens ----
   settings(): Settings {
     const raw = this.meta('settings');
@@ -512,8 +517,8 @@ export class Site {
     });
   }
   private writeEntry(by: string, e: Entry, before: Entry | undefined): void {
-    const clash = this.db.get<{ id: string; title: string }>('SELECT id, title FROM entries WHERE type=? AND locale=? AND slug=? AND id<>?', e.type, e.locale, e.slug, e.id);
-    if (clash) fail('slug_taken', `Slug "${e.slug}" is already used by entry "${clash.id}" ("${clash.title}").`, 'Choose another slug.', 'slug', { holder: { kind: 'entry', ...clash } satisfies AddressHolder });
+    const clash = this.entryNamed(e.type, e.locale, e.slug);
+    if (clash && clash.id !== e.id) fail('slug_taken', `Slug "${e.slug}" is already used by entry "${clash.id}" ("${clash.title}").`, 'Choose another slug.', 'slug', { holder: { kind: 'entry', ...clash } satisfies AddressHolder });
     const stored = storedEntry(e, this.typesNow);
     this.writeEntries(
       e.id,
@@ -534,9 +539,9 @@ export class Site {
   }
 
   // ---- media ----
-  /** `limit`: only the first ones. */
-  mediaList(limit = -1): MediaItem[] {
-    return this.db.all<MediaRow>('SELECT * FROM media ORDER BY path LIMIT ?', limit).map(mediaFromRow);
+  /** `limit`: only so many, from the one after `offset` on. */
+  mediaList(limit = -1, offset = 0): MediaItem[] {
+    return this.db.all<MediaRow>('SELECT * FROM media ORDER BY path LIMIT ? OFFSET ?', limit, offset).map(mediaFromRow);
   }
   mediaCount(): number {
     return this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM media')!.n;

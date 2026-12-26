@@ -201,9 +201,6 @@ A running Keelzen also finds an article by the last part of an old address or in
 and `www.example.com` to `example.com`. The static copy does none of this: add a redirect for each such address, and see below for `www`. What
 `keelzen import check` says of the addresses of an old website is about a running Keelzen, so ask the copy for some of them before the domain moves.
 
-Where a page has a former address back, a running Keelzen shows it at the address in between too, and the copy leads from there to it. A browser that
-remembers the opposite from before goes in a circle there, and no redirect helps.
-
 ## Notes
 
 - Custom domains need the zone in the same account and no existing CNAME record on that host. Preflight flags such

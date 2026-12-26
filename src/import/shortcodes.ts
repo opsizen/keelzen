@@ -26,6 +26,9 @@ const CODE = /^(?:code|sourcecode|php|html|css|js|javascript|bash|shell|sql|pyth
 /** Layout that begins a new line. The other wrappers stand inside of one, like [highlight]. */
 export const isBlock = (name: string): boolean => /row|col(?:umn)?s?(?:_|-|\d|$)|section|container|inner|wrapper|text|content|tabs?|accordion|toggle|panel|box|item|group|block|message|gap|space|separator|divider|clear|alert|note|cta|blurb|quote|list|slide/i.test(name);
 
+/** What a plugin puts around words to say more with it: a tip, a warning, a text for members. Only the words come. */
+export const isFrame = (name: string): boolean => !fromBuilder(name) && /(?:^|[_-])(?:tips?|tooltip|notes?|notice|alert|hint|warning|message|callout|info|quote|pullquote|members?|logged|private|restrict|protect|hid(?:e|den))|box(?:$|[_-])/i.test(name);
+
 /** Attributes as they are written, also with the curly quotes that WordPress puts into a text it does not run. */
 function attrsOf(text: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -100,7 +103,7 @@ export function meaningOf({ name, attrs: a }: Shortcode, paired: boolean): Meani
   if (items.length) return { is: 'list', items };
   const text = first(a, 'text', 'title', 'heading', 'question', 'header', 'h2', 'name');
   if (/heading|title/.test(name)) return text ? { is: 'heading', level: levelOf(a), text } : paired ? { is: 'open', what: 'heading', level: levelOf(a) } : { is: 'layout' };
-  if (text && (paired || /toggle|accordion|tab|panel|faq|section|item|cta|blurb|box/.test(name)) && !/^(?:[a-z]+_)?(?:row|col(?:umn)?|section)(?:_|$)/.test(name)) return { is: 'title', text, more: first(a, 'h4', 'subtitle', 'description', 'content') };
+  if (text && (paired || /toggle|accordion|tab|panel|faq|section|item|cta|blurb|box/.test(name)) && !/^(?:[a-z]+_)?(?:row|col(?:umn)?|section)(?:_|$)|tooltip/.test(name)) return { is: 'title', text, more: first(a, 'h4', 'subtitle', 'description', 'content') };
   if (paired || /row|col(?:umn)?s?(?:_|$)|section|container|inner|gap|space|separator|divider|clear|anchor|scroll|tabs$|accordion|wrapper|toc$|^share$|^follow$|^related_posts$/.test(name)) return { is: 'layout' };
   return { is: 'unknown' };
 }

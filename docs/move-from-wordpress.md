@@ -23,11 +23,12 @@ time that you need; the old website stays online until you move the domain, and 
 | Comes | Stays there |
 |---|---|
 | Every published article, with its date and the day of its last change. A day on which at least ten articles and one in ten of all changed is left out, and the report names it: that was a plugin, not somebody who wrote | Drafts, private articles and those with a password |
-| Headings, lists, quotes, tables, code, links, pictures with captions, videos from YouTube and Vimeo. The pictures of a gallery or a slider stand side by side | Forms, maps, sliders with words on them, polls, lists of products: you read article by article what was there |
+| Headings, lists, quotes, tables, code, links, pictures with captions, videos from YouTube and Vimeo. Pictures stand side by side where a gallery, a slider or the columns of a page builder showed them so | Forms, maps, sliders with words on them, polls, lists of products: you read article by article what was there |
 | The pictures that the articles use, each in its biggest size | Files that no article uses |
 | Categories with those below them, tags, authors. A tag that says no more than the category of its articles goes, and its address leads there. The report says how many tags only one article has | Pages. You get a list of them and [make those that you still need](#make-the-pages) |
 | Title, description and `noindex` for search engines, of articles and of categories, also from Yoast, Rank Math and other plugins | Comments, members, orders, products, entries of forms |
 | Redirects from the feed, the sitemaps, short addresses like `/?p=123` and the pictures | The design, menus and what plugins do |
+| The few words about each author, from the list of users or from what the pages say to search engines | Such words when only the design shows them. The report says whose they may be, and you write them under **Blog**, **Authors** |
 
 Page builders such as WPBakery, Elementor, Divi and the blocks of WordPress leave a lot of code in a text. It goes, and the words stay in their
 order. The result is a plain article that you edit in the admin like any other. Share buttons, ads and tables of contents go too, also those
@@ -46,6 +47,9 @@ out of sight it names as "hidden text": look at the old page whether visitors co
   British blog has "29 April 2023" where a website in `en` has "April 29, 2023", and one in `en-GB` keeps the days as they were. The setup page has
   no `en-GB`: take English there, and the first answer of the import, in a shell that of `--look`, brings the command that keeps the days.
 - **One language.** The import is made for a blog in one language, and does not know which article is the translation of another one.
+- **The list of the articles.** Every article keeps its address, in whatever folder it lies. The page that lists them keeps its own too; in a folder, like
+  `/company/news`, only where a page stands at `/company` here. The first call says so, and how to make that page. Without it the list goes elsewhere, and
+  its old address leads there.
 - **The old website is online.** The pictures come from there.
 - **A website that people visit already.** The import sets two things for all of it: whether addresses end with `/`, as those of the old blog do, and the
   time zone where you have chosen none. The first call says so before anything changes. The addresses that your own pages had until now go on working.
@@ -71,13 +75,17 @@ It calls the tool `import_wordpress`, which does the work in small steps. Each a
 | `blog` | Sets up the blog at the old addresses, with authors, categories and tags |
 | `articles` | Brings the articles with their pictures, as many as fit into one call, until all are here |
 | `redirects` | Leads the other old addresses on |
-| `links` | Lets links between the articles lead to their new place |
+| `links` | Lets links between the articles lead to their new place. One to something that the old website does not have either is taken out, and named |
 | `report` | Says what is left to do, article by article |
 
 The decisions are yours: which pages are still needed, which articles may stay behind, and what takes the place of a form or a map.
 
 On a server each call brings some dozen articles. Cloudflare allows fewer requests in one call on its free plan: a blog of 300 articles with 4,000
 pictures takes about 120 calls there. The agent makes them one after the other.
+
+An old website that is slow, or that counts requests and asks for a break, takes more calls, in the first look too. Each of them goes on where the one
+before it stopped, so the import comes to its end all the same. What the old website does not give in time is named at the end, with the reason, and
+does not keep the rest waiting.
 
 ## Move in the shell
 
@@ -98,11 +106,12 @@ folder of Windows out of an address like `/old`.
 
 | Option | What it is for |
 |---|---|
-| `--skip 8147,old-news` | Articles that stay behind, by number, slug or address. It counts for later runs too. A new list replaces the one before, so name again what you have left out already |
+| `--skip 8147,old-news` | Articles that stay behind, by number, slug or address. It counts for later runs too, and a further list adds to it. One that is here already stays here: the run names it, with the command that takes it away. It also says when no article there has that name |
+| `--bring old-news` | Articles that are to come after all, whether you have left them out or deleted them here. The run names them |
 | `--list /our-blog` | The address of the page with all articles, when it was not found |
 | `--keep-settings` | Leaves the time zone of your website, and whether its addresses end with `/`, as they are |
 | `--no-pictures` | Only the texts. A later run without it brings the pictures |
-| `--remove-dead-links` | Takes links out of the articles that lead to pages which are not here. Those to an article that could not come yet stay |
+| `--remove-dead-links` | Takes links out of the articles that lead to pages which are not here, and says which and from where. Those to an article that could not come yet stay, and so do those in an article that somebody has changed here |
 | `--user`, `--key` | For a website that lets nobody read, see below |
 
 Keelzen on Cloudflare Workers has no shell. Your agent does the move there, or a program that calls
@@ -161,7 +170,7 @@ foreach ( [
 	'categories' => 'id,slug,name,parent,description,link,yoast_head_json,aioseo_head_json',
 	'tags' => 'id,slug,name,description,link,yoast_head_json,aioseo_head_json',
 	'pages' => 'id,link,title,excerpt',
-	'posts' => 'id,slug,link,date,date_gmt,modified_gmt,title,content,excerpt,author,featured_media,categories,tags,yoast_head_json,aioseo_head_json',
+	'posts' => 'id,guid,slug,link,date,date_gmt,modified_gmt,title,content,excerpt,author,featured_media,categories,tags,yoast_head_json,aioseo_head_json',
 	'media' => 'id,source_url,alt_text',
 	'users' => 'id,name,link,description,avatar_urls',
 ] as $list => $fields ) {
@@ -191,26 +200,31 @@ The export file of WordPress (XML) holds the email addresses of your authors. Ke
 
 ## Look through the articles
 
-The import ends with a report: in a shell the command prints it last, and your agent gets it with the last answer. Each further run brings it again.
+The import ends with a report: in a shell the command prints it last, and your agent gets it with the last answer. Each further run brings it again,
+without what is done: pages that you have made, names of authors that you have written. Articles that somebody has changed here since stand apart.
 It names every article in which something could not come over, with the words that it stood behind. Open these articles under **Blog** in the admin and
 put something in its place: a form of this website, a link to the map, one good picture for a slider. A short line that announced it, like "Here is the
 map:", went too where nothing else stands below it. The report has its words, so that you can write it again. It also names a title that was too long and
-got shorter, and a date that no calendar has, and a picture of which the old website has only a small copy left ("bike-300x200.jpg in place of bike.jpg").
+got shorter, a date that no calendar has, an article whose old address belongs to another one, and a picture of which the old website has only a small copy
+left ("bike-300x200.jpg in place of bike.jpg").
 
 An old editor had no button for a caption, a list or a heading, so people used what there was. The import reads what they meant: a short line in the
 middle below a picture is its caption, and lines that begin with the same sign or with numbers are a list, but not what people say to each other. A
-short line is a heading when its letters are larger than those of the text, when it is bold with a number and the next numbers stand further down, or right above a film as its title.
-A guide with hardly any headings gets its steps as headings ("Step 1: …"), and with them its contents; the report names two steps with the same
-number. The title written once more above the text goes when it says nothing more, like a caption that only repeats the heading above it. Of a block
-of a page builder, like a counter or a price, the words come in their order, and the report names it, also a button that led nowhere and went. What is
-not certain stays as it was. Where the import guessed wrong, change that article: the button in the editor that makes a heading or a list also takes
-it off.
+short line is a heading when its letters are larger than those of the text, when it is bold with a number and the next numbers stand further down, or
+right above a film as its title. A guide with hardly any headings gets its steps as headings ("Step 1: …"), and with them its contents; the report
+names two steps with the same number. The title written once more above the text goes when it says nothing more, like a caption that only repeats the
+heading above it. Of a block of a page builder, like a counter or a price, the words come in their order, and the report names it, also a button that
+led nowhere and went. So it is with the box that a plugin put around some words, like `[tip]` or `[members_only]`: look whether everybody may read
+these. What is not certain stays as it was. Where the import guessed wrong, change that article: the button in the editor that makes a heading or a
+list also takes it off.
 
 Then look at some more, on a phone too: the longest article, one with a table, one with a video, one from a page builder. Articles link to pages of
-the old website that are not here yet; `validate` names them, and publishing waits until each of them is made, led on or taken out.
+the old website that are not here yet; `validate` names them, and publishing waits until each of them is made, led on, said to be gone or taken out.
 
 What you change is safe. When you run the import again, it leaves an article that somebody has changed here as it is, and names it. One that you have
-deleted does not come back. After an undo, or an older version from the history, the next run brings everything again.
+deleted does not come back until you name it with `--bring`. A redirect of the import that you delete does come back with the next run: lead its
+address elsewhere instead, or say that it is gone, and that stays. After an undo, or an older version from the history, the next run brings everything
+again. An article that has moved on the old website moves here too, and its former address leads to the new one.
 
 Nothing goes away here because it went there. When the old website takes an article offline, gives it a password or gives up a category, the report
 says so, with the command that does the same here.
@@ -235,16 +249,20 @@ An agent calls `import_check`. Keelzen reads all sitemaps of the old website and
 - **redirect**: it leads in one step to where that is now, or to where you have said
 - **gone**: you have said that nothing takes its place
 - **draft**: it is here, but only as a draft
+- **empty**: a category or a tag that no published article here has. Its page is there and shows nothing; the check has the commands that take it away
 - **not kept**: this server needs the address itself. The new one stands beside it, and there is nothing to do
 - **elsewhere**: it leads to something else than what stood there. Mostly a redirect of yours for a whole folder, like `/2019/*`, takes articles away that
   are here: take it out, and they are found by their names. Or an old page is not here, but a category or an article has its name: make the page, or say
   with a redirect where its visitors are to go, also when they are right there
-- **waits**: the short address, like `/?p=123`, of an article or a page that is not here. It goes wherever the address goes that this one had, so what you
-  say of that one counts for both
+- **waits**: the short address, like `/?p=123`, of an article or a page that is not here, and the further ones of such an article, like its name below a
+  date. They go wherever the address goes that it had, so what you say of that one counts for all of them
 - **MISSING**: a visitor would read "Page not found", or at a short address see the home page
 - **NOT READ**: a sitemap, or the list of the articles, did not answer, and nobody knows which addresses stand in it. Look at it in a browser,
   and run the check with `--fresh`. The list of a blog that you moved with an application password opens to nobody else: import the
   [export file](#when-the-old-website-lets-nobody-read) too, which names all articles, then run the check with `--fresh`
+
+Run it when the import has come to its end. Before that, the check says at which step the import has stopped and how it goes on, and gives no advice yet:
+most of what is missing is still to come.
 
 For missing ones it says how to answer them, a whole folder at once where that is possible. Lead an address to the page that helps the same visitor.
 When there is none, say that it is gone (`"code":410`). Do not lead all of them to the home page: search engines take that for a missing page. Short
@@ -256,7 +274,7 @@ The answer is about a running Keelzen. A static copy [does less of this](deploy-
 **Redirects that the old website has itself.** A plugin like Redirection, Yoast or Rank Math, or the file `.htaccess`, can lead further addresses on.
 The import keeps those that an article links to. No sitemap names the others, so the check cannot know them: export them there, copy all lines, also
 the first one with the names of the columns, and put them into **Redirects**, **Paste many**. A line that cannot be kept, like one for
-`/page.php?id=7`, says why. An agent takes them along with `redirects.set`, many in one `batch`.
+`/page.php?id=7`, says why. An agent takes them along with `redirects.set`, up to 1,000 at once.
 
 **Names that articles had before.** WordPress leads a link on that still has the former name of an article. Its API does not say these names; the
 export file does, and so does the file of [`old-blog.php`](#when-the-old-website-lets-nobody-read). When the check says that nobody knows them,
@@ -264,7 +282,9 @@ import one of these files too. The articles that are here stay as they are, only
 before it: a date, another category or nothing.
 
 **Articles that stayed behind.** Each had further addresses there: the short one, and its name below a date or alone. What you say of its address, that it is
-gone or where to go instead, counts for all of them, whether you say it before the import or after it. A name that an article here has stays with that one.
+gone or where to go instead, counts for all of them, whether you say it before the import or after it. It is the same with an article that you delete here,
+and with one that was written there after the import: of that one the check names the short address too, with the call that lets it go along. A name that an
+article here has stays with that one.
 
 **Addresses that this server needs itself.** At `/admin`, `/mcp` and `/healthz` it answers whatever you write, and below `/api/` it takes commands. An
 article or a category that stood there comes to another address, and the report of the import names both. Links to an old address below `/api/` go
@@ -275,14 +295,17 @@ so an article or a category called "media" stays where it was.
 
 - Pictures and files that no article here uses. Visitors read "Page not found" there. Upload those that people still open, like a price list, and lead the
   old address to the new file.
-- The short addresses of pictures, tags and authors, `/?attachment_id=12`, `/?tag=winter` and `/?author=1`, and the search of the old website, `/?s=bike`.
-  They show the home page. Change the links that are in your hands.
-- Whole articles in the feed: it carries the summary or the beginning of each, where WordPress may have sent the whole text. Whoever reads the feed at an old
-  address, `/feed/`, `/?feed=rss2` or `/wp-rss2.php`, gets to it. After the move their program shows the newest articles, up to twenty, once more as new,
-  because WordPress had marked them in its own way.
+- The short addresses of pictures, tags, authors and months, `/?attachment_id=12`, `/?tag=winter`, `/?author=1` and `/?m=201903`, and the search of
+  the old website, `/?s=bike`. They show the home page. Change the links that are in your hands.
+- The lists of a single year, month or day, like `/2019/03/`: they lead to the list of all articles.
+- Whole articles in the feed: it carries the summary or the beginning of each, where WordPress may have sent the whole text. Whoever reads the feed at
+  an old address, `/feed/`, `/?feed=rss2` or `/wp-rss2.php`, gets to it, and their program shows no old article as new: the feed begins with the ten
+  newest, as in WordPress when nobody has chosen another number, each with the mark that it had there, and grows to twenty with what you write. A blog
+  that an older version of Keelzen has brought gets these marks when you run the import once more, before you give the website its domain. Where it
+  stays under another domain than the old blog, those who read its feed already see up to ten articles once more after that run.
 - The feeds of a single category, tag or author, and that of the comments: `/category/guides/feed/` leads to the page of the category.
-- A category or a tag that had no article in WordPress either, often "Uncategorized". The report does not name it, and the check only when a sitemap
-  of the old website does. Visitors read "Page not found" at its address: lead it to your blog if links to it are out there.
+- A category or a tag that no article here has: often the "Uncategorized" of WordPress, or one whose only article you have left behind. It does not come,
+  so that nobody opens an empty page: its address leads to your blog, and the report names it. It comes with the first article that has it.
 
 The list of old addresses is kept. You can ask again after each change, and also when the old website is gone; if it was gone before the first check, that goes
 by what the import has read. `--fresh` reads the list once more.
@@ -326,11 +349,19 @@ everybody sees the old website again. Write nothing on both at the same time.
 | The old website has more tags, categories or pages than one call can read | Take its [export file](#when-the-old-website-lets-nobody-read), which is read piece by piece. When it does not have so many, a plugin there answers every further page of a list with something: switch it off for the time of the move |
 | The check leaves out `more addresses` | The old website names more than can be checked here (300,000 on your own server), and those that the import has read come first. No blog has so many: look for a plugin there that makes up sitemaps |
 | The address leads to another website | When the old website has that name now, send that one. When it belongs to somebody else, the old website is no longer there: take its export file. Your password was not sent there |
+| Keelzen answers there by now | Your domain leads here already. Send another address under which the old website still opens, or take its export file. What has come keeps its address, and the check still knows the old ones |
+| Its certificate has run out, or is for another name | Let it be repaired on the old website, or send the address with `http://` if the website opens like that |
+| The old website shows the same articles on each page of its list | Most often a cache there does not look at what stands behind the `?` of an address. Switch it off for the time of the move, and run the import again |
+| Not everything could be read there | The first call names what did not answer, with the reason. Run the import once more later: it brings what is still missing |
+| A firewall there looks at each visitor first | It shows a page of its own ("One moment, please") in place of yours, and only a browser gets past it. Let this server in there for the time of the move, and run the import again |
+| Another page stands at its address | The old website shows everybody the same page, like "Coming soon". The articles come all the same, without the titles and descriptions that they have for search engines. Open the website for the time of the move, and run the import again |
 | The address is in a private network | The old website runs on your own computer or in your own network, and Keelzen asks nobody there by itself. Start it with `KEELZEN_ALLOW_PRIVATE_FETCH=1` for the time of the move, and make the same call again |
-| The old website asks for a break, or does not answer | Nothing. The import waits and goes on. If it gives up, run it again later |
+| The old website asks for a break, or does not answer | Nothing. The import waits as long as the old website says, from 15 seconds to five minutes, half a minute when it does not say, and a minute when nobody answers. Then it goes on |
+| The old website refuses so many requests at the moment | Run the same command once more later, in some minutes or tomorrow. The import has stopped, because the old website refused the same request three times, with a break after the first and the second, or because ten breaks in a row brought nothing. What has come is kept, and it needs no key and no export file |
 | The old website is written in another language | Make a website with that main language, or change this one: the message has the calls |
 | "Changed here and on the old website" | Somebody has edited the article in both places, and the text here stays. To take the other one, an agent sends its address in `"replace"` |
-| Files did not come | Run the import again: each run asks once more for all of them. `HTTP 403`, or a page in place of a file, means that a firewall, or a guard against pictures on other websites, keeps them back: let this server in there for the time of the move. What still answers with `HTTP 404` is missing on the old website too: put another picture in, or leave it |
-| An article is refused, and stands under `MISSING` at the end | The line says why: another page has its address, only visitors with a password can read it, or its text is too odd to be read. All others came. Copy it by hand, or leave it out with `--skip`, together with those that you have left out before |
+| Files did not come | Run the import again: each run asks once more for all of them. `HTTP 403`, or a page in place of a file, means that a firewall, or a guard against pictures on other websites, keeps them back: let this server in there for the time of the move. What is `gone on the old website too` (`HTTP 404`) comes no more: put another picture in where it stood, or leave it |
+| An article is refused, and stands under `MISSING` at the end | The line says why: another page has its address, only visitors with a password can read it, or its text is too odd to be read. All others came. Copy it by hand, or leave it out with `--skip` |
 | The file is cut off | Write it once more. When the old server stops in the middle again, let WP-CLI write it, as [above](#when-the-old-website-lets-nobody-read), or export the articles of one year after the other (**Tools**, **Export**, **Posts**) and name all files together |
+| Articles name another website as the one where their original stands | Their pages tell search engines so (`canonical`), and those show that website in their place. That is right for a text that you have taken from there. When it is an old name of your own website, take it away: the line has the command for the first one |
 | `AUTHORS WITHOUT A NAME` | The old website does not say what its authors are called. Each has an entry here all the same, with the name of the old website. Write their names under **Blog**, **Authors**, or let the import read them there, for example with an application password, and run it again |

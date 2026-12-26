@@ -83,6 +83,9 @@ describe('a site that was never published', () => {
     // What the shell refuses is said in words, not with the lines of the source.
     const copy = await cli('export', '--site', 'demo', '--out', path.join(data, 'copy'));
     expect([copy.status, copy.out]).toEqual([1, expect.stringMatching(/nothing published yet\. Publish first [^\n]*\n$/)]);
+    expect(JSON.parse(init.stdout).warnings).toBeUndefined();
+    const second = await cli('init', '--site', 'second', '--name', 'Lily Studio', '--domain', 'lily.example');
+    expect(JSON.parse(second.stdout).warnings).toEqual([expect.stringContaining('"demo" has none yet, "second" under lily.example.')]);
     fs.rmSync(data, { recursive: true, force: true });
   });
 });

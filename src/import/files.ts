@@ -6,7 +6,7 @@ import type { Blob } from '../core/ports.js';
 import { decodeHtml } from './entities.js';
 import { besideIn, numberFor, thingIn } from './fields.js';
 import { hostOf, pathOn } from './visits.js';
-import { articleOf, crowdedDays, headFrom, idOf, inUse, nameOfPost, parentsFrom, personOf, raw, slashOf, slugOf, termsOf, thinOf, zoneOf, PARTS_OF_WP, PORTION, type OldArticle, type OldBlog, type OldFile, type Person, type Source, type Thin, type WpLists, type WpPost, type WpTerm } from './wordpress.js';
+import { articleOf, crowdedDays, headFrom, idOf, inUse, nameOfPost, parentsFrom, personOf, raw, slashOf, slugOf, termsOf, thinOf, zoneOf, IN_FEED, PARTS_OF_WP, PORTION, type OldArticle, type OldBlog, type OldFile, type Person, type Source, type Thin, type WpLists, type WpPost, type WpTerm } from './wordpress.js';
 import { Wxr } from './wxr.js';
 
 const MB = 1024 * 1024, PIECE = MB;
@@ -62,7 +62,7 @@ async function* inPieces(file: AsyncIterable<Uint8Array>, most: number): AsyncGe
 
 /** What is read of each thing. The rest goes no further than this: the fields of plugins, what a shop knows of somebody. */
 const TERM = ['id', 'slug', 'name', 'parent', 'description', 'link', 'count', 'yoast_head_json', 'aioseo_head_json', 'head'], READ: Record<'posts' | 'pages' | 'categories' | 'tags' | 'users' | 'media', string[]> = {
-  posts: ['id', 'slug', 'link', 'status', 'date', 'date_gmt', 'modified_gmt', 'title', 'content', 'excerpt', 'author', 'featured_media', 'categories', 'tags', 'yoast_head_json', 'aioseo_head_json', 'head', 'old_slugs', 'built_by'],
+  posts: ['id', 'guid', 'slug', 'link', 'status', 'date', 'date_gmt', 'modified_gmt', 'title', 'content', 'excerpt', 'author', 'featured_media', 'categories', 'tags', 'yoast_head_json', 'aioseo_head_json', 'head', 'old_slugs', 'built_by'],
   pages: ['id', 'link', 'status', 'title', 'content', 'excerpt'], categories: TERM, tags: TERM, users: ['id', 'name', 'first_name', 'last_name', 'link', 'description', 'avatar_urls'], media: ['id', 'source_url', 'alt_text'],
 };
 /** A list that somebody saved from the REST API or from `wp term list`, or several lists with their names. */
@@ -152,7 +152,7 @@ const pieceAt = (at: string, n: number) => `${at}${String(n).padStart(5, '0')}.j
 /** Reads the files of one website (the articles can be in one, the pages in another) and keeps the articles in pieces of ten. */
 export async function keepFiles(blob: Blob, site: string, files: AsyncIterable<Uint8Array>[], room: Room): Promise<OldBlog> {
   const all = { index: {} as NonNullable<WpLists['index']>, categories: [], tags: [], users: [], media: [], blocks: {}, other: {} } as Required<Omit<WpLists, 'posts' | 'pages' | 'comments' | 'end'>>;
-  const had = new Map<number, string>(), waiting: WpPost[] = [], pages: OldBlog['pages'] = [], places: { path?: string; categories: string[]; date?: string; changed?: string }[] = [], writers = new Map<number, string>(), links: string[] = [], thin: Thin[] = [], used = { categories: new Set<number | string>(), tags: new Set<number | string>() };
+  const had = new Map<number, string>(), waiting: WpPost[] = [], pages: OldBlog['pages'] = [], places: { id: number; path?: string; categories: string[]; date?: string; changed?: string }[] = [], writers = new Map<number, string>(), links: string[] = [], thin: Thin[] = [], used = { categories: new Set<number | string>(), tags: new Set<number | string>() };
   const reading = Date.now().toString(36), seen = new Set<string>();
   let comments = 0, pieces = 0, at = '', home = '', heads = false, named = false, weight = 0;
   const homeOf = (x: string | undefined) => (/^https?:\/\/./.test(x ?? '') ? x!.replace(/[?#].*$/, '').replace(/(?<!\/)\/+$/, '') : '');
@@ -194,8 +194,8 @@ export async function keepFiles(blob: Blob, site: string, files: AsyncIterable<U
     while (waiting.length >= least && waiting.length) {
       const ten = waiting.splice(0, PORTION);
       for (const p of ten) {
-        const article = articleOf(p, { home, name: '', categories: [], tags: [], blocks: all.blocks }), { path, categories, date, changed, address, head } = article;
-        places.push({ path, categories, date, changed });
+        const article = articleOf(p, { home, name: '', categories: [], tags: [], blocks: all.blocks }), { id, path, categories, date, changed, address, head } = article;
+        places.push({ id, path, categories, date, changed });
         thin.push(...[thinOf(article) ?? []].flat());
         if (p.link) links.push(p.link);
         heads ||= !!head;
@@ -231,8 +231,8 @@ export async function keepFiles(blob: Blob, site: string, files: AsyncIterable<U
   return {
     home, name: decodeHtml(index.name ?? ''), about: decodeHtml(index.description ?? ''), ...(index.language ? { language: index.language } : {}), ...(zone ? { zone } : {}),
     articles: places.length, pictures: Object.keys(media).length, ...(comments ? { comments } : {}), ...(thin.length ? { thin } : {}), crowded: crowdedDays(places), ...(odd ? { odd } : {}), ...((index.articles ?? 0) > places.length ? { counted: index.articles } : {}), other: all.other, blocks: all.blocks, slash: slashOf(links), heads, ...(named ? {} : { formerNames: false }), reading,
-    categories: inUse(parentsFrom(termsOf(all.categories, home), places), used.categories), tags: inUse(termsOf(all.tags, home), used.tags), people: [...people.values()],
-    pages, ...(index.page_for_posts ? { listPage: index.page_for_posts } : {}), ...(index.posts_per_page ? { perPage: index.posts_per_page } : {}), newest: dated.flatMap((p) => p.path ?? []).slice(0, 100),
+    ...inUse(parentsFrom(termsOf(all.categories, home), places), used.categories), tags: inUse(termsOf(all.tags, home), used.tags).categories, people: [...people.values()],
+    pages, ...(index.page_for_posts ? { listPage: index.page_for_posts } : {}), ...(index.posts_per_page ? { perPage: index.posts_per_page } : {}), newest: dated.flatMap((p) => p.path ?? []).slice(0, 100), inFeed: dated.slice(0, IN_FEED).map((p) => p.id),
   };
 }
 

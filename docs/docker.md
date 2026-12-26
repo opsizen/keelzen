@@ -54,8 +54,9 @@ Put a reverse proxy with HTTPS (Caddy, nginx or the one of your host) in front o
 `X-Forwarded-Proto`. An nginx refuses every request above 1 MB, and with it most photos, until `client_max_body_size 25m;` stands in its
 `server` block. Start the container with `-p 127.0.0.1:8080:8080`, so that only the proxy on the same machine reaches it. Then add your domain
 in the admin: **Settings**, **Address of the website**. Let `www.example.com` lead to the proxy too, and tick **Send visitors of
-www.example.com to example.com**. When this Keelzen has several websites, add `www.example.com` as well. Nobody is sent on from `localhost`, an
-IP address or a name that ends in `.localhost`, `.local` or `.test`: there you can always look at the website by itself.
+www.example.com to example.com**. When this Keelzen has [several websites](../README.md#several-websites), add `www.example.com` as well. Nobody
+is sent on from `localhost`, an IP address or a name that ends in `.localhost`, `.local` or `.test`: there you can always look at the website by
+itself, beside others once you have added that name to it.
 
 If your website was online before under `www.example.com`, keep that one as the **Main address** and send the visitors of `example.com` there.
 Browsers remember where the old website led them: turned round, such visitors would go in a circle and see no page.

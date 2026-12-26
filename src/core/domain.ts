@@ -1,5 +1,8 @@
 // Which of its domains is the address of a website, and which links lead to itself. The admin goes by the same rules, so this file brings nothing else along.
 
+/** A name of one's own computer, or an IP address: there somebody can look at a website, but nobody is ever to be led there. */
+export const noDomain = (host: string): boolean => host === 'localhost' || host.endsWith('.localhost') || /^[\d.]+$/.test(host);
+
 /** settings.primaryDomain when it is one of `domains`, which only an admin sets, else the first of them, as Instance.sites has them; undefined without any. */
 export const mainDomain = (domains: string[], settings?: { primaryDomain?: unknown }): string | undefined => domains.find((d) => d === settings?.primaryDomain) ?? domains[0];
 

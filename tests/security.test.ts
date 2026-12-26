@@ -1,4 +1,6 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
 import http from 'node:http';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { dangerousUrl, vectorsInDocument, vectorsInFragment } from '../src/core/html/safe.js';
@@ -209,6 +211,26 @@ describe('SSRF', () => {
     try {
       await new NodeFetcher({ allowPrivate: true }).safeFetch(`${at(0)}x`, { headers: { authorization: 'Basic eA==' } });
       expect(got).toEqual(['Basic eA==', 'Basic eA==', undefined]);
+    } finally { servers.forEach((s) => s.close()); }
+  });
+
+  it('names what is wrong with a certificate, and nothing else of a connection that fails', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }), hex = (x: string) => Buffer.from(x, 'hex');
+    const der = (tag: number, ...parts: Buffer[]) => { const b = Buffer.concat(parts), n = b.length; return Buffer.concat([Buffer.from(n < 128 ? [tag, n] : [tag, 0x82, n >> 8, n & 255]), b]); };
+    /** A certificate that somebody has signed himself, until some year. */
+    const signed = (until: string) => {
+      const how = der(0x30, hex('06082a8648ce3d040302')), name = der(0x30, der(0x31, der(0x30, hex('0603550403'), der(0x0c, Buffer.from('old.example'))))), day = (x: string) => der(0x17, Buffer.from(`${x}0101000000Z`));
+      const says = der(0x30, der(0xa0, hex('020102')), hex('020101'), how, name, der(0x30, day('20'), day(until)), name, publicKey.export({ type: 'spki', format: 'der' }));
+      return `-----BEGIN CERTIFICATE-----\n${der(0x30, says, how, der(0x03, hex('00'), sign('sha256', says, privateKey))).toString('base64')}\n-----END CERTIFICATE-----`;
+    };
+    const servers = [...['49', '21'].map((until) => https.createServer({ key: privateKey.export({ type: 'pkcs8', format: 'pem' }), cert: signed(until) }, (_, res) => res.end('hello'))), http.createServer((_, res) => res.end('hello'))];
+    await Promise.all(servers.map((s) => new Promise<void>((done) => s.listen(0, '127.0.0.1', done))));
+    try {
+      const said = await Promise.all([...servers.map((s) => (s.address() as AddressInfo).port), 9].map((port) => new NodeFetcher({ allowPrivate: true }).safeFetch(`https://127.0.0.1:${port}/`).catch((e) => [e.message, e.data])));
+      expect(said).toEqual([
+        ['Could not fetch the URL (its certificate is signed by nobody who is known).', { why: 'its certificate is signed by nobody who is known' }], ['Could not fetch the URL (its certificate has run out).', { why: 'its certificate has run out' }],
+        ...[1, 2].map(() => ['Could not fetch the URL (could not connect or timed out).', undefined]),
+      ]);
     } finally { servers.forEach((s) => s.close()); }
   });
 

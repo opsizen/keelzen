@@ -5,6 +5,7 @@ import { makeEnv, type Env } from './helpers.js';
 import { PNG, articles, moveIn, oldBlog, open, start, type OldBlogSim } from './wordpress-sim.js';
 import { fail } from '../src/core/errors.js';
 import { forbiddenUrl, withoutPasswords } from '../src/core/net.js';
+import { Site } from '../src/core/site.js';
 import { fileSource, keepFiles } from '../src/import/files.js';
 import { sumOf } from '../src/import/memory.js';
 
@@ -54,10 +55,15 @@ describe('import.wordpress in trouble', () => {
     expect(r.report).toMatchObject({ articles: { there: 26, here: 24, notHere: 2 }, notHere: [{ path: '/stories/secret' }, { path: '/guides/everything', title: 'All our guides', why: expect.stringContaining('did not come') }] });
     well();
     expect((await moveIn(e, { url: at })).report).toMatchObject({ articles: { there: 26, here: 25, notHere: 1 }, notHere: [{ path: '/stories/secret' }] });
+    // One that the old website only refuses for the moment is nothing to copy by hand.
+    const { e: other, old: busy, at: there } = await start(), calm = instead(busy, (u) => (/^(?:10\/1|1\/7)$/.test(listOf(u) ?? '') && u.search.includes('content') ? { status: 429 } : undefined));
+    expect((await moveIn(other, { url: there })).report.notHere).toMatchObject([{ path: '/stories/secret' }, { path: '/guides/everything', why: 'The old website did not give its text (HTTP 429).', fix: 'Later make import.wordpress once more from the step "articles". Else leave it out: "skip":[108] in the next call.' }]);
+    calm();
+    expect((await moveIn(other, { url: there })).report.articles).toMatchObject({ here: 25, notHere: 1 });
   });
 
   it('names a list that did not come whole, and does not begin without the categories or the tags', async () => {
-    const { e, old, at } = await start(), look = () => e.run('import.wordpress', { source: { url: at } }), list = (u: URL) => u.pathname.replace('/wp-json/wp/v2/', ''), page = { status: 200, body: '<h1>Checking your browser</h1>' };
+    const { e, old, at } = await start(), look = () => e.run('import.wordpress', { source: { url: at } }), list = (u: URL) => (u.searchParams.get('rest_route') ?? u.pathname.replace('/wp-json', '')).replace('/wp/v2/', ''), page = { status: 200, body: '<h1>Checking your browser</h1>' };
     for (let i = 1; i <= 120; i++) old.pages.push({ id: 3000 + i, path: `/info/p-${i}/`, title: `P ${i}`, html: '<p>Words.</p>' });
     for (const [answer, why] of [[{ status: 500 }, 'pages (HTTP 500)'], [{ status: 200, body: '[{"id":1,"li' }, 'pages (a broken answer)']] as const) {
       const well = instead(old, (u) => (list(u) === 'pages' && u.searchParams.get('page') === '2' ? answer : undefined)), { data } = await look();
@@ -69,8 +75,33 @@ describe('import.wordpress in trouble', () => {
     expect(data.before.join()).not.toContain('could be read');
     for (const kind of ['categories', 'tags']) {
       const well = instead(old, (u) => (list(u) === kind ? page : undefined));
-      expect(await look(), kind).toMatchObject({ ok: false, error: { code: 'import_closed' } });
+      expect(await look(), kind).toMatchObject({ ok: false, error: { code: 'import_closed', message: expect.stringContaining('(a page in place of data)') } });
       well();
+    }
+    // Where only one of its two ways is closed the other one does.
+    instead(old, (u) => (u.pathname.startsWith('/wp-json/') ? page : undefined));
+    expect((await look()).data.found).toMatchObject({ articles: 26, tags: 2 });
+  });
+
+  it('goes on with a look where the old website has refused it, with the key that it had, and tells an error of its server from a closed one', async () => {
+    const { e, old, at } = await start({ closed: true }), look = (more: object = {}) => e.run('import.wordpress', { source: { url: at, ...more } }), tags = (u: URL) => u.pathname === '/wp-json/wp/v2/tags';
+    let status = 429;
+    const well = instead(old, (u) => (tags(u) ? { status } : undefined)), said = async (more?: object) => { for (let i = 0; i < 9; i++) { const r: any = await e.run('import.wordpress', { source: { url: at, ...more }, skip: [104] }); if (!r.ok) return r.error; expect(r.data).toMatchObject({ finished: false, wait: 30 }); } };
+    expect(await said({ user: 'mia', key: 'let me in' })).toMatchObject({ code: 'fetch_failed', message: `${at} refuses so many requests at the moment (HTTP 429).`, fix: `Make this call once more later, in some minutes or tomorrow: import.wordpress {"source":{"url":"${at}"},"skip":[104]}. It goes on where it stopped, and what has come is kept.` });
+    old.asked.length = 0;
+    // Only what was refused is asked for, and nobody has to send the key again.
+    expect(await look()).toMatchObject({ ok: true, data: { finished: false } });
+    expect(old.asked.map((x) => x.url.split('?')[0])).toEqual(['/wp-json/wp/v2/tags']);
+    well();
+    expect(await look()).toMatchObject({ ok: true, data: { found: { articles: 26, tags: 2 } } });
+    expect(new Set(old.asked.slice(1).flatMap((x) => (x.url.startsWith('/wp-json/') ? [x.user] : [])))).toEqual(new Set(['mia:let me in']));
+    for (const [n, words, file] of [[500, 'answers with an error at the moment (HTTP 500).', true], [503, 'is busy, or closed for repairs, at the moment (HTTP 503).', false]] as const) {
+      const { e: other, old: also, at: there } = await start();
+      status = n;
+      instead(also, (u) => (tags(u) ? { status } : undefined));
+      let r: any;
+      do r = await other.run('import.wordpress', { source: { url: there } }); while (r.ok);
+      expect([r.error.code, r.error.message, r.error.fix.includes('export file')]).toEqual(['fetch_failed', `${there} ${words}`, file]);
     }
   });
 
@@ -208,6 +239,33 @@ describe('import.wordpress in trouble', () => {
     expect(body('/stories/ride-1')).toBe('<p>We "walked".</p>');
   });
 
+  it('gives a picture that came without its description the one of the old library later, and not again when somebody takes it away here', async () => {
+    const { e, old, at } = await start(), alt = () => e.platform.site('demo')!.media('2024/02/oil.png')!.alt, well = instead(old, (u) => (u.pathname.endsWith('/wp/v2/media') ? { status: 500 } : undefined));
+    await moveIn(e, { url: at });
+    expect(alt()).toBeUndefined();
+    well();
+    await moveIn(e, { url: at });
+    expect(alt()).toBe('Oil');
+    await e.ok('media.update', { path: '2024/02/oil.png', alt: '' });
+    const chain = old.posts.find((p) => p.id === 101)!;
+    Object.assign(chain, { changed: '2024-07-01T08:30:00', html: `${chain.html}<p>And wipe it.</p>` });
+    await moveIn(e, { url: at });
+    expect(articles(e).get('/guides/repairs/chain')!.fields.body).toContain('And wipe it.');
+    expect(alt()).toBeUndefined();
+  });
+
+  it('leaves the description of a picture empty that somebody has emptied here, also after an import of before', async () => {
+    const { e, old, at } = await start(), site = e.platform.site('demo')!, chain = old.posts.find((p) => p.id === 101)!, alts = () => ['chain.jpg', 'oil.png'].map((x) => site.media(`2024/02/${x}`)!.alt);
+    await moveIn(e, { url: at });
+    expect(alts()).toEqual(['A chain', 'Oil']);
+    // As 1.0.6 has remembered it, which kept nothing of the words of a file.
+    for (const [address, x] of new Map(site.metaBelow(`import:${new URL(at).host}:file:`))) { const { said: _, ...was } = JSON.parse(x); site.setMeta(`import:${new URL(at).host}:file:${address}`, JSON.stringify(was)); }
+    for (const x of ['chain.jpg', 'oil.png']) await e.ok('media.update', { path: `2024/02/${x}`, alt: '' });
+    Object.assign(chain, { changed: '2024-07-01T08:30:00', html: `${chain.html}<p>And wipe it.</p>` });
+    expect((await moveIn(e, { url: at })).articles).toMatchObject({ updated: 1 });
+    expect(alts()).toEqual([undefined, undefined]);
+  });
+
   it('replaces an article with its pictures, also when they were refused in the same run', async () => {
     const { e, old, at } = await start(), well = instead(old, (u) => (u.pathname.includes('/uploads/') ? { status: 403 } : undefined));
     await moveIn(e, { url: at });
@@ -259,7 +317,8 @@ describe('import.wordpress in trouble', () => {
     expect(r.report).toMatchObject({ articles: { here: 25 }, pictures: { stored: 62 } });
     expect(calls).toBeLessThan(20);
     expect(waits).toEqual(['busy.example asks for a break. Make the next call in 20 seconds.', 'busy.example asks for a break. Make the next call in 20 seconds.']);
-    expect(asked.filter((x) => x === 'busy.example')).toHaveLength(3);
+    // Three times for the first file, and once for each of three more.
+    expect(asked.filter((x) => x === 'busy.example')).toHaveLength(6);
     expect(asked.filter((x) => x === 'tar.example').length).toBeLessThan(10);
     expect(r.report.toFinish.find((x: any) => x.path === '/stories/ride-19').missing).toEqual([['https://busy.example/219.png', 'was not asked for, because its server gave HTTP 503 each time', 'We rode 190 kilometres.']]);
   });
@@ -353,10 +412,29 @@ describe('import.wordpress in trouble', () => {
     const wrote = names();
     for (const p of old.posts.filter((x) => articles(e).has(decodeURI(x.path.slice(0, -1))))) expect([p.path, wrote[decodeURI(p.path.slice(0, -1))]]).toEqual([p.path, p.path.includes(own.slug) ? 'Slow Rides' : p.author === 1 ? 'Mia Holt' : 'Jon Berg']);
     expect(site.entry(own.id)).toMatchObject({ title: 'My own title' });
-    // Closed once more: what is known stays.
+    // Closed once more: what is known stays, and nobody is asked for names that are here.
     instead(old, (u) => (u.pathname === '/wp-json/wp/v2/users' ? { status: 403 } : undefined));
-    await moveIn(e, { url: at });
+    expect((await moveIn(e, { url: at })).look.before.join()).not.toContain('what its authors are called');
     expect(names()).toEqual(wrote);
+  });
+
+  it('takes the words about an author from the data that a page has for search engines, and names those whose words nobody could read', async () => {
+    const { e, old, at } = await start(), { answer } = old, site = e.platform.site('demo')!, words = () => Object.fromEntries(site.entries('author').map((x) => [x.title, x.fields.summary ?? ''])), note = (r: any) => r.report.notes?.find((x: string) => x.includes('authors could not be read'));
+    const says = (data: string) => { old.answer = (url, authorization) => { const x = answer(url, authorization); return { ...x, body: typeof x.body === 'string' ? x.body.replace('</head>', `${data}</head>`) : x.body }; }; }, person = (name: string, slug?: string, description?: string) => ({ '@type': 'Person', '@id': `${at}/#/schema/person/${name.length}`, name, ...(slug ? { url: `${at}/author/${slug}/` } : {}), ...(description ? { description } : {}) });
+    // Nobody says anything: not the list of the users, which is closed, and no page.
+    const first = await moveIn(e, { url: at });
+    expect(note(first)).toBe('Whether the old website has some words about its authors could not be read: Mia Holt, Jon Berg. If it shows them below their articles, write them here under Blog, Authors, "Short bio".');
+    // Somebody writes them for one. Then the pages say those of both, and what stands here stays.
+    await e.ok('entries.update', { id: site.entries('author').find((x) => x.title === 'Jon Berg')!.id, fields: { summary: 'Mine.' } });
+    expect(note(await moveIn(e, { url: at }))).toContain('could not be read: Mia Holt. If');
+    says(`<script type="application/ld+json">{"broken</script>\n<SCRIPT data-x='1' type='application/ld+json'>${JSON.stringify([{ '@context': 'https://schema.org', '@type': 'BlogPosting', author: person('MIA HOLT', undefined, 'Mia rides &amp; writes.\nSlowly.') }, person('Somebody', 'jon', 'Jon mends.')])}</SCRIPT>`);
+    expect(note(await moveIn(e, { url: at }))).toBeUndefined();
+    expect(words()).toEqual({ 'Mia Holt': 'Mia rides & writes. Slowly.', 'Jon Berg': 'Mine.' });
+    // The data of Yoast has all the words that there are, so of somebody without any nothing is missing.
+    const { e: other, at: there, old: one } = await start(), plain = one.answer;
+    one.answer = (url, authorization) => { const x = plain(url, authorization); return { ...x, body: typeof x.body === 'string' ? x.body.replace('</head>', `<script type="application/ld+json" class="yoast-schema-graph">${JSON.stringify({ '@graph': [{ '@type': ['Person', 'Organization'], name: 'Mia Holt', description: 'Mia rides.' }, { '@type': 'Person', name: 'Jon Berg' }] })}</script></head>`) : x.body }; };
+    expect(note(await moveIn(other, { url: there }))).toBeUndefined();
+    expect(other.platform.site('demo')!.entries('author').map((x) => [x.title, x.fields.summary ?? '']).sort()).toEqual([['Jon Berg', ''], ['Mia Holt', 'Mia rides.']]);
   });
 
   it('leaves out an article that nobody can read, by its name and with the reason, and brings the others', async () => {
@@ -391,7 +469,7 @@ describe('import.wordpress in trouble', () => {
     const { e, old, at } = await start(), source = { url: at }, tires = old.posts.find((p) => p.id === 102)!, { html } = tires, text = () => (articles(e).get('/guides/repairs/chain')!.fields.body as string).split('</figure>')[1];
     tires.html = '<div>'.repeat(600);
     await moveIn(e, source);
-    expect(await e.ok('import.wordpress', { source, step: 'links', remove: true })).toMatchObject({ takenOut: 1, toBuild: [{ path: '/guides/tires', waits: true }, { path: '/about' }, { path: '/guides/tyres', waits: true }] });
+    expect(await e.ok('import.wordpress', { source, step: 'links', remove: true })).toMatchObject({ takenOut: 1, toBuild: [{ path: '/guides/tires', waits: true }, { path: '/guides/tyres', waits: true }], removed: [{ path: '/about' }] });
     expect(text()).toContain('See <a href="/guides/tires#pressure">the tires</a>, <a href="/stories/lamp">the lamp</a>, who we are, <a href="/guides/tyres">an old guide</a>, an old offer');
     tires.html = html;
     await moveIn(e, source);
@@ -399,7 +477,127 @@ describe('import.wordpress in trouble', () => {
     // Whoever leaves it out does without it.
     await moveIn(e, source, { skip: [103] });
     await e.ok('entries.delete', { id: articles(e).get('/stories/lamp')!.id });
-    expect(await e.ok('import.wordpress', { source, step: 'links', remove: true })).toMatchObject({ takenOut: 1, toBuild: [{ path: '/stories/lamp' }] });
+    expect(await e.ok('import.wordpress', { source, step: 'links', remove: true })).toMatchObject({ takenOut: 1, toBuild: [], removed: [{ path: '/stories/lamp' }] });
+  });
+
+  it('says that a publish waits for the links for which it does, and names the others apart', async () => {
+    const { e, old, at } = await start(), source = { url: at }, step = async (more: object = {}) => e.ok('import.wordpress', { source, step: 'links', ...more }), paths = (x: any[] = []) => x.map((l) => l.path).sort();
+    const broken = async () => { const r = await e.ok('validate'), of = (list: any[], code: string) => [...new Set(list.flatMap((x) => (x.code === code ? [x.data.to.split('#')[0]] : [])))].sort(); return { errors: of(r.errors, 'broken_link'), warnings: of(r.warnings, 'broken_link'), gone: of(r.warnings, 'link_gone') }; };
+    old.posts.find((p) => p.id === 203)!.html = `<p>See <a href="${at}/stories/ride-1/">one</a>, <a href="${at}/?p=202">two</a> and <a href="${at}/about/">us</a>.</p>`;
+    await moveIn(e, source, { skip: [201, 202] });
+    // The short address of an article that was left out leads to the one that it had, and nothing is there.
+    const first = await step();
+    expect([paths(first.toBuild), paths(first.deadLinks)]).toEqual([['/about', '/stories/ride-1'], ['/?p=202']]);
+    expect(await broken()).toEqual({ errors: ['/about', '/stories/ride-1'], warnings: ['/?p=202'], gone: [] });
+    expect(first.hint).toMatch(/until then publish waits for them\. deadLinks lead to what is said to be gone here, .*publish does not wait/);
+    await e.ok('redirects.set', { redirects: ['/stories/ride-1', '/about'].map((from) => ({ from, code: 410 })) });
+    const then = await step();
+    expect([then.toBuild, paths(then.deadLinks)]).toEqual([[], ['/?p=202', '/about', '/stories/ride-1']]);
+    expect(then.hint).not.toContain('toBuild');
+    expect(await broken()).toEqual({ errors: [], warnings: ['/?p=202'], gone: ['/about', '/stories/ride-1'] });
+    // Also while the old website does not say what is there.
+    const silent = instead(old, (u) => (/^\/(?:wp-|$)/.test(u.pathname) && !u.search.startsWith('?p=') ? undefined : { status: 500 })), site = e.platform.site('demo')!;
+    site.db.run('DELETE FROM meta WHERE key LIKE ?', `import:${new URL(at).host}:link:%`);
+    const quiet = await step();
+    expect([quiet.toBuild, paths(quiet.notReached), paths(quiet.deadLinks)]).toEqual([[], ['/?p=202'], ['/about', '/stories/ride-1']]);
+    silent();
+    expect(paths((await step({ remove: true })).removed)).toEqual(['/?p=202', '/about', '/stories/ride-1']);
+    expect(await broken()).toEqual({ errors: [], warnings: [], gone: [] });
+  });
+
+  it('names a link as taken out only with the articles that have lost it', async () => {
+    const { e, old, at } = await start(), source = { url: at }, text = (path: string) => articles(e).get(path)!.fields.body as string, link = `<p>See <a href="${at}/about/">us</a> and <a href="${at}/team/">them</a>.</p>`;
+    old.pages.push({ id: 4, path: '/team/', title: 'Team', html: '<p>Two.</p>' });
+    old.posts.find((p) => p.id === 201)!.html = link;
+    old.posts.find((p) => p.id === 202)!.html = `<p>See <a href="${at}/about/">us</a>.</p>`;
+    await moveIn(e, source);
+    const { id } = articles(e).get('/stories/ride-1')!;
+    await e.ok('entries.update', { id, title: 'My ride' });
+    const r = await e.ok('import.wordpress', { source, step: 'links', remove: true });
+    expect(r.removed).toEqual([{ path: '/about', articles: 2, in: ['/guides/repairs/chain', '/stories/ride-2'] }]);
+    expect(r).toMatchObject({ takenOut: 2, changedHere: [{ entry: id, title: 'My ride', links: ['/about', '/team'] }] });
+    expect([text('/stories/ride-1'), text('/stories/ride-2')]).toEqual(['<p>See <a href="/about">us</a> and <a href="/team">them</a>.</p>', '<p>See us.</p>']);
+  });
+
+  it('keeps the links to an article that no list has shown, because another one went away meanwhile', async () => {
+    const { e, old, at } = await start(), text = () => articles(e).get('/stories/ride-9')!.fields.body as string, link = '<a href="/stories/ride-14">ride 14</a>';
+    old.posts.find((p) => p.id === 209)!.html = `<p>See <a href="${at}/stories/ride-14/">ride 14</a>, <a href="${at}/about/">us</a> and <a href="${at}/gone/">more</a>.</p>`;
+    allow(e, 40);
+    let first = true;
+    const r = await moveIn(e, { url: at }, {}, {}, (x) => { if (x.step === 'articles' && first) { first = false; old.posts.splice(old.posts.findIndex((p) => p.id === 201), 1); } });
+    expect(r.report.notHere).toMatchObject([{ path: '/stories/secret' }, { path: '/stories/ride-14' }]);
+    const links = await e.ok('import.wordpress', { source: { url: at }, step: 'links', remove: true });
+    expect(links.toBuild).toMatchObject([{ path: '/stories/ride-14', waits: true }]);
+    expect(links.removed).toEqual([{ path: '/about', articles: 2, in: ['/guides/repairs/chain', '/stories/ride-9'] }]);
+    expect(text()).toBe(`<p>See ${link}, us and more.</p>`);
+    // What the report needs too is asked for once.
+    old.asked.length = 0;
+    const again = await moveIn(e, { url: at });
+    const names = old.asked.map((x) => x.url).filter((x) => /orderby=id.*title.*per_page=100/.test(x));
+    expect(names.length && names).toEqual([...new Set(names)]);
+    expect([again.report.articles.here, text()]).toEqual([24, `<p>See ${link}, us and more.</p>`]);
+  });
+
+  it('takes a link out only where the old website has nothing at its address, and says of which article', async () => {
+    const { e, old, at } = await start(), html = `<p>Read <a href="${at}/?p=999">what nobody has</a>.</p>`;
+    // The short address of nothing is no home page.
+    old.posts.push({ id: 300, path: '/stories/short/', title: 'Short', author: 1, categories: ['stories'], html });
+    const none = instead(old, (u) => (u.searchParams.get('p') === '999' ? { status: 404 } : undefined));
+    expect((await moveIn(e, { url: at })).links).toMatchObject({ takenOut: 2, toBuild: [{ path: '/about' }], removed: [{ path: '/gone', status: 404, articles: 1, in: ['/guides/repairs/chain'] }, { path: '/?p=999', in: ['/stories/short'] }] });
+    old.posts.pop();
+    none();
+    // A copy that finds none of its own pages either.
+    const seen = async (page: Answer | undefined, source: object = { url: at }) => {
+      const { e: other } = await start(), end = page ? instead(old, (u) => (/^\/(?:wp-|$)/.test(u.pathname) ? undefined : page)) : () => {};
+      const { links } = await moveIn(other, source).finally(end);
+      return { links, text: articles(other).get('/guides/repairs/chain')!.fields.body as string, seo: articles(other).get('/guides/repairs/chain')!.seo };
+    };
+    const lost = await seen({ status: 404 });
+    expect(lost.links).toMatchObject({ takenOut: 0, toBuild: [{ path: '/about', status: 404 }], notReached: [{ path: '/guides/tyres', status: 404 }, { path: '/gone', status: 404 }] });
+    expect(lost.links.removed).toBeUndefined();
+    for (const x of ['/about', '/gone', '/guides/tyres']) expect(lost.text).toContain(`<a href="${x}">`);
+  });
+
+  it('says in the check that an import has stopped in the middle, and gives up no address before its end', async () => {
+    const { e, old, at } = await start(), check = async (x: Env) => { let r: any = await x.ok('import.check', { url: at }); while (r.done === false) r = await x.ok('import.check', r.next.input); return r; };
+    const call = async (input: object) => (await e.ok('import.wordpress', { source: { url: at }, ...input })).next.input, files: number[] = [];
+    allow(e, 60);
+    expect(await call(await call(await call({})))).toMatchObject({ step: 'articles', page: 3 });
+    // A look at what is new changes nothing about that.
+    for (const again of [false, true]) {
+      if (again) await call({});
+      const half = await check(e);
+      expect(half.unfinished).toBe(`The import of this website has stopped at its step "articles", so nobody can say yet which addresses lead nowhere. Go on with it, and make this check at its end: import.wordpress {"source":{"url":"${at}"},"step":"articles"${again ? '' : ',"page":3'}}.`);
+      expect(half.hint).toBeUndefined();
+      expect(half.nowhere.map((x: any) => x.kind)).toEqual(expect.arrayContaining(['files', 'pages']));
+      for (const x of half.nowhere) expect(x.answer).toBe('Look at these again when the import has come to its end.');
+      files.push(half.groups.files.missing);
+    }
+    await moveIn(e, { url: at });
+    const end = await check(e);
+    expect(end.unfinished).toBeUndefined();
+    expect(end.nowhere.find((x: any) => x.kind === 'pages').answer).toContain('"code":410');
+    // What came after the first check is looked at too.
+    expect(end.groups.files.missing).toBeUndefined();
+    expect(end.groups.files.redirect).toBeGreaterThan(files[0]!);
+    // From a file: its next call has the name of the old website.
+    const { e: other } = await start(), { source } = await sent(other, old.xml()), file = new URL(at).host;
+    await other.ok('import.wordpress', { source });
+    await other.ok('import.wordpress', { source: { file }, step: 'blog' });
+    expect((await other.ok('import.wordpress', { source: { file }, step: 'articles', pictures: false })).next.input).toMatchObject({ step: 'redirects' });
+    expect((await check(other)).unfinished).toContain(`: import.wordpress {"source":{"file":"${file}"},"step":"redirects"}.`);
+  });
+
+  it('takes nothing from a page of Keelzen where the domain of the old website leads here already', async () => {
+    const { e, old, at } = await start(), ours = '<!doctype html><html lang="en"><head><title>Not found | New</title><meta name="description" content="New."><meta name="robots" content="noindex"><script src="/_kz/js/site.0.js" defer></script></head><body></body></html>';
+    const file = await sent(e, old.xml());
+    instead(old, (u) => (u.pathname.startsWith('/wp-') ? undefined : { status: u.pathname === '/' ? 200 : 404, body: ours }));
+    expect((await e.run('import.wordpress', { source: { url: at } }) as any).error).toMatchObject({ code: 'import_elsewhere', message: expect.stringContaining('Keelzen answers there by now') });
+    const r = await moveIn(e, file.source);
+    expect(r.look.before).toContainEqual(expect.stringContaining('does not give anything (Keelzen answers there by now)'));
+    expect(r.links).toMatchObject({ takenOut: 0, notReached: [{ path: '/guides/tyres' }, { path: '/gone', status: 'Keelzen answers there by now' }] });
+    // The file itself says that about this one.
+    expect([...articles(e).values()].filter((x) => x.seo?.noindex || /New/.test(JSON.stringify(x.seo ?? {}))).map((x) => x.slug)).toEqual(['tires']);
   });
 
   it('brings an odd article too, and names what of it does not fit here', async () => {
@@ -508,7 +706,7 @@ describe('import.wordpress in trouble', () => {
     const first = await calls({});
     first.notRead.list.sort();
     expect(first.notRead.list).toEqual([[sitemap('page'), 'is no sitemap'], [sitemap('post'), 'HTTP 500'], [sitemap('product'), 'HTTP 503'], [`${at}/wp-json/`, 'does not give its articles']]);
-    expect(first).toMatchObject({ calls: 3, groups: { categories: { missing: 3 } } });
+    expect(first).toMatchObject({ calls: 3, groups: { categories: { missing: 4 } } });
     expect(first.groups.articles).toBeUndefined();
     well();
     // Read once: also what could not be read is asked for again only when somebody says so.
@@ -527,33 +725,76 @@ describe('import.wordpress in trouble', () => {
     const silent = await calls({ fresh: true }).finally(() => { clock.mockRestore(); fetcher.safeFetch = real; });
     expect(silent).toMatchObject({ calls: expect.any(Number), notRead: { list: [['its sitemaps', 'no answer']] }, groups: { articles: { missing: 26 } } });
     // Of a website that nobody has imported and that says nothing no address is guessed.
-    expect(await calls({ url: 'http://127.0.0.1:9' })).toMatchObject({ calls: 2, addresses: 0, missing: 0, notRead: { list: [['its sitemaps', 'no answer']] }, hint: expect.stringContaining('its sitemaps did not answer') });
+    expect(await calls({ url: 'http://127.0.0.1:9' })).toMatchObject({ calls: 2, addresses: 0, missing: 0, notRead: { list: [['its sitemaps', 'no answer']] }, hint: expect.stringContaining('its sitemaps could not be read') });
     // Without any trouble nothing is said.
     well = instead(old, () => undefined);
     expect((await calls({ fresh: true })).notRead).toBeUndefined();
     well();
   });
 
-  it('lets others go first between the things that it makes, when they have waited for a while', async () => {
-    const { e, at } = await start(), { next } = await e.ok('import.wordpress', { source: { url: at } }), now = Date.now;
-    // On this clock everybody waits all the time.
-    let later = 0;
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + (later += 60)), timer = vi.spyOn(globalThis, 'setTimeout');
-    const { categories, tags } = await e.ok('import.wordpress', next.input).finally(() => clock.mockRestore()), turns = timer.mock.calls.filter(([, ms]) => ms === 0).length;
-    timer.mockRestore();
-    expect(categories.made + tags.made).toBeGreaterThan(2);
-    expect(turns).toBeGreaterThanOrEqual(categories.made + tags.made);
+  it('makes many tags without a look at all entries for each, and lets others go first in between', async () => {
+    const { e, old, at } = await start(), blog = async () => e.ok('import.wordpress', (await e.ok('import.wordpress', { source: { url: at } })).next.input), many = (from: number) => {
+      old.tags.push(...Array.from({ length: 150 }, (_, i) => ({ id: 1000 + from + i, slug: `tag-${from + i}`, name: `Tag ${from + i}` })));
+      old.posts.find((x) => x.id === 201)!.tags = old.tags.map((x) => x.slug);
+    };
+    many(0);
+    const looks = vi.spyOn(Site.prototype, 'outlines'), timer = vi.spyOn(globalThis, 'setTimeout'), { tags } = await blog(), n = looks.mock.calls.length, turns = timer.mock.calls.filter(([, ms]) => ms === 0).length;
+    for (const x of [looks, timer]) x.mockRestore();
+    expect(tags).toEqual({ made: 152 });
+    expect(turns).toBeGreaterThan(3);
+    expect(n).toBeLessThan(50);
+    // What stands here at the address of one keeps no other back.
+    many(150);
+    const { id: parent } = await e.ok('pages.create', { slug: 'label', title: 'Labels' });
+    await e.ok('pages.create', { slug: 'tag-170', title: 'Mine', parent });
+    await e.ok('entries.create', { type: 'tag', title: 'Mine too', slug: 'tag-180' });
+    expect(await blog()).toMatchObject({ tags: { made: 148, same: 152, alreadyThere: ['/label/tag-180'] }, refused: [{ path: '/label/tag-170', title: 'Tag 170', why: expect.stringContaining('is in use by the page') }] });
+  });
+
+  it('looks at all entries once for a page of the list and not for each of its articles, and one that is refused keeps none of them back', async () => {
+    const { e, old, at } = await start(), articles = async () => { const next = (await e.ok('import.wordpress', (await e.ok('import.wordpress', { source: { url: at } })).next.input)).next.input, looks = vi.spyOn(Site.prototype, 'outlines'), r: any = await e.ok('import.wordpress', next), n = looks.mock.calls.length; looks.mockRestore(); return { ...r, looks: n }; };
+    const first = await articles();
+    expect(first).toMatchObject({ progress: '26 of 26', made: 25, refused: [{ path: '/stories/secret' }] });
+    expect(first.looks).toBeLessThan(12);
+    expect(await e.ok('import.wordpress', { source: { url: at }, step: 'articles', page: 9999 })).toMatchObject({ progress: '26 of 26', made: 0 });
+    const { id: parent } = await e.ok('pages.create', { slug: 'stories', title: 'Stories' });
+    await e.ok('pages.create', { slug: 'trip-3', title: 'Mine', parent });
+    for (let i = 1; i <= 9; i++) old.posts.push({ id: 300 + i, path: `/stories/trip-${i}/`, title: `Trip ${i}`, author: 1, categories: ['stories'], html: `<p>Trip ${i}.</p>` });
+    expect(await articles()).toMatchObject({ made: 8, same: 25, refused: [{ path: '/stories/secret' }, { path: '/stories/trip-3', why: expect.stringContaining('is in use by the page') }] });
+  });
+
+  it('gives the links of many articles their new targets in as many calls as that takes, and lets others go first in between', async () => {
+    const { e, old, at } = await start(), rides = old.posts.filter((p) => p.id > 200), now = Date.now, { putEntry } = Site.prototype;
+    for (const p of rides) p.html += `<p><a href="${at}/guides/tyres/">Our tires</a></p>`;
+    let next = (await e.ok('import.wordpress', { source: { url: at } })).next.input, ahead = 0;
+    while (next.step !== 'links') next = (await e.ok('import.wordpress', next)).next.input;
+    // Each text takes eight seconds.
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + ahead), timer = vi.spyOn(globalThis, 'setTimeout'), led: number[] = [];
+    const slow = vi.spyOn(Site.prototype, 'putEntry').mockImplementation(function (this: Site, ...of) { ahead += 8000; return putEntry.apply(this, of); });
+    while (next.step === 'links') { const r = await e.ok('import.wordpress', next); led.push(r.ledOn); next = r.next.input; }
+    const turns = timer.mock.calls.filter(([, ms]) => ms === 0).length;
+    for (const x of [clock, timer, slow]) x.mockRestore();
+    expect([next.step, led.length, led.reduce((a, b) => a + b)]).toEqual(['report', 7, rides.length + 2]);
+    expect(turns).toBeGreaterThan(rides.length - led.length);
+    for (const p of rides) expect(articles(e).get(p.path.replace(/\/$/, ''))!.fields.body).toContain('<a href="/guides/tires">Our tires</a>');
   });
 
   it('ends where a list of the old website has no end, and says which one it is', async () => {
-    const { e, old, at } = await start(), look = () => e.run('import.wordpress', { source: { url: at } });
-    const tags = (page: number) => Array.from({ length: 100 }, (_, i) => ({ id: page * 100 + i, slug: `t${page * 100 + i}`, name: 'Tag', description: 'x'.repeat(1000), count: 1 }));
-    instead(old, (u) => (u.pathname === '/wp-json/wp/v2/tags' ? { status: 200, body: JSON.stringify(tags(Number(u.searchParams.get('page')))) } : undefined));
-    // After as many requests as a call may send.
-    allow(e, 40);
-    expect(await look()).toMatchObject({ ok: false, error: { code: 'import_too_big', message: expect.stringMatching(/ has more than the first \d+00 tags/), fix: expect.stringMatching(/export file[\s\S]*a plugin there/) } });
+    const { e, old, at } = await start(), look = async () => { let r: any = await e.run('import.wordpress', { source: { url: at } }); for (calls = 1; r.data?.finished === false; calls++) r = await e.run(r.data.next.cmd, r.data.next.input); return r; };
+    const tags = (page: number, long: number) => Array.from({ length: 100 }, (_, i) => ({ id: page * 100 + i, slug: `t${page * 100 + i}`, name: 'Tag', description: 'x'.repeat(long), count: 1 }));
+    let calls = 0, long = 1;
+    const plugin = () => instead(old, (u) => (u.pathname === '/wp-json/wp/v2/tags' ? { status: 200, body: JSON.stringify(tags(Number(u.searchParams.get('page')), long)) } : undefined)), off = plugin();
+    // Over as many calls as it takes.
+    allow(e, 100);
+    expect(await look()).toMatchObject({ ok: false, error: { code: 'import_too_big', message: expect.stringContaining(' has more than the first 40000 tags'), fix: expect.stringMatching(/export file[\s\S]*a plugin there/) } });
+    expect(calls).toBeGreaterThan(3);
+    // Somebody has switched the plugin off.
+    off();
+    expect((await look()).data.found.tags).toBe(2);
+    plugin();
     // Or where this host has no more room for them.
     allow(e, undefined);
+    long = 1000;
     e.platform.ports.maxApiBody = 500_000;
     old.asked.length = 0;
     expect((await look()).error.code).toBe('import_too_big');

@@ -8,7 +8,7 @@ import { closedPath } from '../core/urls.js';
 import { slugify } from '../core/util.js';
 import { headOf, linksOn, type PageHead } from './page.js';
 import { kindOf, readSitemap, sitemapsOf } from './sitemaps.js';
-import { pathOn, textIn, type Visits } from './visits.js';
+import { pathOn, reasonFor, textIn, type Visits } from './visits.js';
 import type { OldBlog, Term } from './wordpress.js';
 
 /** Addresses of the old blog as patterns ("/blog/{slug}"), for the kinds whose addresses have one beginning. */
@@ -95,6 +95,22 @@ function placed(terms: Term[], paths: string[]): Term[] {
   return [...out.values()];
 }
 
+/**
+ * Those for which nobody says an address now, as the import before knew them (`before`): with that address, and below the ones that stood above them. One that stands below
+ * another now has moved.
+ */
+function asBefore(terms: Term[], before: Term[]): Term[] {
+  const was = slugsOf(before), out = new Map(terms.map((t) => [t.slug, t]));
+  // Those above that are added here have their turn too.
+  for (const t of out.values()) {
+    const had = was.get(t.slug), above = was.get(had?.parent ?? '');
+    if (!had || t.path || (t.parent && t.parent !== had.parent)) continue;
+    if (had.path) t.path = had.path;
+    if (above) { t.parent = above.slug; if (!out.has(above.slug)) out.set(above.slug, { ...above }); }
+  }
+  return [...out.values()];
+}
+
 /** How many of the newest articles a page lists: those without a gap from the newest on. Some also stand beside other pages. */
 function listedOn(html: string, path: string, blog: OldBlog): number {
   const links = new Set(linksOn(html, blog.home).map((l) => l.path)), gap = blog.newest.findIndex((x) => !links.has(x)), count = gap < 0 ? blog.newest.length : gap;
@@ -105,9 +121,10 @@ function listedOn(html: string, path: string, blog: OldBlog): number {
 const TERMS = 100_000;
 /**
  * Looks at the sitemaps and at some public pages. `front`: the home page. `list`: the page with the articles, when somebody has said it. What the
- * sitemaps know about categories and tags goes into `blog`.
+ * sitemaps know about categories and tags goes into `blog`. `before`: what the import before this one knew. That stays where nobody says it now: the old website can be gone
+ * by now, or its domain leads here, and a file does not have these addresses.
  */
-export async function planOf(visits: Visits, blog: OldBlog, front: { head?: PageHead; html?: string }, list?: string): Promise<Plan> {
+export async function planOf(visits: Visits, blog: OldBlog, front: { head?: PageHead; html?: string }, list?: string, before?: { blog: OldBlog; plan: Plan }): Promise<Plan> {
   if (list) list = pathOn(blog.home, list) ?? fail('invalid_input', `"${withoutPasswords(list, true)}" is not on ${blog.home}.`, 'Send the address of the page as it stands there, like "/articles".', 'list');
   const maps = await sitemapsOf(visits, blog.home), { head } = front, base = pathOn(blog.home, blog.home) ?? '/';
   let known = 0;
@@ -116,31 +133,36 @@ export async function planOf(visits: Visits, blog: OldBlog, front: { head?: Page
     known += paths.length;
     return paths;
   })).flatMap((x) => x ?? []);
-  for (const [kind, key] of [['categories', 'categories'], ['tags', 'tags']] as const) if (blog[key].some((t) => !t.path)) blog[key] = placed(blog[key], await inMaps(kind));
+  for (const [kind, key] of [['categories', 'categories'], ['tags', 'tags']] as const) if (blog[key].some((t) => !t.path)) blog[key] = asBefore(placed(blog[key], await inMaps(kind)), before?.blog[key] ?? []);
   const authors = blog.people.flatMap((p) => p.path ?? []);
   if (!authors.length && blog.people.length) authors.push(...await inMaps('authors'));
 
-  const [folder, n] = foldersOf(blog.newest)[0] ?? ['', 0], some = (paths: string[]) => foldersOf(paths)[0]?.[0], usual = (word: string) => urlOf(`${frontOf(blog)}/${word}`) ?? `/${word}/{slug}`;
+  const [folder, n] = foldersOf(blog.newest)[0] ?? ['', 0], some = (paths: string[]) => foldersOf(paths)[0]?.[0], usual = (word: string) => urlOf(`${frontOf(blog)}/${word}`) ?? `/${word}/{slug}`, was = before?.plan;
   const plan: Plan = {
-    sitemaps: [...maps.read, ...maps.maps].slice(0, 1000).flatMap((x) => pathOn(blog.home, x) ?? []),
+    sitemaps: maps.read.length || !was ? [...maps.read, ...maps.maps].slice(0, 1000).flatMap((x) => pathOn(blog.home, x) ?? []) : was.sitemaps,
     // A month in which all of them were written is no folder for the next one.
     ...(n && n >= blog.newest.length * 0.9 && !/\/\d{4}(?:\/\d\d){0,2}$/.test(folder) ? { article: urlOf(folder) } : {}),
-    category: urlOf(termsFolder(blog.categories)) ?? usual('category'), tag: urlOf(termsFolder(blog.tags)) ?? usual('tag'), author: urlOf(some(authors)) ?? usual('author'),
-    ...(head?.google ? { google: head.google } : {}), ...(head?.noindex ? { hidden: true } : {}), ...(head?.feed ? { feed: pathOn(blog.home, head.feed) } : {}),
+    category: urlOf(termsFolder(blog.categories)) ?? was?.category ?? usual('category'), tag: urlOf(termsFolder(blog.tags)) ?? was?.tag ?? usual('tag'), author: urlOf(some(authors)) ?? was?.author ?? usual('author'),
+    ...(!head && was ? { google: was.google, hidden: was.hidden, feed: was.feed } : { ...(head?.google ? { google: head.google } : {}), ...(head?.noindex ? { hidden: true } : {}), ...(head?.feed ? { feed: pathOn(blog.home, head.feed) } : {}) }),
   };
 
   const titles = [head?.title];
-  const page = async (path: string) => { const a = await visits.get(writtenOn(blog, path)), html = a.status === 200 ? textIn(a) : undefined; if (html) titles.push(headOf(html).title); return html; };
+  /** `sure`: the old website says itself that something is there. */
+  const page = async (path: string, sure = false): Promise<{ html?: string; none: boolean }> => {
+    const a = await visits.page(writtenOn(blog, path)), html = a.status === 200 ? textIn(a) : undefined, none = a.status === 404 || a.status === 410;
+    if (html) titles.push(headOf(html).title); else if ((sure || !none) && !visits.gone) (blog.unread ??= []).push([path, reasonFor(a)]);
+    return { html, none };
+  };
   const empty = blog.pages.filter((p) => p.empty).map((p) => p.path);
   const named = blog.pages.find((p) => p.id === blog.listPage)?.path, maybe = list ? [list] : [named, base, folder || undefined, ...empty].filter((x): x is string => x !== undefined);
   let seen = false;
   for (const path of [...new Set(maybe)].slice(0, 6)) {
-    const html = path === base && front.html ? front.html : await page(path);
+    const html = path === base && front.html ? front.html : (await page(path)).html;
     seen ||= !!html;
     const count = html ? listedOn(html, path, blog) : 0;
     if (count < Math.min(3, blog.articles)) continue;
     // An article beside the list can be the next in it. The second page shows where that one begins.
-    const first = new Set(linksOn(html!, blog.home).map((l) => l.path)), next = count < blog.articles ? await page(`${path === '/' ? '' : path}/page/2`) : undefined;
+    const first = new Set(linksOn(html!, blog.home).map((l) => l.path)), next = count < blog.articles ? (await page(`${path === '/' ? '' : path}/page/2`)).html : undefined;
     const there = next ? new Set(linksOn(next, blog.home).map((l) => l.path)) : undefined, second = there ? blog.newest.findIndex((x) => there.has(x) && !first.has(x)) : -1;
     // One that stands on both pages, there in the list and here beside it, does not show it. But a full second page ends at twice as many.
     const end = second < 0 ? 0 : blog.newest.findIndex((x, i) => i > second && !there!.has(x)), half = end / 2, full = half < second && blog.newest.slice(half, second).every((x) => there!.has(x));
@@ -148,10 +170,18 @@ export async function planOf(visits: Visits, blog: OldBlog, front: { head?: Page
     break;
   }
   // WordPress says itself which page it is, also where nobody sees that page any more, or its articles come with a script.
-  if (!plan.list && (list || named || (!seen && empty.length === 1))) Object.assign(plan, { list: list ?? named ?? empty[0], ...(list || named ? {} : { guessed: true }) });
-  if (!plan.perPage && blog.perPage) plan.perPage = blog.perPage;
-  // Without a program that cares for search engines a page says no more than its title. Where this one does not come, nobody knows, and each article is asked.
-  if (!blog.heads && blog.newest[0]) { const html = await page(blog.newest[0]); if (html ? headOf(html).cared : front.html) plan.heads = true; }
+  const there = list ?? named ?? was?.list ?? (seen ? undefined : empty.length === 1 ? empty[0] : undefined);
+  if (!plan.list && there !== undefined) Object.assign(plan, { list: there, ...(list || named || (was?.list && !was.guessed) ? {} : { guessed: true }) });
+  plan.perPage ||= blog.perPage || was?.perPage;
+  // Without a program that cares for search engines a page says no more than its title. Where that page keeps itself closed, or does not even say its address as WordPress makes
+  // it do, nobody knows, and each article has to say it.
+  // Where none of the newest is at its address, like on a copy that has lost these, the others are not either.
+  if (!blog.heads && !visits.gone) for (const path of blog.newest.slice(0, 3)) {
+    const { html, none } = await page(path, true);
+    const said = html && headOf(html);
+    if (said ? said.cared || !said.canonical : !none) plan.heads = true;
+    if (!none) break;
+  }
   const sign = titles.flatMap((t) => signIn(t, blog.name) ?? [])[0];
   if (sign) blog.sign = sign;
   return plan;

@@ -1,6 +1,6 @@
 // The sitemaps of an old website: the addresses that it wants search engines to know.
 import { decodeHtml } from './entities.js';
-import { silence, textIn, type Answer, type Visits } from './visits.js';
+import { reasonFor, textIn, type Answer, type Visits } from './visits.js';
 
 export interface Sitemap { maps: string[]; pages: string[] }
 /** So many addresses a sitemap can have by its standard; so many sitemaps of a website are known at most, and so many of them opened at once. */
@@ -20,7 +20,7 @@ export function readSitemap(xml: string): Sitemap | undefined {
 /** Why nobody knows what a sitemap lists; undefined when it was read, or is not there. */
 export function unreadFor(a: Answer, map: Sitemap | undefined): string | undefined {
   if (map || a.status === 404 || a.status === 410) return undefined;
-  return a.status === 200 ? 'is no sitemap' : a.tooBig ? 'is bigger than 8 MB' : a.status ? `HTTP ${a.status}` : silence(a);
+  return a.status === 200 ? 'is no sitemap' : a.tooBig ? 'is bigger than 8 MB' : reasonFor(a);
 }
 
 /** What a sitemap lists, by the names that WordPress and its plugins give them: "post_tag-sitemap2.xml", "wp-sitemap-taxonomies-category-1.xml". */
@@ -40,7 +40,7 @@ export async function sitemapsOf(visits: Visits, home: string): Promise<{ maps: 
     if (read.includes(address)) return true;
     const a = await visits.get(address), map = a.status === 200 ? readSitemap(textIn(a)) : undefined;
     // At the usual names a website may show any page of its own.
-    if (a.tries && unreadFor(a, map) && (a.status !== 200 || named.includes(address))) unread.push(address);
+    if ((a.status || !a.later) && unreadFor(a, map) && (a.status !== 200 || named.includes(address))) unread.push(address);
     if (!map || (!map.maps.length && !map.pages.length)) return false;
     read.push(address);
     for (const x of map.maps) out.maps.push(x);

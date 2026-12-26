@@ -87,11 +87,12 @@ async function thereAndBack(run: (which: 'old' | 'new') => Promise<string>) {
 const nothingWaits = async (on: On) => expect([await waiting(on.cmd), (await on.cmd('revisions.list', { since: 'live' })).revisions]).toEqual([[], []]);
 
 const lastRevision = async (on: On) => (await on.cmd('revisions.list', { limit: 1 })).revisions[0].id as number;
-/** The admin key takes back every change after that revision. */
+/** The admin key takes back every change after that revision, 50 commands at once. */
 async function undoTo(on: On, revision: number): Promise<void> {
   const { revisions } = await on.cmd('revisions.list', { limit: 200 });
-  const steps = new Set(revisions.filter((r: any) => r.id > revision && r.actor === 'admin').map((r: any) => r.step)).size;
-  expect((await on.cmd('undo', { steps })).undone).toHaveLength(steps);
+  expect(revisions.at(-1).id).toBeLessThanOrEqual(revision); // 1.0.0 lists no more than these
+  const all = new Set(revisions.filter((r: any) => r.id > revision && r.actor === 'admin').map((r: any) => r.step)).size;
+  for (let left = all; left > 0; left -= 50) expect((await on.cmd('undo', { steps: Math.min(left, 50) })).undone).toHaveLength(Math.min(left, 50));
 }
 
 /** Every record and every list can be read, and every page answers. */
@@ -125,10 +126,11 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
   let on = await at('new', o);
   const { reader } = await fill(on.url, on.token);
   const things = NEW.filter((x) => x.only?.(on) ?? true);
-  let last = 0; // the revision before the things of the newest release
+  let last = 0; // the revision before the first thing that the older release does not know
   for (const x of things) {
-    if (!last && x.since === things.at(-1)!.since) last = await lastRevision(on);
+    if (!last && !knows(tag, x)) last = await lastRevision(on);
     await x.make(on);
+    if (x.atOnce) last = 0;
   }
   const live = await publish(on.cmd, 'All that is new');
   await nothingWaits(on);

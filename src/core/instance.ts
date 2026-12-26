@@ -4,6 +4,7 @@ import type { SiteDb } from './ports.js';
 import { migrateInstance } from './db-schema.js';
 import { hmacSha256Hex, safeEqual, sha256Hex } from './sha256.js';
 import { randomHex, randomToken } from './util.js';
+import { noDomain } from './domain.js';
 import { fail } from './errors.js';
 
 /**
@@ -52,9 +53,13 @@ export class Instance {
   }
 
   // ---- sites ----
-  /** The first of `domains` is the main one, unless the settings of the site name another; the rest, and all where none is noted, go by the alphabet. */
+  /**
+   * The first of `domains` is the main one, unless the settings of the site name another; the rest, and all where none is noted, go by the alphabet. What is no domain
+   * comes last: else a site that somebody tried out as "localhost" would go on naming that to search engines once it has a domain.
+   */
   sites(): { slug: string; name: string; createdAt: string; domains: string[] }[] {
-    const doms = this.db.all<{ host: string; site: string }>(`SELECT d.host, d.site FROM ${this.p}domains d LEFT JOIN ${this.p}meta m ON m.key='${MAIN}'||d.site ORDER BY m.value=d.host DESC, d.host`);
+    const doms = this.db.all<{ host: string; site: string }>(`SELECT d.host, d.site FROM ${this.p}domains d LEFT JOIN ${this.p}meta m ON m.key='${MAIN}'||d.site ORDER BY m.value=d.host DESC, d.host`)
+      .sort((a, b) => Number(noDomain(a.host)) - Number(noDomain(b.host)));
     return this.db.all<{ slug: string; name: string; created_at: string }>(`SELECT slug, name, created_at FROM ${this.p}sites ORDER BY slug`)
       .map((r) => ({ slug: r.slug, name: r.name, createdAt: r.created_at, domains: doms.filter((d) => d.site === r.slug).map((d) => d.host) }));
   }

@@ -166,11 +166,13 @@ define({
 
 define({
   name: 'media.list', title: 'List media', scope: 'read',
-  input: o({ q: z.string().max(80).optional(), limit: z.number().int().min(1).max(1000).default(200) }),
+  description: 'The files of the draft by path. q: text in the path or an alt text. Page with offset/limit (next = offset of the next page or null).',
+  input: o({ q: z.string().max(80).optional(), limit: z.number().int().min(1).max(1000).default(200), offset: z.number().int().min(0).default(0) }),
   run(ctx, input) {
-    const q = input.q?.toLowerCase();
+    const q = input.q?.toLowerCase(), { offset, limit } = input;
     const found = q ? ctx.site.mediaList().filter((m) => m.path.toLowerCase().includes(q) || [m.alt ?? '', ...Object.values(m.alts ?? {})].some((a) => a.toLowerCase().includes(q))) : undefined;
-    return { total: found?.length ?? ctx.site.mediaCount(), media: (found?.slice(0, input.limit) ?? ctx.site.mediaList(input.limit)).map((m) => ({ ...m, src: `/media/${m.path}` })) };
+    const total = found?.length ?? ctx.site.mediaCount(), media = found?.slice(offset, offset + limit) ?? ctx.site.mediaList(limit, offset);
+    return { total, offset, limit, next: offset + media.length < total ? offset + media.length : null, media: media.map((m) => ({ ...m, src: `/media/${m.path}` })) };
   },
 });
 

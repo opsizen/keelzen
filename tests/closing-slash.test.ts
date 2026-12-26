@@ -1,5 +1,7 @@
 // Addresses that end with "/" (settings.trailingSlash), as many former websites have them: every address that the site writes, and every request.
+import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { UrlTable } from '../src/core/urls.js';
 import { exportSite } from '../src/export/static.js';
 import { hero, makeEnv, type Env } from './helpers.js';
 
@@ -119,4 +121,106 @@ it('without the setting an address with it shows the same page as well, which na
   expect(html).toContain('<a href="/about?from=team#top" data-x=\'1\'>');
   expect(html).toContain('href="/about/team/"');
   expect((await env.ok('site.get')).settings).not.toHaveProperty('trailingSlash');
+});
+
+describe('an address that somebody typed without a slash at its beginning', () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const text = (id: string, inner: string) => hero(id, id, inner);
+  async function typed(patch: object = {}) {
+    env = await makeEnv({ locales: ['en', 'vi'] });
+    for (const path of ['one.png', 'large.png']) await env.ok('media.upload', { path, data: PNG, alt: 'x' });
+    await env.ok('blog.setup', { categories: ['News'], authors: ['Robin Example'] });
+    for (const [slug, parent] of [['about'], ['team'], ['services'], ['tires', 'services'], ['prices', 'services']]) await env.ok('pages.create', { slug, title: slug, ...(parent ? { parent } : {}) });
+    const vi = await env.ok('pages.create', { slug: 'doi-ngu', title: 'Đội ngũ', locale: 'vi', translationOf: 'team' });
+    await env.ok('components.set', { name: 'note', html: '<p class="note"><a href="team">The team</a> <img src="media/one.png" alt=""></p>' });
+    await env.ok('sections.create', { id: 'about-text', page: 'about', html: text('about-text', '<a href="team">1</a><a href="./team?x=1#top">2</a><a href="../team">3</a><a href="services/tires">4</a><img src="media/one.png" mobile-src="media/large.png" alt=""><a href="#top">5</a><a href="?x=1">6</a><a href="mailto:a@example.com">7</a><a href="//example.com/a">8</a><a href="/team">9</a><my-map src="paris"></my-map><kz-component name="note"></kz-component><kz-slot name="search" results="team"></kz-slot>') });
+    await env.ok('sections.create', { id: 'tires-text', page: 'tires', html: text('tires-text', '<a href="prices">1</a><a href="../team">2</a><a href="team">3</a><kz-component name="note"></kz-component>') });
+    await env.ok('sections.create', { id: 'team-text', page: 'team', html: text('team-text', '<kz-slot name="search"></kz-slot>') });
+    await env.ok('sections.create', { id: 'team-vi', page: vi.id, html: text('team-vi', '<kz-component name="note"></kz-component>') });
+    await env.ok('entries.create', { type: 'article', title: 'First', fields: { body: '<p><a href="second">Next</a></p><p><img src="media/one.png" alt=""></p>', categories: ['news'] } });
+    await env.ok('entries.create', { type: 'article', title: 'Second', fields: { body: '<p>x</p>', categories: ['news'] } });
+    await env.ok('site.update', { patch: { name: 'Demo', ...patch } });
+  }
+  /** Where the links with these texts lead, and which pictures there are, at an address and at its other form: they have to be the same. */
+  async function at(path: string) {
+    const [one, two] = [await get(path), await get(`${path}/`)];
+    expect([one.status, two.status, two.html], path).toEqual([200, 200, one.html]);
+    const main = one.html.slice(one.html.indexOf('<main'), one.html.indexOf('</main'));
+    return { links: [...main.matchAll(/<a href="([^"]*)"[^>]*>(?:\d|Next|The team)</g)].map((m) => m[1]), files: [...main.matchAll(/<(?:img|source)[^>]* (?:src|srcset)="([^" ]*)/g)].map((m) => m[1]), html: one.html };
+  }
+
+  /** What the check says of links and pictures, without an error. */
+  async function said(): Promise<any[]> {
+    const { errors, warnings } = await env.ok('validate');
+    expect(errors).toEqual([]);
+    return warnings.filter((x: any) => /^(?:broken_link|link_gone|image_missing)$/.test(x.code));
+  }
+
+  it('leads from both addresses of a page to the same place, where it led from the one without the slash', async () => {
+    await typed();
+    expect(await said()).toEqual([]);
+    await env.ok('publish', {});
+    const about = await at('/about');
+    expect(about.links).toEqual(['/team', '/team?x=1#top', '/team', '/services/tires', '#top', '?x=1', 'mailto:a@example.com', '//example.com/a', '/team', '/team']);
+    expect(about.files).toEqual(['/media/large.png', '/media/one.png', '/media/one.png']);
+    for (const x of ['action="/team"', '<my-map src="paris">']) expect(about.html).toContain(x);
+    // Beside the page, else from the root: a component stands on pages of every depth.
+    expect(await at('/services/tires')).toMatchObject({ links: ['/services/prices', '/team', '/team', '/team'], files: ['/media/one.png'] });
+    expect((await at('/vi/doi-ngu')).links).toEqual(['/vi/doi-ngu']);
+    expect(await at('/blog/first')).toMatchObject({ links: ['/blog/second'], files: ['/media/one.png'] });
+    // What is stored stays as it was typed. Menus and the stylesheet take no such address.
+    expect((await env.ok('components.get', { name: 'note' })).html).toContain('<a href="team">The team</a> <img src="media/one.png"');
+    expect((await env.run('menus.set', { name: 'main', items: [{ label: 'Team', href: 'team' }] })).error.message).toContain('must start with');
+    expect((await env.run('theme.setCss', { css: '.a{background:url(media/one.png)}' })).error.code).toBe('unsafe_css');
+  });
+
+  it('starts where the addresses of the site have the slash', async () => {
+    await typed({ trailingSlash: true });
+    await env.ok('pages.create', { slug: 'team', id: 'about-team', title: 'Team of the page', parent: 'about' });
+    await env.ok('publish', {});
+    expect((await at('/about')).links.slice(0, 4)).toEqual(['/about/team/', '/about/team/?x=1#top', '/team/', '/services/tires/']);
+    expect((await at('/blog/first')).links).toEqual(['/blog/second/']);
+  });
+
+  it('changes nothing but the address of a picture, which is as large as its author has made it, also where the design looks for it', async () => {
+    env = await makeEnv({ images: 'sharp' });
+    for (const [name, width, height] of [['logo', 400, 200], ['shop', 1200, 676]] as const) {
+      await env.ok('media.upload', { path: `${name}.png`, data: (await sharp({ create: { width, height, channels: 3, background: '#57a' } }).png().toBuffer()).toString('base64'), alt: `The ${name}` });
+    }
+    // A width alone, once small and once of a large file; two in a line; one in a box of the design; a class and both sizes.
+    const pieces = (m: string) => [`<img src="${m}logo.png" width="120">`, `<img src="${m}shop.png" width="300">`, `<img src="${m}shop.png" width="200" alt="a"><img src="${m}shop.png" width="200" alt="b">`, `<span class="logos"><img src="${m}logo.png" alt=""></span>`, `<img class="wide" src="${m}shop.png" width="300" height="169">`];
+    const lists = '<picture><source srcset="media/shop.png 2x, media/logo.png" media="(min-width:600px)"><img src="media/logo.png" alt=""></picture>';
+    await env.ok('pages.create', { slug: 'about', title: 'About' });
+    // The first picture of a page has other marks, so it is none of these.
+    await env.ok('sections.create', { id: 'about-text', page: 'about', html: text('about-text', ['<img src="/media/logo.png" alt="">', ...pieces('media/'), ...pieces('/media/'), lists].map((x) => `<div class="x">${x}</div>`).join('')) });
+    await env.ok('blog.setup', { categories: ['News'], authors: ['Robin Example'] });
+    await env.ok('entries.create', { type: 'article', title: 'First', fields: { body: '<p><img src="media/shop.png"></p><p><a href="media/shop.png"><img src="media/logo.png"></a></p><p><img src="/media/shop.png"></p>', categories: ['news'] } });
+    await env.ok('publish', {});
+    const { html } = await at('/about'), rest = ' loading="lazy" decoding="async">', [, ...all] = [...html.matchAll(/<div class="x">(.*?)<\/div>/g)].map((m) => m[1]!);
+    expect(all.slice(0, 5)).toEqual([
+      `<img src="/media/logo.png" width="120" alt="The logo"${rest}`, `<img src="/media/shop.png" width="300" alt="The shop"${rest}`, `<img src="/media/shop.png" width="200" alt="a"${rest}<img src="/media/shop.png" width="200" alt="b"${rest}`,
+      `<span class="logos"><img src="/media/logo.png" alt=""${rest}</span>`, `<img class="wide" src="/media/shop.png" width="300" height="169" alt="The shop"${rest}`,
+    ]);
+    // With the slash it has the sizes for each screen and the place of the whole file, as always.
+    expect(all.slice(5, 10).map((x) => [x.includes('<picture><source type="image/avif" srcset='), /<img [^>]*width="(\d+)"/.exec(x)?.[1]])).toEqual([[true, '400'], [true, '1200'], [true, '1200'], [true, '400'], [true, '300']]);
+    expect(all[10]).toContain('<source srcset="/media/shop.png 2x, /media/logo.png" media="(min-width:600px)"><img src="/media/logo.png" alt=""');
+    const article = (await at('/blog/first')).html, [body = ''] = /<p><(?:img|picture)[^]*data-large[^>]*>/.exec(article) ?? [];
+    expect([...body.matchAll(/<(?:img|a) [^>]*>/g)].map((m) => [/ (?:src|href)="([^"]*)"/.exec(m[0])![1], / data-large="([^"]*)"/.exec(m[0])?.[1]])).toEqual([['/media/shop.png', undefined], ['/media/shop.png', undefined], ['/media/logo.png', undefined], ['/media/shop.png', '1200 676']]);
+  });
+
+  it('is read as a browser reads it', () => {
+    const from = (typed: string) => new UrlTable('en').fromRoot(typed, '/about');
+    expect([' team ', 'te\nam', '..//team', './/team', '..'].map(from)).toEqual(['/team', '/team', '/team', '/team', '/']);
+    for (const other of ['mailto\n:a@example.com', 'ht\ttps://example.com/a', 'http\n://', '\n/team', '\x01//example.com', '#top\n']) expect(from(other)).toBe(other);
+  });
+
+  it('is named when nothing is there, and lets the site publish', async () => {
+    await typed();
+    await env.ok('sections.create', { id: 'tires-more', page: 'tires', html: text('tires-more', '<a href="nowhere">1</a><img src="media/gone.png" alt=""><img src="lost.png" alt=""><img src="uploads/one.png" alt="">').replace(/h1/g, 'h2') });
+    await env.ok('redirects.set', { from: '/uploads/*', to: '/media/*' });
+    const all = await said();
+    expect(all.map((x) => [x.code, x.data.to ?? x.data.file])).toEqual([['image_missing', '/media/gone.png'], ['image_missing', '/services/lost.png'], ['broken_link', '/services/nowhere']]);
+    expect(all.map((x) => x.message)).toEqual(['No media file media/gone.png', 'No media file lost.png', 'Link to /services/nowhere, typed as "nowhere", does not resolve.']);
+    await env.ok('publish', {});
+  });
 });

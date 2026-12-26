@@ -7,6 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { freePort, run } from './helpers.js';
+import { unread } from './older-signs.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -109,6 +110,12 @@ describe('the package for small hosts', () => {
     expect(names.filter((n) => /(^|\/)\.|\.(db|db-wal|db-shm|sqlite|key|pem|map|ts|tsx|log|zip)$|\.test\.|(^|\/)(tests?|node_modules|sites|setup-key)(\/|$)|^dist\/(workers|removed)/.test(n))).toEqual([]);
     expect(names.filter((n) => files.get(n)!.equals(Buffer.from('private')))).toEqual([]);
     expect(names.filter((n) => /\.(js|css)$/.test(n) && /sourceMappingURL=(?!data:)/.test(files.get(n)!.toString()))).toEqual([]);
+  });
+
+  it('brings an admin that older browsers can read, with everything that it takes from its packages', () => {
+    const built = [...files].filter(([name]) => /^admin\/dist\/assets\/.+\.js$/.test(name));
+    expect(built.length).toBeGreaterThan(20);
+    expect(built.flatMap(([name, code]) => unread(name, code.toString()))).toEqual([]);
   });
 
   it('is installed with its own lock file, without a build tool', async () => {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
 import { checkSeo } from './content.js';
 import { sayCall } from '../core/calls.js';
-import { ItemTypeSchema, SeoSchema, idStr, localeStr, slugStr, type Entry, type ItemType } from '../core/schema.js';
+import { ItemTypeSchema, SeoSchema, idStr, localeStr, slugStr, type Entry, type EntryOutline, type ItemType } from '../core/schema.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { fail } from '../core/errors.js';
 import { addressFor, freeName, mergePatch, slugify } from '../core/util.js';
@@ -55,10 +55,13 @@ export function checkFields(ctx: RunCtx, t: ItemType, locale: string, fields: Re
       case 'url': if (typeof v !== 'string' || !/^(https?:\/\/|\/(?!\/)|tel:|mailto:)[^\s"<>]*$/.test(v)) bad('must be an http(s) URL, a site path, tel: or mailto:'); break;
       case 'ref': {
         if (Array.isArray(v) ? !f!.many || v.some((x) => typeof x !== 'string') : typeof v !== 'string') bad(f!.many ? 'must be a list of entry slugs or ids' : 'must be the slug or id of one entry');
-        const targets = ctx.site.outlines(f!.to);
-        const groups = [...new Set((Array.isArray(v) ? v as string[] : [v as string]).map((x) => resolveRef(targets, f!.to!, x, locale)
+        let all: EntryOutline[] | undefined;
+        const targets = () => (all ??= ctx.site.outlines(f!.to));
+        // What a ref stores names its entry most often by the id. Nobody has to look among all of the type for that: an import brings thousands of articles with thousands of tags.
+        const isGroup = (x: string) => { const e = ctx.site.entry(x); return e?.type === f!.to && e!.group === x; };
+        const groups = [...new Set((Array.isArray(v) ? v as string[] : [v as string]).map((x) => (isGroup(x) ? x : resolveRef(targets(), f!.to!, x, locale))
           ?? (refGroups(had?.[k]).includes(x) ? x : undefined)
-          ?? fail('ref_not_found', `Field "${k}": there is no ${f!.to} entry "${x}".`, `Use a slug or id${targets.length ? ` (${[...new Set(targets.map((e) => e.slug))].slice(0, 20).join(', ')})` : ''}, or create it first: ${sayCall('entries.create', { type: f!.to, title: '…' })}.`, `fields.${k}`)))];
+          ?? fail('ref_not_found', `Field "${k}": there is no ${f!.to} entry "${x}".`, `Use a slug or id${targets().length ? ` (${[...new Set(targets().map((e) => e.slug))].slice(0, 20).join(', ')})` : ''}, or create it first: ${sayCall('entries.create', { type: f!.to, title: '…' })}.`, `fields.${k}`)))];
         if (groups.length) out[k] = f!.many ? groups : groups[0]; else delete out[k];
         continue;
       }
@@ -166,7 +169,7 @@ define({
 
 define({
   name: 'entries.get', title: 'Read an entry', scope: 'read',
-  description: 'updatedAt is the last save. textAt: when its words changed last (title, text and richtext fields), where something else was saved since, like a tag, a picture or the status; the date of an entry that got one of the past, until somebody writes in it. Articles show that day as their last change, to readers and to search engines. changedAt: somebody has set it.',
+  description: 'updatedAt is the last save. textAt: when its words changed last (title, text and richtext fields), where something else was saved since, like a tag, a picture or the status; the date of an entry that got one of the past, until somebody writes in it. Articles show that day as their last change, to readers and to search engines. changedAt: somebody has set it. guid: what the feed of its former website called an article, and the feed here too.',
   input: o({ id: idStr }),
   run(ctx, input) {
     const e = ctx.site.entry(input.id);
@@ -204,9 +207,9 @@ export function newEntry(ctx: RunCtx, given: NewEntry): Entry {
   const suffix = L === def ? '' : '-' + L.toLowerCase();
   // Slugs only matter in URLs: suffix a derived slug (or any slug that is in none: of a list-only type, beside an own address) instead of
   // failing. A title that gives none has the type with a number as slug and as id, so both are free.
-  const taken = new Map(ctx.site.outlines(input.type).filter((e) => e.locale === L).map((e) => [e.slug, e]));
-  const slug = !base ? addressFor('', input.type, (x) => taken.has(x) || !!ctx.site.entry(x + suffix), taken.size + 1) : !input.slug || !t.url || path ? freeName(base, (x) => taken.has(x)) : base;
-  const other = taken.get(slug);
+  const holder = (x: string) => ctx.site.entryNamed(input.type, L, x), taken = (x: string) => !!holder(x);
+  const slug = !base ? addressFor('', input.type, (x) => taken(x) || !!ctx.site.entry(x + suffix), ctx.site.outlines(input.type).filter((e) => e.locale === L).length + 1) : !input.slug || !t.url || path ? freeName(base, taken) : base;
+  const other = holder(slug);
   if (other) fail('slug_taken', `Slug "${slug}" is already used by the ${input.type} entry "${other.id}" ("${other.title}") in locale "${L}"; entries of this type have pages at ${t.url}, so the URL must be unique.`, 'Choose another slug, or leave slug out to get a free one.', 'slug', { holder: { kind: 'entry', id: other.id, title: other.title } satisfies AddressHolder });
   const id = input.id ?? freeName(base ? `${input.type}-${slug}` : slug, (x) => !!ctx.site.entry(x), { suffix });
   if (ctx.site.entry(id)) fail('entry_exists', `Entry "${id}" already exists.`, 'Use entries.update.', 'id');

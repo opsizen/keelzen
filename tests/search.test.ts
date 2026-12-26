@@ -19,9 +19,24 @@ let env: Env;
 afterEach(() => env?.close());
 
 /** What the browser runs, without a page around it. */
-const js = new Function('self', `${FIND_JS}\nreturn { read, find, meant, marked, textOf };`)(globalThis) as { read: (x: unknown) => any; find: (x: any, q: string) => any[] | undefined; meant: (x: any, q: string) => { q: string; rows: any[] }[]; marked: (s: string, parts: string[]) => [string, boolean][]; textOf: (x: any, row: any) => string };
+const js = new Function('self', `${FIND_JS}\nreturn { read, find, partly, meant, marked, textOf };`)(globalThis) as { read: (x: unknown) => any; find: (x: any, q: string) => any[] | undefined; partly: (x: any, q: string) => number | false; meant: (x: any, q: string) => { q: string; rows: any[] }[]; marked: (s: string, parts: string[]) => [string, boolean][]; textOf: (x: any, row: any) => string };
 const addressIn = (html: string) => / data-kz-search="([^"]+)"/.exec(html)?.[1];
 const main = async (path: string) => /<main[\s\S]*<\/main>/.exec(await (await env.get(path)).text())![0];
+/** Words made by chance, some of them often and many of them rarely, as in a language: up to so many different ones. */
+function chance(vocabulary: number) {
+  let seed = 7;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const word = () => { let n = Math.floor(vocabulary ** random()), w = ''; do { w += 'bcdghklmnprstv'[n % 14]! + 'aeiou'[Math.floor(n / 14) % 5]!; n = Math.floor(n / 70); } while (n); return w; };
+  return (n: number) => Array.from({ length: n }, word).join(' ');
+}
+/** The website as it is published, with these articles in place of its own. */
+async function withArticles(of: { title: string; body: string; summary: string }[]) {
+  await withBlog(['en']);
+  const first = await article('First', '<p>Text.</p>');
+  await env.ok('publish');
+  const d = loadPublished(env.platform.site('demo'))!, model = d.entries.find((e) => e.id === first.id)!;
+  return { ...d, entries: of.map(({ title, ...fields }, i): Entry => ({ ...model, id: `a${i}`, group: `a${i}`, slug: `a${i}`, title, fields })) };
+}
 /** The search of the page at `path`: titles of what is found for some words. */
 async function searchOn(path: string) {
   const index = js.read(await (await env.get(addressIn(await (await env.get(path)).text())!)).json());
@@ -132,16 +147,31 @@ describe('finding', () => {
     expect([ja('トマトの水やりはどのくらいの頻度でしますか'), ja('バラはいつ剪定すればいいですか'), ja('車のタイヤはどうやって交換しますか')]).toEqual([['トマトを育てる'], ['バラの剪定'], []]);
   });
 
-  it('knows a word that is on many pages only where it shows, and does not lose pages over it', async () => {
+  it('knows what a question is about on a website of few pages, where a small word is on fewer of them than the subject', async () => {
+    await withBlog(['en', 'ja']);
+    const texts: [string, string][] = [
+      ['How to sharpen a hoe', '<h2>How often?</h2><p>My neighbour does it twice a year.</p>'], ['Tomatoes from seed to sauce', '<h2>Water and feed</h2><p>A can for each plant.</p>'], ['What went wrong', '<p>My tomatoes had no water in June.</p>'], ['Soup from the winter garden', '<p>Two tomatoes from the jar, water and salt.</p>'],
+      ['Compost without the smell', '<p>No tomatoes. You should turn it often.</p>'], ['Water from the roof', '<p>The butt should have a lid.</p>'], ['Which wheelbarrow?', '<p>One that should last. You can park it behind my shed.</p>'], ['Mint in its place', '<p>Water it when it is dry.</p>'], ['Garlic goes in now', '<p>Each clove needs a place of its own.</p>'],
+    ];
+    for (const [title, body] of texts) await article(title, `<p>This is how we do it.</p>${body}`, { fields: { summary: 'Short.' } });
+    for (const [title, body] of [['道具の手入れ', '<h2>どのくらいの頻度で？</h2><p>冬の前に油を塗ります。錆は紙やすりで落とします。</p>'], ['トマトを育てる', '<p>毎朝、根元に水をあげます。</p>'], ['ミントを増やしすぎない方法', '<p>鉢のまま土に埋めます。</p>'], ['芝生の苔', '<p>春に熊手でかき出します。</p>']] as const) await article(title, body, { locale: 'ja', fields: { summary: '短い。' } });
+    await env.ok('publish');
+    const find = await searchOn('/blog'), ja = await searchOn('/ja/blog');
+    expect(find('how often should i water my tomatoes')![0]).toBe('Tomatoes from seed to sauce');
+    expect(ja('トマトの水やりはどのくらいの頻度でしますか')![0]).toBe('トマトを育てる');
+    // Where no title has a word of the question, each of them counts in full beside one that is nowhere.
+    expect(find('can you park a trailer behind a shed')).toEqual(['Which wheelbarrow?']);
+  });
+
+  it('finds a word in the text of every page that has it, also one that is on all of them, and those first that name it in the title', async () => {
     await withBlog(['vi']);
-    for (let i = 0; i < 24; i++) await article(`Bài ${String.fromCharCode(97 + i).repeat(3)}`, `<p>Trang này nói về wordpress${i < 11 ? ' và plugin' : ''}.</p>`, i === 3 ? { fields: { summary: 'Plugin wordpress nên dùng.' } } : {});
+    const title = (i: number) => (i === 20 ? 'Plugin nên dùng' : `Bài ${String.fromCharCode(97 + i).repeat(3)}`);
+    for (let i = 0; i < 24; i++) await article(title(i), `<p>Trang này nói về wordpress${i < 11 ? ' và plugin' : ''}.</p>`, { date: `2026-01-${String(28 - i).padStart(2, '0')}` });
     await env.ok('publish');
     const find = await searchOn('/blog');
-    expect(find.index).toMatchObject({ common: expect.stringMatching(/ wordpress( |$)/), often: expect.stringMatching(/ plugin( |$)/) });
-    expect(find('ddd wordpress')).toEqual(['Bài ddd']);
-    expect(find('aaa plugin')).toEqual(['Bài aaa']);
-    expect(find('plugin wordpress')).toEqual(['Bài ddd']);
-    expect(find('khongco wordpress')).toEqual([]);
+    expect(find('plugin')).toEqual([title(20), ...Array.from({ length: 11 }, (_, i) => title(i))]);
+    expect([find('wordpress')!.length, find('trang nay')!.length, find('khongco wordpress')]).toEqual([24, 24, []]);
+    expect(['plugin', 'wordpress', 'trang nay'].map((q) => js.partly(find.index, q))).toEqual([0, 0, 0]);
   });
 });
 
@@ -260,34 +290,39 @@ describe('the index', () => {
   });
 
   it('has the first headings of each article where those of the whole website would weigh too much', async () => {
-    await withBlog(['en']);
-    const first = await article('First', '<p>Text.</p>');
-    await env.ok('publish');
-    const d = loadPublished(env.platform.site('demo'))!, model = d.entries.find((e) => e.id === first.id)!;
-    const entries = Array.from({ length: 60 }, (_, i): Entry => ({ ...model, id: `a${i}`, group: `a${i}`, slug: `a${i}`, title: `Article ${i}`, fields: { summary: 'Short.', body: Array.from({ length: i ? 300 : 9 }, (_, n) => `<h2>Heading ${n} of all that stand here</h2>`).join('') } }));
-    const heads: string[][] = JSON.parse((await searchIndex({ ...d, entries }, 'en'))!).pages.filter((p: string[]) => p[0]!.startsWith('Article')).map((p: string[]) => p[5]!.split('\n'));
+    const d = await withArticles(Array.from({ length: 60 }, (_, i) => ({ title: `Article ${i}`, summary: 'Short.', body: Array.from({ length: i ? 300 : 9 }, (_, n) => `<h2>Heading ${n} of all that stand here</h2>`).join('') })));
+    const heads: string[][] = JSON.parse((await searchIndex(d, 'en'))!).pages.filter((p: string[]) => p[0]!.startsWith('Article')).map((p: string[]) => p[5]!.split('\n'));
     expect(heads.flat().join('').length).toBeLessThan(400_000);
     expect(heads.map((x) => x[0])).toEqual(heads.map(() => 'Heading 0 of all that stand here'));
     expect(heads.map((x) => x.length).sort((a, b) => a - b).slice(0, 2)).toEqual([9, heads.at(-1)!.length]);
   });
 
-  it('stays below 70 KB for 300 articles of 1,200 words', async () => {
-    await withBlog(['en']);
-    const first = await article('First', '<p>Text.</p>');
-    await env.ok('publish');
-    const d = loadPublished(env.platform.site('demo'))!, model = d.entries.find((e) => e.id === first.id)!;
-    // Words made by chance, some of them often and many of them rarely, as in a language.
-    let seed = 7;
-    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    const word = () => { let n = Math.floor(4_000 ** random()), w = ''; do { w += 'bcdghklmnprstv'[n % 14]! + 'aeiou'[Math.floor(n / 14) % 5]!; n = Math.floor(n / 70); } while (n); return w; };
-    const words = (n: number) => Array.from({ length: n }, word).join(' ');
-    const entries = Array.from({ length: 300 }, (_, i): Entry => {
-      const title = words(8);
-      return { ...model, id: `a${i}`, group: `a${i}`, slug: slugify(title), title, fields: { summary: words(30), body: Array.from({ length: 8 }, () => `<h2>${words(6)}</h2><p>${words(144)}</p>`).join('') } };
-    });
-    const index = (await searchIndex({ ...d, entries }, 'en'))!;
-    expect(JSON.parse(index).pages).toHaveLength(302);
-    expect(gzipSync(index).length).toBeLessThan(70 * 1024);
+  it('has every word of 200 articles of 1,200 words, and weighs less than 160 KB for 300 of them', async () => {
+    const words = chance(4_000), texts = Array.from({ length: 300 }, () => ({ title: words(8), summary: words(30), body: Array.from({ length: 8 }, () => `<h2>${words(6)}</h2><p>${words(144)}</p>`).join('') }));
+    const d = await withArticles(texts), some = texts.slice(0, 200), index = js.read(JSON.parse((await searchIndex({ ...d, entries: d.entries.slice(0, 200) }, 'en'))!));
+    const all = some.map((x) => new Set(`${x.title} ${x.summary} ${x.body}`.match(/[a-z]+/g)!));
+    // Each fortieth word of the texts, from one that is on all pages to one that is on a single one.
+    for (const w of [...new Set(all.flatMap((x) => [...x]))].filter((x, i) => i % 40 === 0 && x.length > 1)) expect([w, js.find(index, w)!.length, js.partly(index, w)]).toEqual([w, all.filter((x) => [...x].some((y) => y.startsWith(w))).length, 0]);
+    const file = (await searchIndex(d, 'en'))!;
+    expect(JSON.parse(file).pages).toHaveLength(302);
+    expect(gzipSync(file).length).toBeLessThan(160 * 1024);
+  });
+
+  it('of a larger website has the words that tell most about each page, and says of which others there are more', async () => {
+    const words = chance(30_000), body = (i: number) => `<p>${words(4_000)} everywhere ${i < 40 ? 'oftenword' : ''} ${i < 30 ? 'seldomword '.repeat(i === 9 ? 6 : 1) : ''} ${i === 7 ? 'topicword '.repeat(9) : ''}</p>`;
+    const d = await withArticles(Array.from({ length: 140 }, (_, i) => ({ title: i === 3 ? 'Everywhere' : `Page ${i}`, summary: 'Short.', body: `${i === 5 ? '<h2>Oftenword and headword</h2>' : ''}${body(i)}` })));
+    const file = (await searchIndex(d, 'en'))!, x = JSON.parse(file), index = js.read(x), found = (q: string) => [js.find(index, q)!.map((r) => r.page.title), js.partly(index, q)];
+    expect(x.words.length).toBeLessThan(330_000);
+    expect([` ${x.common} `, ` ${x.often} `]).toEqual([expect.stringContaining(' everywhere '), expect.stringContaining(' oftenword ')]);
+    // What is on many pages is known where it shows. It loses no page that has the other words, and a word that is nowhere is told as before.
+    expect([found('everywhere'), found('oftenword'), found('everywhere oftenword'), found('topicword'), found('headword')]).toEqual([[['Everywhere'], 2], [['Page 5'], 2], [['Page 5'], 2], [['Page 7'], 0], [['Page 5'], 0]]);
+    expect([found('topicword everywhere'), found('nowhere everywhere')]).toEqual([[['Page 7'], 1], [[], 1]]);
+    // One that tells little about most of its pages is known where it tells most.
+    const some = js.find(index, 'seldomword')!.map((r) => r.page.title);
+    expect([some.includes('Page 9'), some.length < 30, js.partly(index, 'seldomword')]).toEqual([true, true, 2]);
+    // Page 7 has it too, which the index does not know: a page with the other words is shown then, but where one is known to have all of them only such pages.
+    expect([some.includes('Page 7'), found('topicword seldomword'), found('nowhere seldomword')]).toEqual([false, [['Page 7'], 1], [[], 1]]);
+    expect(js.find(index, 'page seldomword')!.map((r) => r.page.title)).toEqual(some);
   });
 });
 
@@ -442,6 +477,26 @@ describe.skipIf(!chrome)('in a browser', () => {
         await page.keyboard.press('Enter');
         await page.waitForURL(`${url}/blog?q=huong+dan`);
         expect([await page.locator('.kz-search noscript p').isVisible(), await page.locator('.kz-card').first().isVisible()]).toEqual([true, true]);
+      });
+    } finally { await stop(); }
+  });
+
+  it('says that there are more pages where the file of a large website does not know them all', async () => {
+    await withBlog(['en']);
+    await article('Choose your hosting', '<p>Text.</p>');
+    await env.ok('publish');
+    const { url, stop } = await listen(env);
+    try {
+      await inPage(browser, {}, async (page) => {
+        await page.route('**/_kz/search/*', async (route) => { const response = await route.fetch(); await route.fulfill({ response, json: { ...(await response.json()), common: 'google', often: 'hosting' } }); });
+        const said = page.locator('.kz-search-said'), rows = page.locator('.kz-search-list > li');
+        await page.goto(`${url}/blog?q=hosting`);
+        await expect.poll(() => said.textContent()).toBe('Best results: 1. More pages may have “hosting” in their text. Add a word to find the right one.');
+        expect(await rows.count()).toBe(1);
+        await page.locator('#kz-search').fill('google');
+        await expect.poll(() => said.textContent()).toBe('“google” is on many pages. Add a word to find the right one.');
+        await page.locator('#kz-search').fill('choose');
+        await expect.poll(() => said.textContent()).toBe('Results: 1');
       });
     } finally { await stop(); }
   });

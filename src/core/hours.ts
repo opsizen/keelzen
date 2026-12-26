@@ -24,6 +24,10 @@ export function weekHours(b: HoursSource): DayHours[] {
   });
 }
 
+const sameHours = (a: DayHours, b: DayHours) => a.state === b.state && (a.state !== 'open' || JSON.stringify(a.ranges) === JSON.stringify((b as typeof a).ranges));
+/** The week with the days together that follow each other and have the same hours: Monday to Friday, Saturday, Sunday. */
+export const daysTogether = (week: DayHours[]): DayHours[][] => week.reduce<DayHours[][]>((all, d) => { const run = all.at(-1); if (run && sameHours(run[0]!, d)) run.push(d); else all.push([d]); return all; }, []);
+
 /** The rows that say this week, days with the same hours together, a closed day too; none when nothing is known. `weekHours` reads them back. */
 export function hoursRows(week: DayHours[]): HoursRow[] {
   const alike = new Map<string, DayHours[]>();
@@ -39,6 +43,8 @@ export function hoursRows(week: DayHours[]): HoursRow[] {
 
 /** Rows that carry times (for schema.org and booking forms). */
 export const openRows = (b: HoursSource) => (b.hours ?? []).filter((r): r is HoursRow & { opens: string; closes: string } => !r.closed && !!r.opens && !!r.closes);
+/** The same in fewer rows where that is possible: five days with a row each and the same hours are one. */
+export const fewestOpenRows = (b: HoursSource) => { const rows = openRows(b), together = openRows({ hours: hoursRows(weekHours(b)) }); return together.length < rows.length ? together : rows; };
 
 const CLOCK = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 /** The times that no clock shows, like "99:99", and where they stand. The schema only counts digits, because settings that were stored before have to stay readable. */

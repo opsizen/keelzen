@@ -46,7 +46,7 @@ describe('import.wordpress', () => {
       path: '/stories/lamp', title: 'A lamp – and a dark road', entry: lamp.id, lost: [{ kind: 'form', what: 'Email', after: 'Write to us.' }, { kind: 'map', what: 'https://www.google.com/maps/embed?pb=1', after: 'Write to us.' }],
       missing: [[`${at}/wp-content/uploads/2024/03/lost.jpg`, 'HTTP 404', 'Then home.'], ['#1', 'is not in the old library', 'And wet']], took: [[`${at}/wp-content/uploads/2024/03/moved.webp`, `${at}/wp-content/uploads/2024/03/moved.png`]],
     }, { path: '/guides/everything', title: 'All our guides', entry: all.get('/guides/everything')!.id, lost: [{ kind: 'list of articles', what: '[vc_basic_grid post_type="post" taxonomies="11"]', after: 'All guides in one place.' }] }]);
-    expect(r.links).toMatchObject({ ledOn: 1, takenOut: 1, redirects: { made: 1, some: [{ from: '/guides/tyres', to: '/guides/tires/', code: 301 }] }, toBuild: [{ path: '/about', articles: 1, in: [chain.id] }] });
+    expect(r.links).toMatchObject({ ledOn: 2, takenOut: 1, redirects: { made: 1, some: [{ from: '/guides/tyres', to: '/guides/tires/', code: 301 }] }, toBuild: [{ path: '/about', articles: 1, in: [chain.id] }] });
     const [guides, repairs] = ['/topics/guides', '/topics/guides/repairs'].map((x) => site.entries('category').find((c) => (c.path ?? `/topics/${c.slug}`) === x)!), of = (type: string, slug: string) => site.entries(type).find((x) => x.slug === slug)!.group;
     expect(repairs).toMatchObject({ title: 'Repairs & care', fields: { parent: guides!.group } });
     expect(chain).toMatchObject({
@@ -134,10 +134,13 @@ describe('import.wordpress', () => {
     expect([...(await leftOut()).addresses].sort()).toEqual(out);
     // The next look still knows of it, and so does each other step.
     expect((await e.ok('import.wordpress', { source: { url: at } })).skip).toHaveLength(3);
-    expect(await e.ok('import.wordpress', { source: { url: at }, step: 'articles', skip: two })).toMatchObject({ made: 1 });
+    // Each by another of its names than the one with which it was left out.
+    expect(await e.ok('import.wordpress', { source: { url: at }, step: 'articles', bring: [202] })).toMatchObject({ made: 1 });
+    await e.ok('import.wordpress', { source: { url: at }, step: 'redirects' });
     // All that is left out stood in one folder, but other articles are there.
     expect(await leftOut()).toMatchObject({ n: 2, answer: expect.stringMatching(/\{"from":"\/guides\/[^*"]+","code":410\}/) });
-    expect(await e.ok('import.wordpress', { source: { url: at }, step: 'articles', skip: [108] })).toMatchObject({ made: 1, leftOut: ['/guides/everything'] });
+    expect(await e.ok('import.wordpress', { source: { url: at }, step: 'articles', bring: ['xe-đạp'] })).toMatchObject({ made: 1, leftOut: ['/guides/everything'] });
+    expect((await e.ok('import.wordpress', { source: { url: at }, bring: ['/guides/everything'] })).skip).toBeUndefined();
   });
 
   it('names the ways around a closed API, and signs in only at the old website', async () => {
@@ -586,11 +589,27 @@ describe('import.wordpress', () => {
     const { e, at } = await start(), site = e.platform.site('demo')!, tags = ['Rain', 'Sea', 'Wind'].map((name, i) => ({ id: 21 + i, slug: name.toLowerCase(), name }));
     const posts = [[21, 22], [22], [22, 23]].map((of, i) => ({ id: i + 1, slug: `a${i}`, link: `${at}/a${i}/`, date: '2024-05-01T12:00:00', title: { rendered: 'A' }, content: { rendered: '<p>It rains.</p>' }, tags: of }));
     const report = async () => (await moveIn(e, { file: (await e.ok('media.uploadChunk', { index: 0, data: Buffer.from(JSON.stringify({ index: { home: at, name: 'Trips', language: 'en-GB' }, tags, posts })).toString('base64') })).upload })).report;
-    expect((await report()).notes).toEqual([expect.stringContaining('only one article has: 2 of 3.')]);
+    // Its sitemap names two more tags, which no article of the file has.
+    expect((await report()).notes).toEqual([expect.stringContaining('did not come: /label/winter, /label/mua-dong.'), expect.stringContaining('only one article has: 2 of 3.')]);
     // Somebody has taken "Rain" out of the first.
     const first = site.entries('article').find((x) => x.slug === 'a0')!;
     await e.ok('entries.update', { id: first.id, fields: { tags: (first.fields.tags as string[]).slice(1) } });
-    expect((await report()).notes).toEqual([expect.stringContaining('only one article has: 1 of 2.')]);
+    expect((await report()).notes.slice(1)).toEqual([expect.stringContaining('without an article: /label/rain.'), expect.stringContaining('only one article has: 1 of 2.')]);
+  });
+
+  it('says at the end which articles name another website as the one of their original', async () => {
+    const { e, old, at } = await start(), site = e.platform.site('demo')!, was = (id: number, canonical: string) => { old.posts.find((p) => p.id === id)!.seo = { canonical }; };
+    was(103, 'https://old.example.org/lamp/');
+    was(204, 'https://old.example.org/ride-4/');
+    was(205, 'https://news.example.com/ride');
+    // The name that this website has itself.
+    was(206, 'https://www.demo.test/stories/ride-6/');
+    const report = async () => (await moveIn(e, { url: at })).report.notes.filter((x: string) => x.includes('original')), [said] = await report(), lamp = articles(e).get('/stories/lamp')!;
+    expect(said).toContain('their original stands: 3 (old.example.org 2, news.example.com 1).');
+    expect(said).toMatch(/seo\.set \{"entry":"article-[^"]+","patch":\{"canonical":null\}\}/);
+    expect(site.entry(lamp.id)!.seo.canonical).toBe('https://old.example.org/lamp/');
+    for (const x of ['/stories/lamp', '/stories/ride-4', '/stories/ride-5']) await e.ok('seo.set', { entry: articles(e).get(x)!.id, patch: { canonical: null } });
+    expect(await report()).toEqual([]);
   });
 
   it('keeps a picture whose large file is gone as the text shows it, and names it when only a small copy is left', async () => {
@@ -619,15 +638,18 @@ describe('import.wordpress', () => {
     // Somebody has to know of an article that did not come.
     const move = await shell('wordpress', at, '--skip', '108');
     expect(move).toMatchObject({ status: 1, stderr: '' });
-    for (const line of ['Articles: 26 of 26, 24 written, 62 files', '24 of 26 articles', 'MISSING (1):\n  /stories/secret: Only visitors with a password can read it.', '--skip 106.', '  ! Tags that only one article has: 2 of 2. ', '/stories/lamp: form (Email) after "Write to us."; map (', `no file ${at}/wp-content/uploads/2024/03/lost.jpg (HTTP 404) after "Then home."; `, '/stories/ride-1: 2 × map (https://www.google.com/maps/embed?pb=7) after "Begin here.", (https://www.google.com/maps/embed?pb=8) after "End here."\n', '  /about (1 article)', '  The old website led these on by itself, and now this one does: /guides/tyres → /guides/tires/', `keelzen import check ${at} --site demo`]) expect(move.stdout).toContain(line);
+    for (const line of ['Articles: 26 of 26, 24 written, 62 files', '24 of 26 articles', 'MISSING (1):\n  /stories/secret: Only visitors with a password can read it.', '--skip 106.', '  ! Tags that only one article has: 2 of 2. ', '/stories/lamp: form (Email) after "Write to us."; map (', `gone on the old website too: ${at}/wp-content/uploads/2024/03/lost.jpg after "Then home."; `, '/stories/ride-1: 2 × map (https://www.google.com/maps/embed?pb=7) after "Begin here.", (https://www.google.com/maps/embed?pb=8) after "End here."\n', '  /about (1 article)', '  The old website led these on by itself, and now this one does: /guides/tyres → /guides/tires/', `keelzen import check ${at} --site demo`]) expect(move.stdout).toContain(line);
     // The file knows of the same blog, and of what was left out.
-    const again = await shell('wordpress', file, '--skip', '108,106', '--remove-dead-links');
+    // What was left out before stays out, and one that is named in both comes.
+    const again = await shell('wordpress', file, '--skip', '106,103', '--bring', '103', '--remove-dead-links');
     expect(again).toMatchObject({ status: 0, stderr: '' });
     expect(again.stdout).toMatch(/Articles: 26 of 26, 0 written, [\s\S]*Left out: \/stories\/secret, \/guides\/everything/);
+    expect(again.stdout).toContain('  Taken out: /about, in /guides/repairs/chain\n');
+    expect(again.stdout).not.toContain('Articles link to');
     await e.ok('redirects.set', { from: '/2024/*', to: '/journal' });
     const missing = await shell('check', slug);
     expect(missing).toMatchObject({ status: 1 });
-    expect(missing.stdout).toMatch(/\n {36} +same +redirect +gone +draft +elsewhere +waits +MISSING\n[\s\S]*\nshort addresses +0 +29 +0 +0 +0 +4 +0\n/);
+    expect(missing.stdout).toMatch(/\n {36} +same +redirect +gone +draft +elsewhere +waits +MISSING\n[\s\S]*\nshort addresses +0 +30 +0 +0 +0 +4 +0\n/);
     expect(missing.stdout).toMatch(/\n\d+ missing\.\nNot counted: pictures and files .*\n$/);
     expect(missing.stdout).toMatch(/ELSEWHERE \(25\)\. .* unless it is meant so:\n {4}keelzen cmd redirects\.delete --site demo "from=\/2024\/\*"\n  \/2024\/\* → \/journal: 25 addresses, like \/2024\/\d\d\//);
     await e.ok('redirects.delete', { from: '/2024/*' });
@@ -644,7 +666,7 @@ describe('import.wordpress', () => {
     const r = await e.ok('import.check', { url: at });
     const answered = { redirect: 25 };
     expect(r.groups).toMatchObject({ 'further addresses of articles': { redirect: 1 }, 'articles below their date': answered, 'categories by their name alone': { redirect: 3 }, 'articles in capitals': answered, 'articles with /feed': answered, 'articles with /embed': answered, 'articles with /amp': answered, 'articles with /page/2': answered });
-    expect(r).toMatchObject({ missing: 4, groups: { articles: { same: 25, missing: 1 }, pages: { same: 2, missing: 1 }, categories: { same: 3 }, tags: { same: 2 }, authors: { same: 2 }, products: { missing: 2 }, files: { redirect: 63 }, 'short addresses': { redirect: 30, waits: 3 } } });
+    expect(r).toMatchObject({ missing: 4, groups: { articles: { same: 25, missing: 1 }, pages: { same: 2, missing: 1 }, categories: { same: 3, redirect: 1 }, tags: { same: 2 }, authors: { same: 2 }, products: { missing: 2 }, files: { redirect: 63 }, 'short addresses': { redirect: 31, waits: 3 } } });
     expect(r.nowhere.map((x: any) => [x.kind, x.addresses])).toEqual([['pages', ['/about']], ['articles', ['/stories/secret']], ['products', ['/shop/bell', '/shop/lock']]]);
     expect(r.redirects).toEqual(expect.arrayContaining([['/feed', '/journal/feed.xml'], ['/product-sitemap.xml', '/sitemap.xml']]));
     // The old website still answers there, but not when its name is that of this one.

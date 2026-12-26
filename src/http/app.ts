@@ -578,7 +578,9 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const slug = siteOf(c);
     if (!slug) {
       if (platform.setupOpen) return c.redirect('/_kz/setup', 302);
-      return c.html('<!doctype html><title>Unknown site</title><p>No site is configured for this host.</p>', 404, { 'content-security-policy': STRICT_CSP });
+      // Whoever made a second site comes here from an address that opened the first one until then.
+      const yours = platform.instance.sites().length ? '<p>Is this your server? Each of its sites opens only under its own domains. Add this name to one of them in the admin: Settings, Address of the website.</p>' : '';
+      return c.html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Unknown site</title><p>No site is configured for this host.</p>${yours}`, 404, { 'content-security-policy': STRICT_CSP });
     }
     const site: Site = platform.site(slug);
     const live = loadPublished(site);

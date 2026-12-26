@@ -3,14 +3,14 @@ import { absUrl, escAttr, escHtml, prune } from '../core/util.js';
 import { cssForStyleTag } from '../core/html/safe.js';
 import { baseCss, baseCssFor, classesInHtml } from '../core/css.js';
 import { fontPlan } from '../core/fonts.js';
-import { openRows } from '../core/hours.js';
+import { fewestOpenRows } from '../core/hours.js';
 import { mediaCss, mediaSrc } from '../core/media.js';
 import { iconLinks } from '../core/site-icon.js';
 import { scriptsFor, scriptUrl } from '../core/scripts.js';
 import { firstFiles } from '../core/site-fonts.js';
 import { tokensCss } from '../core/tokens.js';
 import { isRightToLeft, onPage as t, pick, textFor } from '../i18n/index.js';
-import { currencyOf, type Entry, type Page } from '../core/schema.js';
+import { currencyOf, type Entry, type Localized, type Page } from '../core/schema.js';
 import type { SiteData } from '../core/site.js';
 import { askedAs, buildUrlTable, isNotFoundPage, localePrefix, normPath, pagedPath, parsePaged, readablePath, writtenPath, type Route, type UrlTable } from '../core/urls.js';
 import { articleMeta, articleOf, blogPostingLd, categoriesAbove, feedOf, feedTitle, feedXml, summaryOf } from './blog.js';
@@ -39,8 +39,8 @@ export interface RenderOpts {
 }
 
 export type RenderResult =
-  /** `pages`: how many pages the lists on it have (1 without paging). `own`: its own address, where it is shown at another one (UrlTable.backAt). */
-  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; route: Route | null; pages: number; own?: string }
+  /** `pages`: how many pages the lists on it have (1 without paging). `typed`: RenderCtx.typed. `own`: its own address, where it is shown at another one (UrlTable.backAt). */
+  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; typed?: RenderCtx['typed']; route: Route | null; pages: number; own?: string }
   /** A feed. */
   | { type: 'file'; status: 200; body: string; contentType: string }
   /** What stood behind the "?" of the request goes along, which whoever answers it adds. */
@@ -117,7 +117,7 @@ export function businessLd(d: SiteData, origin: string, locale: string) {
     currenciesAccepted: s.currency ?? (hasPrices(d) ? currencyOf(s) : undefined),
     address: a ? prune({ '@type': 'PostalAddress', streetAddress: a.street, addressLocality: a.locality, addressRegion: a.region, postalCode: a.postalCode, addressCountry: a.country }) : undefined,
     geo: b.geo ? { '@type': 'GeoCoordinates', latitude: b.geo.lat, longitude: b.geo.lng } : undefined,
-    openingHoursSpecification: openRows(b).map((h) => ({ '@type': 'OpeningHoursSpecification', dayOfWeek: h.days.map((x) => `https://schema.org/${DAY_URL[x]}`), opens: h.opens, closes: h.closes })),
+    openingHoursSpecification: fewestOpenRows(b).map((h) => ({ '@type': 'OpeningHoursSpecification', dayOfWeek: h.days.map((x) => `https://schema.org/${DAY_URL[x]}`), opens: h.opens, closes: h.closes })),
     sameAs: b.sameAs,
   });
 }
@@ -301,28 +301,27 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
     article: article && articleMeta(d, table, article.parts, opts.origin),
     feed: feed && { href: opts.origin + table.href(feed.path), title: feedTitle(d, feed) },
   });
-  return { type: 'page', status: 200, html, warnings: ctx.warnings, route, pages };
+  return { type: 'page', status: 200, html, warnings: ctx.warnings, typed: ctx.typed, route, pages };
 }
 
 /** The page of the site that stands at wrong addresses in a language (settings.notFoundPage), if there is one. */
 export const notFoundPage = (d: SiteData, locale: string, drafts = false): Page | undefined => d.pages.find((p) => p.locale === locale && isNotFoundPage(d.settings, p) && (drafts || p.status === 'published'));
 
 /**
- * 404 page in the locale of the path prefix, also for what is gone for good (410): the page that the site has for it, else a title, a text and a button, with the
- * site's own texts (settings.notFound) or the standard ones.
+ * 404 page in the locale of the path prefix: the page that the site has for it, else a title, a text and a button, with the site's own texts (settings.notFound) or the
+ * standard ones. What is gone for good (410) says so in texts of its own (settings.gone), above the page of the site in a line.
  */
 export function renderNotFound(d: SiteData, table: UrlTable, path: string, opts: RenderOpts, status: 404 | 410 = 404): RenderResult & { type: 'page' } {
   const s = d.settings;
   const seg = normPath(path).split('/')[1] ?? '';
   const locale = s.locales.includes(seg) ? seg : s.defaultLocale;
   const ctx = newCtx(d, table, null, locale, opts, path);
-  const show = (title: string, main: string): RenderResult & { type: 'page' } => ({ type: 'page', status, html: documentHtml(ctx, { title, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin, styles: opts.styles }), warnings: ctx.warnings, route: null, pages: 1 });
-  const page = notFoundPage(d, locale, opts.preview);
-  if (page) return show(page.seo.title ?? titleFrom(s.seo.titleTemplate, page.title, s.name), sectionsHtml(ctx, page.sections));
+  const show = (title: string, main: string): RenderResult & { type: 'page' } => ({ type: 'page', status, html: documentHtml(ctx, { title, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin, styles: opts.styles }), warnings: ctx.warnings, typed: ctx.typed, route: null, pages: 1 });
+  const gone = status === 410, [own, standard] = gone ? [s.gone, 'gone'] : [s.notFound, 'not_found'], said = (text: Localized | undefined, or: string) => textFor(text, locale).trim() || t(locale, or);
+  const title = said(own?.title, `${standard}.title`), text = said(own?.text, `${standard}.body`), page = notFoundPage(d, locale, opts.preview);
+  if (page) return show(gone ? `${title} | ${s.name}` : page.seo.title ?? titleFrom(s.seo.titleTemplate, page.title, s.name), (gone ? `<div class="kz-announce"><strong>${escHtml(title)}</strong> ${escHtml(text)}</div>` : '') + sectionsHtml(ctx, page.sections));
   const home = locale === s.defaultLocale ? '/' : `/${locale}`;
-  const own = (key: 'title' | 'text' | 'button') => textFor(s.notFound?.[key], locale).trim();
-  const title = own('title') || t(locale, 'not_found.title');
-  return show(`${title} | ${s.name}`, `<section class="kz-section"><div class="kz-container narrow kz-stack text-center items-center"><h1>${escHtml(title)}</h1><p class="kz-lead">${escHtml(own('text') || t(locale, 'not_found.body'))}</p><a class="kz-btn primary" href="${escAttr(table.href(home))}">${escHtml(own('button') || t(locale, 'not_found.back'))}</a></div></section>`);
+  return show(`${title} | ${s.name}`, `<section class="kz-section"><div class="kz-container narrow kz-stack text-center items-center"><h1>${escHtml(title)}</h1><p class="kz-lead">${escHtml(text)}</p><a class="kz-btn primary" href="${escAttr(table.href(home))}">${escHtml(said(s.notFound?.button, 'not_found.back'))}</a></div></section>`);
 }
 
 /** Every page of a view as visitors get it: each route with the further pages of its lists, and the page for wrong addresses in each language. */

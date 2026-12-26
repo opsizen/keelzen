@@ -42,7 +42,7 @@ const seo = (x: string) => ({ title: `Title ${x}`, description: `About ${x}`, im
 const page = (x: string): Required<Page> => ({ id: 'zz-page', locale: 'nb', slug: `team-${x}`, title: `Team ${x}`, parent: `zz-${x}`, group: `zz-${x}`, status: x === 'b' ? 'draft' : 'published', sections: ['zz-1', 'zz-2', `zz-${x}`], seo: seo(x), navTitle: `Us ${x}`, order: x === 'b' ? 7001 : 7002, updatedAt: `zz-${x}` });
 const RECORDS: Record<string, [id: string, of: (x: string) => object | string]> = {
   page: ['zz-page', page],
-  entry: ['zz-entry', (x): Required<Entry> => ({ ...page(x), type: 'zz-type', path: `/guides/${x}`, date: x === 'b' ? '2027-01-02' : '2027-01-03', textAt: `zz-${x}`, changedAt: x === 'b' ? '2020-01-02' : '2020-01-03', fields: { 'zz-price': x === 'b' ? 40 : 45, 'zz-photo': `/media/${x}.jpg`, 'zz-text': `<p>Text ${x}</p>`, 'zz-ref': [`zz-${x}`], 'zz-kind': x === 'b' ? 'zz-b' : 'zz-a', 'zz-day': x === 'b' ? '2020-01-01' : '2021-01-01', 'zz-new': x === 'b' } })],
+  entry: ['zz-entry', (x): Required<Entry> => ({ ...page(x), type: 'zz-type', path: `/guides/${x}`, date: x === 'b' ? '2027-01-02' : '2027-01-03', textAt: `zz-${x}`, changedAt: x === 'b' ? '2020-01-02' : '2020-01-03', guid: `zz-${x}`, fields: { 'zz-price': x === 'b' ? 40 : 45, 'zz-photo': `/media/${x}.jpg`, 'zz-text': `<p>Text ${x}</p>`, 'zz-ref': [`zz-${x}`], 'zz-kind': x === 'b' ? 'zz-b' : 'zz-a', 'zz-day': x === 'b' ? '2020-01-01' : '2021-01-01', 'zz-new': x === 'b' } })],
   section: ['zz-1', (x) => `<section data-kz-section="zz-1" class="zz-${x}"><h2>Hello ${x}</h2><p>Text ${x}</p><a href="/${x}">Book</a><img src="/media/${x}.jpg" alt="Room ${x}"></section>`],
   menu: ['main:nb', (x) => [{ label: 'Team', href: `/team-${x}`, children: [{ label: `Sub ${x}`, href: '/sub' }] }]],
   form: ['zz-form', (x) => ({
@@ -85,6 +85,11 @@ describe('every kind of record', () => {
     const at = (changedAt?: string, title = 'One') => JSON.stringify({ title, changedAt }), told = (a: string, b: string) => detailsOf('entry', a, b, type), day = { key: 'log.changedAt', as: 'day' };
     expect([told(at(), at('2020-03-05')), told(at('2020-03-05'), at())]).toEqual([[{ ...day, after: '2020-03-05' }], [{ ...day, before: '2020-03-05' }]]);
     expect(told(at('2020-03-05'), at(undefined, 'Two')).map((d) => d.key)).toEqual(['log.title']);
+  });
+  it('an article that got back its mark in the feed says so where nothing else changed', () => {
+    const at = (guid?: string, title = 'One') => JSON.stringify({ title, guid }), told = (a: string, b: string) => detailsOf('entry', a, b, type);
+    expect([told(at(), at('https://example.com/?p=7')), told(at('https://example.com/?p=7'), at())]).toEqual([[{ key: 'log.guid', as: 'text' }], [{ key: 'log.guid', as: 'text' }]]);
+    expect(told(at(), at('https://example.com/?p=7', 'Two')).map((d) => d.key)).toEqual(['log.title']);
   });
   const ASKED = KINDS.flatMap(({ kind, id, of }) => ([['comes back', of('a'), null], ['goes away', null, of('b')], ['will be as it was before this change', of('a'), of('b')]] as const).map(([says, before, after]) => ({ kind, says, id, before, after })));
   it.each(ASKED)('the question before an undo: $kind $says', async ({ kind, says, id, before, after }) => {

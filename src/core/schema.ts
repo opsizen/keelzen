@@ -152,8 +152,8 @@ export const BusinessSchema = z.looseObject({
   sameAs: z.array(z.string().url()).optional().describe('Addresses of social profiles: links in the footer with the icon and the name of the network (a globe and the host name when it is not known), and sameAs of schema.org.'),
 });
 
-export const NotFoundSchema = z.looseObject({
-  title: localized.optional().describe('Heading, for example {"en":"This page is gone"}.'),
+const NotFoundSchema = z.looseObject({
+  title: localized.optional().describe('Heading, for example {"en":"Nothing here"}.'),
   text: localized.optional(),
   button: localized.optional().describe('Label of the button, which leads to the home page.'),
 });
@@ -201,6 +201,7 @@ export const SettingsSchema = z.looseObject({
     note: localized.optional().describe('Closing line, printed instead of "© <year> <name>. All rights reserved.": {year} is the current year, "" prints no line.'),
   }).default({ menu: 'footer' }),
   notFound: NotFoundSchema.optional().describe('Texts of the 404 page, for all locales or each its own. A text that is left out or empty is the standard one in the language of the page.'),
+  gone: z.looseObject({ title: localized.optional(), text: localized.optional() }).optional().describe('The same where something was removed for good (a redirect with code 410); the button there is that of notFound. Above a notFoundPage they stand in one line.'),
   notFoundPage: idStr.optional().describe('Page translation group whose sections stand at every address that is not there, in place of the texts of notFound, each translation in its language. No visitor gets to such a page by an address of its own: it is in no sitemap and no search. Default: none.'),
   dock: z.looseObject({
     enabled: z.boolean().default(false),
@@ -302,6 +303,8 @@ export interface Entry {
   textAt?: string;
   /** The same moment, where somebody has set it. It counts as content, and goes when somebody writes other words. */
   changedAt?: string;
+  /** What the feed of its former website called it (guid). The feed here says the same, so that nobody who reads it sees an old article as a new one. */
+  guid?: string;
 }
 /** An entry without what is long to read. */
 export type EntryOutline = Omit<Entry, 'fields' | 'date'>;

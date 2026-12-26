@@ -5,7 +5,7 @@ import type { MediaItem } from '../core/schema.js';
 import { absUrl, escAttr, prune } from '../core/util.js';
 import { isVideo, PHONE, VIDEO_TYPES } from '../core/video.js';
 import { onPage as t } from '../i18n/index.js';
-import { imgHtml, type RenderCtx } from './expand.js';
+import { fromRoot, imgHtml, type RenderCtx } from './expand.js';
 
 /** A bigger file in the first view keeps a phone busy for seconds: validate names it. */
 export const HEAVY_VIDEO = 4 * 1024 * 1024;
@@ -20,8 +20,8 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
   const files: { item: MediaItem; src: string; phone: boolean }[] = [];
   for (const phone of [true, false]) for (const type of ['webm', 'mp4']) {
     const name = phone ? `mobile-${type}` : type;
-    const src = get(name);
-    const item = src ? mediaItem(d, src) : undefined;
+    const src = fromRoot(ctx, get(name) ?? '');
+    const item = mediaItem(d, src);
     if (!src) continue;
     if (!item) ctx.warnings.push({ code: 'video_missing', message: `<kz-video ${name}="${src}">: there is no such file in the media library.`, data: { file: src } });
     else if (item.mime !== VIDEO_TYPES[type]) ctx.warnings.push({ code: 'video_missing', message: `<kz-video ${name}="${src}">: the file is ${item.mime}, not ${VIDEO_TYPES[type]}.`, data: { file: src } });
@@ -63,7 +63,7 @@ export function videoHtml(ctx: RenderCtx, attrs: { name: string; value: string }
   if (player) {
     if (!label) ctx.warnings.push({ code: 'video_no_name', message: `The player of ${named ?? 'a video'} has no name for screen readers.` });
     const film = files.find((f) => !f.phone && f.item.mime === VIDEO_TYPES.mp4) ?? files.find((f) => !f.phone) ?? files[0];
-    if (title && film) (ctx.videos ??= []).push({ name: title, description: get('alt') ?? title, poster: poster && mediaSrc(d, poster), src: film.src, uploaded: film.item.createdAt });
+    if (title && film) (ctx.videos ??= []).push({ name: title, description: get('alt') ?? title, poster: poster && mediaSrc(d, fromRoot(ctx, poster)), src: film.src, uploaded: film.item.createdAt });
     return `${head}>${picture}<video controls playsinline ${bare ? 'preload="metadata"' : `preload="none" poster="${NOTHING}"`}${label ? ` aria-label="${escAttr(label)}"` : ''}>${sources}</video></div>`;
   }
   if (!files.some((f) => isVideo(f.item.mime))) return `${head}>${picture}</div>`;

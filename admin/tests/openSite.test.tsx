@@ -114,11 +114,13 @@ describe('a form that is open while others change the website', () => {
   const ways: [string, () => unknown][] = [['at once', () => {}], ['after the screen has read it', async () => { await back(); await settled(); }], ['after leaving it the first time', async () => { await over('Cancel'); await settled(); }]];
 
   it.each(ways)('replaces only what was changed in it, also in one language of a text, when somebody chose to overwrite: %s', async (_name, meanwhile) => {
-    const texts = (en: string, vi: string) => ({ tagline: { en, vi }, footer: { note: { en, vi } }, notFound: { title: { en, vi } }, header: { cta: { label: { en, vi }, href: '/contact' } } });
+    const texts = (en: string, vi: string) => ({ tagline: { en, vi }, footer: { note: { en, vi } }, notFound: { title: { en, vi } }, gone: { title: { en, vi } }, header: { cta: { label: { en, vi }, href: '/contact' } } });
     await env.ok('site.update', { patch: texts('Open all week', 'Mở cả tuần') });
     await settings();
     write('Name of the website', 'Rose Salon');
-    for (const name of [/^Tagline \(English\)/, 'Last line of every page (English)', 'Heading', 'Text (English)']) write(name, 'Open every day');
+    for (const name of [/^Tagline \(English\)/, 'Last line of every page (English)', 'Text (English)']) fireEvent.change(screen.getByRole('textbox', { name }), { target: { value: 'Open every day' } });
+    // That for a wrong address, and that for what is gone.
+    for (const heading of screen.getAllByLabelText('Heading')) fireEvent.change(heading, { target: { value: 'Open every day' } });
     await env.ok('site.update', { patch: { name: 'Kim Salon', currency: 'EUR', timezone: 'Europe/Oslo', ...texts('Open all week', 'Mở cửa hằng ngày') } }, kim);
     await meanwhile();
     await over('Overwrite');

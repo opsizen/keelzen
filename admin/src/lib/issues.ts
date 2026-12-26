@@ -26,7 +26,7 @@ export const CHECKED: Record<string, Say> = {
   no_home: ({ locale = '', from }, t, where, language) => (!from ? t('check.noHome') : where === 'pages' ? t('check.homeMissing', { language: language(locale) }) : t('check.homeLanguage')), section_missing: 'sections.missingHint', form_missing: 'check.form', icon_missing: 'check.icon', icon_not_set: 'check.noIcon', favicon_redirect: 'check.favicon',
   duplicate_path: ({ at, by, path = '' }, t) => t('check.twice', { title: at?.title ?? '', other: by?.title ?? '', path }),
   address_reserved: ({ at, path = '' }, t) => t('check.server', { title: at?.title ?? '', path }),
-  translation_missing: 'check.translation',
+  translation_missing: 'check.translation', translation_draft: 'check.translationDraft',
   sample_text: ({ at, empty, text }, t) => t(empty ? 'check.empty' : at?.section ? 'check.sample' : at ? 'check.samplePage' : 'check.sampleAround', { text: text ?? '' }),
   broken_link: ({ at, to = '', label = '' }, t, where) => (at?.kind === 'menu' ? t('check.menuLink', { label, to: shownAddress(to) }) : where.startsWith('settings.') ? t('check.partLink', { what: t(areaKey(partOf(where.slice(9)))), to: shownAddress(to) }) : t('check.link', { to: shownAddress(to) })),
   not_found_page: 'check.notFoundPage',

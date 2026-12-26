@@ -25,7 +25,7 @@ const words = either(of({ rendered: text, raw: text, protected: Boolean }), text
 const head = of({ title: text, description: text, canonical: text, canonical_url: text, primary: text, noindex: Boolean, robots: either(each(text), list(text), text) });
 /** Each field of a thing, whatever kind of thing it is: the same name means the same for all. */
 const thing = of({
-  id, slug: text, link: text, status: text, date: text, date_gmt: text, modified_gmt: text, title: words, content: words, excerpt: words, author: id, featured_media: id, categories: terms, tags: terms,
+  id, slug: text, link: text, status: text, date: text, date_gmt: text, modified_gmt: text, guid: words, title: words, content: words, excerpt: words, author: id, featured_media: id, categories: terms, tags: terms,
   yoast_head_json: head, aioseo_head_json: head, head, old_slugs: list(text), built_by: short, name: text, first_name: text, last_name: text, parent: (x) => (typeof x === 'string' ? x : id(x)), description: text, count: number,
   avatar_urls: each(text), source_url: text, alt_text: text, rest_base: text,
 });

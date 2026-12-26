@@ -182,7 +182,7 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 /** Screens that show the content of one language, when the site has several. An article is written in one, and says so itself. */
-const BY_LANG = new Set(['pages', 'blog', 'items', 'menus', 'seo', 'business']);
+const BY_LANG = new Set(['pages', 'blog', 'items', 'menus', 'seo', 'business', 'settings']);
 function ContentLang({ parts: [screen = '', open] }: { parts: string[] }) {
   const { t, lang } = useI18n();
   const site = useSite();

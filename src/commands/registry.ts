@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { KzError, type Result } from '../core/errors.js';
 import { hasScope, type Actor, type Scope } from '../core/instance.js';
+import { namesAt, rightName } from '../core/names.js';
 import { withoutPasswords } from '../core/net.js';
 import type { Platform } from '../core/platform.js';
 import { checkSeen, type Pending } from '../core/publish.js';
@@ -83,11 +84,12 @@ export const toolName = (cmdName: string) => cmdName.replace(/\./g, '_');
 export const o = z.strictObject;
 
 function inputError(e: z.ZodError, cmd: Command): KzError {
-  const i = e.issues[0]!;
-  const field = i.path.join('.');
-  const unknown = i.code === 'unrecognized_keys' ? ` Unknown keys: ${(i as { keys?: string[] }).keys?.join(', ')}.` : '';
-  return new KzError('invalid_input', `Invalid input for ${cmd.name}${field ? ` at "${field}"` : ''}: ${i.message}.${unknown}`,
-    `Send input matching the command schema${cmd.example ? '. Example: ' + JSON.stringify(cmd.example) : ''}.`, field || undefined,
+  // A name that is none goes first: the field that is missing is mostly the one that somebody meant with it.
+  const i = e.issues.find((x) => x.code === 'unrecognized_keys') ?? e.issues[0]!, at = i.path.join('.');
+  const wrong = (i as { keys?: string[] }).keys ?? [], example = cmd.example ? ` Example: ${JSON.stringify(cmd.example)}.` : '';
+  const names = namesAt(cmd.input, wrong.length ? i.path : []), takes = `${wrong.length && at ? `"${at}"` : cmd.name} takes`;
+  return new KzError('invalid_input', `Invalid input for ${cmd.name}${at ? ` at "${at}"` : ''}: ${wrong.length ? `there is no ${wrong.map((x) => `"${x}"`).join(', no ')}` : i.message}.`,
+    (!wrong.length && example ? 'Send input matching the command schema.' : wrong.length === 1 ? rightName(wrong[0]!, names, takes) : `${takes} ${names.join(', ') || 'nothing'}.`) + example, [...i.path, ...wrong.slice(0, 1)].join('.') || undefined,
     // The rule that was broken, for a form that says it in its own words.
     e.issues.slice(0, 8).map((x) => { const { code, maximum: max, minimum: min, format } = x as { code: string; maximum?: number; minimum?: number; format?: string }; return { field: x.path.join('.'), message: x.message, code, ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}), ...(format ? { format } : {}) }; }));
 }

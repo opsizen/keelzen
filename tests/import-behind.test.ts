@@ -54,12 +54,109 @@ describe('an article that stayed behind', () => {
     expect(again.redirects).not.toHaveProperty('thereWithAnotherTarget');
     expect(site(e).redirects()).toEqual(before);
     await e.ok('redirects.delete', { from: '/guides/tires' });
-    await moveIn(e, { url: at }, { skip: [101] });
+    await moveIn(e, { url: at }, { bring: [102] });
     await publish(e);
     const there = ['/guides/tires', '/guides/tires/'], other = TIRES.filter((x) => !there.includes(x));
     expect(await answers(e, there)).toEqual(all(there, 200));
     expect(await answers(e, other)).toEqual(all(other, 301, '/guides/tires/'));
     expect(await answers(e, SECRET)).toEqual(all(SECRET, 301, '/stories/lamp/'));
+  });
+
+  it('stays there when another one is left out later', async () => {
+    const { e, at } = await start();
+    await moveIn(e, { url: at }, { skip: [201, 'ride-2'] });
+    await e.ok('redirects.set', { from: '/stories/ride-1', code: 410 });
+    await publish(e);
+    const asked = ['/?p=201', '/stories/ride-1/', '/ride-2'], before = await answers(e, asked);
+    expect(before).toEqual({ '/?p=201': [410, null], '/stories/ride-1/': [410, null], '/ride-2': [404, null] });
+    // As the import says it of the one with a password.
+    const r = await moveIn(e, { url: at }, { skip: [106] });
+    expect([article(e, 'ride-1'), article(e, 'ride-2'), r.report.articles]).toEqual([undefined, undefined, { there: 26, here: 23, leftOut: 3 }]);
+    await publish(e);
+    expect(await answers(e, asked)).toEqual(before);
+    // One comes after all, and only when somebody says so.
+    await moveIn(e, { url: at }, { bring: ['/stories/ride-2/'] });
+    expect([!!article(e, 'ride-1'), !!article(e, 'ride-2')]).toEqual([false, true]);
+    expect((await e.ok('import.wordpress', { source: { url: at } })).skip).toEqual(['201', '106']);
+  });
+
+  it('is named when it comes after all, like a name that no article has, and a look decides nothing', async () => {
+    const { e, old, at } = await start(), source = { url: at }, look = (more: object = {}) => e.ok('import.wordpress', { source, ...more });
+    // More pages than one answer has. With /about they are 71.
+    old.pages.push(...Array.from({ length: 70 }, (_, i) => ({ id: 900 + i, path: `/page-${i}/`, title: `Page ${i}`, html: '<p>x</p>' }) as never));
+    const first = await moveIn(e, source, { skip: [201, 'garlic', 4711] });
+    expect(first.articles).toMatchObject({ leftOut: ['/stories/ride-1'], notThere: ['garlic', '4711'] });
+    expect(first.articles).not.toHaveProperty('noLongerLeftOut');
+
+    // What a look is told, it shows and hands on, on each of its pages.
+    const more = { skip: ['ride-2', 108], bring: ['garlic'], keepSettings: true }, seen = await look(more), rest = await e.ok('import.wordpress', seen.nextPage.input);
+    expect(seen).toMatchObject({ skip: ['201', '4711', 'ride-2', '108'], pages: 2, next: { input: { step: 'blog', ...more } }, nextPage: { input: { page: 2, ...more } } });
+    expect([rest.next, [...seen.pagesThere, ...rest.pagesThere].length]).toEqual([seen.next, 71]);
+    const plain = await look();
+    expect([plain.skip, plain.next.input]).toEqual([['201', 'garlic', '4711'], { source: seen.next.input.source, step: 'blog' }]);
+    const second = await moveIn(e, source);
+    expect([second.articles.leftOut, second.articles.notThere, !!article(e, 'ride-2')]).toEqual([['/stories/ride-1'], ['garlic', '4711'], true]);
+
+    // Whoever goes on with it has said it.
+    const third = await moveIn(e, source, { skip: ['ride-3'], bring: [201, 'garlic', 4711] });
+    expect(third.articles).toMatchObject({ made: 1, stillHere: [{ path: '/stories/ride-3' }], noLongerLeftOut: ['/stories/ride-1'] });
+    for (const x of ['notThere', 'leftOut']) expect(third.articles).not.toHaveProperty(x);
+    const all = await moveIn(e, source, { skip: [] });
+    expect([all.articles.noLongerLeftOut, all.articles.stillHere, all.articles.leftOut, (await look()).skip]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('stays where it is when it has come already, with the call that takes it away, and the run does not call it left out', async () => {
+    const { e, at } = await start(), source = { url: at };
+    await moveIn(e, source);
+    const { id } = article(e, 'lamp')!, later = await moveIn(e, source, { skip: ['lamp', 106] });
+    expect(later.articles).toMatchObject({ leftOut: ['/stories/secret'], stillHere: [{ path: '/stories/lamp', title: 'A lamp – and a dark road', entry: id, call: `entries.delete {"id":"${id}"}` }] });
+    expect([later.report.articles, article(e, 'lamp')?.id]).toEqual([{ there: 26, here: 25, leftOut: 1 }, id]);
+    await e.ok('entries.delete', { id });
+    const gone = await moveIn(e, source);
+    expect([gone.articles.leftOut.sort(), gone.articles.stillHere, gone.articles.deletedHere, gone.report.articles]).toEqual([['/stories/lamp', '/stories/secret'], undefined, undefined, { there: 26, here: 24, leftOut: 2 }]);
+  });
+
+  it('or that somebody has deleted here comes after all when it is named, like a new one, and each run says one thing of it', async () => {
+    const { e, at } = await start(), source = { url: at }, said = ({ articles: { made, deletedHere, leftOut, noLongerLeftOut, alreadyThere } }: any) => ({ made, deletedHere, leftOut, noLongerLeftOut, alreadyThere }), nothing = { made: 0, deletedHere: undefined, leftOut: undefined, noLongerLeftOut: undefined, alreadyThere: undefined };
+    await moveIn(e, source, { skip: [106] });
+    for (const slug of ['ride-1', 'ride-2', 'ride-3', 'lamp']) await e.ok('entries.delete', { id: article(e, slug)!.id });
+    // What somebody has said of the address counts only while nothing stands there.
+    await e.ok('redirects.set', { from: '/stories/ride-1', code: 410 });
+    await e.ok('entries.create', { type: 'article', title: 'Mine', path: '/stories/ride-2', fields: { body: '<p>x</p>' } });
+    expect(said(await moveIn(e, source, { skip: ['lamp'] }))).toEqual({ ...nothing, deletedHere: ['/stories/ride-1', '/stories/ride-2', '/stories/ride-3'], leftOut: ['/stories/lamp', '/stories/secret'] });
+    expect(said(await moveIn(e, source, { bring: ['ride-1', 202] }))).toEqual({ ...nothing, made: 1, deletedHere: ['/stories/ride-3'], leftOut: ['/stories/lamp', '/stories/secret'], noLongerLeftOut: ['/stories/ride-1'], alreadyThere: ['/stories/ride-2'] });
+    expect([article(e, 'ride-1')!.title, site(e).entries('article').filter((x) => x.path === '/stories/ride-2' || x.slug === 'ride-2').map((x) => x.title)]).toEqual(['Ride 1', ['Mine']]);
+    await publish(e);
+    const others = [...short(201), ...named('/stories/ride-1', '2024/01/06')];
+    expect(await answers(e, ['/stories/ride-1/', ...others])).toEqual({ '/stories/ride-1/': [200, null], ...all(others, 301, '/stories/ride-1/') });
+    // Nobody named the other one. And one that only visitors with a password can read does not come either.
+    const end = await moveIn(e, source, { skip: [] });
+    expect(said(end)).toEqual({ ...nothing, made: 1, deletedHere: ['/stories/ride-3'], noLongerLeftOut: ['/stories/lamp'], alreadyThere: ['/stories/ride-2'] });
+    expect(end.articles.refused.map((x: any) => x.path)).toEqual(['/stories/secret']);
+    expect(said(await moveIn(e, source))).toEqual({ ...nothing, deletedHere: ['/stories/ride-3'], alreadyThere: ['/stories/ride-2'] });
+  });
+
+  it('by each of its names, also where the old website has only its number for it', async () => {
+    const { e, at } = await start(), short = (id: number) => `${at}/?p=${id}`, posts = ['oil', 'rust', 'spring', 'fair', 'lake'].map((slug, i) => post(i + 1, short(i + 1), { slug }));
+    const first = await moveIn(e, await json(e, at, { posts }), { skip: ['oil', short(2), '/?p=3', 4, '/?p=9', 'https://other.example/?p=5'] });
+    expect([first.articles.leftOut, first.articles.notThere]).toEqual([[1, 2, 3, 4].map(short), ['/?p=9', 'https://other.example/?p=5']]);
+    const then = await moveIn(e, await json(e, at, { posts }), { bring: [1, 'rust', short(4), '/?p=9', 'https://other.example/?p=5'] });
+    expect(then.articles).toMatchObject({ made: 3, noLongerLeftOut: [1, 2, 4].map(short), leftOut: [short(3)] });
+    expect([then.articles.notThere, (await e.ok('import.wordpress', { source: { file: new URL(at).host } })).skip]).toEqual([undefined, ['/?p=3']]);
+    // Its name led to nothing there.
+    await publish(e);
+    expect(await answers(e, ['/spring', '/?p=3'])).toEqual({ '/spring': [404, null], '/?p=3': [200, null] });
+  });
+
+  it('and a name counts as unknown only when all articles have been read', async () => {
+    const { e, old, at } = await start(), { answer } = old;
+    // A cache that shows the same ten on each page of the list.
+    old.answer = (url, authorization) => { const u = new URL(url); if (u.pathname === '/wp-json/wp/v2/posts') u.searchParams.delete('page'); return answer(u.href, authorization); };
+    const { articles: some } = await moveIn(e, { url: at }, { skip: ['ride-19', 'garlic'] });
+    expect([some.hint, some.notThere]).toEqual([expect.stringContaining('the same articles on each page'), undefined]);
+    old.answer = answer;
+    const { articles: every } = await moveIn(e, { url: at });
+    expect(every).toMatchObject({ leftOut: ['/stories/ride-19'], notThere: ['garlic'] });
   });
 
   it('by a redirect for its whole folder too, and not by one that leads to nothing', async () => {
@@ -139,6 +236,49 @@ describe('an article that stayed behind', () => {
     expect(await shorts(e, home)).toEqual({ counted: { redirect: 2, gone: 1 }, missing: 0, listed: undefined });
   });
 
+  it('leaves a short address that two old websites have to the article that is here', async () => {
+    const { e, at } = await start(), { at: other } = await start(), to = () => site(e).redirect('/?p=1')?.to, first = { file: new URL(at).host };
+    await moveIn(e, await json(e, at, { posts: [post(1, `${at}/tips/oil/`), post(2, `${at}/tips/rust/`)] }), { skip: [1] });
+    expect(to()).toBe('/tips/oil/');
+    await moveIn(e, await json(e, other, { posts: [post(1, `${other}/rides/one/`)] }));
+    expect(to()).toBe('/rides/one/');
+    // The first one once more, without its article: nobody hears of it. Then it comes after all.
+    const again = await moveIn(e, first);
+    expect([to(), again.redirects.thereWithAnotherTarget]).toEqual(['/rides/one/', undefined]);
+    const after = await moveIn(e, first, { skip: [] });
+    expect([to(), after.redirects.thereWithAnotherTarget]).toEqual(['/rides/one/', ['/?p=1 → /rides/one/']]);
+  });
+
+  it('is found where it was when it comes later from another address', async () => {
+    const { e, at } = await start();
+    await moveIn(e, await json(e, at, { posts: [post(1, `${at}/tips/oil/`), post(2, `${at}/tips/rust/`), post(3, `${at}/news/spring/`)] }), { skip: [1, 2] });
+    // The former address of the second one belongs to a new article there.
+    await moveIn(e, await json(e, at, { posts: [post(1, `${at}/tips/grease/`), post(2, `${at}/tips/iron/`), post(3, `${at}/news/spring/`), post(4, `${at}/tips/rust/`)] }), { skip: [] });
+    await publish(e);
+    expect(await answers(e, ['/tips/oil', '/?p=1', '/?p=2', '/tips/rust/'])).toEqual({ ...all(['/tips/oil', '/?p=1'], 301, '/tips/grease/'), '/?p=2': [301, '/tips/iron/'], '/tips/rust/': [200, null] });
+  });
+
+  it('is asked for once in the check when somebody has deleted it here, and its other addresses go along', async () => {
+    const { e, at } = await start(), check = async () => { const { nowhere = [], elsewhere, groups } = await e.ok('import.check', { url: at }), some = Object.fromEntries(Object.entries<any>(groups).filter(([kind]) => /article/.test(kind))); return { nowhere: nowhere.filter((x: any) => /article/.test(x.kind)), elsewhere, groups: some }; };
+    await moveIn(e, { url: at }, { skip: [102, 106] });
+    for (const from of ['/guides/tires', '/stories/secret']) await e.ok('redirects.set', { from, code: 410 });
+    const before = await check();
+    await e.ok('entries.delete', { id: article(e, 'chain')!.id });
+    const { nowhere, elsewhere, groups } = await check(), kinds = Object.keys(before.groups).filter((x) => x !== 'articles' && x !== 'articles below their date');
+    expect([nowhere, elsewhere]).toEqual([[{ kind: 'articles deleted here', n: 1, answer: expect.stringContaining('redirects.set {"from":"/guides/repairs/chain","code":410}. What you say of one counts for all its other addresses too: the short one, like /?p=12'), addresses: ['/guides/repairs/chain'] }], undefined]);
+    expect(kinds).toEqual(expect.arrayContaining(['further addresses of articles', 'articles in capitals', 'articles with /feed', 'articles with /page/2']));
+    for (const kind of kinds) expect([kind, groups[kind].waits, groups[kind].missing]).toEqual([kind, 1, undefined]);
+    // Whatever is said of it: none of them asks for anything any more.
+    await e.ok('redirects.set', { from: '/guides/repairs/chain', code: 410 });
+    const gone = await check();
+    expect([gone.nowhere, gone.elsewhere]).toEqual([[], undefined]);
+    for (const kind of kinds) expect([kind, gone.groups[kind]]).toEqual([kind, expect.objectContaining({ gone: 1 })]);
+    await e.ok('redirects.set', { from: '/guides/repairs/chain', to: '/stories/lamp' });
+    const led = await check();
+    expect([led.nowhere, led.elsewhere]).toEqual([[], undefined]);
+    for (const kind of kinds) expect([kind, Object.keys(led.groups[kind])]).toEqual([kind, ['redirect']]);
+  });
+
   it('a link to it in another article waits like one to its own address, and goes where that goes', async () => {
     const { e, at } = await start(), link = (id: number) => `<p><a href="${at}/?p=${id}">Ride</a></p>`;
     const source = await json(e, at, { posts: [post(1, `${at}/tips/oil/`), post(2, `${at}/tips/rust/`, { content: { rendered: link(1) } })] }), body = () => String(article(e, 'rust')!.fields.body);
@@ -150,22 +290,86 @@ describe('an article that stayed behind', () => {
   });
 });
 
+describe('a category or a tag that no article here has', () => {
+  /** Bread with sourdough below it and the tag "oven" have one article together; the category that WordPress makes for every blog has none. */
+  const blog = (e: Env, at: string, more: object = {}) => json(e, at, {
+    categories: [{ id: 1, slug: 'uncategorised', name: 'Uncategorised', link: `${at}/category/uncategorised/` }, { id: 2, slug: 'news', name: 'News', link: `${at}/category/news/` }, { id: 3, slug: 'bread', name: 'Bread', link: `${at}/category/bread/` }, { id: 4, slug: 'sourdough', name: 'Sourdough', parent: 3, link: `${at}/category/bread/sourdough/` }],
+    tags: [{ id: 5, slug: 'oven', name: 'Oven', link: `${at}/tag/oven/` }, { id: 6, slug: 'spring', name: 'Spring', link: `${at}/tag/spring/` }],
+    posts: [post(1, `${at}/rye/`, { categories: [4], tags: [5] }), post(2, `${at}/fair/`, { categories: [2], tags: [6] })], ...more,
+  });
+  /** The old website of the file has no sitemap, so the check knows what the import has read and nothing else. */
+  const begin = async () => { const x = await start(); x.old.answer = () => ({ status: 404, headers: {}, body: '' }); return x; };
+  const terms = (e: Env) => ['category', 'tag'].map((type) => site(e).entries(type).map((x) => x.slug).sort()), AWAY = ['/category/uncategorised/', '/category/bread/', '/category/bread/sourdough/', '/tag/oven/'];
+
+  it('does not come: its addresses lead to the list of articles, the report names it, and it comes with the first article that has it', async () => {
+    const { e, at } = await begin(), source = { file: new URL(at).host }, first = await moveIn(e, await blog(e, at), { skip: [1] });
+    expect(terms(e)).toEqual([['news'], ['spring']]);
+    expect(first.report.notes).toEqual([expect.stringMatching(/^Categories and tags that no article here has did not come: \/category\/bread, \/category\/bread\/sourdough, \/category\/uncategorised, \/tag\/oven\. Their addresses lead to the list of all articles; each comes with the first article/), expect.stringContaining('only one article has')]);
+    await publish(e);
+    // The blog of this file stands on its home page.
+    expect(await answers(e, [...AWAY, '/?cat=1', '/?cat=4'])).toEqual(all([...AWAY, '/?cat=1', '/?cat=4'], 301, '/'));
+    expect(await troubles(e)).toEqual([]);
+    const checked = await e.ok('import.check', { url: at });
+    expect(checked.groups).toMatchObject({ categories: { same: 1, redirect: 3 }, tags: { same: 1, redirect: 1 }, 'short addresses': { redirect: 1 + 4, waits: 1 } });
+    expect(checked).not.toHaveProperty('empty');
+
+    // A further run makes nothing for it, and takes nothing away.
+    const before = site(e).redirects(), again = await moveIn(e, source);
+    expect([again.blog.categories, again.blog.tags, again.redirects.made]).toEqual([{ made: 0, same: 1 }, { made: 0, same: 1 }, 0]);
+    expect(site(e).redirects()).toEqual(before);
+    // Where somebody has said where to go instead, that is meant so.
+    await e.ok('redirects.set', { from: '/category/uncategorised', to: '/fair' });
+    const after = await moveIn(e, source, { skip: [] });
+    expect(terms(e)).toEqual([['bread', 'news', 'sourdough'], ['oven', 'spring']]);
+    const at4 = site(e).entries('category').find((x) => x.slug === 'sourdough')!;
+    expect(article(e, 'rye')!.fields).toMatchObject({ categories: [at4.group], tags: [site(e).entries('tag').find((x) => x.slug === 'oven')!.group] });
+    expect(at4.fields.parent).toBe(site(e).entries('category').find((x) => x.slug === 'bread')!.group);
+    expect(after.redirects).not.toHaveProperty('thereWithAnotherTarget');
+    expect(site(e).redirects().filter((x) => /^\/(?:category|tag)\//.test(x.from))).toEqual([{ from: '/category/uncategorised', to: '/fair', code: 301, auto: false }]);
+    await publish(e);
+    expect(await answers(e, AWAY)).toEqual({ ...all(AWAY.slice(1), 200), [AWAY[0]!]: [301, '/fair/'] });
+    expect((await e.ok('import.check', { url: at })).groups).toMatchObject({ categories: { same: 3, redirect: 1 }, tags: { same: 2 } });
+  });
+
+  it('stays where it has been here with one, or where somebody has changed it, and is named with what to do', async () => {
+    const { e, at } = await begin(), source = { file: new URL(at).host };
+    await moveIn(e, await blog(e, at));
+    await e.ok('entries.delete', { id: article(e, 'rye')!.id });
+    const { report } = await moveIn(e, source);
+    expect(terms(e)).toEqual([['bread', 'news', 'sourdough'], ['oven', 'spring']]);
+    const note = report.notes.find((x: string) => x.startsWith('Categories and tags here without an article'));
+    expect(note).toMatch(/: \/category\/bread, \/category\/bread\/sourdough, \/tag\/oven\. Their pages are empty\./);
+    const check = async () => { const { groups, empty, hint } = await e.ok('import.check', { url: at }); return [groups.categories, groups.tags, empty?.addresses, !!hint]; };
+    await e.ok('redirects.set', { from: '/rye', code: 410 });
+    expect(await check()).toEqual([{ redirect: 1, same: 1, empty: 2 }, { same: 1, empty: 1 }, ['/category/bread', '/category/bread/sourdough', '/tag/oven'], false]);
+    // What it says can be done as it stands there, and then nothing is left.
+    for (const id of ['sourdough', 'bread', 'oven']) {
+      const { path } = [...site(e).entries('category'), ...site(e).entries('tag')].find((x) => x.slug === id)!, from = path ?? `/category/${id}`;
+      await e.ok('entries.delete', { id: `${id === 'oven' ? 'tag' : 'category'}-${id}` });
+      await e.ok('redirects.set', { from: id === 'oven' ? '/tag/oven' : from, to: '/fair' });
+    }
+    expect(await check()).toEqual([{ redirect: 3, same: 1 }, { same: 1, redirect: 1 }, undefined, true]);
+    expect((await moveIn(e, source)).report.notes.join()).not.toContain('without an article');
+  });
+});
+
 describe('import.check and the short addresses', () => {
   const CALL = (url: string) => `import.wordpress {"source":{"url":"${url}"},"step":"redirects"}`;
 
   it('counts those of every article, page and category, and one call leads all on that show the home page', async () => {
     const { e, at } = await start();
     await moveIn(e, { url: at }, { skip: [102] });
-    // 24 articles, three categories and the page with their list are here, twice by its number; one article is left out, one refused, and a page not made yet.
-    expect(await shorts(e, at)).toEqual({ counted: { redirect: 24 + 3 + 2, waits: 1 + 1 + 2 }, missing: 5, listed: undefined });
+    // 24 articles, three categories and the page with their list are here, twice by its number; one category has no article and leads to the list too. One article is left out, one
+    // refused, and a page not made yet.
+    expect(await shorts(e, at)).toEqual({ counted: { redirect: 24 + 3 + 2 + 1, waits: 1 + 1 + 2 }, missing: 5, listed: undefined });
     // As an import leaves them that knew nothing of what stayed behind, or somebody who has taken them all out.
     const rows = site(e).redirects().filter((x) => /\?(?:p|page_id|cat)=/.test(x.from));
     for (const { from } of rows) await e.ok('redirects.delete', { from });
     await publish(e);
     expect((await e.get('/?p=103')).status).toBe(200);
     const { counted, missing, listed } = await shorts(e, at);
-    expect([counted, missing]).toEqual([{ missing: 24 + 3 + 2 + 1 + 1 + 2 }, 5 + 33]);
-    expect(listed).toMatchObject({ n: 33, answer: expect.stringContaining(`One call leads all of them on, each to the address that its article, page or category had: ${CALL(at)}. Then publish.`) });
+    expect([counted, missing]).toEqual([{ missing: 24 + 3 + 2 + 1 + 1 + 1 + 2 }, 5 + 34]);
+    expect(listed).toMatchObject({ n: 34, answer: expect.stringContaining(`One call leads all of them on, each to the address that its article, page or category had: ${CALL(at)}. Then publish.`) });
     expect(listed.addresses).toHaveLength(20);
     // A long list of them makes no more pages, and stands on the first one.
     const first = await e.ok('import.check', { url: at, perPage: 1 }), second = await e.ok('import.check', first.next.input);
@@ -174,12 +378,12 @@ describe('import.check and the short addresses', () => {
 
     await e.ok('import.wordpress', JSON.parse(CALL(at).replace('import.wordpress ', '')));
     expect(site(e).redirects().filter((x) => /\?(?:p|page_id|cat)=/.test(x.from))).toEqual(rows);
-    expect(await shorts(e, at)).toEqual({ counted: { redirect: 29, waits: 4 }, missing: 5, listed: undefined });
+    expect(await shorts(e, at)).toEqual({ counted: { redirect: 30, waits: 4 }, missing: 5, listed: undefined });
     // What is said of the others counts for the short ones too, and nothing is left then.
     for (const from of ['/guides/tires', '/stories/secret', '/shop/*']) await e.ok('redirects.set', { from, code: 410 });
     await e.ok('pages.create', { slug: 'about', title: 'About' });
     const r = await e.ok('import.check', { url: at });
-    expect(r).toMatchObject({ missing: 0, hint: expect.stringContaining('leads to what stood there'), groups: { 'short addresses': { redirect: 31, gone: 2 } } });
+    expect(r).toMatchObject({ missing: 0, hint: expect.stringContaining('leads to what stood there'), groups: { 'short addresses': { redirect: 32, gone: 2 } } });
     expect(r.gone).toEqual(expect.not.arrayContaining([expect.stringContaining('?')]));
   });
 
@@ -209,11 +413,39 @@ describe('import.check and the short addresses', () => {
     expect(await answers(e, ['/?p=2', '/?p=3', '/?p=7'])).toEqual(all(['/?p=2', '/?p=3', '/?p=7'], 410));
   });
 
+  it('counts that of an article which came to the old website after the import too', async () => {
+    const { e, old, at } = await start(), asked = async () => { const { nowhere = [], groups } = await e.ok('import.check', { url: at }); return [Object.fromEntries(nowhere.map((x: any) => [x.kind, x.addresses])), groups['short addresses']]; };
+    await moveIn(e, { url: at }, { skip: [106] });
+    for (const from of ['/stories/secret', '/shop/*', '/about']) await e.ok('redirects.set', { from, code: 410 });
+    old.posts.push({ id: 301, path: '/stories/fog/', title: 'Fog', author: 1, categories: ['stories'], html: '<p>We saw nothing.</p>' });
+    await e.ok('import.check', { url: at, fresh: true });
+    expect(await asked()).toEqual([{ articles: ['/stories/fog'], 'short addresses': ['/?p=301'] }, { redirect: 31, gone: 3, missing: 1 }]);
+    // Whoever does not want it says so of its address, and that alone does not reach the short one.
+    await e.ok('redirects.set', { from: '/stories/fog', code: 410 });
+    expect(await asked()).toEqual([{ 'short addresses': ['/?p=301'] }, { redirect: 31, gone: 3, missing: 1 }]);
+    const { nowhere } = await e.ok('import.check', { url: at });
+    expect(nowhere[0].answer).toContain(CALL(at));
+    await e.ok('import.wordpress', JSON.parse(CALL(at).replace('import.wordpress ', '')));
+    expect(await asked()).toEqual([{}, { redirect: 31, gone: 4 }]);
+    await publish(e);
+    expect(await answers(e, [...own('/stories/fog'), ...short(301), '/2024/fog/', '/fog'])).toEqual(all([...own('/stories/fog'), ...short(301), '/2024/fog/', '/fog'], 410));
+    // Another import knows it like all others.
+    await e.ok('redirects.delete', { from: '/stories/fog' });
+    await moveIn(e, { url: at });
+    await publish(e);
+    expect(await answers(e, ['/stories/fog/', '/?p=301'])).toEqual({ '/stories/fog/': [200, null], '/?p=301': [301, '/stories/fog/'] });
+    expect(await asked()).toEqual([{}, { redirect: 32, gone: 3 }]);
+  });
+
   it('says at its end what nobody has counted, also of a website that was not imported', async () => {
     const { e, at } = await start();
     expect((await e.ok('import.check', { url: at })).notCounted).toMatch(/stands in no sitemap.*files.*\/\?p=12.*\/\?s=/);
     await moveIn(e, { url: at });
-    expect((await e.ok('import.check', { url: at })).notCounted).toMatch(/pictures and files that no article here uses.*attachment_id.*tag=.*author=.*\/\?s=/);
+    expect((await e.ok('import.check', { url: at })).notCounted).toMatch(/^Not counted: pictures and files that no article here uses, .*attachment_id.*tag=.*author=.*\/\?s=/);
+    // A file does not say the numbers of the articles that are newer than it.
+    const { e: other } = await start();
+    await moveIn(other, await json(other, at, { posts: [post(103, `${at}/stories/lamp/`), post(104, `${at}/guides/oil/`)] }));
+    expect((await other.ok('import.check', { url: at })).notCounted).toMatch(/, those of 25 articles that only a sitemap names, and the old search .* A newer export file says the numbers of these articles\.$/);
   });
 
   it('takes no longer for a website of twenty thousand articles that stayed behind', async () => {

@@ -11,7 +11,7 @@ import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Card, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, useAction, useLoad } from '../ui/kit';
 import { useRemoveAddress } from '../ui/useRemoveAddress';
 
-interface SiteRow extends SiteName { createdAt: string }
+interface SiteRow extends SiteName { createdAt: string; everyName?: boolean }
 
 export default function Sites() {
   const { t, fmt } = useI18n();
@@ -42,9 +42,10 @@ export default function Sites() {
                           <span className="tag" key={d}>{d}{s.can('site.domains.remove') && <button type="button" aria-label={t('common.removeOf', { name: d })} onClick={() => removeDomain(x, d)}><Icon name="x" size={13} /></button>}</span>
                         ))}
                         {s.can('site.domains.add') && <Btn small icon="plus" onClick={() => setDomainFor(x)}>{t('sites.addDomain')}</Btn>}
+                        {!x.domains.length && x.everyName === false && <span className="hint">{t('sites.nowhere')}</span>}
                       </div>
                     </td>
-                    <td className="no-phone sub">{fmt.dateOnly(x.createdAt)}</td>
+                    <td className="no-phone sub nowrap">{fmt.dateOnly(x.createdAt)}</td>
                     <td className="num"><span className="row end"><a className="btn sm" href={siteHref(x.slug)}>{t('common.open')}</a>{s.can('site.delete') && <button type="button" className="icon-btn" aria-label={t('common.deleteOf', { name: x.name })} onClick={() => setDeleting(x)}><Icon name="trash" size={17} /></button>}</span></td>
                   </tr>
                 ))}
@@ -84,7 +85,7 @@ function CreateSite({ there, onClose, onDone }: { there: string[]; onClose: () =
           <Field label={t('settings.currency')} hint={t('settings.currencyHint')} error={errs.currency}><input className="inp" value={f.currency} maxLength={3} onChange={set('currency')} /></Field>
           <Field label={t('settings.timezone')} error={errs.timezone}><input className="inp" value={f.timezone} onChange={set('timezone')} /></Field>
         </div>
-        <Field label={t('sites.domainOptional')} error={errs.domain ?? errs.domains}><input className="inp" value={f.domain} placeholder="example.com" onChange={set('domain')} /></Field>
+        <Field label={t('sites.domainOptional')} hint={there.length ? t('sites.allNames') : undefined} error={errs.domain ?? errs.domains}><input className="inp" value={f.domain} placeholder="example.com" onChange={set('domain')} /></Field>
         <Field label={t('design.preset')}>
           <select className="inp" value={f.preset} onChange={set('preset')}>
             <option value="">{t('common.default')}</option>

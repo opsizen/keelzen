@@ -7,11 +7,11 @@ import { MenuItemSchema, SeoSchema, idStr, localeStr, safeHref, slugStr, type Pa
 import { applyOps, assertSectionRoot, childEls, getAttr, outline, parse, sectionCopy, titleIn, type Op } from '../core/html/ops.js';
 import { fragmentProblems } from '../core/html/safe.js';
 import { ownAddress } from '../core/domain.js';
-import { fail } from '../core/errors.js';
+import { fail, KzError } from '../core/errors.js';
 import { localHost, mappedDomains, withoutRemoved } from '../core/origin.js';
 import { sha256Hex } from '../core/sha256.js';
 import { addressFor, freeName, mergePatch } from '../core/util.js';
-import { formerPath, inLoop, isBack, isNotFoundPage, localePrefix, normPath, redirectStart, safePath, serverAnswers, serverUse } from '../core/urls.js';
+import { buildUrlTable, formerPath, inLoop, isBack, isNotFoundPage, localePrefix, normPath, redirectStart, safePath, serverAnswers, serverUse } from '../core/urls.js';
 import { showsSearch } from '../core/used-on.js';
 import { EXAMPLES } from '../core/starter.js';
 import { importedFrom } from '../import/memory.js';
@@ -370,17 +370,31 @@ export function setRedirect(ctx: RunCtx, r: { from: string; to?: string; code?: 
 
 define({
   name: 'redirects.list', title: 'List redirects', scope: 'read',
-  description: 'Manual and automatic redirects (auto:true: added when a published path changes, and by an import from the former addresses of its articles). The last part of an address from which an automatic one leads to an article also finds that article below a date, in another folder or alone; one that you set counts for its own address. An import leads the short address of what stayed behind (/?p=12) to the address that this had, also where nothing stands: both go wherever you lead that one. A from with "/*" at its end stands for a whole folder; code 410, with an empty to, for what is gone for good. Pages and files always win over redirects.',
+  description: 'Manual and automatic redirects (auto:true: added when a published path changes, and by an import from the former addresses of its articles). The last part of an address from which an automatic one leads to an article also finds that article below a date, in another folder or alone; one that you set counts for its own address. An import leads the short address of what stayed behind (/?p=12) to the address that this had, also where nothing stands (state "waiting"): both go wherever you lead that one. state "back": keep it, its page stands at from again, and browsers remember it. A from with "/*" at its end stands for a whole folder; code 410, with an empty to, for what is gone for good. Pages and files always win over redirects.',
   input: o({}),
-  run: (ctx) => ({ redirects: ctx.site.redirects().filter((r) => !isBack(r)) }),
+  run(ctx) {
+    const all = ctx.site.redirects().filter((r) => !isBack(r)), table = all.length ? buildUrlTable(ctx.site.loadDraft()) : undefined;
+    return { redirects: all.map((r) => { const state = table!.keptFor(r); return { ...r, ...(state ? { state } : {}) }; }) };
+  },
 });
 
+const oneRedirect = {
+  from: z.string().startsWith('/').max(500), to: safeHref.or(z.literal('')).optional().describe('Left out only with code 410.'),
+  code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308), z.literal(410)]).optional().describe('Default: 301'),
+};
 define({
-  name: 'redirects.set', title: 'Add or change a redirect', scope: 'content', write: true,
+  name: 'redirects.set', title: 'Add or change redirects', scope: 'content', write: true, atomic: true,
   description: 'For an address of a former website. from: a site path, typed or percent-encoded (a space is kept as %20), with a slash at its end or without, also that of an old file (/media/prices.pdf; read when no file is there); a whole folder, "/old/*"; or a short address of WordPress, "/?p=14907" (p, page_id or cat with a number, or "/?feed=rss2"; "/blog/?p=14907" of a blog in a folder), which also counts with other parameters beside it, and one with p for the same number with page_id. Nothing else behind a "?" can be kept, so it is refused. Not one at which the server answers (/admin, /mcp … : address_reserved). to: a site path or an https URL; one with a name of this website (its domains, primaryDomain) is kept as a path, and one with the name of the old website as you send it. For a folder, "/new/*" carries over what stands behind it ("/old/a/b" → "/new/a/b"), and any other address gets all of it. "code":410 without to: gone for good; visitors get the not-found page of the site, and search engines forget the address. The redirect of one address goes before that of a folder, the longest folder before the others, and pages and files before all; a page in the folder keeps /feed, /amp and what else WordPress adds behind it. When a target is redirected itself, visitors go straight to the end. From WordPress, "/wp-content/uploads/*" to "/media/*" also leads the smaller copies of a picture (photo-300x200.jpg) to the picture. No redirect is needed where the last part of the old address is the slug of just one page, article or product: /2018/09/first-steps finds /blog/first-steps by itself; nor for capital letters or what WordPress puts behind an address: /feed, /embed, /amp, /trackback, /comment-page-2, /page/9.',
-  input: o({ from: z.string().startsWith('/').max(500), to: safeHref.or(z.literal('')).optional().describe('Left out only with code 410.'), code: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308), z.literal(410)]).default(301) }),
+  input: o({ ...oneRedirect, from: oneRedirect.from.optional(), redirects: z.array(o(oneRedirect)).min(1).max(1000).optional().describe('Many at once, each with from, to and code, in place of these three beside it. All of them are saved, or none') }),
   example: { from: '/old-prices', to: '/prices', code: 301 },
-  run: (ctx, input) => setRedirect(ctx, input),
+  run(ctx, { redirects, ...one }) {
+    const { from } = one, [beside] = Object.keys(one);
+    if (!redirects) return setRedirect(ctx, { ...one, from: from ?? fail('invalid_input', 'A redirect needs the address where it starts.', 'Send from, or many at once: {"redirects":[{"from":"/old-prices","to":"/prices"}]}.', 'from') });
+    if (beside) fail('invalid_input', `"${beside}" stands beside the list, where it would count for none of them.`, 'Send from, to and code with each redirect of the list.', beside);
+    return { redirects: redirects.map((r, i) => {
+      try { return setRedirect(ctx, r); } catch (e) { throw e instanceof KzError ? new KzError(e.code, `${r.from}: ${e.message}`, e.fix, `redirects.${i}.${e.field ?? 'from'}`, e.data) : e; }
+    }) };
+  },
 });
 
 define({

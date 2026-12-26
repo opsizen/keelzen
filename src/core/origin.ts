@@ -4,7 +4,7 @@ import type { Platform } from './platform.js';
 import type { Settings } from './schema.js';
 import type { Site } from './site.js';
 import { sayCall } from './calls.js';
-import { mainDomain, ownAddress } from './domain.js';
+import { mainDomain, noDomain, ownAddress } from './domain.js';
 import { normHost } from './instance.js';
 
 /** meta: the domains that were taken off the site (site.domains.remove). */
@@ -38,7 +38,7 @@ export function trustedOrigin(domains: string[], settings?: Pick<Settings, 'prim
 export const mappedDomains = (platform: Platform, slug: string): string[] => platform.instance.sites().find((s) => s.slug === slug)?.domains ?? [];
 
 /** Local and test hosts are never redirected to the primary domain. */
-export const localHost = (h: string): boolean => h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.test') || /^[\d.]+$/.test(h) || h.includes(':') || h.startsWith('[');
+export const localHost = (h: string): boolean => noDomain(h) || h.endsWith('.local') || h.endsWith('.test') || h.includes(':') || h.startsWith('[');
 
 /**
  * The origin of the primary domain when a page request came to another name of the site and has to go there (301), else undefined. Only when settings.redirectToPrimary

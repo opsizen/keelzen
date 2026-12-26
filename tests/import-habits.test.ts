@@ -356,6 +356,24 @@ describe('pictures and links', () => {
     expect(said('[gallery ids="7,8"]')).toBe('');
     expect(read('[gallery ids="7,8"]').html({ picture: (x) => ({ src: `/${x.id}.jpg` }) })).toBe(side('<img src="/7.jpg">', '<img src="/8.jpg">'));
   });
+  it('keeps pictures beside each other that a page builder had in columns, with their captions', () => {
+    const pic = (n: number) => `<img src="/${n}.jpg" alt="">`, shown = (...pics: string[]) => `<p>Look.</p>\n<div class="kz-gallery tight">\n${pics.join('\n')}\n</div>\n<p>Done.</p>`, both = shown('<img src="/1.jpg">', '<img src="/2.jpg">');
+    const row = (box: string, column: string, ...inside: string[]) => clean(`<p>Look.</p><div class="${box}">${inside.map((x) => `<div class="${column}"><div>${x}</div></div>`).join('')}</div><p>Done.</p>`);
+    const names: [string, string][] = [
+      ['vc_row wpb_row vc_row-fluid', 'wpb_column vc_column_container vc_col-sm-6'], ['vc_row vc_inner', 'wpb_column vc_column_container vc_col-sm-12 vc_col-lg-4'], ['wp-block-columns', 'wp-block-column is-layout-flow'],
+      ['elementor-container', 'elementor-column elementor-col-50'], ['et_pb_row', 'et_pb_column et_pb_column_1_2'], ['fusion-builder-row', 'fusion_builder_column fusion_builder_column_1_2'], ['row', 'col-md-6'], ['row', 'col medium-6 small-12 large-6'],
+    ];
+    for (const [box, column] of names) expect(row(box, column, pic(1), pic(2)), column).toBe(both);
+    // A lazy picture stands there a second time for browsers without scripts, and one column may be empty.
+    expect(row('vc_row', 'vc_col-sm-4', `<img data-src="/1.jpg"><noscript>${pic(1)}</noscript>`, pic(2), ' ')).toBe(both);
+    const caption = '<figure class="wpb_wrapper vc_figure"><div class="vc_single_image-wrapper"><img src="/1.jpg" alt=""></div><figcaption class="vc_figure-caption">Cut first</figcaption></figure>';
+    expect(row('vc_row', 'vc_col-sm-6', caption, pic(2))).toBe(shown('<figure><img src="/1.jpg"><figcaption>Cut first</figcaption></figure>', '<img src="/2.jpg">'));
+    // Below each other stay: columns as wide as the row, those with words, and more than one in a column.
+    const below = (...pics: number[]) => `<p>Look.</p>\n${pics.map((n) => `<img src="/${n}.jpg">`).join('\n')}\n<p>Done.</p>`;
+    for (const whole of ['vc_col-sm-12', 'elementor-column elementor-col-100', 'et_pb_column et_pb_column_4_4', 'fusion_builder_column fusion-builder-column-1 fusion_builder_column_1_1', 'col-md-12', 'col small-12 large-12', 'my-part']) expect(row('row', whole, pic(1), pic(2)), whole).toBe(below(1, 2));
+    expect(row('vc_row', 'vc_col-sm-6', pic(1), `${pic(2)}${pic(3)}`)).toBe(below(1, 2, 3));
+    expect(row('vc_row', 'vc_col-sm-6', `${pic(1)}<p>Air</p>`, pic(2))).toBe('<p>Look.</p>\n<img src="/1.jpg">\n<p>Air</p>\n<img src="/2.jpg">\n<p>Done.</p>');
+  });
   it('leaves pictures one below the other where words stand with them, and one alone', () => {
     const pic = (n: number) => `<img src="/${n}.jpg" alt="">`, two = '<img src="/1.jpg">\n<img src="/2.jpg">';
     expect(clean(`<div class="post-gallery"><p>Air.</p>${pic(1)}${pic(2)}</div>`)).toBe(`<p>Air.</p>\n${two}`);

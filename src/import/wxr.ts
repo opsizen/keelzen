@@ -145,7 +145,7 @@ export class Wxr {
       this.give({ users: [{ id: this.accounts.get(account)! }] });
     }
     const post: WpPost = {
-      id, link: v.link ?? '', slug: v.post_name ?? '', status: v.status, date: v.post_date, date_gmt: v.post_date_gmt, modified_gmt: v.post_modified_gmt, title: { raw: v.title ?? '' },
+      id, guid: { raw: v.guid ?? '' }, link: v.link ?? '', slug: v.post_name ?? '', status: v.status, date: v.post_date, date_gmt: v.post_date_gmt, modified_gmt: v.post_modified_gmt, title: { raw: v.title ?? '' },
       content: { raw: v['content:encoded'] ?? '', protected: !!v.post_password }, excerpt: { raw: v['excerpt:encoded'] ?? '' }, author: this.accounts.get(account), featured_media: Number(meta.get('_thumbnail_id')?.[0] ?? 0),
       categories: of('category'), tags: of('post_tag'), head: headIn(meta), old_slugs: meta.get('_wp_old_slug') ?? [], built_by: BUILDERS.find(([, field, says]) => says.test(meta.get(field)?.[0]?.trim() ?? ''))?.[0],
     };

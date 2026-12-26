@@ -1,5 +1,6 @@
 // A page that gets a former address back. Earlier releases did not say for how long a redirect counts, so browsers keep those for good, and each visitor has kept other ones.
 import { afterEach, describe, expect, it } from 'vitest';
+import { exportSite } from '../src/export/static.js';
 import { hero, makeEnv, type Env } from './helpers.js';
 
 let env: Env;
@@ -25,6 +26,12 @@ function choices(had: Map<string, string>[]): Map<string, string>[] {
   const each = new Map<string, Set<string>>();
   for (const [from, to] of had.flatMap((x) => [...x])) each.set(from, (each.get(from) ?? new Set()).add(to));
   return [...each].reduce<Map<string, string>[]>((all, [from, to]) => all.flatMap((x) => [x, ...[...to].map((y) => new Map([...x, [from, y]]))]), [new Map()]);
+}
+/** The files of a static copy, by their names. */
+async function copy(): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  await exportSite(env.platform, 'demo', async (path, body) => { files.set(path, String(body)); }, { origin: 'https://demo.test' });
+  return files;
 }
 /** Whatever a browser has kept, it opens the page of this heading at each of these addresses, which names its own one. */
 async function opens(had: Map<string, string>[], pages: Record<string, [heading: string, own: string]>): Promise<void> {
@@ -57,6 +64,9 @@ describe.each([['without', {}, ''], ['with', { trailingSlash: true }, '/']])('%s
     const had = [await answered()];
     await rename('workshop', 'about');
     had.push(await answered(), closed(['/about', '/workshop']));
+    // What somebody links to by the name that it has now.
+    await env.ok('sections.update', { id: 'home-hero', html: hero('home-hero', 'Home', '<p><a href="/about">1</a><a href="/about/directions/#map">2</a><a href="/shop?from=home">3</a><a href="https://example.com/about">4</a></p>') });
+    await env.ok('menus.set', { name: 'main', items: [{ label: 'Shop', href: '/about' }, { label: 'Way', href: '/shop/directions' }] });
     await rename('workshop', 'workshop');
     const shop: [string, string] = ['Workshop', `/workshop${end}`], way: [string, string] = ['Directions', `/workshop/directions${end}`];
     await opens(had, { '/workshop': shop, '/workshop/': shop, '/about': shop, '/about/': shop, '/shop': shop, '/workshop/directions': way, '/about/directions': way, '/about/directions/': way });
@@ -66,9 +76,20 @@ describe.each([['without', {}, ''], ['with', { trailingSlash: true }, '/']])('%s
     const map = await (await env.get('/sitemap.xml')).text();
     expect(map).toContain(`<loc>https://demo.test/workshop${end}</loc>`);
     expect(map).not.toContain('about');
+    const home = await (await env.get('/')).text();
+    expect([...home.matchAll(/<a href="([^"]*)">(?:\d|Shop|Way)</g)].map((m) => m[1])).toEqual([`/workshop${end}`, '/shop/directions', `/workshop${end}`, '/shop/directions', `/workshop${end}`, `/workshop/directions${end}#map`, `/workshop${end}?from=home`, 'https://example.com/about']);
+    expect(await (await env.get('/about')).text()).toContain(`<a href="/workshop${end}" aria-current="page">Shop</a>`);
     // A program that looks where an address leads reads it all the same.
     for (const [path, location] of [['/about', `/workshop${end}`], ['/about/directions/', `/workshop/directions${end}`], ['/shop', `/workshop${end}`]]) expect(await env.ok('preview.render', { path, as: 'live' }), path).toMatchObject({ status: 200, location });
     expect(await env.ok('preview.render', { path: '/workshop', as: 'live' })).not.toHaveProperty('location');
+    // The list says which redirects are there for that alone.
+    const states = Object.fromEntries((await env.ok('redirects.list')).redirects.map((r: any) => [r.from, r.state]));
+    expect(states).toEqual({ '/workshop': 'back', '/workshop/directions': 'back', '/about': undefined, '/about/directions': undefined, '/shop': undefined });
+    // A static copy has the same page there, and leads nobody back from there.
+    const files = await copy(), file = (path: string) => files.get(end ? `${path}/index.html` : `${path}.html`);
+    expect([file('about'), file('shop'), file('about/directions')]).toEqual([file('workshop'), file('workshop'), file('workshop/directions')]);
+    expect(file('about')).toContain('<h1>Workshop</h1>');
+    expect(files.get('_redirects')).not.toMatch(/^\/(?:about|shop|workshop)/m);
   });
 
   it('three names one after the other', async () => {
@@ -90,6 +111,18 @@ it('a page that was called back to its second name is shown at the first one', a
   const about: [string, string] = ['Workshop', '/about'];
   // Nobody can help a browser that has kept both ways: it does not ask any more.
   for (const kept of choices(had).filter((x) => !(x.get('/workshop') === '/about' && x.get('/about') === '/workshop'))) for (const from of ['/workshop', '/about', '/shop']) expect((await visit(from, kept))?.html, `${from} with ${JSON.stringify([...kept])}`).toContain(`<h1>${about[0]}</h1>`);
+});
+
+it('a static copy leads on from an address that differs from the page in capital letters only: they are one file on many computers', async () => {
+  env = await makeEnv();
+  await env.ok('blog.setup', { categories: ['News'], authors: ['Robin Example'] });
+  await env.ok('entries.create', { type: 'article', id: 'way', title: 'The way', path: '/Guides/way', fields: { body: '<p>x</p>', categories: ['news'] } });
+  await publish();
+  for (const path of ['/guides/way', '/Guides/way']) { await env.ok('entries.update', { id: 'way', path }); await publish(); }
+  expect(await answer('/guides/way')).toEqual([200, null]);
+  const files = await copy();
+  expect([...files.keys()].filter((x) => /way/i.test(x))).toEqual(['Guides/way.html']);
+  expect(files.get('_redirects')).toContain('/guides/way /Guides/way 301\n');
 });
 
 it('the rest leads on as before: a page that was never away, a part of a page, a list and a feed, and what is gone or away for a time', async () => {

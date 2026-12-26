@@ -5,7 +5,9 @@ import { siteDomains } from './content.js';
 import { SCOPES, hasScope, normHost, type Scope } from '../core/instance.js';
 import { mainDomain } from '../core/domain.js';
 import { mappedDomains, noteRemoved, strangeMain, withoutRemoved } from '../core/origin.js';
-import { NotFoundSchema, localeStr, type Settings } from '../core/schema.js';
+import { sayCall } from '../core/calls.js';
+import { SettingsSchema, localeStr, type Settings } from '../core/schema.js';
+import { allNames, namesAt, rightName, unknownName } from '../core/names.js';
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
 import { sha256Hex } from '../core/sha256.js';
@@ -15,7 +17,6 @@ import { counted, languageRemarks, twins, type NewLanguages } from '../core/lang
 import { mediaItem } from '../core/media.js';
 import { logoElement } from '../core/scripts.js';
 import { isPlainObject, stableJson } from '../core/util.js';
-import { VERIFIERS } from '../core/verification.js';
 import { VERSION, type Platform } from '../core/platform.js';
 import { newStep, patchedSettings, type Site, type SiteData } from '../core/site.js';
 import { readStored } from '../core/stored.js';
@@ -55,9 +56,26 @@ export function createSite(platform: Platform, by: string, input: { slug: string
   }
 }
 
+/**
+ * What to say of a site that was made beside others. The only one of a server opens under every name; from the second on each opens only under its own domains, so the
+ * first may lose its visitors in this moment.
+ */
+export function besideOthers(platform: Platform, slug: string): { warnings?: string[] } {
+  const all = platform.instance.sites(), every = platform.siteForHost(undefined);
+  const about = all.length === 2 && !every ? all : all.filter((s) => s.slug === slug && s.slug !== every && !s.domains.length);
+  if (!about.length) return {};
+  const names = about.map((s) => `"${s.slug}" ${s.domains.length ? `under ${s.domains.join(' and ')}` : 'has none yet'}`).join(', ');
+  // The shell need not know the settings that the server was started with.
+  const others = every ? `see "${every}"` : 'read "Unknown site", unless the setting KEELZEN_DEFAULT_SITE of the server names one for them';
+  return { warnings: [
+    `${all.length === 2 ? 'From now on each site' : 'Each site'} of this server opens only under its own domains, because there are several: ${names}. Under any other name, also localhost and the IP address, visitors ${others}. `
+    + `Give a site every name that it is to have, also the one with www: ${sayCall('site.domains.add', { domain: 'www.example.com' })}. To look at it on your own computer, add one like ${slug}.localhost.`,
+  ] };
+}
+
 define({
   name: 'site.create', title: 'Create a site', scope: 'admin', write: true, additive: true, instance: true,
-  description: 'Creates an empty site with a starter home page in each locale. Visitors see that it is not published yet until the first publish. Map domains now or later (site.domains.add): the first one becomes the main one.',
+  description: 'Creates an empty site with a starter home page in each locale. Visitors see that it is not published yet until the first publish. Map domains now or later (site.domains.add): the first one becomes the main one. From the second site on each opens only under its own domains; the answer says which have none.',
   input: o({
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
     name: z.string().min(1).max(120),
@@ -71,19 +89,22 @@ define({
   example: { slug: EXAMPLES.bakery.slug, name: EXAMPLES.bakery.name, locales: ['en', 'vi'], currency: 'USD', timezone: 'America/Chicago', preset: 'forest', domains: ['example.com'] },
   run(ctx, input) {
     const site = createSite(ctx.platform, ctx.actor.name, input);
-    return { slug: site.slug, settings: site.settings(), domains: ctx.platform.instance.sites().find((s) => s.slug === site.slug)?.domains ?? [] };
+    return { slug: site.slug, settings: site.settings(), domains: ctx.platform.instance.sites().find((s) => s.slug === site.slug)?.domains ?? [], ...besideOthers(ctx.platform, site.slug) };
   },
 });
 
 define({
   name: 'site.list', title: 'List sites', scope: 'read', instance: true,
-  description: 'The sites that you may open, with their domains: all of this installation, or only your own when your access is for one site. primaryDomain: the main one of several, when the settings of the site name one of them; else it is the first in the list.',
+  description: 'The sites that you may open, with their domains: all of this installation, or only your own when your access is for one site. primaryDomain: the main one of several, when the settings of the site name one of them; else it is the first in the list. everyName: the site opens also under names that are none of its domains, as in site.get; without that and without a domain it opens nowhere.',
   input: o({}),
-  run: (ctx) => ({ sites: ctx.platform.instance.sites().filter((s) => !ctx.actor.site || s.slug === ctx.actor.site).map((s) => {
-    // Only where there is a choice: the settings of a site lie in its own database.
-    const { primaryDomain } = s.domains.length > 1 ? ctx.platform.site(s.slug).settings() : {};
-    return { ...s, ...(primaryDomain && primaryDomain === mainDomain(s.domains, { primaryDomain }) ? { primaryDomain } : {}) };
-  }) }),
+  run(ctx) {
+    const every = ctx.platform.siteForHost(undefined);
+    return { sites: ctx.platform.instance.sites().filter((s) => !ctx.actor.site || s.slug === ctx.actor.site).map((s) => {
+      // Only where there is a choice: the settings of a site lie in its own database.
+      const { primaryDomain } = s.domains.length > 1 ? ctx.platform.site(s.slug).settings() : {};
+      return { ...s, ...(primaryDomain && primaryDomain === mainDomain(s.domains, { primaryDomain }) ? { primaryDomain } : {}), everyName: s.slug === every };
+    }) };
+  },
 });
 
 define({
@@ -168,6 +189,16 @@ function mainAddressRemarks(ctx: RunCtx, next: Settings): Remark[] {
   return strange ? [{ note: { code: strange.code, ...strange.data }, text: `${strange.message} ${strange.fix}` }] : [];
 }
 
+/** Refuses a setting that there is none of, which nobody would read, and says which one it may be. */
+function checkNames(patch: Record<string, unknown>, saved: Settings): void {
+  const path = unknownName(patch, SettingsSchema, saved);
+  if (!path) return;
+  // These two are changed with commands of their own.
+  const known = (x: string) => !/^(?:css|notifications)(?:\.|$)/.test(x), wrong = path.join('.'), around = path.slice(0, -1), names = namesAt(SettingsSchema, around).map((x) => [...around, x].join('.')).filter(known);
+  const fix = rightName(wrong, names, around.length ? `"${around.join('.')}" takes` : 'The settings are', around.length ? [] : allNames(SettingsSchema).filter(known));
+  fail('unknown_setting', `There is no setting "${wrong}".`, around[0] === 'notFound' ? `${fix} The button always leads to the home page; for a whole page of the site set notFoundPage.` : fix, `patch.${wrong}`);
+}
+
 define({
   name: 'site.update', title: 'Update site settings', scope: 'content', write: true, atomic: true,
   description: `JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Scope "content" changes only ${CONTENT_SETTINGS}; every other setting needs "design". Locales: send the full list; defaultLocale must be in it. When the main language goes and the new one has no page yet, everything written in the old one is in the new one from then on: so a site that began in the wrong language is put right. Any other language that goes while something is written in it is refused (language_in_use, with the number and names) until formerLocales says what becomes of it: {"nb":"hide"} keeps it stored, unseen until the language is back; {"nb":"en"} makes all of it "en", also of a language that went earlier. Links go on leading to the same pages when another language is the main one. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), logo ({src, alt}; element: "my-logo" puts a custom element of the site's scripts in its place, with the picture inside for people without JavaScript), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, trailingSlash (true: every address on the site ends with "/", as those of a former website did; commands go on without it), seo.image (share picture of every page without its own), seo.verification ({google, bing, pinterest, yandex, facebook}: the code, or the whole <meta> tag, with which each of them knows whose website it is), header.search ("/blog": a search field in the header that leads to this page; site.guide {"topic":"search"}), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), notFound (title, text and button of the 404 page) or notFoundPage ("not-found": the sections of this page of the site stand there instead, in each language that it has; it has no address of its own then), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ. Links are web addresses or /media/… paths; javascript: and other schemes are refused (invalid_link). ifVersion: the version you read (site.get); refused (settings_changed, with who and when in data) when somebody saved the settings since.`,
@@ -180,13 +211,8 @@ define({
     if ('css' in input.patch) fail('use_theme_css', 'The site stylesheet is changed with theme.setCss.', 'Call theme.setCss {css}.', 'patch.css');
     // As a setting nobody would read it.
     if (input.patch.formerLocales) fail('unknown_setting', 'formerLocales is no setting.', 'Send it beside "patch", not in it: {"patch":{"locales":["en"]},"formerLocales":{"nb":"hide"}}.', 'patch.formerLocales');
-    const texts = Object.keys(NotFoundSchema.shape);
-    const other = isPlainObject(input.patch.notFound) ? Object.entries(input.patch.notFound).find(([k, v]) => v !== null && !texts.includes(k))?.[0] : undefined;
-    if (other !== undefined) fail('unknown_setting', `The 404 page has no setting "${other}".`, `It has ${texts.join(', ')}; the button always leads to the home page. For a whole page of the site set notFoundPage.`, `patch.notFound.${other}`);
-    const codes = isPlainObject(input.patch.seo) && isPlainObject(input.patch.seo.verification) ? Object.entries(input.patch.seo.verification) : [];
-    const unknown = codes.find(([k, v]) => v !== null && !Object.hasOwn(VERIFIERS, k))?.[0];
-    if (unknown !== undefined) fail('unknown_setting', `seo.verification has no "${unknown}".`, `It has ${Object.keys(VERIFIERS).join(', ')}.`, `patch.seo.verification.${unknown}`);
-    const saved = ctx.site.settings(), { slug } = ctx.site;
+    const saved = ctx.site.settings(), { slug } = ctx.site, { notifications: _own, ...sentPatch } = input.patch;
+    checkNames(sentPatch, saved);
     if (input.ifVersion !== undefined && input.ifVersion !== versionOf(saved)) {
       const last = lastSaved(ctx.site);
       fail('settings_changed', `The settings were saved again since you read them${last ? `, by ${last.by} at ${last.at}` : ''}. Nothing was changed.`, 'Read them with site.get, check what is new, and send the version of that answer.', 'ifVersion', last);
@@ -222,7 +248,7 @@ function domainsOf(ctx: RunCtx) {
 
 define({
   name: 'site.domains.add', title: 'Map a domain to this site', scope: 'admin', write: true, additive: true,
-  description: 'Requests whose Host header equals this domain are served by this site. Add both apex and www if needed. The answer names the main domain (primaryDomain), which canonical links, the sitemap and shared links have: it stays the same until you set another one with site.update {"patch":{"primaryDomain":"example.com"}} and publish.',
+  description: 'Requests whose Host header equals this domain are served by this site. Add both apex and www if needed. The answer names the main domain (primaryDomain), which canonical links, the sitemap and shared links have: it stays the same until you set another one with site.update {"patch":{"primaryDomain":"example.com"}} and publish; only localhost or an IP address makes way for the first real domain.',
   input: o({ domain: z.string().min(3).max(253) }),
   example: { domain: 'example.com' },
   run(ctx, input) {

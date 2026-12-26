@@ -9,15 +9,19 @@ export const DENSE = String.raw`\p{Script=Han}\p{Script=Hiragana}${KANA}\p{Scrip
 /**
  * What finds, without the page around it. A word is found by its beginning, without regard to capitals, accents and full width; in Chinese,
  * Japanese or Thai a part is found anywhere, and what is typed without a space comes apart into words, but for a word in hiragana or katakana.
- * Every word must be there. Of one that is on more than a quarter of the pages the index knows only whether it is in what it shows of a page: where no
- * page has all such words there, those with the most of them do. A word that is on more than half of the pages, or a single letter, may be missing; if
- * all are such words, half of them must be there.
+ * Every word must be there. Of a large website the index leaves out what weighs most: of a word that is on more than a quarter of the pages it can know only
+ * whether it is in what it shows of a page, and of others only the pages that they tell most about. Where no page has all such words there, those with the most
+ * of them do; in a question (below) one of the others is missing like any word. One that is on more than half of the pages, or a single letter, may be missing;
+ * if all are such words, half of them must be there. partly(): whether the index knows only some of the pages with these words, 1, or that of each of them, 2;
+ * then nobody is told a number as if it were all, or that there is nothing.
  * Before go the pages that have the words in the title, then in the headings, then in the rest; among these those that have them as they were
  * typed: side by side, then anywhere, both with their accents, then side by side without; then the order of the index, which is newest first.
  * Four words or more are a question, and nobody asks in the words of an article. So the pages that fit best go before those: a word counts the more the
  * fewer pages have it, in the title most and in the text least, and two that stand side by side as they were typed count again. A page needs two fifths of
  * all that, and three fifths of what the best one has. A word that no page has counts a little, so that a question about something else finds little or nothing;
- * where it has five letters or more, those of the website that differ from it by one letter are looked for in its place.
+ * where it has five letters or more, those of the website that differ from it by one letter are looked for in its place. On a website of few pages their number
+ * tells little about a word: "often" is on fewer than what the question is about. But titles name subjects. So a word that no title has counts a quarter there when
+ * a title has another one of the question, more from 75 pages on, and in full from 300 on.
  * meant(): what somebody meant whose question has one word that no page has: the question with each word of the website that differs from it by one
  * letter (another, missing, one too many, two swapped) and finds something, but for those that find less than a tenth of what another one does, like
  * the same mistake in one of the texts. Only for words of four letters or more, and none of the scripts above.
@@ -34,12 +38,13 @@ const cut=q=>(small(q).match(/[${DENSE}]+|(?:(?![${DENSE}])[\p{L}\p{N}\p{M}])+/g
 :x.match(/\p{Script=Katakana}[${KANA}]*|(?:(?!\p{Script=Katakana})[${DENSE}])+/gu).flatMap(y=>/^\p{Script=Katakana}/u.test(y)?y:[...cutter.segment(y)].map(s=>s.segment)));
 const read=x=>({
 pages:x.pages.map(([title,href,place,day,text,heads])=>{place=x.places[place]||'';const own=[title,heads,place+' '+text].map(flat);return{title,href,place,day,text,heads,own,plain:own.map(fold)}}),
-words:x.words.split('\n').filter(Boolean).map(line=>{const [word,...steps]=line.split(' ');let n=0;return{word,plain:' '+fold(word),on:steps.map(s=>n+=+s)}}),
+words:x.words.split('\n').filter(Boolean).map(line=>{const some=line.endsWith('+'),[word,...steps]=(some?line.slice(0,-2):line).split(' ');let n=0;return{word,some,plain:' '+fold(word),on:steps.map(s=>n+=+s)}}),
 common:fold(flat(x.common)),often:fold(flat(x.often)),left:flat(x.common+' '+x.often)});
+const unsure=(x,p,few)=>has(x.common,p)?0:has(x.often,p)?1:few&&x.words.some(w=>w.some&&has(w.plain,p))?2:9;
 const find=(x,q)=>{
 const typed=cut(q),said=typed.map(fold),parts=[...new Set(said)],sure=parts.filter(telling);
 if(!sure.length)return;
-const pins=parts.map(put),told=pins.map(p=>new Set(x.words.flatMap(w=>w.plain.includes(p)?w.on:[]))),on=pins.map(()=>0),cost=parts.map(p=>!telling(p)||has(x.common,p)?0:has(x.often,p)?1:9),enough=cost.includes(9)?1:Math.ceil(sure.length/2);
+const pins=parts.map(put),told=pins.map(p=>new Set(x.words.flatMap(w=>w.plain.includes(p)?w.on:[]))),on=pins.map(()=>0),cost=parts.map(p=>telling(p)?unsure(x,p,sure.length<4):0),enough=cost.includes(9)?1:Math.ceil(sure.length/2);
 const own=flat(q).trim(),plain=fold(own),all=x.pages.map((page,i)=>{
 let sum=0,last=-1,miss=0,hits=0;
 const at=pins.map((p,n)=>{
@@ -56,13 +61,17 @@ if(sure.length<4)return rows;
 if(!rows.length){
 const mended=typed.map(w=>(w.length>4&&nearTo(x,w)||[]).join(' ')||w).join(' ');
 if(mended!==typed.join(' '))return find(x,mended).map(r=>({...r,miss:9}))}
-const N=x.pages.length,weights=parts.map((p,n)=>telling(p)?on[n]?Math.log((N+1)/Math.max(on[n],[N/2,N/4][cost[n]]||0)):cost[n]>1?Math.log(N+1)/4:0:0),FIELDS=[1,.7,.45];
+const N=x.pages.length,named=parts.map((p,n)=>telling(p)&&all.some(r=>!r.at[n])),less=named.includes(true)?Math.min(1,Math.max(1/4,N/300)):1;
+const weights=parts.map((p,n)=>telling(p)?on[n]?Math.log((N+1)/Math.max(on[n],[N/2,N/4][cost[n]]||0))*(named[n]?1:less):cost[n]>1?Math.log(N+1)/4:0:0),FIELDS=[1,.7,.45];
 const pairs=said.slice(1).map((b,n)=>[put(said[n]+(dense.test(said[n])&&dense.test(b)?'':' ')+b),parts.indexOf(said[n]),parts.indexOf(b)]);
 for(const r of all)r.score=r.at.reduce((s,k,n)=>s+weights[n]*(FIELDS[k]||0),0)+pairs.reduce((s,[p,a,b])=>r.at[a]<0||r.at[b]<0?s:s+(weights[a]+weights[b])/2*(FIELDS[r.page.plain.findIndex(t=>t.includes(p))]||0),0);
 const good=Math.max(.01,.4*weights.reduce((a,b)=>a+b),.6*Math.max(...all.map(r=>r.score)));
 const best=[...new Set([...rows,...all])].filter(r=>r.score>=good).sort((a,b)=>b.score-a.score).slice(0,20);
 return[...new Set([...best,...rows])];
 };
+const partly=(x,q)=>{
+const sure=[...new Set(cut(q).map(fold))].filter(telling),some=sure.filter(p=>unsure(x,p,true)<9);
+return sure.length<4&&some.length&&(some.length<sure.length?1:2)};
 const slip=(a,b)=>{
 let i=0;while(i<a.length&&a[i]===b[i])i++;
 const x=a.slice(i),y=b.slice(i),s=x.slice(1),t=y.slice(1);
@@ -107,7 +116,7 @@ for(const box of document.querySelectorAll('[data-kz-search]')){
 const url=box.dataset.kzSearch,form=box.querySelector('form'),field=form.elements.q,said=box.querySelector('[role=status]'),list=box.querySelector('ol'),more=box.querySelector('.kz-search-more'),row=box.querySelector('template').content.firstElementChild;
 let index,found=[],shown=0,turn=0,wait,composing=false;
 const load=()=>files[url]=files[url]||fetch(url).then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(read).catch(e=>{delete files[url];throw e});
-const say=(name,...values)=>{const text=name?said.dataset[name].replace(/\{\w\}/g,()=>values.shift()):'';if(said.textContent!==text)said.textContent=text};
+const say=(name,values)=>{const text=name?said.dataset[name].replace(/\{(\w)\}/g,(_,x)=>values[x]):'';if(said.textContent!==text)said.textContent=text};
 const offer=(q,near)=>{
 const [before,after]=said.dataset.meant.split('{w}').map(s=>s.replace('{q}',()=>q)),to=new URL(location);
 said.textContent=before;
@@ -142,7 +151,8 @@ const rows=find(index,q);
 if(rows&&!rows.length&&composing&&/[${DENSE}]/u.test(q))return;
 const near=rows&&!rows.some(r=>r.miss<9)?meant(index,q):[];
 show(near.length?near.length>1?[]:near[0].rows:rows||[]);
-if(near.length>1)offer(q,near);else if(near.length)say('near',q,near[0].q);else if(!rows)say();else if(rows.length)say('found',new Intl.NumberFormat(lang).format(rows.length));else say('none',q);
+const some=partly(index,q),n=rows&&new Intl.NumberFormat(lang).format(rows.length);
+if(near.length>1)offer(q,near);else if(near.length)say('near',{q,w:near[0].q});else if(!rows)say();else if(rows.length)say(some?'partly':'found',{n,q});else say(some>1?'many':'none',{q});
 }catch{if(mine===turn){show([]);say('failed')}}finally{clearTimeout(slow)}};
 const soon=()=>{clearTimeout(wait);wait=setTimeout(search,PAUSE)};
 form.addEventListener('focusin',()=>load().catch(()=>{}));

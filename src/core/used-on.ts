@@ -87,7 +87,7 @@ export const useText = (x: UsedBy) => `${keyOf(x)}${x.title ? ` ("${x.title}")` 
 /** The pages and entries that list a section. */
 export const listingIt = (d: Pick<SiteData, 'pages' | 'entries'>, id: string) => [...d.pages.map((x) => ({ ...x, entity: 'page' })), ...d.entries.map((x) => ({ ...x, entity: 'entry' }))].filter((x) => x.sections.includes(id));
 
-const FILE = /\/media\/(?!_v\/)([^"'\\\s)?#<>,]+)/g, LINK = /\s(?:href|results)\s*=\s*(?:"(\/[^"]*)"|'(\/[^']*)')/gi, ELEMENT = /<([a-z][a-z0-9]*-[a-z0-9-]*)/g;
+const FILE = /(?:\/|["'(=\s])media\/(?!_v\/)([^"'\\\s)?#<>,]+)/g, LINK = /\s(?:href|results)\s*=\s*(?:"(\/[^"]*)"|'(\/[^']*)')/gi, ELEMENT = /<([a-z][a-z0-9]*-[a-z0-9-]*)/g;
 /** What a text names: "component:<name>", "form:<id>", "type:<id>", "media:<path>", "element:<name>", "link:<address>". */
 function namesIn(text: string): string[] {
   const html = text.replace(/<!--[\s\S]*?-->/g, '');

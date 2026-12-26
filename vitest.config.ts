@@ -12,5 +12,6 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'], globalSetup: ['tests/temp.mjs'], testTimeout: 600_000, hookTimeout: 600_000, pool: 'forks', maxWorkers: 2,
     execArgv,
+    expect: { poll: { timeout: 60_000 } },
   },
 });

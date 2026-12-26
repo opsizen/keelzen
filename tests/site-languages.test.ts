@@ -488,3 +488,17 @@ describe('each address and each link names its page, whatever the languages beco
     expect(written()).toEqual({ ...before, pages: before.pages.map((p: any) => (p.id === 'about' ? { ...p, title: 'About the shop' } : p)) });
   });
 });
+
+it('validate calls the translation that somebody began a draft, and names as missing only what is not there', async () => {
+  env = await makeEnv({ locales: ['en', 'vi', 'de'] });
+  await env.ok('pages.create', { id: 'about', slug: 'about', title: 'About' });
+  await env.ok('pages.translate', { id: 'about', locale: 'vi', slug: 'gioi-thieu' });
+  const notes = async () => (await env.ok('validate')).warnings.filter((x: any) => x.where.startsWith('page:about')).filter((x: any) => x.code.startsWith('translation')).map((x: any) => [x.code, x.where, x.data.locale]);
+  expect(await notes()).toEqual([['translation_missing', 'page:about', 'de']]);
+  await env.ok('pages.update', { id: 'about-vi', status: 'draft' });
+  expect(await notes()).toEqual([['translation_draft', 'page:about-vi', 'vi'], ['translation_missing', 'page:about', 'de']]);
+  // What it says to do about it works.
+  const { fix } = (await env.ok('validate')).warnings.find((x: any) => x.code === 'translation_draft');
+  await env.ok('pages.update', JSON.parse(/pages\.update (\{.*\})/.exec(fix)![1]!));
+  expect(await notes()).toEqual([['translation_missing', 'page:about', 'de']]);
+});

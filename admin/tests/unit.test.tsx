@@ -9,6 +9,8 @@ import vi from '../src/i18n/vi.json';
 import { loadDict, makeFmt, translate } from '../src/i18n';
 import { api, ApiError, hasScope, openPreview, previewUrl, tokenStore, unwrap } from '../src/lib/api';
 import { returnCursor } from '../src/lib/editing';
+import { clock, span } from '../src/lib/fmt';
+import { hourName } from '../src/lib/moments';
 import { parseHash, siteHref } from '../src/lib/router';
 import { PART_BYTES, uploadFile, uploadNew } from '../src/lib/upload';
 import { makeSession, SessionCtx, SiteCtx, SiteProvider, useSite, type SiteState } from '../src/lib/session';
@@ -63,6 +65,26 @@ describe('i18n', () => {
     expect(f.money(35.5)).toBe('$35.50');
     expect(f.date('2026-12-22T15:00:00Z')).toContain('9:00');
     expect(makeFmt('vi', { currency: 'VND' }).money(150000)).toContain('150.000');
+  });
+  it('writes dates and times in the way of the region that the browser names beside the language', () => {
+    const languages = vitest.spyOn(navigator, 'languages', 'get');
+    const written = (browser: string[], id: string) => {
+      languages.mockReturnValue(browser);
+      const f = makeFmt(id, { timeZone: 'UTC' });
+      return [f.date('2025-03-08T21:46:00Z'), f.weekday('2025-03-08', '09:30'), clock(id, '21:46'), span(id, '10:00', '19:00'), hourName(id, 1260)].map((x) => x.replace(/\s/g, ' '));
+    };
+    const [us, gb] = [['Mar 8, 2025, 9:46 PM', 'Sat, Mar 8, 9:30 AM', '9:46 PM', '10 AM – 7 PM', '9 PM'], ['8 Mar 2025, 21:46', 'Sat 8 Mar, 09:30', '21:46', '10:00–19:00', '21']];
+    expect(written(['en-US', 'en'], 'en')).toEqual(us);
+    expect(written(['en-GB', 'en-US', 'en'], 'en')).toEqual(gb);
+    // Somebody uses the admin in another language than the browser, or the browser names no region.
+    expect([written(['de-AT', 'de'], 'en'), written(['en'], 'en')]).toEqual([us, us]);
+    expect([written(['es-ES'], 'es')[0], written(['es-MX', 'es'], 'es')[0]]).toEqual(['8 mar 2025, 21:46', '8 mar 2025, 9:46 p.m.']);
+    // Such a time ends the sentence, and any other has the period of the sentence behind it.
+    expect(['9:46 p.m.', '21:46'].flatMap((time) => [translate('en', 'settings.timeNow', { time }), translate('en', 'hist.seen', { from: time, to: time })]))
+      .toEqual(['It is 9:46 p.m. there now.', 'Visitors saw it from 9:46 p.m. to 9:46 p.m.', 'It is 21:46 there now.', 'Visitors saw it from 21:46 to 21:46.']);
+    // The signs of the admin stay, whatever those of the region are.
+    expect(written(['zh-Hant-TW', 'zh'], 'zh')[1]).toBe('3月8日周六 09:30');
+    languages.mockRestore();
   });
   it('shows a calendar day as that day in every time zone', () => {
     for (const timeZone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) expect(makeFmt('en-US', { timeZone }).day('2027-01-31')).toBe('Jan 31, 2027');

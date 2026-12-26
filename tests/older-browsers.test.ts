@@ -1,31 +1,15 @@
 // A browser that does not know a sign in one regular expression does not run the whole file: the admin stays empty, or a page has no script. Safari learned these only with 16.4 or
-// later, and some phones never get that. So nothing that a browser gets has them: neither the admin, with all that it takes along from src, nor the scripts of the website.
+// later, and some phones never get that. So nothing that a browser gets has them: neither the admin, with all that it takes along from src, nor the scripts of the website. What the
+// admin takes along from packages is only in the built files, which tests/package.test.ts reads.
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { PLATFORM_JS } from '../src/render/assets.js';
+import { unread } from './older-signs.js';
 
 const root = path.join(import.meta.dirname, '..'), read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 
-/** What stands in a regular expression that not every browser can read. */
-function signs(pattern: string, flags = ''): string[] {
-  // Not what is escaped or stands between [ and ]: there the letters mean themselves.
-  const bare = pattern.replace(/\\[^]/g, '').replace(/\[[^\]]*\]/g, ''), names = [...bare.matchAll(/\(\?<([^>=!]+)>/g)].map((m) => m[1]);
-  return [...(/\(\?<[=!]/.test(bare) ? ['what stands before'] : []), ...(/\(\?[ims-]+:/.test(bare) ? ['flags of a group'] : []), ...(new Set(names).size < names.length ? ['a name given twice'] : []), ...(flags.includes('v') ? ['the flag v'] : [])];
-}
-/** The same for a file, also in a text of which it may make a regular expression, each with its line. A flag that it gives to RegExp itself stops nothing but that call. */
-function unread(file: string, code: string): string[] {
-  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true), out: string[] = [];
-  const visit = (n: ts.Node): void => {
-    const [, pattern = '', flags] = (ts.isRegularExpressionLiteral(n) && /^\/([^]*)\/(\w*)$/.exec(n.text)) || [];
-    const text = ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddleOrTemplateTail(n) ? n.text : pattern;
-    out.push(...signs(text, flags).map((x) => `${file}:${source.getLineAndCharacterOfPosition(n.getStart(source)).line + 1}: ${x}`));
-    ts.forEachChild(n, visit);
-  };
-  visit(source);
-  return out;
-}
 /** The files here that one takes along when it runs, also later on, not those of which it needs only the types. */
 function taken(file: string): string[] {
   const out: string[] = [], add = (x: ts.Node | undefined) => {

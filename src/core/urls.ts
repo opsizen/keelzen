@@ -187,6 +187,7 @@ export class UrlTable {
   private deepest = 0;
   /** The pages and entries by their names, made for the first address that is not found (named). */
   private names?: Map<string, Named[]>;
+  private behind?: Set<string>;
   /** The folders in whose addresses categories, tags and authors stand: those of WordPress, which links from outside have, and those of the item types here. */
   readonly folders = new Map<string, Part>([['category', 'category'], ['tag', 'tag'], ['author', 'author']]);
   /** Where a category stands alone in the addresses of articles: "" when they are like "/guides/web/first-steps", "/blog" when they are below that. Made with `names`. */
@@ -230,11 +231,27 @@ export class UrlTable {
     const end = at && !short && this.has(at.path, false) ? at : this.inside((asked && this.redirectOf(asked)?.to) ?? ''), route = end && this.byPath.get(end.path);
     return route && { route, start: at!.start, rest: (short ? '' : at!.rest) || end.rest };
   }
-  /** A path of this table, or a link that somebody typed, as visitors get it. What leads to nothing that is known here stays as it was typed. */
+  /**
+   * A path of this table, or a link that somebody typed, as visitors get it: one to an address at which a page is shown that has another one (backAt) names that. What leads to nothing that is
+   * known here stays as it was typed.
+   */
   href(to: string): string {
-    const spelled = this.slash || /[^\0-\x7f]/.test(to), at = spelled || this.unseen ? this.inside(to) : undefined;
-    const path = !at ? undefined : this.has(at.path, false) ? (spelled ? at.path : undefined) : this.ruleOf(at.path) ? undefined : this.instead(at.path);
+    const spelled = this.slash || /[^\0-\x7f]/.test(to), at = spelled || this.unseen || this.redirects.size ? this.inside(to) : undefined;
+    const path = !at ? undefined : this.has(at.path, false) ? (spelled ? at.path : undefined) : this.ruleOf(at.path) ? this.backAt(at.path, this.redirectOf(at.path)?.to ?? '')?.path : this.instead(at.path);
     return path === undefined ? to : at!.start + writtenPath(path, this.slash) + at!.rest;
+  }
+  /**
+   * An address that somebody typed without a slash at its beginning, like "team" or "media/one.png", from the root. A browser starts at the page that is open, and each one opens with
+   * a slash at its end and without, so it would lead to two places. Here it means what it does at the address that the site writes for `page`. Where nothing is there, it is what it
+   * means from the root, because a component stands on pages of every depth, or at the other form of that address. Any other address stays as it is. A line break or a tab within one
+   * counts for nothing, as in a browser.
+   */
+  fromRoot(typed: string, page: string): string {
+    const to = typed.replace(/[\0-\x1f]/g, '').trim();
+    if (!/^(?![a-z][a-z\d+.-]*:|[/\\?#{])./is.test(to)) return typed;
+    const known = (x: string) => { const at = readablePath(x); return this.has(at, false) || !!this.ruleOf(at) || this.instead(at) !== undefined || isMediaAddress(at); };
+    const all = [writtenPath(page, this.slash), '/', writtenPath(page, !this.slash)].map((base) => new URL(to, `http://x${base}`).href.replace(/^http:\/\/x\/+/, '/'));
+    return all.find(known) ?? all[0]!;
   }
   /** For an address in a language that the site does not have: that of the same page or feed in the main one. */
   private instead(path: string): string | undefined {
@@ -334,7 +351,7 @@ export class UrlTable {
     return names;
   }
   /** Whether a redirect says what becomes of an address without a page: that it is gone, or another one, which is there and need not be guessed by its name. */
-  private isSaid(path: string): boolean {
+  isSaid(path: string): boolean {
     const rule = this.ruleOf(path), hop = rule && this.follow(rule, path), end = hop?.to === undefined ? undefined : this.inside(hop.to);
     return !!hop && !hop.named && (!end || this.has(end.path) || (end.path.startsWith(MEDIA) && this.media.has(end.path.slice(MEDIA.length))));
   }
@@ -353,6 +370,20 @@ export class UrlTable {
   backAt(asked: string, to: string): Route | undefined {
     const at = this.inside(to), page = at && this.byPath.get(at.path), away = page && this.redirects.get(page.path);
     return away?.to && (away.code === 301 || away.code === 308) && (!at!.rest || startOf(away.to) === startOf(asked)) ? page : undefined;
+  }
+  /** Where articles stood that an import left behind on their website: it leads their short addresses there, and their former ones (`auto`), and they go wherever somebody leads that one. */
+  leftBehind(): ReadonlySet<string> {
+    return (this.behind ??= new Set([...this.redirects].flatMap(([from, r]) => (r.auto && from.includes('?') ? [readablePath(r.to)] : []))));
+  }
+  /**
+   * Why a redirect is there that leads nobody. "back": the page where it starts stands there again, and is shown at the addresses that it had meanwhile (backAt), for browsers that remember
+   * this one. "waiting": it is one of leftBehind, and nobody has said yet what becomes of that address.
+   */
+  keptFor(r: Redirect): 'back' | 'waiting' | undefined {
+    if (!r.to.startsWith('/')) return undefined;
+    const from = startOf(r.from), hop = this.redirectOf(r.to);
+    if (this.byPath.has(from)) return hop?.to !== undefined && this.backAt(r.to, hop.to)?.path === from ? 'back' : undefined;
+    return r.auto && !hop && this.leftBehind().has(readablePath(r.to)) && !this.has(readablePath(r.to)) ? 'waiting' : undefined;
   }
   /** The address of a page or entry as visitors get it; undefined when it has none. */
   hrefOf(kind: RouteKind, id: string): string | undefined {

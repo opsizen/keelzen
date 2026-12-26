@@ -189,9 +189,8 @@ For anything else (an older change, a live site that must be right at once, the 
 ## 4. How a site is organized
 
 - **Settings** (\`site_get\` / \`site_update\`): name, tagline, description, \`locales\` (default \`["en"]\`), \`defaultLocale\`, \`currency\`
-  (of the prices, like \`"EUR"\`; set it only when the owner named it: it is told to search engines as accepted, and prices without it are
-  shown in USD), \`timezone\`, \`business\` (schema.org type, phone, email, address, geo, hours, hoursUnlisted, mapEmbed,
-  directionsUrl, sameAs; with \`country\` in the address, like \`"JP"\`, it is written the way of that country), \`header\` (menu, sticky, search, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones), \`notFound\` (404 page: title, text, button; or \`notFoundPage\`, a page of the site),
+  (like \`"EUR"\`, else prices are in USD; set it only when the owner named it: search engines read it as accepted), \`timezone\`, \`business\` (schema.org type, phone, email, address, geo, hours, hoursUnlisted, mapEmbed,
+  directionsUrl, sameAs; with \`country\` in the address, like \`"JP"\`, it is written the way of that country), \`header\` (menu, sticky, search, cta, ctaOnMobile), \`footer\` (menu, text, note), \`dock\` (fixed call/action bar on phones), \`notFound\` (404 page: title, text, button; or \`notFoundPage\`, a page of the site), \`gone\` (410: title, text),
   \`announcement\` (text, href, until ISO), \`seo\`, \`logo\`, \`icon\`, \`primaryDomain\`, \`redirectToPrimary\`, \`trailingSlash\`.
 - **Site icon**: a square PNG (512×512) or SVG in the media, set as \`icon\` (\`"/media/brand/icon.png"\`). Keelzen makes the favicon,
   touch icon, manifest and head links from it.

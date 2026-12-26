@@ -46,6 +46,8 @@ For the next site use its name and its key; the folder is built only once.
 
 ### The way back
 
+Read first [what an older release does with new things](#what-an-older-release-does-with-new-things): some of it you do before you go back.
+
 ```sh
 npm run deploy:workers -- --name my-site --rollback
 ```
@@ -90,7 +92,8 @@ much room free on the disk as your pictures take, and how much memory the server
 
 ### The way back on Node and Docker
 
-Stop Keelzen and start the version from before on the same data; `X.Y.Z` is its number now. On Node:
+Read first [what an older release does with new things](#what-an-older-release-does-with-new-things): some of it you do before you go back,
+while the newer version still runs. Then stop Keelzen and start the version from before on the same data; `X.Y.Z` is its number now. On Node:
 
 ```sh
 git checkout vX.Y.Z
@@ -108,7 +111,7 @@ docker run -d --name keelzen -p 8080:8080 -v keelzen-data:/data --restart unless
 
 With the ready-made package you take the older zip: [docs/small-hosts.md](small-hosts.md#the-way-back).
 
-**The data is not turned back**, and what the older version does with it stands [below](#what-an-older-release-does-with-new-things).
+**The data is not turned back**: what is new since the upgrade stays.
 
 ## What an older release does with new things
 
@@ -119,7 +122,16 @@ there again after the next upgrade. Only an app that tried to work in the meanti
 know only keys, so nobody signs in with email and password there. `--rollback` refuses as long as there is no such key. Passwords and the
 devices where people are signed in work again after the upgrade.
 
-In between, a release before 1.0.6
+In between, 1.0.6 and the releases before it
+
+- say at an address that is gone for good what they say at every wrong one, without your own words for it;
+- show a row for each day where a page puts the days with the same hours together;
+- give the articles that came from WordPress the mark in the feed that they had in 1.0.6. Somebody who reads your feed may see the newest twenty once
+  more as new, and again after the next upgrade;
+- take an article for one that you have changed when 1.0.7 only gave it its mark back: what has changed in it on the old website since does not come with
+  their import. It comes with the first import after the next upgrade.
+
+A release before 1.0.6
 
 - shows an article with an address of its own at the usual one, like `/blog/first-steps`. Its own address answers 404 until the next upgrade, and a
   link to it on your pages stops a publish: an admin key can publish all the same with `publish {"force":true}`;
@@ -137,8 +149,9 @@ In between, a release before 1.0.6
   you saved the form there;
 - writes and answers addresses without the slash at the end;
 - leads visitors in a circle who followed a change of an address on 1.0.5 that you took back in 1.0.6: from `/about` to `/about-us`, and now `/about`
-  again. Their browser remembers the first change, and goes on doing so after the next upgrade. So before you go back, give such a page or article the
-  address again that it had when you upgraded, here `/about-us`, and publish;
+  again. Their browser remembers the first change, and goes on doing so after the next upgrade. So before you go back, give such a page, category or
+  article the address again that it had when you upgraded, here `/about-us`, and publish. Write it as the last part of the usual address (`slug`): the
+  whole address of its own (`path`) is one that those releases do not know;
 - leaves out the tags that show Google and others that the website is yours;
 - has no search: its place on a page stays empty, what stands under it is there, and the header is without the field;
 - shows the newest articles in place of the `related` ones, without the heading of that list, and the cover of an article twice where the text begins

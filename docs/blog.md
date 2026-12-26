@@ -145,7 +145,7 @@ Tags are for what goes across the categories, like a season or a material. They 
 | `/blog/category/news`, `/blog/category/news/page/2` | the articles of a category, and of those below it |
 | `/blog/tag/winter` | the articles with a tag |
 | `/blog/author/robin-example` | the articles of an author |
-| `/blog/feed.xml` | RSS 2.0 feed of the 20 newest articles |
+| `/blog/feed.xml` | RSS 2.0 feed of the 20 newest articles. After a move from WordPress it begins with those that stood in the old feed, and grows with what you write |
 
 Other languages have their prefix: `/vi/blog`, `/vi/blog/feed.xml`. An article, category or author in another language is an entry of its own,
 created with `"locale"` and `"translationOf"`. The pages then point to each other with `hreflang`. An article shows the categories and
@@ -188,16 +188,21 @@ usual address. An agent sends it as `path` with `entries.create` or `entries.upd
 
 **The slash at the end.** For search engines `/about` and `/about/` are two addresses. Both show the same page, which tells search engines which of the
 two is its address. If those of the old website ended with a slash, switch on **Addresses end with a slash** in **Settings**, **Address of the
-website**, or send `site.update {"patch":{"trailingSlash":true}}`. The address of every page has it then, and so have all links on the website
-that begin with a slash. Write every link in that way, like `/team`: where `team` alone leads depends on the address at which somebody opened the page.
-Files such as `/blog/feed.xml` have none.
+website**, or send `site.update {"patch":{"trailingSlash":true}}`. The address of every page has it then, and so has each link to a page,
+however you write it. A link to an address that a page had before stays as you wrote it, and the redirect leads on. The address of a file, like
+`/blog/feed.xml`, never ends with a slash.
+
+An address without the first slash, such as `href="team"` or `src="media/plan.png"`, would lead a browser to another place from each of the two. Keelzen
+writes it on the page from the first slash: it means what stands beside the page, and when nothing is there, what stands at `/team` or `/media/plan.png`.
+What you typed stays as it is, and `validate` names one that leads to nothing. A picture typed so is as large as you have made it, with one file for every
+screen; with `/media/plan.png` it has the shape and the size that fit its place.
 
 **What leads on by itself**, in one step and without a redirect:
 
 - An address that you changed in Keelzen. An article is also found by the name that it had there, below a date or in another folder. A page, a
   category and a redirect that you made yourself count for their own old address only. When you give a page its former address back, it opens at the
   one that it had in between too, and at every other address that leads to it: browsers remember for good that the former one led there, and would go
-  in a circle if that one led back.
+  in a circle if that one led back. The links on your website, also those written with the address in between, name the one that the page has.
 - An old address that still ends with the slug of an article or page: `/2018/09/first-steps/`, `/news/first-steps` and `/first-steps` all lead to the
   article `first-steps`. `/category/news/` leads to the category `news` and `/tag/news/` to the tag, whatever else has that slug. `/news/` leads to
   the category too, unless an article or page has that slug; when your articles stand below their categories, like `/news/first-steps`, it is the
@@ -219,10 +224,12 @@ Files such as `/blog/feed.xml` have none.
 | a short address of WordPress (`p`, `page_id` or `cat` with a number, or `/?feed=rss2`), of a blog in a folder `/blog/?p=14907` | `{"from":"/?p=14907","to":"/guides/web/first-steps"}` |
 | the pictures of WordPress | `{"from":"/wp-content/uploads/*","to":"/media/*"}` |
 
+- Many go at once, up to 1,000: `{"redirects":[{"from":"/prices.html","to":"/services"},{"from":"/summer-sale","code":410}]}`. All of them are saved, or none.
 - Pages and files go first, then the redirect of one address, then the longest folder. A folder leaves alone what WordPress adds behind a page that is
   in it, like `/feed/`.
 - Everybody gets to the last address in one step, with what stands behind the `?`, such as the name of a campaign.
-- For what is gone for good visitors read "Page not found", and search engines forget the address (status 410).
+- For what is gone for good visitors read "This page is gone", or your own words from **Settings**, **Pages**, and search engines forget the address
+  (status 410).
 - WordPress opens an article and a page by `p` and by `page_id`, so a redirect for one of the two counts for the other too.
 - WordPress keeps each picture in several sizes, such as `photo-300x200.jpg` beside `photo.jpg`. Bring only `photo.jpg`: Keelzen makes the sizes it
   needs, and the old addresses of the others lead to it.
@@ -232,13 +239,16 @@ Files such as `/blog/feed.xml` have none.
 in your draft, and names a redirect for those that lead nowhere. That works for every website with a sitemap, before its domain moves.
 
 **Check them** on the screen **Redirects** tries every redirect on the live website, and `validate` names the links on your pages that lead to nothing
-or to something that is gone.
+or to something that is gone. The list also says which redirects need nothing from you: one that starts where its page stands again, kept for
+browsers that remember it, and one of an article that stayed behind in a move, "Not decided yet", until you say what becomes of its address. In
+`redirects.list` they have the `state` `back` and `waiting`.
 
 **One name.** `example.com` and `www.example.com` are two websites for search engines. Let both lead to your server, add both in **Settings**,
 **Address of the website**, choose the **Main address** there, and tick the line below it that sends visitors there. Agents send
 `site.domains.add` for each name and `site.update {"patch":{"primaryDomain":"example.com","redirectToPrimary":true}}`. The admin and assistants
-still work under each name, and so does the whole website under `localhost` or the IP address of the server. After a move the main address has to
-be the one of the old website, because browsers remember where the other one led: `import.check` says which it was.
+still work under each name, and so does the whole website under `localhost` or the IP address of the server, unless that holds
+[several websites](../README.md#several-websites). After a move the main address has to be the one of the old website, because browsers remember
+where the other one led: `import.check` says which it was.
 
 **Show that the website is yours.** Google Search Console, Bing, Pinterest, Yandex and Facebook can recognize the owner by a tag on the home page. Take it
 over from the old website, or get a new one from them, and paste it in **Search engines**, **For all pages**, **Codes of Google, Bing and other
@@ -356,10 +366,12 @@ stand at every address that is not there: [Page not found](../README.md#page-not
 
 - Words by their beginning, without regard to accents, capitals and order: `tao web` finds "Tạo Website". Chinese, Japanese and Thai texts
   are found by any part of them.
-- Of one, two or three words each must be there. Only one that stands on more than a quarter of your pages may be missing, when no page has them all.
+- Of one, two or three words each must be there, and every page that has them is found. Only a [large website](#how-it-works) is no longer known word for word.
 - Four words or more are taken for a question, and the pages that fit it best come first, also when they do not have every word: "how often should I
-  water my tomatoes" finds "How to grow tomatoes on a balcony". A word counts the more the fewer pages have it, and most in a title. A question about
-  something that your website does not have finds little or nothing.
+  water my tomatoes" finds "How to grow tomatoes on a balcony". The search goes by the words of a question, not by their meaning. A word counts the more
+  the fewer pages have it, and most in a title; on a website of fewer than 300 pages it counts less when no title has it, like "often". So an article is
+  found best that has a title in the words of its readers. A question about something that your website does not have finds little or nothing, and so
+  can one whose words stand only here and there in the texts: one or two of them find more then.
 - Pages with the words in the title come first, then those with them in a heading, then in the summary or the text; among equals the newest.
 - One typing error: when no page has a word, a word of your website that differs by one letter counts, `websie` for "website", and the page
   says so. When there are several, like "line" and "link" for `linr`, it offers them. Only for words of four letters or more (of five in a
@@ -372,16 +384,18 @@ stand at every address that is not there: [Page not found](../README.md#page-not
 ### How it works
 
 The browser of the visitor searches, in a small file for each language that is made anew with every publish. It is loaded when somebody goes
-into the field, so it slows no page down, and works the same on a server, on Cloudflare and in a static export. For 300 articles of 1,200
-words the browser loads 55 to 65 KB. To stay that small the file holds of each article the title, the start of the summary, all headings
-and the 25 words that tell most about the rest of the text; of a small website it holds nearly every word. So on a big one a word that stands once in
-a long text, and in no heading, can be missed. On every website a word that stands on more than ten pages and on more than a quarter of all finds only
-those that have it in the title, the name of the category, the start of the summary or a heading: on a blog about gardening “water” lists fewer
-articles than have the word.
+into the field, so it slows no page down, and works the same on a server, on Cloudflare and in a static export. The file holds of each page the
+title, the start of the summary, all headings, and every word of its text. For 30 articles of 1,200 words the browser loads 25 KB, for 100 of
+them 65 KB.
+
+The words of the texts weigh 100 KB at most, which is enough for about 250 such articles. On a larger website the file leaves out first where
+the words stand that are on most pages, such as "you" and "with", down to those on a quarter of them. Then it holds of each text the words
+that tell most about it. What is left out there is still found in titles, headings and summaries, and the search says that there may be more
+pages than it shows, and that another word helps. For 300 articles the browser loads 160 KB, for 1,000 of them 340 KB.
 
 On a website with thousands of articles their headings would weigh most. So the file holds 400,000 letters of headings in all, which is every
 heading of about 2,000 articles. Beyond that it holds the first headings of each article, at least 120 letters, and the browser loads about
-500 KB for 3,000 articles.
+560 KB for 3,000 articles.
 
 Without JavaScript the page says that the search needs it, and shows its lists as before.
 
@@ -394,7 +408,7 @@ The search takes the colors, fonts and corners of your website. For more there a
 |---|---|
 | `kz-search` | the whole search; it is at most 46rem wide |
 | `kz-search-form` | the field (`input`) and its button (`button`) |
-| `kz-search-said` | how many results there are, or that nothing was found |
+| `kz-search-said` | how many results there are, that there may be more, or that nothing was found |
 | `kz-search-list` | the results, each with `kz-search-title`, `kz-search-where` (category and date) and `kz-search-text`; a `mark` is a word that was found |
 | `kz-search-more` | the button for more than ten results |
 | `kzh-find` | the search in the header, around its `kz-search-form` |

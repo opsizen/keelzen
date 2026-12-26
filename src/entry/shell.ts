@@ -46,7 +46,7 @@ export function inputOf(given: string[]): unknown {
 }
 
 /** What Keelzen itself has written as a call. A title or an address of another website can look like one and must never stand here as a command. */
-const calls = callsWritten();
+const { calls, words: spoken } = callsWritten();
 /** Where the object ends that begins at `from`. Brackets in its texts do not count. */
 function endOf(text: string, from: number): number {
   let open = 0;
@@ -59,6 +59,7 @@ function endOf(text: string, from: number): number {
  * `more`: options that each command needs. `about`: what stands before the text and is no part of it.
  */
 export function typed(text: string, more = '', about = ''): string {
+  for (const [agent, shell] of spoken) text = text.replaceAll(agent, () => shell);
   const margin = ' '.repeat(/^ *(?:! )?/.exec(about + text)![0].length), lines: string[] = [];
   const say = (part: string) => { const x = (lines.length ? part.replace(/^[.;,]?\s*/, '') : part).trimEnd(); if (x) lines.push(lines.length ? margin + x[0]!.toUpperCase() + x.slice(1) : x); };
   let at = 0;
@@ -73,5 +74,5 @@ export function typed(text: string, more = '', about = ''): string {
   say(text.slice(at));
   return about + lines.join('\n').replace(/"(skip|list)":("[^"]*"|\[[^\]]*\])(?: in the next call)?/g, (all, name: string, json: string) => { try { return `--${name} ${word([JSON.parse(json)].flat().join())}`; } catch { return all; } })
     .replace(/"source":\{"(?:url|file)":("[^"]*")\}/g, (all, json: string) => { try { return addressWord(JSON.parse(json)); } catch { return all; } })
-    .replace(/this call again with "fresh":true/g, 'the check once more with --fresh').replace(/make the next call with "keepSettings":true/g, 'run this with --keep-settings').replace(/import\.wordpress once more from the step "\w+"/g, 'the import once more').replace(/ \((?:pagesThere|littleText)\)/g, '');
+    .replace(/this call again with "fresh":true/g, 'the check once more with --fresh').replace(/make the next call with "keepSettings":true/g, 'run this with --keep-settings').replace(/import\.wordpress once more from the step "\w+"/g, 'the import once more').replace(/(?<!cmd )\bimport\.wordpress\b/g, 'the import').replace(/ \((?:pagesThere|littleText)\)/g, '');
 }

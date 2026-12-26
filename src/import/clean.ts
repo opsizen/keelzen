@@ -12,7 +12,7 @@ import { announces, asMeant, countedTwice, headsContents, typedContents } from '
 import { Sight, written } from './hidden.js';
 import { checkLines, treeOf } from './html.js';
 import { isOwnFile } from './pictures.js';
-import { endsIn, fromBuilder, isBlock, meaningOf, shortcodesIn, type Meaning, type Shortcode } from './shortcodes.js';
+import { endsIn, fromBuilder, isBlock, isFrame, meaningOf, shortcodesIn, type Meaning, type Shortcode } from './shortcodes.js';
 import { above, address, all, before, BLOCKS, every, fill, find, HEADING, isCaption, isText, nameOf, note, PANEL, PICTURE_FILE, readNow, SLIDER, textBehind, TWICE, wordsOf, type Held, type Node } from './tree.js';
 import { pathOn } from './visits.js';
 import { asOne, finish, ornamentIn, widgetIn } from './widgets.js';
@@ -72,6 +72,8 @@ const LOST: [RegExp, string][] = [
 ];
 /** Pictures that somebody turned over like pages, or that stood beside each other. */
 const GALLERY = new RegExp(`${SLIDER.source}|gallery|grid[-_]images?|image[-_]grid`, 'i');
+/** A column that leaves room for another one beside it, as page builders and themes call it: less than twelve of twelve parts, or than all of the row. */
+const COLUMN = /\bwp-block-column(?![\w-])|\belementor-col-(?!100)\d|\b(?:et_pb|fusion_builder)_column_(?!4_4|1_1)\d_\d|(?:^|[\s_])(?:col-(?:\w\w-)?|medium-|large-)(?:[1-9]|1[01])(?!\d)/i;
 /** The words to click on, above a part that opens. */
 const PANEL_TITLE = /(?:accordion|toggle|\btabs?(?![a-z])|panel|spoiler|collapse|faq)[-_]*(?:[a-z]{1,30}[-_]+){0,9}(?:title|head|header|heading|question|label)\b/i;
 const FIGURE = /\bwp-caption\b(?!-)|\bgallery-item\b|\bwp-block-image\b/i;
@@ -119,6 +121,8 @@ const paragraph = (text: string, marks: Marks = {}): Block => ({ is: 'p', line: 
 
 /** What all parts of one text share. */
 interface Shared { base: string; /** What the links to a place in the same text can lead to: the names of its headings (placeOf). */ places: Set<string>; /** Line breaks count, as WordPress stores a text of its old editor. */ lines: boolean; ends: Set<string>; tabs: Map<Node, string>; sight: Sight; words: string; pictures: Map<string, OldPicture>; /** Their addresses. */ srcs: Set<string>; lost: Lost[]; /** Lost too, and not named one by one. */ more: number; leftOut: Record<string, number>; aboveContents: Set<Block>; unrun: boolean; last: string; /** Parts of their own around the present one. */ depth: number; /** Texts for phones that were looked for a second time. */ looked: number; /** The places that links in this text ask for, and what old links call the next words. */ asked: Set<string>; here?: string; inWidget?: boolean; inGallery?: boolean }
+/** Behind a shortcode that is lost, and what stood in it is not. */
+const WORDS_CAME = ': only its words came';
 /** So many things that do not come over are named one by one, and so many shortcodes wait for their end at the same time. */
 const NAMED = 300, OPEN = 10;
 
@@ -493,10 +497,12 @@ function skipped(n: Node, name: string, f: Flow): boolean {
   return !!film;
 }
 
+/** Columns that stood beside each other, with one picture in each. */
+const beside = (n: Node): boolean => { const own = childEls(n).filter((c) => c.held?.pics.length); return own.length > 1 && own.every((c) => c.held.pics.length < 2 && COLUMN.test(nameOf(c))); };
 /** Pictures that stood beside each other, or that somebody turned over, stay one block when nothing but their captions stands with them. True: it is dealt with. */
 function gallery(n: Node, name: string, f: Flow, m: Marks): boolean {
   const { pics, says, slides } = n.held as Held;
-  if (f.all.inGallery || pics.length < 2 || !GALLERY.test(name)) return false;
+  if (f.all.inGallery || pics.length < 2 || !(GALLERY.test(name) || beside(n))) return false;
   f.end();
   let pure = false;
   if (!says) {
@@ -676,7 +682,7 @@ function text(n: Node, f: Flow, m: Marks): void {
     const paired = f.all.ends.has(s.name);
     // Beside words, like in an article about shortcodes, people read it.
     if (!paired && !fromBuilder(s.name) && inSentence(n, f, parts[i - 1], parts[i + 1])) return void f.line.push({ text: s.raw, marks: m });
-    shortcode(s, meaningOf(s, paired), f);
+    shortcode(s, meaningOf(s, paired), paired, f);
   });
 }
 function inSentence(n: Node, f: Flow, before: string | Shortcode | undefined, after: string | Shortcode | undefined): boolean {
@@ -685,8 +691,9 @@ function inSentence(n: Node, f: Flow, before: string | Shortcode | undefined, af
     || (before === undefined && f.speaks)
     || (after === undefined && !!beside?.tagName && beside.tagName !== 'br' && !BLOCKS.has(beside.tagName) && !!wordsOf(beside));
 }
-function shortcode(s: Shortcode, what: Meaning, f: Flow): void {
+function shortcode(s: Shortcode, what: Meaning, paired: boolean, f: Flow): void {
   if (what.is === 'unknown' || fromBuilder(s.name)) f.all.unrun = true;
+  if (paired && isFrame(s.name) && (what.is === 'layout' || what.is === 'title')) f.lose('shortcode', `${short(s.raw, 90)}${WORDS_CAME}`, true);
   if (what.is === 'layout' || what.is === 'unknown') {
     const kind = LOST.find(([re]) => re.test(s.name))?.[1] ?? (SLIDER.test(s.name) ? 'slider' : undefined);
     const out = LEFT_OUT.find(([re]) => re.test(s.name))?.[1];
@@ -999,7 +1006,7 @@ export function cleanText(html: string, o: { base: string; title: string; raw?: 
   const taken = new Set<string>();
   for (const b of blocks) if (b.is === 'h' && b.id) { if (taken.has(b.id)) delete b.id; else taken.add(b.id); }
   const links = blocks.flatMap(linksOf).map((l) => l.href).filter((h) => /^https?:/.test(h)), text = words(blocks.map(textOf).join(' '));
-  const bare = text.length < (shared.lost.length ? 400 : 1) && !shared.pictures.size && !blocks.some((b) => b.is === 'video' || b.is === 'table');
+  const bare = text.length < (shared.lost.some((x) => !x.what.endsWith(WORDS_CAME)) ? 400 : 1) && !shared.pictures.size && !blocks.some((b) => b.is === 'video' || b.is === 'table');
   const again = countedTwice(blocks), named = [...shared.lost, ...again.map((what) => ({ kind: 'two steps with the same number', what }))], lost = named.slice(0, NAMED), more = shared.more + named.length - lost.length;
   if (more) lost.push({ kind: 'more', what: `${more} more of these` });
   return { pictures: [...shared.pictures.values()], links: [...new Set(links)], lost, leftOut: shared.leftOut, text, films: blocks.flatMap((b) => (b.is === 'video' ? [b.src] : [])), unrun: shared.unrun, bare, html: (to = {}) => toHtml(blocks, to, o.title) };

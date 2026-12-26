@@ -2,8 +2,9 @@
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { withCompression } from '../src/adapters/node/compress.js';
+import { execute } from '../src/commands/index.js';
 import { createSite } from '../src/commands/site.js';
-import { makeEnv, type Env } from './helpers.js';
+import { ADMIN, makeEnv, type Env } from './helpers.js';
 
 let env: Env | undefined;
 afterEach(() => { env?.close(); env = undefined; });
@@ -89,6 +90,14 @@ describe('the main address while nobody has chosen one', () => {
     expect((await e.ok('site.domains.add', { domain: 'bergen.example' })).primaryDomain).toBe('oslo.example');
   });
 
+  it('is never a name of one\'s own computer or an IP address while the website has a domain', async () => {
+    const e = await withoutDomain(), add = async (domain: string) => (await e.ok('site.domains.add', { domain })).primaryDomain;
+    expect([await add('localhost'), await add('127.0.0.1'), await add('salon.localhost')]).toEqual(['localhost', 'localhost', 'localhost']);
+    expect([await add('salon.example'), await add('aaa.example')]).toEqual(['salon.example', 'salon.example']);
+    expect(await main(e)).toBe('https://salon.example/');
+    expect((await e.ok('site.list')).sites[0].domains).toEqual(['salon.example', 'aaa.example', '127.0.0.1', 'localhost', 'salon.localhost']);
+  });
+
   it('is the first in the alphabet for a website that has several from before, and stays it too', async () => {
     const e = await withoutDomain();
     for (const host of ['salon.example', 'bergen.example']) e.platform.instance.db.run('INSERT INTO domains(host, site, created_at) VALUES(?,?,?)', host, 'demo', '2026-01-01T00:00:00.000Z');
@@ -96,6 +105,52 @@ describe('the main address while nobody has chosen one', () => {
     await e.ok('site.domains.add', { domain: 'aaa.example' });
     await e.ok('site.domains.remove', { domain: 'salon.example' });
     expect(await main(e)).toBe('https://bergen.example/');
+  });
+});
+
+describe('several websites on one server', () => {
+  /** Which website somebody gets under each of these names of the server; a number is the answer without one. */
+  const NAMES = ['localhost:8080', '127.0.0.1:8080', 'second.localhost:8080', 'www.salon.example'];
+  const opens = (e: Env) => Promise.all(NAMES.map(async (host) => { const r = await e.get('/', host); return r.ok ? /<title>([^<]*)/.exec(await r.text())![1] : r.status; }));
+  const at = async (e: Env, siteSlug: string, name: string, input: object = {}) => {
+    const r = await execute({ platform: e.platform, actor: ADMIN, siteSlug }, name, input);
+    return r.ok ? r.data as any : expect.fail(JSON.stringify(r.error));
+  };
+  const everyName = async (e: Env) => (await e.ok('site.list')).sites.filter((s: { everyName: boolean }) => s.everyName).map((s: { slug: string }) => s.slug);
+
+  it('open each under their own names, and whoever makes the second is told which have none', async () => {
+    const e = await withoutDomain();
+    expect(await opens(e)).toEqual(Array(4).fill('Demo Studio'));
+    expect(await everyName(e)).toEqual(['demo']);
+    const { warnings } = await e.ok('site.create', { slug: 'second', name: 'Second' });
+    await at(e, 'second', 'publish');
+    // Neither of them has a domain, so the first is gone as well.
+    expect(await opens(e)).toEqual([404, 404, 404, 404]);
+    expect(await (await e.get('/', '127.0.0.1:8080')).text()).toMatch(/Unknown site.*Is this your server\? .*Settings, Address of the website/);
+    expect(await everyName(e)).toEqual([]);
+    expect(warnings).toEqual([expect.stringMatching(/^From now on each site .* its own domains.*: "demo" has none yet, "second" has none yet\. .*localhost.*"Unknown site".*site\.domains\.add \{"domain":"www\.example\.com"\}.*second\.localhost/)]);
+    // What it says to do helps, also on one's own computer.
+    for (const [site, domain] of [['demo', 'www.salon.example'], ['demo', '127.0.0.1'], ['second', 'second.localhost']] as const) await at(e, site, 'site.domains.add', { domain });
+    expect(await opens(e)).toEqual([404, 'Demo Studio', 'Second', 'Demo Studio']);
+  });
+
+  it('are named with the domains that they have; later only a new one without any is worth a word', async () => {
+    const e = await withoutDomain(), create = async (slug: string, ...domains: string[]) => (await e.ok('site.create', { slug, name: slug, domains })).warnings;
+    await e.ok('site.domains.add', { domain: 'salon.example' });
+    // It loses www.salon.example, which nobody had added, although both have a domain.
+    expect(await create('second', 'second.example')).toEqual([expect.stringContaining('"demo" under salon.example, "second" under second.example.')]);
+    expect(await opens(e)).toEqual([404, 404, 404, 404]);
+    expect(await create('third', 'third.example')).toBeUndefined();
+    expect(await create('fourth')).toEqual([expect.stringMatching(/^Each site .*: "fourth" has none yet\./)]);
+  });
+
+  it('leave the other names to the one that the server names for them', async () => {
+    const e = await withoutDomain();
+    e.platform.opts.defaultSite = 'demo';
+    const { warnings } = await e.ok('site.create', { slug: 'second', name: 'Second' });
+    expect(await opens(e)).toEqual(Array(4).fill('Demo Studio'));
+    expect(await everyName(e)).toEqual(['demo']);
+    expect(warnings).toEqual([expect.stringMatching(/: "second" has none yet\. Under any other name, .* visitors see "demo"\./)]);
   });
 });
 

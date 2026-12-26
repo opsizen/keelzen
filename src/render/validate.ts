@@ -134,15 +134,22 @@ function readPage(html: string): Reading {
 const LOCAL = /^\/(?!\/)/;
 const STATIC_PATHS = new Set(['/sitemap.xml', '/robots.txt', '/llms.txt']);
 
-/** What a link to a path of this site finds: something, or what a redirect says to be gone for good; undefined: nothing. */
+/** What a link to a path of this site finds: something, or what a redirect says to be gone for good; undefined: nothing. A short address, "/?p=12", finds what its redirect leads to. */
 export function linkTo(d: SiteData, table: UrlTable, href: string): 'there' | 'gone' | undefined {
-  const decoded = tryDecode(href.split('#')[0]!.split('?')[0]!, decodeURI);
+  const short = table.shortIn(href), decoded = short ?? tryDecode(href.split('#')[0]!.split('?')[0]!, decodeURI);
   if (decoded === undefined) return undefined;
-  const p = normPath(decoded || '/'), file = /^\/media\/(.+)$/.exec(p)?.[1];
-  if (table.has(p) || STATIC_PATHS.has(p) || p.startsWith('/_kz/') || (file && d.media.has(file))) return 'there';
+  const p = short ?? normPath(decoded || '/'), file = /^\/media\/(.+)$/.exec(p)?.[1];
+  if (!short && (table.has(p) || STATIC_PATHS.has(p) || p.startsWith('/_kz/') || (file && d.media.has(file)))) return 'there';
   const hop = table.redirectOf(p);
-  return hop && (hop.to === undefined ? 'gone' : 'there');
+  return hop && (hop.to === undefined ? 'gone' : !short || !LOCAL.test(hop.to) || linkTo(d, table, hop.to) ? 'there' : undefined);
 }
+/** Where the redirect of a short address leads, whatever is there. */
+const shortTo = (table: UrlTable, href: string): string | undefined => table.redirects.get(table.shortIn(href) ?? '')?.to;
+/**
+ * Whether a publish waits for a link to a path of this site that stands in a text: it finds nothing. Of a short address nobody was told before, and a site that went live
+ * with one has to go on publishing.
+ */
+export const holdsBack = (d: SiteData, table: UrlTable, href: string): boolean => !linkTo(d, table, href) && shortTo(table, href) === undefined;
 
 /** What the last checks read, by the HTML of the page: most pages are the same at the next one. */
 const readings = new Map<string, Reading>(), KEPT = 2000, enc = new TextEncoder();
@@ -215,7 +222,12 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   if (s.locales.length > 1) {
     const groups = new Map<string, Set<string>>();
     for (const p of pages) (groups.get(p.group) ?? groups.set(p.group, new Set()).get(p.group)!).add(p.locale);
-    for (const [g, ls] of groups) for (const L of s.locales) if (!ls.has(L)) warnings.push({ code: 'translation_missing', message: `Page group "${g}" has no "${L}" version.`, fix: `Create it with pages.translate {"id":"${g}","locale":"${L}"}.`, where: 'page:' + g, data: { locale: L } });
+    for (const [g, ls] of groups) for (const L of s.locales) if (!ls.has(L)) {
+      const begun = d.pages.find((p) => p.group === g && p.locale === L);
+      if (!begun) warnings.push({ code: 'translation_missing', message: `Page group "${g}" has no "${L}" version.`, fix: `Create it with pages.translate {"id":"${g}","locale":"${L}"}.`, where: 'page:' + g, data: { locale: L } });
+      // The one for wrong addresses is named below.
+      else if (!isNotFoundPage(s, begun)) warnings.push({ code: 'translation_draft', message: `The "${L}" version of page group "${g}" is a draft, "${begun.id}": visitors do not see it.`, fix: `When it is finished, publish it: pages.update {"id":"${begun.id}","status":"published"}.`, where: `page:${begun.id}`, data: { locale: L } });
+    }
   }
 
   // Sections used by live pages/entries.
@@ -248,7 +260,8 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   /** Checks a link into the site. `by`: what has it; `broken`: what to say in `list` when nothing is there. */
   const checkLink = (href: string | undefined, by: string, at: Pick<Found, 'where' | 'section' | 'data'>, broken: Pick<Found, 'message' | 'fix'>, list = errors) => {
     const found = href && LOCAL.test(href) ? linkTo(d, table, href) : 'there';
-    if (!found) list.push({ code: 'broken_link', ...broken, ...at });
+    if (!found && holdsBack(d, table, href!)) list.push({ code: 'broken_link', ...broken, ...at });
+    else if (!found) warnings.push({ code: 'broken_link', message: broken.message, fix: `${broken.fix} ${href} leads to ${shortTo(table, href!)}: a redirect from there counts for both.`, ...at });
     if (found === 'gone') warnings.push({ code: 'link_gone', message: `${by} links to ${href}, which is gone for good.`, fix: 'Take the link out, or lead it to a page that is there.', ...at });
   };
 
@@ -288,14 +301,17 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
     const res = route ? renderRoute(d, table, route, as, n) : renderNotFound(d, table, `${localePrefix(locale, s.defaultLocale)}/404`, as);
     styles = false;
     if (n === 1) for (let k = 2; k <= res.pages; k++) todo.push({ kind, id, locale, route, n: k });
+    // A site may have gone live with an address that nobody looked at, because it was typed without a slash at its beginning: a warning, so that it can still publish.
+    const typed = (to = '') => res.typed?.get(to);
     for (const w of res.warnings) {
       const issue: Found = { code: w.code, message: w.message, fix: FIX[w.code] ?? 'See the message.', where, section: w.section, data: w.data };
-      (ERROR_WARNINGS.has(w.code) ? errors : warnings).push(issue);
+      const picture = w.code === 'image_missing' && typed(w.data?.file);
+      if (!picture || !linkTo(d, table, w.data!.file!)) (ERROR_WARNINGS.has(w.code) && !picture ? errors : warnings).push(issue);
     }
     const { unsafe, h1, found, ...page } = yield res.html;
     for (const v of unsafe) errors.push({ code: 'unsafe_output', message: `Rendered page contains ${v.code} on <${v.tag}>${v.attr ? ` (${v.attr})` : ''}.`, fix: 'Remove the unsafe markup from the section, component or settings.', where });
     for (const { section, ...x } of found) {
-      if ('to' in x) checkLink(x.to, 'The page', { where, section, data: x }, { message: `Link to ${x.to} does not resolve.`, fix: 'Point the link at an existing page, or add a redirect (redirects.set).' });
+      if ('to' in x) checkLink(x.to, 'The page', { where, section, data: x }, { message: `Link to ${x.to}${typed(x.to) ? `, typed as "${typed(x.to)}",` : ''} does not resolve.`, fix: 'Point the link at an existing page, or add a redirect (redirects.set).' }, typed(x.to) ? warnings : errors);
       else warnings.push({ code: 'img_no_alt', message: `An image (${x.file ?? '?'}) has no alt text.`, fix: 'Add alt="…" describing the image (alt="" for decoration).', where, section, data: x });
     }
     for (const { to, main, section } of page.searches) searches.push({ to, ...(main ? { where, section } : { where: 'settings.header.search' }) });
@@ -338,8 +354,7 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   // Of a whole folder, "/new/*", there has to be something below.
   const there = (to: string) => !!linkTo(d, table, to.replace(/\/\*$/, '') || '/') || (to.endsWith('/*') && [...table.byPath.keys(), ...[...d.media.keys()].map((m) => `/media/${m}`)].some((p) => p.startsWith(to.slice(0, -1))));
   // An import keeps for what stayed behind on the old website where its short address and its former ones led there: what somebody says of that one counts for them too, and nobody has to.
-  const behind = new Set([...table.redirects].flatMap(([from, r]) => (r.auto && from.includes('?') ? [readablePath(r.to)] : [])));
-  const waits = (r: Redirect) => [...off].some((L) => `${r.from}/`.startsWith(`${localePrefix(L, s.defaultLocale)}/`)) || (r.auto && (behind.has(readablePath(r.to)) || !!table.unseen?.has(readablePath(r.to), false)));
+  const waits = (r: Redirect) => [...off].some((L) => `${r.from}/`.startsWith(`${localePrefix(L, s.defaultLocale)}/`)) || (r.auto && (table.leftBehind().has(readablePath(r.to)) || !!table.unseen?.has(readablePath(r.to), false)));
   for (const r of table.redirects.values()) if (r.to.startsWith('/') && !there(r.to) && !waits(r)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from, data: { from: r.from, to: r.to } });
 
   const main = strangeMain(opts.domains ?? [], s);

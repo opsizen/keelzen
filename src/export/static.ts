@@ -14,7 +14,7 @@ import { faceUrl, fontKey } from '../core/site-fonts.js';
 import { variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import { readOriginal } from '../core/originals.js';
 import { notFoundPage, renderNotFound, renderRoute, urlTableOf } from '../render/page.js';
-import { localePrefix, pagedPath } from '../core/urls.js';
+import { localePrefix, pagedPath, readablePath, writtenPath } from '../core/urls.js';
 import { feedXml } from '../render/blog.js';
 import { llmsTxt, robotsTxt, sitemapXml } from '../render/seo.js';
 import { PLATFORM_JS } from '../render/assets.js';
@@ -98,6 +98,14 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
     const res = renderRoute(d, table, route, how);
     await setPage(fileForPath(table.href(route.path)), res.html, route.locale);
     for (let n = 2; n <= res.pages; n++) files.set(fileForPath(table.href(pagedPath(route.path, n))), renderRoute(d, table, route, how, n).html);
+  }
+  // A page that has a former address back stands at those that lead to it too, as on a server (UrlTable.backAt). Two names that differ in capital letters only are one file on many computers.
+  const names = new Set([...files.keys()].map((file) => file.toLowerCase()));
+  for (const { from } of table.redirects.values()) {
+    const to = /[*?]/.test(from) ? undefined : table.redirectOf(from)?.to, back = to === undefined ? undefined : table.backAt(from, to), file = fileForPath(writtenPath(readablePath(from), table.slash));
+    if (!back || names.has(file.toLowerCase())) continue;
+    names.add(file.toLowerCase());
+    files.set(file, files.get(fileForPath(table.href(back.path)))!);
   }
   for (const feed of table.feeds.values()) files.set(feed.path.slice(1), feedXml(d, table, feed, origin));
   // A host takes the 404.html that is nearest above an address, so a language with a page for it has its own.

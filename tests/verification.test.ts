@@ -34,7 +34,7 @@ it('says what is wrong with anything else, and stores nothing', async () => {
   env = await makeEnv();
   for (const [patch, field, words] of [
     [{ google: '<meta name="msvalidate.01" content="0123">' }, 'google', 'the tag for bing'], [{ google: 'a b' }, 'google', '<meta name="google-site-verification" content="…">'], [{ google: 'google123.html' }, 'google', 'or the whole tag'], [{ google: '<meta name="another-verification" content="0123">' }, 'google', 'or the whole tag'],
-    [{ google: '' }, 'google', 'or the whole tag'], [{ bing: '<meta name="msvalidate.01" content="x\\"><script>alert(1)</script>">' }, 'bing', 'or the whole tag'], [{ naver: 'abc' }, 'naver', 'has no "naver"'],
+    [{ google: '' }, 'google', 'or the whole tag'], [{ bing: '<meta name="msvalidate.01" content="x\\"><script>alert(1)</script>">' }, 'bing', 'or the whole tag'], [{ naver: 'abc' }, 'naver', 'no setting "seo.verification.naver"'],
   ] as const) {
     const { ok, error } = await set(patch);
     expect([ok, error.field], JSON.stringify(patch)).toEqual([false, expect.stringMatching(new RegExp(`seo\\.verification\\.${field}$`))]);

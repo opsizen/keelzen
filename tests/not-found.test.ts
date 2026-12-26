@@ -50,9 +50,45 @@ it('are those of the draft in the preview and in a static copy of the site', asy
   env = await makeEnv();
   await shown({ title: 'Lost?' });
   expect(texts((await copy()).get('404.html')!).title).toBe('Lost?');
-  expect((await env.run('site.update', { patch: { notFound: { title: 'Lost?', href: '/shop' } } })).error).toMatchObject({ code: 'unknown_setting', field: 'patch.notFound.href', message: expect.stringContaining('"href"'), fix: expect.stringContaining('title, text, button') });
+  expect((await env.run('site.update', { patch: { notFound: { title: 'Lost?', href: '/shop' } } })).error).toMatchObject({ code: 'unknown_setting', field: 'patch.notFound.href', message: expect.stringContaining('"notFound.href"'), fix: expect.stringContaining('title, text, button') });
   await env.ok('site.update', { patch: { notFound: { title: 'Lost again?', href: null } } });
   expect((await env.ok('preview.render', { path: '/no-such-page' })).html).toContain('<h1>Lost again?</h1>');
+});
+
+describe('what was removed for good', () => {
+  const start = async (locales: string[]) => {
+    env = await makeEnv({ locales });
+    for (const from of ['/sale', '/vi/sale', '/de/sale']) await env.ok('redirects.set', { from, code: 410 });
+  };
+  const gone = async (path: string) => { const res = await env!.get(path); expect(res.status).toBe(410); return texts(await res.text()); };
+
+  it('says so in the language of the page, with the texts of the site where it has some', async () => {
+    await start(['en', 'vi', 'de']);
+    // What the site says where nobody knows of the address is no word about this one, but the button is the same.
+    await shown({ title: 'Lost?', text: 'Call us.', button: { en: 'Home' } });
+    const standard = { tab: 'This page is gone | Demo Salon', title: 'This page is gone', text: 'It was removed for good and has not moved to another address.', home: '/', button: 'Home' };
+    expect(await gone('/sale')).toEqual(standard);
+    expect(await gone('/vi/sale')).toMatchObject({ title: 'Trang này không còn nữa', home: '/vi', button: 'Về trang chủ' });
+    await env!.ok('site.update', { patch: { gone: { title: { en: 'The sale is over', vi: 'Đã hết giảm giá' }, text: { en: 'See our <prices>.' } } } });
+    await env!.ok('publish');
+    expect(await gone('/sale')).toEqual({ ...standard, tab: 'The sale is over | Demo Salon', title: 'The sale is over', text: 'See our &lt;prices&gt;.' });
+    expect(await gone('/vi/sale')).toMatchObject({ title: 'Đã hết giảm giá', text: 'Trang đã được gỡ bỏ hẳn và không chuyển sang địa chỉ khác.' });
+    expect(await gone('/de/sale')).toMatchObject({ title: 'Diese Seite gibt es nicht mehr' });
+    expect((await env!.get('/no-such-page')).status).toBe(404);
+  });
+
+  it('stands in a line above the page that a site has at wrong addresses', async () => {
+    await start(['en']);
+    await env!.ok('pages.create', { id: 'lost', slug: 'lost', title: 'Lost?' });
+    await env!.ok('sections.create', { id: 'lost-text', page: 'lost', html: '<section class="kz-section"><div class="kz-container"><h1>Gone fishing</h1></div></section>' });
+    await env!.ok('site.update', { patch: { notFoundPage: 'lost' } });
+    await env!.ok('publish');
+    const [away, wrong] = await Promise.all(['/sale', '/no-such-page'].map(async (path) => (await env!.get(path)).text()));
+    expect(away).toMatch(/<main id="main"><div class="kz-announce"><strong>This page is gone<\/strong> It was removed for good and has not moved to another address\.<\/div>.*<h1>Gone fishing<\/h1>/s);
+    expect(/<title>([^<]*)/.exec(away!)![1]).toBe('This page is gone | Demo Salon');
+    expect(wrong).toContain('<h1>Gone fishing</h1>');
+    expect(wrong).not.toContain('kz-announce');
+  });
 });
 
 describe('a page of the site', () => {
