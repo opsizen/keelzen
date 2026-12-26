@@ -126,9 +126,10 @@ async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string
   let on = await at('new', o);
   const { reader } = await fill(on.url, on.token);
   const things = NEW.filter((x) => x.only?.(on) ?? true);
-  let last = 0; // the revision before the first thing that the older release does not know
+  // The revision before the first thing that the older release does not know, or before those of the newest release: the tag of this version, once it is out, knows them all.
+  let last = 0;
   for (const x of things) {
-    if (!last && !knows(tag, x)) last = await lastRevision(on);
+    if (!last && (!knows(tag, x) || x.since === things.at(-1)!.since)) last = await lastRevision(on);
     await x.make(on);
     if (x.atOnce) last = 0;
   }
