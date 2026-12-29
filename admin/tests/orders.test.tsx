@@ -18,6 +18,12 @@ beforeEach(async () => { demo = await shop(); });
 afterEach(async () => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); await demo.close(); });
 
 const add = (email: string, more: object = {}) => demo.env.ok('orders.add', { product: 'guide', email, amount: 4900, currency: 'USD', send: false, ...more });
+/** The same in a shop that runs without the practice PayPal: a real sale. */
+const sold = async (email: string) => {
+  const { ports } = demo.env.platform as any, { practice } = ports;
+  ports.practice = undefined;
+  try { return await add(email); } finally { ports.practice = practice; }
+};
 const see = (id = '', me = person('Dana')) => open(demo.env, <Screen />, { me, route: `orders/${id}` });
 const one = async () => (await screen.findByRole('heading', { level: 2, name: /^Order \d/ })).closest('article')!;
 const dialog = async () => screen.findByRole('dialog');
@@ -114,13 +120,35 @@ describe('an order', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(Math.abs(Date.now() - Date.parse(await end()))).toBeLessThan(60_000);
     cleanup();
-    await see((await add('real@example.com')).id);
+    await see((await sold('real@example.com')).id);
     await one();
     await menu('Change the end of the updates');
     expect((await dialog()).textContent).not.toContain('This order is a test');
     write(within(await dialog()).getByLabelText(/^New versions until/), '2020-01-01');
     await press('Save');
     await within(await dialog()).findByText('The buyer has paid for new versions beyond that day. Choose a later day.');
+  });
+
+  it('of a test ends its updates with yesterday on the clock of whoever sits there, also where the website and UTC are behind', async () => {
+    await demo.close();
+    const zone = process.env.TZ, now = '2026-12-28T23:30:00.000Z'; // 06:30 on December 29 in Vietnam
+    process.env.TZ = 'Asia/Ho_Chi_Minh';
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
+    try {
+      expect(new Date().getDate()).toBe(29);
+      demo = await shop();
+      const id = await demo.buy(), { sent } = await see(id);
+      await one();
+      await menu('Change the end of the updates');
+      write(within(await dialog()).getByLabelText(/^New versions until/), '2026-12-28');
+      await press('Save');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(sent('orders.update')).toEqual([{ id, updatesUntil: '2026-12-28T16:59:59.999Z' }]);
+      expect(Date.parse((await demo.env.ok('orders.get', { id })).updatesUntil) - Date.parse(now)).toBeLessThan(60_000);
+    } finally {
+      vi.useRealTimers();
+      if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    }
   });
 
   it('is refunded only after a question with the amount and what the buyer keeps, and why PayPal refuses is said in words', async () => {
@@ -149,7 +177,16 @@ describe('an order', () => {
     fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete' }));
     await screen.findByText('No orders yet');
     cleanup();
+    // Nor is one a sale that somebody added by hand to try it. PayPal knows nothing of it, so nobody asks there.
     await see((await add(BUYER)).id);
+    const { textContent } = await one();
+    for (const x of ['This is a test. No real money moves.', 'Added by hand, not paid with PayPal']) expect(textContent).toContain(x);
+    expect(textContent).not.toContain('Ask PayPal again');
+    await menu('Delete this test order');
+    fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('No orders yet');
+    cleanup();
+    await see((await sold(BUYER)).id);
     await one();
     fireEvent.click(await screen.findByText('More', { selector: '.vh' }));
     await screen.findByRole('button', { name: 'Make a new link' });

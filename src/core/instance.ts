@@ -36,6 +36,10 @@ export const validHost = (h: string) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}
 export const validSlug = (s: string) => /^[a-z0-9][a-z0-9-]{0,47}$/.test(s);
 /** Before the slug of a site, in the instance table `meta`: which of its domains is the main one while its settings name none (addDomain). */
 const MAIN = 'domain.main:';
+/** In the same table, JSON: Served. */
+const SERVED = 'served';
+/** Where the server on this data listened when it was last started, and whether it ran with the practice PayPal. A command in the shell is a process of its own, and no request tells it either. */
+export interface Served { origin: string; practice: boolean }
 
 export class Instance {
   readonly db: SiteDb;
@@ -50,6 +54,13 @@ export class Instance {
   }
   private iso() {
     return this.now().toISOString();
+  }
+  served(): Served | undefined {
+    const r = this.db.get<{ value: string }>(`SELECT value FROM ${this.p}meta WHERE key=?`, SERVED);
+    return r && JSON.parse(r.value) as Served;
+  }
+  noteServed(at: Served): void {
+    this.db.run(`INSERT INTO ${this.p}meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, SERVED, JSON.stringify(at));
   }
 
   // ---- sites ----

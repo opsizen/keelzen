@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- You practise adding a buyer by hand, and your accounting stays right: an order that you add while Keelzen runs with the practice PayPal is a test for good. The export says so, you can delete it, and its buyer hears of no new version once you sell with real money. A buyer who paid by bank transfer in your real shop stays a real sale: [docs/sell.md](docs/sell.md#buyers-by-hand).
+- You try the end of the new versions by choosing yesterday in the admin, at any hour and wherever you are: the updates of the test order end at this moment, and the next version stays locked until the renewal. Before, in the early morning in Asia, the next version was still open: [docs/sell.md](docs/sell.md#try-it-without-an-account).
+- You run Keelzen on another port, like 3000, and the links that its commands print open as they stand there: the receipt of a buyer added by hand, the test address of the checkout and an invitation to the admin. Before, they named port 8080: [docs/sell.md](docs/sell.md#try-it-without-an-account).
+
 ## 1.0.8 — 2026-12-29
 
 - Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).

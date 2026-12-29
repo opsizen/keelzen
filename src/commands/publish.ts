@@ -24,7 +24,7 @@ import { keyOf, useText } from '../core/used-on.js';
 
 /** Canonical origin of a site: settings.primaryDomain, else the first mapped domain (https), else the request origin, else localhost. */
 export function siteOrigin(ctx: RunCtx): string {
-  return canonicalOrigin(ctx.platform, ctx.site.slug, ctx.site.settings()) ?? ctx.origin ?? 'http://localhost:8080';
+  return canonicalOrigin(ctx.platform, ctx.site.slug, ctx.site.settings()) ?? ctx.origin ?? ctx.platform.localOrigin;
 }
 
 const checkOpts = (ctx: RunCtx): ValidateOpts => ({ origin: siteOrigin(ctx), now: ctx.platform.now(), canTransform: ctx.platform.ports.images.canTransform, names: comingNames(ctx), domains: siteDomains(ctx), shop: ctx.platform.shop.view(ctx.site, undefined, true) });

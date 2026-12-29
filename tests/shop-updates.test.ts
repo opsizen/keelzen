@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execute, getCommand, listCommands, toolName } from '../src/commands/index.js';
 import { KzError } from '../src/core/errors.js';
 import { PayPal } from '../src/core/paypal.js';
-import { ADMIN, makeEnv, type Env } from './helpers.js';
+import { savePayPal } from '../src/core/shop.js';
+import { ADMIN, makeEnv, withoutPractice, type Env } from './helpers.js';
 
 const { startPractice } = await import(new URL('../scripts/paypal-practice.mjs', import.meta.url).href);
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, BUYER = 'jo.buyer@example.com', START = '2027-01-31T09:00:00.000Z', END = '2028-01-31T09:00:00.000Z';
@@ -151,6 +152,26 @@ describe('the months of new versions', () => {
     later(HOUR);
     expect((await env.ok('orders.update', { id, updatesUntil: '2027-01-31T00:00:00Z' })).updatesUntil).toBe(clock.now.toISOString());
     expect((await env.ok('orders.update', { id, updatesUntil: '2027-03-01' })).updatesUntil).toBe('2027-03-01T23:59:59.999Z');
+  });
+
+  it('of a test end with yesterday also in the early morning in the east, where that day is not over in UTC, and stay ended when somebody chooses a day once more', async () => {
+    await shop();
+    await env.ok('site.update', { patch: { timezone: 'Asia/Ho_Chi_Minh' } });
+    at('2027-02-01T22:00:00.000Z');
+    const { id, home } = await buy(), files = async () => [await file(home, '1.0.0'), await file(home, '1.1.0'), await file(home, '1.2.0')], choose = async (updatesUntil: string) => (await env.ok('orders.update', { id, updatesUntil })).updatesUntil;
+    later(MINUTE);
+    await release('1.1.0');
+    at('2027-02-01T23:30:00.000Z'); // 06:30 on February 2
+    expect(await choose('2027-02-01')).toBe('2027-02-01T23:30:00.000Z');
+    later(MINUTE);
+    await release('1.2.0');
+    expect(await files()).toEqual([200, 200, 404]);
+    later(MINUTE);
+    expect([await choose('2027-01-31'), await choose('2027-02-01'), await files()]).toEqual(['2027-02-01T23:30:00.000Z', '2027-02-01T23:30:00.000Z', [200, 200, 404]]);
+    expect(await pay(await toRenew(home))).toBe(home);
+    expect(await files()).toEqual([200, 200, 200]);
+    // Today is not over.
+    expect(await choose('2027-02-02')).toBe('2027-02-02T23:59:59.999Z');
   });
 });
 
@@ -344,6 +365,7 @@ describe('a refund', () => {
 describe('a buyer added by hand', () => {
   it('gets the link and the receipt and new versions like any other, and the journal has neither the email nor the note', async () => {
     await shop({ launch: { price: 900, places: 5 } });
+    (env.platform.ports as any).practice = undefined;
     const mail = service();
     await env.ok('notifications.set', RESEND);
     const made = await env.ok('orders.add', { product: 'guide', email: 'hand@example.com', amount: 3000, note: 'Transfer of Jo Sample', send: true }), [receipt] = mail.to('hand@example.com');
@@ -378,7 +400,7 @@ describe('a buyer added by hand', () => {
     const add = (origin: string, email: string) => execute({ platform: env.platform, actor: ADMIN, siteSlug: 'demo', origin }, 'orders.add', { product: 'guide', email, send: true }) as Promise<any>;
     const logged = (kind: string) => vi.mocked(env.platform.log).mock.calls.filter(([, said]) => said === `${kind} (log provider)`).map(([, , about]) => about as { to: string; text: string });
     const { data: made } = await add('http://localhost:8080', 'hand@example.com'), [mail, ...more] = logged('email about an order to the buyer');
-    expect(made).toMatchObject({ mode: 'manual', test: false, emails: { buyer: { status: 'sent', error: null }, onlyLogged: true } });
+    expect(made).toMatchObject({ mode: 'practice', test: true, emails: { buyer: { status: 'sent', error: null }, onlyLogged: true } });
     expect([mail!.to, more]).toEqual(['hand@example.com', []]);
     const home = /http:\/\/localhost:8080(\/_kz\/shop\/o\/\S+)/.exec(mail!.text)![1]!, shown = await env.get(home, 'localhost:8080');
     expect([shown.status, (await shown.text()).includes('Receipt'), await (await env.get(`${home}/1.0.0/guide.zip`, 'localhost:8080')).text()]).toEqual([200, true, 'file 1.0.0']);
@@ -388,13 +410,55 @@ describe('a buyer added by hand', () => {
     await send();
     expect([logged('email about a new version to the buyer').map((m) => [m.to, m.text.includes(home)]), await file(home, '2.0.0')]).toEqual([[['hand@example.com', true]], 200]);
 
-    expect((await add('https://www.example.com', 'real@example.com')).data.emails).toMatchObject({ buyer: { status: 'failed', error: expect.stringContaining('Email is off') }, onlyLogged: false });
+    expect((await add('https://www.example.com', 'real@example.com')).data).toMatchObject({ mode: 'manual', test: false, emails: { buyer: { status: 'failed', error: expect.stringContaining('Email is off') }, onlyLogged: false } });
     expect(JSON.stringify(vi.mocked(env.platform.log).mock.calls)).not.toContain('real@example.com');
+  });
+
+  it('while Keelzen runs with the practice PayPal is a test for good, also when the shop sells with live PayPal later, and one that is added then is a real sale', async () => {
+    await shop();
+    const mail = service(), add = (email: string) => env.ok('orders.add', { product: 'guide', email, send: false });
+    await env.ok('notifications.set', RESEND);
+    const tried = await add('bank@example.com'), other = await add('other@example.com');
+    expect(tried).toMatchObject({ mode: 'practice', test: true, status: 'paid', updatesUntil: END });
+    later(HOUR);
+    expect((await release('1.1.0', true)).notified).toBe(2);
+
+    // Started again without it, before the emails of the test went out.
+    (env.platform.ports as any).practice = undefined;
+    savePayPal(env.platform.site('demo'), 'live', { clientId: 'client-of-live', secret: 'Secret-0123456789' });
+    expect((await env.ok('products.list')).mode).toBe('live');
+    const sold = await add('real@example.com');
+    expect(sold).toMatchObject({ mode: 'manual', test: false, status: 'paid' });
+    await send();
+    expect(mail.got).toEqual([]);
+    later(HOUR);
+    expect((await release('1.2.0', true)).notified).toBe(1);
+    await send();
+    expect(mail.got.map((m) => m.to[0])).toEqual(['real@example.com']);
+
+    expect((await order(tried.id)).test).toBe(true);
+    const { csv } = await env.ok('orders.export'), rows = csv.trim().split('\r\n').map((x: string) => x.split(','));
+    expect(rows.map((x: string[]) => [x[rows[0].indexOf('email')], x[rows[0].indexOf('test')]])).toEqual([['email', 'test'], ['bank@example.com', 'yes'], ['other@example.com', 'yes'], ['real@example.com', 'no']]);
+    expect((await refund(other.id)).data).toMatchObject({ status: 'refunded', next: expect.stringContaining('nobody has paid') });
+    expect(await env.ok('orders.delete', { id: tried.id })).toEqual({ deleted: tried.id, number: 1 });
+    expect((await env.run('orders.delete', { id: sold.id })).error.code).toBe('order_is_real');
+  });
+
+  it('in a terminal gets the link of the port on which the server runs, and is what the server says, whatever variable the terminal has', async () => {
+    await shop();
+    const add = async (email: string) => ((await execute({ platform: env.platform, actor: ADMIN, siteSlug: 'demo' }, 'orders.add', { product: 'guide', email, send: true })) as any).data;
+    const texts = () => vi.mocked(env.platform.log).mock.calls.map(([, , about]) => (about as any)?.text).filter(Boolean);
+    env.platform.instance.noteServed({ origin: 'http://localhost:3000', practice: true });
+    expect(await withoutPractice(env, () => add('bank@example.com'))).toMatchObject({ test: true, origin: 'http://localhost:3000', emails: { buyer: { status: 'sent' }, onlyLogged: true } });
+    expect(texts()).toEqual([expect.stringMatching(/http:\/\/localhost:3000\/_kz\/shop\/o\/ord_/)]);
+    expect(env.platform.shop.testOrigin(env.platform.site('demo'))).toBe('http://localhost:3000');
+    env.platform.instance.noteServed({ origin: 'http://localhost:3000', practice: false });
+    expect(await add('real@example.com')).toMatchObject({ mode: 'manual', test: false });
   });
 
   it('is not deleted, and an order of a test is, and no number comes twice', async () => {
     await shop();
-    const real = await env.ok('orders.add', { product: 'guide', email: 'hand@example.com', send: false }), { id, home } = await buy();
+    const real = await withoutPractice(env, () => env.ok('orders.add', { product: 'guide', email: 'hand@example.com', send: false })), { id, home } = await buy();
     expect((await env.run('orders.delete', { id: real.id })).error.code).toBe('order_is_real');
     expect(await env.ok('orders.delete', { id })).toEqual({ deleted: id, number: 2 });
     expect([(await env.get(home)).status, (await env.run('orders.get', { id })).error.code]).toEqual([404, 'order_not_found']);

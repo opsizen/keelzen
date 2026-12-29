@@ -5,7 +5,7 @@ import { langName, upper } from '../lib/langs';
 import { Said } from '../lib/refused';
 import { go, goSaved, siteHref } from '../lib/router';
 import { useFresh, useSession, useSite } from '../lib/session';
-import { amountIn, firstCurrency, isTest, moneyIn, saveCsv, STATUSES, typedAmount, type Mail, type Mode, type Order, type OrderMore, type Product } from '../lib/shop';
+import { amountIn, byHand, firstCurrency, isTest, moneyIn, saveCsv, STATUSES, typedAmount, type Mail, type Mode, type Order, type OrderMore, type Product } from '../lib/shop';
 import { useI18n, useT } from '../i18n';
 import { DateInput } from '../ui/DateInput';
 import { FormModal, useCreate } from '../ui/FormModal';
@@ -127,7 +127,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const renew = async () => { if (await confirm(t('order.newLinkAsk', { email: x.email }), { ok: t('order.newLink') })) await work('link', () => site.call('orders.resend', { id, newLink: true }), mailed); };
   const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t('order.s.' + now.status) }), 'info'));
   const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id }), t('order.deleted'))) onGone(); };
-  const may = { send: has && s.can('orders.resend'), change: s.can('orders.update'), refund: paid && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: x.mode !== 'manual' && s.can('orders.check'), del: x.test && s.can('orders.delete') };
+  const may = { send: has && s.can('orders.resend'), change: s.can('orders.update'), refund: paid && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
   const say = (mail: Mail | null) => (!mail ? t('order.mail.none') : mail.status === 'sent' ? t('order.mail.sent', { when: fmt.date(mail.sentAt) }) : mail.status === 'waiting' ? t('order.mail.waiting') : t('order.mail.failed'));
   const why = !x.look ? undefined : x.status === 'review' ? 'order.look.review' : buyer?.status === 'failed' ? 'order.look.mail' : 'order.look.renewal';
   return (
@@ -157,7 +157,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
       <dl className="meta">
         <dt>{t('order.created')}</dt><dd>{fmt.date(x.createdAt)}</dd>
         {x.paidAt && <><dt>{t('order.paidAt')}</dt><dd>{fmt.date(x.paidAt)}</dd></>}
-        <dt>{t('order.payment')}</dt><dd>{t('order.mode.' + x.mode)}{x.paypal.capture && <span className="row wrap"><code>{x.paypal.capture}</code><CopyBtn text={x.paypal.capture} /></span>}</dd>
+        <dt>{t('order.payment')}</dt><dd>{t('order.mode.' + (byHand(x) ? 'manual' : x.mode))}{x.paypal.capture && <span className="row wrap"><code>{x.paypal.capture}</code><CopyBtn text={x.paypal.capture} /></span>}</dd>
         {x.refund && x.refund.status !== 'under_way' && <><dt>{t('order.back')}</dt><dd>{[x.refund.amount !== undefined && moneyIn(lang, x.refund.amount, x.currency), x.refund.at && fmt.date(x.refund.at)].filter(Boolean).join(' · ')}</dd></>}
         {has && <><dt>{t('order.until')}</dt><dd>{x.refund?.status === 'refunded' ? t('order.untilOver') : fmt.dateOnly(x.updatesUntil)}</dd>
           <dt>{t('order.downloads')}</dt><dd>{x.downloads.count ? t('order.downloaded', { n: x.downloads.count, when: fmt.relative(x.downloads.last) }) : t('order.notYet')}</dd>
@@ -217,9 +217,11 @@ function ChangeUntil({ order, onClose, onDone }: Question) {
   const form = useId(), was = order.updatesUntil?.slice(0, 10) ?? '';
   const [day, setDay] = useState(was);
   const { errs, busy, create } = useCreate(['updatesUntil']);
-  const save = async () => { const now = await create(() => site.call<OrderMore>('orders.update', { id: order.id, updatesUntil: day }), t('common.saved')); if (now) onDone(now); };
+  // The day of a test that is over on the clock of whoever sits here is over, also when it is not in the time zone of the website: then the moment of its end is sent.
+  const end = new Date(`${day}T23:59:59.999`), over = isTest(order.mode) && end.getTime() < Date.now(), same = day === was && !(over && Date.parse(order.updatesUntil!) > Date.now());
+  const save = async () => { const now = await create(() => site.call<OrderMore>('orders.update', { id: order.id, updatesUntil: over ? end.toISOString() : day }), t('common.saved')); if (now) onDone(now); };
   return (
-    <FormModal dirty={day !== was} title={t('order.changeUntil')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form={form} busy={busy} disabled={!day || day === was}>{t('common.save')}</Btn>}>
+    <FormModal dirty={day !== was} title={t('order.changeUntil')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form={form} busy={busy} disabled={!day || same}>{t('common.save')}</Btn>}>
       <form id={form} className="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p>{t('order.untilText')}</p>
         {isTest(order.mode) && <p>{t('order.untilTest')}</p>}
@@ -243,8 +245,8 @@ function Refund({ order: x, total, onClose, onDone }: Question & { total: string
     onDone(now);
   };
   return (
-    <FormModal dirty={false} title={t('order.refund')} onClose={onClose} errs={errs} footer={<Btn kind="bad" busy={busy} onClick={() => void go()}>{t(x.mode === 'manual' ? 'order.refundNote' : 'order.refundGo', { total })}</Btn>}>
-      <p><b>{t(x.mode === 'manual' ? 'order.refundByHand' : 'order.refundAsk', { total, email: x.email })}</b></p>
+    <FormModal dirty={false} title={t('order.refund')} onClose={onClose} errs={errs} footer={<Btn kind="bad" busy={busy} onClick={() => void go()}>{t(byHand(x) ? 'order.refundNote' : 'order.refundGo', { total })}</Btn>}>
+      <p><b>{t(byHand(x) ? 'order.refundByHand' : 'order.refundAsk', { total, email: x.email })}</b></p>
       {isTest(x.mode) && <p>{t('order.refundTest')}</p>}
       <ul className="bullets">
         {x.kind === 'renewal' ? <li>{t('order.keeps.renewal')}</li> : <><li>{t('order.keeps.files')}</li><li>{t('order.keeps.updates')}</li></>}

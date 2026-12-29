@@ -93,6 +93,8 @@ export async function startServer(o: ServeOptions): Promise<{ server: http.Serve
     server.once('listening', resolve);
     server.once('error', reject);
   });
+  const at = server.address();
+  if (at && typeof at === 'object') platform.instance.noteServed({ origin: reachedAt(o.host, at.port), practice: !!platform.ports.practice });
   new Ahead(platform, () => hasRoom(o.dataDir), () => Date.now() - last > 500).start();
   return { server, close, platform };
 }

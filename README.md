@@ -115,6 +115,9 @@ PORT=3000 npm start
 $env:PORT = 3000; npm start
 ```
 
+Write your port wherever an address in this README and the other documents has 8080. The links that a command prints have the port of the
+last start by themselves.
+
 To set them for good:
 
 - **Hosting panel**: enter them where your host asks for environment variables, with `npm install` as install or build command and

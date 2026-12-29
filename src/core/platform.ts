@@ -78,6 +78,11 @@ export class Platform {
     return this.instance.sites().length === 0 && !this.instance.hasAdmin();
   }
 
+  /** The address of this installation on its own computer, for a link where no request and no domain names one. */
+  get localOrigin(): string {
+    return this.instance.served()?.origin ?? 'http://localhost:8080';
+  }
+
   now = (): Date => (this.ports.now ? this.ports.now() : new Date());
 
   log(level: 'info' | 'warn' | 'error', message: string, data?: Record<string, unknown>) {

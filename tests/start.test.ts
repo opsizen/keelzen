@@ -248,7 +248,7 @@ describe('first run on Node', () => {
     const init = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'init', '--site', 'my-site', '--name', 'My Site', '--locales', 'en'], dir, env);
     const token = /kz_[A-Za-z0-9_-]{20,}/.exec(init.stdout)?.[0];
     expect(token, init.out).toBeTruthy();
-    await serve(data, port, { KEELZEN_PAYPAL_URL: paypal.url });
+    const server = await serve(data, port, { KEELZEN_PAYPAL_URL: paypal.url });
 
     // What somebody copies in the third terminal, from step 3 on: the same commands for both kinds of shell.
     const third = steps.slice(steps.indexOf('\n**3. '));
@@ -298,13 +298,27 @@ describe('first run on Node', () => {
     await pays(await page(`${home}/renew`, { price: /name="price" value="([^"]+)"/.exec(locked)![1]! }));
     expect(versions(await page(home))).toEqual(['1.0', '1.1', '1.2']);
 
-    // The buyer added by hand: the email stands above the answer, with a link that works.
-    const { stdout: answer, stderr: mail } = await copied([byHand!], set);
-    expect(JSON.parse(/^\{[\s\S]*^\}/m.exec(answer)![0]).data).toMatchObject({ mode: 'manual', emails: { buyer: { status: 'sent' }, onlyLogged: true } });
-    expect(mail).toContain('To: bank@example.com');
-    const theirs = await page(/http:\/\/localhost:8080\/_kz\/shop\/o\/\S+/.exec(mail)![0].replace('http://localhost:8080', base));
-    expect([theirs.includes('Receipt'), await page(files(theirs)[0]!.at)]).toEqual([true, 'twenty checks']);
+    // The buyer added by hand: the email stands above the answer, with a link that works as it is printed. Also from a new terminal, which knows nothing of the practice PayPal.
+    const dataOf = (answer: string) => JSON.parse(/^\{[\s\S]*^\}/m.exec(answer)![0]).data;
+    let tried = '';
+    for (const terminal of [set, { KEELZEN_TOKEN: token }]) {
+      const { stdout: answer, stderr: mail } = await copied([byHand!], terminal), made = dataOf(answer);
+      expect(made).toMatchObject({ mode: 'practice', test: true, emails: { buyer: { status: 'sent' }, onlyLogged: true } });
+      expect(mail).toContain('To: bank@example.com');
+      const theirs = await page(/http:\/\/\S+\/_kz\/shop\/o\/\S+/.exec(mail)![0]);
+      expect([theirs.includes('Receipt'), await page(files(theirs)[0]!.at)]).toEqual([true, 'twenty checks']);
+      tried = made.id;
+    }
     expect(await git('status', '--porcelain')).toBe('');
+
+    // Later the shop runs without the practice PayPal. What was tried is a test all the same, and who is added now, also from the terminal of before, is a real sale.
+    await server.stop();
+    await serve(data, port);
+    const cmd = async (...args: string[]) => { const r = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'cmd', ...args, '--site', 'my-site'], dir, { ...env, ...set }); expect(r.status, r.out).toBe(0); return dataOf(r.stdout); };
+    expect(await cmd('orders.add', 'product=checklist', 'email=real@example.com', 'send:=false')).toMatchObject({ mode: 'manual', test: false });
+    const lines: string[] = (await cmd('orders.export')).csv.trim().split('\r\n').slice(1);
+    expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['real@example.com', 'no']]);
+    expect(await cmd('orders.delete', `id=${tried}`)).toMatchObject({ deleted: tried });
   });
 
   it('does not share a port that another program has on IPv4 only', async () => {

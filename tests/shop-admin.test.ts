@@ -1,7 +1,7 @@
 // What the admin reads of the shop: what is missing as names, the orders that somebody has to look at, how many there are of each kind, and the list for the accounting.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '../src/core/instance.js';
-import { makeEnv, released, type Env } from './helpers.js';
+import { makeEnv, released, withoutPractice, type Env } from './helpers.js';
 
 const BUYER = 'jo.buyer@example.com';
 let env: Env;
@@ -71,10 +71,10 @@ describe('the orders to look at', () => {
 });
 
 describe('orders.export', () => {
-  it('gives the orders that match, with decimals, and no cell that a spreadsheet would run', async () => {
+  it('gives the orders that match, with decimals, and no cell that a spreadsheet would run, and says which one is a test', async () => {
     await shop();
     await released(env.ok, 'guide');
-    await add(BUYER, { note: '=HYPERLINK("https://example.com")' });
+    await withoutPractice(env, () => add(BUYER, { note: '=HYPERLINK("https://example.com")' }));
     const { id } = await add('second@example.com', { note: 'paid by bank' });
     await env.ok('orders.refund', { id, amount: 4900, currency: 'USD' });
     const { csv, rows, filename, columns } = await env.ok('orders.export');
@@ -83,7 +83,7 @@ describe('orders.export', () => {
     expect(filename).toMatch(/^demo-orders-\d{4}-\d\d-\d\d\.csv$/);
     expect(first).toMatch(/^1,.*,paid,no,guide,new,jo\.buyer@example\.com,en,49\.00,USD,,,/);
     expect(first).toContain(`"'=HYPERLINK(""https://example.com"")"`);
-    expect(second).toMatch(/,refunded,no,guide,new,second@example\.com,en,49\.00,USD,49\.00,/);
+    expect(second).toMatch(/,refunded,yes,guide,new,second@example\.com,en,49\.00,USD,49\.00,/);
     expect((await env.ok('orders.export', { status: 'refunded' })).rows).toBe(1);
   });
 

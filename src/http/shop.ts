@@ -197,7 +197,7 @@ ${v.files.map((f) => `<p><a class="button" href="${escAttr(`${orderPath(site, o)
 ${notesHtml(pick(v.notes, lang, live.settings))}`);
     return show(c, at, status, {
       title: t(lang, refunded ? 'shop.refunded.order' : 'shop.paid'), test: isTest(o.mode), ...(shop.renewalFor(site, o, c.req.header('host')) ? { payHost: shop.payHost(site) } : {}),
-      body: `${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}${o.refund_at ? `<p class="note">${say('shop.refunding')}</p>` : ''}${refunded ? `${o.mode === 'manual' ? '' : `<p>${say('shop.refunded.text')}</p>`}<p>${say('shop.refunded.keeps')}</p>` : `<p>${say('shop.paid.text', { product: name, price: priceText(o.amount, o.currency, lang) })}</p>`}
+      body: `${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}${o.refund_at ? `<p class="note">${say('shop.refunding')}</p>` : ''}${refunded ? `${o.paypal_order ? `<p>${say('shop.refunded.text')}</p>` : ''}<p>${say('shop.refunded.keeps')}</p>` : `<p>${say('shop.paid.text', { product: name, price: priceText(o.amount, o.currency, lang) })}</p>`}
 <h2>${say('shop.files')}</h2>
 <p>${say(versions.length ? 'shop.files.text' : 'shop.files.none')}</p>
 ${versions.join('\n')}${versions.length ? `\n<p><small>${say('shop.receipt.sha')}</small></p>` : ''}

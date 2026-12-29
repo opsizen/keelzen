@@ -53,10 +53,10 @@ define({
     const { secret, expiresAt } = people.invite(id);
     const person = people.get(id), site = siteOf(ctx, person.site);
     // Behind the #, so that no server log, no proxy and no other website ever sees it.
-    const origin = adminOrigin(ctx, site);
-    const link = `${origin ?? 'http://localhost:8080'}/admin/#/invite/${secret}`;
+    const origin = adminOrigin(ctx, site), { localOrigin } = ctx.platform;
+    const link = `${origin ?? localOrigin}/admin/#/invite/${secret}`;
     const mail = input.send ? await sendInvite(ctx.platform, site, person, { link, expiresAt, again: person.hasPassword }) : undefined;
-    return { person, link, expiresAt, ...(mail ? { mail } : {}), note: `The link works once. Give it only to this person; it cannot be shown again.${origin ? '' : ' No domain is mapped to the site (site.domains.add), so the link begins with http://localhost:8080: put the address of your admin in its place.'}` };
+    return { person, link, expiresAt, ...(mail ? { mail } : {}), note: `The link works once. Give it only to this person; it cannot be shown again.${origin ? '' : ` No domain is mapped to the site (site.domains.add), so the link begins with ${localOrigin}: put the address of your admin in its place.`}` };
   },
 });
 

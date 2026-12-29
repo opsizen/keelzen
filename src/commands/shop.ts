@@ -4,6 +4,7 @@ import { define, o, type RunCtx, type SlowCtx } from './registry.js';
 import { sayCall } from '../core/calls.js';
 import { csvOf } from '../core/csv.js';
 import { CURRENCIES, amountValue, takesCurrency } from '../core/currency.js';
+import { today } from '../core/dates.js';
 import { fail } from '../core/errors.js';
 import type { LiveMode } from '../core/paypal.js';
 import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.js';
@@ -269,7 +270,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
@@ -307,7 +308,7 @@ define({
 });
 
 /** Where a private link of this website begins, for an order that no buyer has made here. */
-const originHere = (ctx: RunCtx): string => ctx.platform.shop.testOrigin(ctx.site, ctx.origin) ?? ctx.origin ?? 'http://localhost:8080';
+const originHere = (ctx: RunCtx): string => ctx.platform.shop.testOrigin(ctx.site, ctx.origin) ?? ctx.origin ?? ctx.platform.localOrigin;
 /** A moment that somebody names: a day, or a day and a time with its zone. */
 const moment = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/, 'A day like "2027-01-31", or a moment like "2027-01-31T09:00:00Z".').refine((x) => !Number.isNaN(Date.parse(x)), 'There is no such day or time.');
 const paidAmount = z.number().int().min(0).max(999_999_999);
@@ -315,7 +316,7 @@ const note = z.string().max(2000).describe('Only for the seller, like the number
 
 define({
   name: 'orders.add', title: 'Add a buyer by hand', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update and refunded, but not deleted. While Keelzen runs with the practice PayPal and without a mail service, the email stands in the log of the server, as emails.onlyLogged of the answer says.`,
+  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update and refunded, but not deleted. While Keelzen runs with the practice PayPal on one's own computer the order is a try and never counts as a sale: mode practice and test:true for good, orders.delete takes it away, and without a mail service its email stands in the log of the server, as emails.onlyLogged of the answer says.`,
   input: o({
     product: idStr, email: emailStr, amount: paidAmount.optional(), currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional(), paidAt: moment.optional(), locale: z.string().max(35).optional(), note: note.optional(),
     send: z.boolean().describe('true: the buyer gets the email with the private link now.'),
@@ -330,7 +331,7 @@ define({
       if (!locales.includes(locale)) fail('unknown_locale', `The website has no language "${locale}".`, `Send one of ${locales.join(', ')}, or leave locale out.`, 'locale');
       const paidAt = input.paidAt ? new Date(input.paidAt).toISOString() : ctx.site.iso();
       if (paidAt > ctx.site.iso()) fail('date_in_future', 'paidAt is in the future.', 'Add the order when the money is there, or leave paidAt out.', 'paidAt');
-      const made = addOrder(ctx.site, { product, email: input.email, locale, amount: input.amount ?? product.price, currency, origin: originHere(ctx), paidAt, note: input.note ?? '' });
+      const origin = originHere(ctx), made = addOrder(ctx.site, { product, email: input.email, locale, amount: input.amount ?? product.price, currency, origin, paidAt, note: input.note ?? '', mode: ctx.platform.shop.addedAs(origin) });
       return { id: made, mail: input.send ? mails.add(ctx.site, made, 'buyer') : undefined };
     });
     if (mail !== undefined) await mails.deliver(slug, mail);
@@ -340,7 +341,7 @@ define({
 
 define({
   name: 'orders.update', title: 'Correct an order', scope: 'publish', write: true, atomic: true,
-  description: 'Corrects the email address of a buyer, writes a note, or gives longer updates. email: the old private link ends at once and nothing is sent, so call orders.resend afterwards; the answer says so. updatesUntil: new versions are included up to then, a day up to its end (UTC); never less than what the buyer has paid for. A renewal that is paid later counts from there. An order of a test (practice or sandbox) also takes less: with a day that is over the updates end at this moment, to try what a buyer sees then. What is released already stays with the buyer, and what is released next needs a renewal.',
+  description: 'Corrects the email address of a buyer, writes a note, or gives longer updates. email: the old private link ends at once and nothing is sent, so call orders.resend afterwards; the answer says so. updatesUntil: new versions are included up to then, a day up to its end (UTC); never less than what the buyer has paid for. A renewal that is paid later counts from there. An order of a test (practice or sandbox) also takes less: with a day that is over, by the clock of the website (settings.timezone), the updates end at this moment, or stay ended when they were, to try what a buyer sees then. What is released already stays with the buyer, and what is released next needs a renewal.',
   input: o({ id: orderId, email: emailStr.optional(), note: note.optional(), updatesUntil: moment.optional() }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef', email: 'new.address@example.com' },
   run(ctx, { id, email, note: text, updatesUntil }) {
@@ -356,8 +357,10 @@ define({
     if (updatesUntil !== undefined) {
       if (row.status !== 'paid' || row.refund_at) fail('order_not_paid', `The order is ${row.refund_at ? 'about to be refunded' : row.status}, so it gets no new versions.`, 'Only a paid order can have longer updates.', 'id');
       const day = new Date(updatesUntil.includes('T') ? updatesUntil : `${updatesUntil}T23:59:59.999Z`).toISOString(), own = updatesEnd(site, row, true), now = site.iso(), test = isTest(row.mode);
-      // Not before now: the purchase of a test is minutes old, and the buyer would lose what it has brought.
-      const until = test && day < now ? now : day;
+      // A day is over where the website is: in the east that is hours before it is over in UTC.
+      const over = day < now || (!updatesUntil.includes('T') && updatesUntil < today(new Date(now), site.settings().timezone));
+      // Not before now: the purchase of a test is minutes old, and the buyer would lose what it has brought. And not later than an end that is there: it would open what was released since.
+      const until = !test || !over ? day : row.updates_until && row.updates_until < now ? row.updates_until : now;
       if (!test && until < own) fail('updates_too_short', `The buyer has paid for new versions until ${own}.`, 'Send a later day.', 'updatesUntil');
       grantUpdates(site, id, until);
     }
@@ -367,7 +370,7 @@ define({
 
 define({
   name: 'orders.refund', title: 'Refund an order', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order with mode manual it only notes the refund: the money has to be returned outside Keelzen.',
+  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order that was added by hand it only notes the refund: the money has to be returned outside Keelzen.',
   input: o({ id: orderId, amount: paidAmount.describe('The amount of the order in the smallest unit.'), currency: z.string().max(10).describe('The currency of the order.') }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef', amount: 4900, currency: 'USD' },
   async run(given, { id, amount: sent, currency }) {
@@ -378,9 +381,10 @@ define({
     const others = renewals.length ? `Its renewals were paid apart and are not refunded with it (order ${renewals.join(', ')}).` : undefined;
     if (row.status === 'refunded') return answer();
     if (row.status !== 'paid') return fail('order_not_paid', `The order is ${row.status}, so there is nothing to refund here.`, row.status === 'review' || row.status === 'pending' ? 'Look at the payment in your PayPal account. A refund that you make there reaches Keelzen too.' : 'Only a paid order can be refunded.', 'id');
-    if (row.mode === 'manual') {
+    // Added by hand: PayPal knows nothing of it.
+    if (!row.paypal_order) {
       await ctx.save(() => shop.noteRefund(slug, id));
-      return answer([`The refund is only noted here. Return ${total} to the buyer yourself, outside Keelzen, in the way that it was paid.`, others].filter(Boolean).join(' '));
+      return answer([isTest(row.mode) ? 'The refund is only noted here: the order is a test, and nobody has paid.' : `The refund is only noted here. Return ${total} to the buyer yourself, outside Keelzen, in the way that it was paid.`, others].filter(Boolean).join(' '));
     }
     // Without the account nothing could be asked: say so before the order says that a refund is under way.
     shop.client(ctx.site, row.mode as Mode);
@@ -395,7 +399,7 @@ define({
 
 define({
   name: 'orders.delete', title: 'Delete an order of a test', scope: 'publish', write: true, atomic: true,
-  description: 'Deletes an order of the practice PayPal or of the sandbox, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: refund it with orders.refund, or correct it with orders.update.',
+  description: 'Deletes an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: refund it with orders.refund, or correct it with orders.update.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run(ctx, { id }) {

@@ -14,7 +14,7 @@ import type { Platform } from './platform.js';
 import { t } from '../i18n/access.js';
 import type { Languages } from '../i18n/index.js';
 import { formatDate, pick, systemFonts, textLocale } from '../i18n/index.js';
-import { isTest, orderOf, priceText, productOf, type OrderRow } from './shop.js';
+import { isTest, orderOf, priceText, productOf, type Mode, type OrderRow } from './shop.js';
 import { versionOf, type Version } from './shop-files.js';
 import { includedUntil, isOpen, orderKey, orderPath } from './shop-link.js';
 import { notesHtml } from '../render/product.js';
@@ -26,7 +26,7 @@ import type { Settings } from './schema.js';
 export type MailKind = 'buyer' | 'seller' | 'notice';
 interface MailRow { id: number; order_id: string; kind: MailKind; created_at: string; due_at: string | null; attempts: number; sent_at: string | null; error: string | null; version: string | null; address: string | null }
 /** Who may hear of a version: a paid order, with its address in small letters. */
-interface Buyer { id: string; address: string; origin: string; mode: string; status: string; refund_at: string | null; updates_until: string | null; declined_at: string | null }
+interface Buyer { id: string; address: string; mode: string; status: string; refund_at: string | null; updates_until: string | null; declined_at: string | null }
 /** `next`: how many get an email when the version is released now with notify:true. */
 export interface NoticeState { next: number; sent: number; waiting: number; failed: number }
 /** How the last email of a kind went. sent with an error: it went out, but not to everybody. */
@@ -40,6 +40,8 @@ const GIVE_UP_MS = 7 * DAY;
 const GROUP = 8;
 /** So many of a day are kept for receipts and links, when the service says how many are left. */
 const KEPT = 10;
+/** Whether the buyer of an order hears of new versions while the site takes payments in `mode`: that of a test only while it is the same test. */
+const counts = (o: Pick<OrderRow, 'mode'>, mode: Mode | undefined): boolean => !isTest(o.mode) || o.mode === mode;
 const versionKey = (v: Pick<Version, 'product' | 'label'>) => `${v.product}/${v.label}`;
 
 export class ShopMails {
@@ -77,7 +79,7 @@ export class ShopMails {
     site.db.run('UPDATE orders SET declined_at=? WHERE product=? AND lower(email)=lower(?)', declined ? site.iso() : null, o.product, o.email);
   }
 
-  buyersOf = (site: Site, product: string): Buyer[] => site.db.all<Buyer>("SELECT id, lower(email) AS address, origin, mode, status, refund_at, updates_until, declined_at FROM orders WHERE product=? AND kind='new' AND paid_at IS NOT NULL ORDER BY updates_until DESC, number DESC", product);
+  buyersOf = (site: Site, product: string): Buyer[] => site.db.all<Buyer>("SELECT id, lower(email) AS address, mode, status, refund_at, updates_until, declined_at FROM orders WHERE product=? AND kind='new' AND paid_at IS NOT NULL ORDER BY updates_until DESC, number DESC", product);
   private rowsOf = (site: Site, v: Pick<Version, 'product' | 'label'>): MailRow[] => site.db.all<MailRow>('SELECT * FROM shop_mails WHERE version=?', versionKey(v));
   /**
    * The orders whose buyers are written to about a version: paid, with updates that include it, not refunded, and nobody who has declined. One for each address, that with the longest updates. Who was
@@ -87,7 +89,7 @@ export class ShopMails {
     const at = v.releasedAt ?? site.iso(), mode = this.platform.shop.mode(site), told = rows.filter((r) => r.sent_at || r.due_at);
     const not = new Set([...told.flatMap((r) => [r.order_id, r.address!]), ...buyers.filter((b) => b.declined_at).map((b) => b.address)]), out = new Map<string, Buyer>();
     for (const b of buyers) {
-      if (b.status !== 'paid' || b.refund_at || (b.updates_until ?? '') < at || (isTest(b.mode) && b.mode !== mode) || not.has(b.id) || not.has(b.address) || out.has(b.address)) continue;
+      if (b.status !== 'paid' || b.refund_at || (b.updates_until ?? '') < at || !counts(b, mode) || not.has(b.id) || not.has(b.address) || out.has(b.address)) continue;
       out.set(b.address, b);
     }
     return [...out.values()];
@@ -120,7 +122,7 @@ export class ShopMails {
   /** Whether a notice that waited is still right: much can have happened since. */
   private stillWanted(site: Site, row: MailRow, o: OrderRow): boolean {
     const [product, label] = row.version!.split('/') as [string, string], v = versionOf(site, product, label);
-    return o.status === 'paid' && isOpen(o) && v?.status === 'released' && v.releasedAt! <= includedUntil(o) && !o.refund_at && !this.declined(site, o);
+    return o.status === 'paid' && counts(o, this.platform.shop.mode(site)) && isOpen(o) && v?.status === 'released' && v.releasedAt! <= includedUntil(o) && !o.refund_at && !this.declined(site, o);
   }
 
   stateOf(site: Site, order: string, kind: MailKind): MailState | null {
@@ -196,19 +198,19 @@ export class ShopMails {
   }
 
   /** A try with the practice PayPal is there to see how it goes, so its emails can be read in the log also before there is a mail service. */
-  private settingsFor(site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): Settings['notifications'] {
+  private settingsFor(site: Site, o: Pick<OrderRow, 'mode'>): Settings['notifications'] {
     const set = site.settings().notifications;
-    return (set?.provider ?? 'none') === 'none' && this.platform.shop.practised(o) ? { ...set, provider: 'log' } : set;
+    return (set?.provider ?? 'none') === 'none' && o.mode === 'practice' ? { ...set, provider: 'log' } : set;
   }
   /** Whether the email with the private link of this order goes to the server log and to nobody. */
-  onlyLogged = (site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): boolean => (isTest(o.mode) || this.platform.shop.practised(o)) && this.settingsFor(site, o)?.provider === 'log';
+  onlyLogged = (site: Site, o: Pick<OrderRow, 'mode'>): boolean => isTest(o.mode) && this.settingsFor(site, o)?.provider === 'log';
 
   /** The message and the way it goes, or why there is none. */
   private compose(site: Site, o: OrderRow, kind: MailKind, version: string | null): Partial<ReturnType<Platform['notifier']['mailerFor']>> & { from: string; message?: Omit<MailMessage, 'from'>; refused?: string } {
     const { notifier, shop } = this.platform, settings = site.settings(), cfg = this.settingsFor(site, o);
     const way = notifier.mailerFor(site, cfg, kind === 'notice' ? 'email about a new version to the buyer' : `email about an order to the ${kind}`), toBuyer = kind !== 'seller';
     // The private link of a real order is only for its buyer: not for a log or for what stands behind a webhook.
-    const wrong = toBuyer && !isTest(o.mode) && !shop.practised(o) ? shop.mailNowhere(site) : undefined;
+    const wrong = toBuyer && !isTest(o.mode) ? shop.mailNowhere(site) : undefined;
     if (wrong || !way.mailer) return { from: way.from, refused: wrong ? `${wrong.message} ${wrong.fix}` : way.reason === 'off' ? 'Email is off. An admin sets it up with notifications.set; then send it with orders.resend.' : way.reason };
     const to = toBuyer ? [o.email] : defaultRecipients(site);
     if (!to.length && cfg?.provider !== 'log') return { from: way.from, refused: 'Nobody is named who gets it: an admin does it with notifications.set {to}.' };

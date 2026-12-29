@@ -301,7 +301,7 @@ define({
   }),
   run(ctx, input) {
     const s = ctx.site.settings();
-    const origin = input.origin ?? ctx.origin ?? 'http://localhost:8080';
+    const origin = input.origin ?? ctx.origin ?? ctx.platform.localOrigin;
     if (input.topic) return { topic: input.topic, skill: topicMd(input.topic, origin, ctx.platform.maxApiBody, ctx.site.slug)! };
     return { skill: skillMd(origin, ctx.platform.maxApiBody, { slug: ctx.site.slug, name: s.name }, VERSION), prompt: connectPrompt(origin, s.name) };
   },

@@ -84,6 +84,13 @@ export async function released(ok: (cmd: string, input?: unknown) => Promise<any
   await ok('products.versions.release', { product, version: '1.0.0', notify: false });
 }
 
+/** Does something as in the shop itself, which runs without the practice PayPal: a buyer that somebody adds there by hand is a real sale. */
+export async function withoutPractice<T>({ platform }: Env, work: () => Promise<T>): Promise<T> {
+  const ports = platform.ports as { practice?: unknown }, { practice } = ports;
+  ports.practice = undefined;
+  try { return await work(); } finally { ports.practice = practice; }
+}
+
 /** Takes the columns of schema v9 out of a database, for tests that open one of an older version. */
 export const UNDO_V9 = `ALTER TABLE revisions DROP COLUMN step_app; ALTER TABLE later_revisions DROP COLUMN step_app; ALTER TABLE snapshots DROP COLUMN revision;
   ALTER TABLE item_types DROP COLUMN ord;`;

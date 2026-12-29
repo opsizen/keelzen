@@ -74,6 +74,9 @@ $env:KEELZEN_PAYPAL_URL = "http://127.0.0.1:4010"; npm start
 
 It says "Payments go to the practice PayPal". Set the site up now if it is new, and keep it running too.
 
+When another program has port 8080, add a free one, `npm start -- --port 3000` (in PowerShell `npm start "--" --port 3000`), and write 3000 for 8080 wherever an address below has it. The links
+that Keelzen itself prints and sends name the right port.
+
 To try it in the simulator of [Workers](workers.md#try-it-on-your-computer), use `npm run start:workers` in place of `npm start`. The address is then
 `http://localhost:8787/`, and `npm run keelzen` does not reach that site: let your agent run the commands of the next steps, or send each one to
 `http://localhost:8787/api/cmd/<name>` as a POST with its fields as JSON and the header `Authorization: Bearer <admin key>`.
@@ -164,7 +167,7 @@ npm run product:upload "--" checklist.pdf --to http://localhost:8080 --product c
 npm run keelzen "--" cmd products.versions.release product=checklist version=1.1 notify:=false --site my-site
 ```
 
-You need not wait twelve months for the end. An order of a test takes a day that is over, and its new versions end at this moment. Put the `id` from the list in place of `ord_...`, or
+You need not wait twelve months for the end. An order of a test takes a day that is over, like yesterday, and its new versions end at this moment. Put the `id` from the list in place of `ord_...`, or
 choose yesterday in the admin, under **Orders**, **Change the end of the updates**. Then release the next version:
 
 ```sh
@@ -194,6 +197,9 @@ npm run keelzen "--" cmd orders.add product=checklist email=bank@example.com sen
 
 While there is no mail service, the command prints the email to this buyer above its answer. Open the private link in it: there are the receipt and the download. In the admin it is **Orders**,
 **Add a buyer**, **Add and send the link**, and the email stands in the terminal of the server.
+
+This buyer is a test like the first one, because Keelzen runs with the practice PayPal: the order has `"test": true` and stays a test when you sell with real money later. It says `yes` under
+`test` in [the export](#orders), hears of no new version then, and you can delete it. A buyer whom you add while Keelzen runs without the practice PayPal is a real sale.
 
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
 PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away.
@@ -400,7 +406,8 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 `orders.list look:=true` has only those that need you: in `review`, with an email that did not reach the buyer, or a renewal of a refunded order. `orders.export` gives them as CSV, with the
 same filters.
 
-`orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox.
+`orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox,
+and buyers that you added by hand while Keelzen ran with the practice PayPal.
 
 ## Refunds
 
@@ -430,10 +437,14 @@ Somebody paid by bank transfer, or gets the product as a gift:
 sends the private link now; with `false` you do it later with `orders.resend`. Without `amount` it is the price of the product, without `paidAt` it is
 now, and `locale` is the language of the buyer. It takes no place at the launch price.
 
+It counts as a real sale, also in the sandbox. Only while Keelzen runs with [the practice PayPal](#try-it-without-an-account) on your own computer it is a test, with `"mode": "practice"`, and
+stays one: add buyers who have really paid after you have started Keelzen without it.
+
 - `orders.update` corrects the `email`, writes a `note` that only you see, or gives longer updates with `updatesUntil`; only [an order of a test](#try-it-without-an-account) can have shorter ones.
+  A day counts up to its end in UTC, and as over as soon as it is over in the time zone of your website, or, in the admin, where you are.
   With another address the old private link ends; send the new one with `orders.resend`.
 - `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came.
-- `orders.delete` takes orders of the practice PayPal and of the sandbox away, and no others.
+- `orders.delete` takes tests away, those of the practice PayPal, also added by hand, and of the sandbox, and no others.
 
 ## When something is wrong
 

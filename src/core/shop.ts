@@ -128,12 +128,12 @@ export function grantUpdates(site: Site, id: string, until: string): void {
 
 /** The number of the next order: no number comes twice, also when the order that had it was deleted. */
 const NUMBER = 'shop.number', NEXT_NUMBER = `(SELECT MAX(COALESCE((SELECT MAX(number) FROM orders),0), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='${NUMBER}'),0))+1)`;
-/** An order that was paid outside PayPal. */
-export function addOrder(site: Site, o: { product: Product; email: string; locale: string; amount: number; currency: string; origin: string; paidAt: string; note: string }): string {
+/** An order that somebody adds by hand: `manual` was paid outside PayPal, and `practice` belongs to a try (Shop.addedAs). Neither is known at PayPal, so it has no paypal_order. */
+export function addOrder(site: Site, o: { product: Product; email: string; locale: string; amount: number; currency: string; origin: string; paidAt: string; note: string; mode: 'manual' | 'practice' }): string {
   const id = `ord_${randomHex(16)}`, now = site.iso();
   ensureLinkSecret(site);
-  site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, mode, status, origin, created_at, updated_at, paid_at, months, note) VALUES(?,${NEXT_NUMBER},?,?,?,?,?,'manual','paid',?,?,?,?,?,?)`,
-    id, o.product.id, o.email, o.locale, o.amount, o.currency, o.origin, now, now, o.paidAt, o.product.updateMonths, o.note);
+  site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, mode, status, origin, created_at, updated_at, paid_at, months, note) VALUES(?,${NEXT_NUMBER},?,?,?,?,?,?,'paid',?,?,?,?,?,?)`,
+    id, o.product.id, o.email, o.locale, o.amount, o.currency, o.mode, o.origin, now, now, o.paidAt, o.product.updateMonths, o.note);
   recount(site, id);
   return id;
 }
@@ -302,8 +302,8 @@ export class Shop {
     return domain && `https://${domain}/_kz/shop/paypal`;
   }
   /** Where the address of a seller's test begins; undefined when the checkout opens nowhere yet. `asked`: the origin under which the seller is here, if any. With the practice PayPal it never is a domain. */
-  testOrigin(site: Site, asked = 'http://localhost:8080'): string | undefined {
-    if (this.platform.ports.practice) return ownHost(normHost(new URL(asked).host)) ? asked : undefined;
+  testOrigin(site: Site, asked = this.platform.localOrigin): string | undefined {
+    if (this.practising) return ownHost(normHost(new URL(asked).host)) ? asked : undefined;
     const [domain] = this.domains(site);
     return domain ? `https://${domain}` : this.originFor(site, new URL(asked).host, asked);
   }
@@ -319,12 +319,16 @@ export class Shop {
     return at && `https://${at}`;
   }
 
+  /** Whether Keelzen runs with the practice PayPal. For a command in the shell the server says it: a terminal can have the variable no more, or still. */
+  private get practising(): boolean {
+    return this.platform.instance.served()?.practice ?? !!this.platform.ports.practice;
+  }
   /**
-   * Whether an order belongs to a try on one's own computer: it was paid with the practice PayPal, or added there by hand while Keelzen runs with it. An order that was added on the website itself,
-   * under its domain, is none, also in a copy of its data.
+   * What an order is that somebody adds by hand at `origin`: a try while Keelzen runs with the practice PayPal under a name of one's own computer, else a real sale. It is stored with the order, so
+   * it stays that when Keelzen runs without the practice PayPal later.
    */
-  practised(o: Pick<OrderRow, 'origin' | 'mode'>): boolean {
-    return o.mode === 'practice' || (o.mode === 'manual' && !!this.platform.ports.practice && ownHost(normHost(new URL(o.origin).host)));
+  addedAs(origin: string): 'manual' | 'practice' {
+    return this.practising && ownHost(normHost(new URL(origin).host)) ? 'practice' : 'manual';
   }
 
   /**
@@ -333,7 +337,7 @@ export class Shop {
    */
   linkOrigin(site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): string | undefined {
     const host = normHost(new URL(o.origin).host), domains = this.domains(site);
-    if (ownHost(host) && (this.practised(o) || !domains.length)) return o.origin;
+    if (ownHost(host) && (o.mode === 'practice' || !domains.length)) return o.origin;
     const at = domains.includes(host) ? host : domains[0];
     return at && `https://${at}`;
   }

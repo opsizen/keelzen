@@ -273,6 +273,10 @@ describe('the address of a link', () => {
     const made = await link();
     expect(made.link).toMatch(/^http:\/\/localhost:8080\/admin\//);
     expect(made.note).toContain('put the address of your admin in its place');
+    // The server was started on another port.
+    env.platform.instance.noteServed({ origin: 'http://localhost:3000', practice: false });
+    const { link: there, note } = await link();
+    expect([there.startsWith('http://localhost:3000/admin/'), note.includes('begins with http://localhost:3000:')]).toEqual([true, true]);
   });
 });
 
