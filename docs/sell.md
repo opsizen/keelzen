@@ -327,6 +327,21 @@ one month, it is the last day of February. What was released until then can be d
 The page shows a **receipt, and that is no tax invoice**: it has no number of an invoice, no tax and no address of the buyer. If your country asks for an
 invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal.
 
+### The look of these pages
+
+The checkout and every page of an order look like your website, with nothing to set up. They show what is published: a change of the draft reaches
+them with the next publish.
+
+- **Colours, fonts, sizes and corners** come from **Design**. Where a colour of your design is too close to its ground to be read, these pages take a
+  stronger shade of it.
+- **The logo and the icon** come from **Settings**, and the logo leads to your home page. It has to be in your media library: one that lies on another
+  website is not loaded, because the address of an order page is a private link that no other server may see. The pages then show the text of the
+  logo, or the name of the website. Of a logo that moves they show the picture.
+- **The stylesheet of your website does not count here**, and none of its scripts runs: a rule for other pages could hide a price or a button where
+  somebody pays. Menu, header button and footer stay away too, so that the page has one thing to do.
+
+The pages of PayPal and the emails do not take part in this.
+
 ## After twelve months
 
 `updateMonths` of the product says how long new versions are included: twelve months when you do not say it. The page of the order names the day. Afterwards

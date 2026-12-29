@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Your buyers see that they are still with you when they pay: the checkout and every page of an order have your logo, your colours and your typeface, also when your design is dark. They come from **Design** and **Settings** as you published them, and the upgrade needs no other step: [docs/sell.md](docs/sell.md#the-look-of-these-pages).
+
 ## 1.0.8 — 2026-12-29
 
 - Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).

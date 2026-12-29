@@ -1,6 +1,7 @@
 // The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
 // seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; a visitor buys and downloads it; and the
-// seller finds the order, sends its link again, adds a buyer by hand and refunds. No command line, and no screen that has to be moved sideways.
+// seller finds the order, sends its link again, adds a buyer by hand and refunds. No command line, and no screen that has to be moved sideways. The website is dark and has a wide logo,
+// and the checkout and the page of the order look like it.
 // It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -17,6 +18,16 @@ const builtCli = path.join(root, 'dist', 'entry', 'cli.js');
 const cli = fs.existsSync(builtCli) ? [builtCli] : [path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/entry/cli.ts'];
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/** A dark design with fonts of its own, and a logo that is ten times as wide as high: wider than a phone at the height of the header. */
+const DESIGN = {
+  colors: {
+    primary: '#f5b841', 'primary-ink': '#14100b', accent: '#7dd3fc', 'accent-ink': '#0b1220', ink: '#f4f1ea', 'ink-soft': '#d6d3cb', muted: '#a8a59c', surface: '#0e1116',
+    'surface-alt': '#1a1f27', 'surface-dark': '#05070a', border: '#2a313c', success: '#4ade80', warning: '#fbbf24', danger: '#f87171',
+  },
+  fonts: { heading: { family: 'playfair-display', weight: 600 }, body: { family: 'lora', weight: 400 } },
+};
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="100"><path fill="#f5b841" d="M0 0h100v100H0zM140 30h860v40H140z"/></svg>';
 
 /** `step(name, fn)` runs and reports one step; `port` has to be free. */
 export async function walkSelling({ browser, step, out, port }) {
@@ -51,6 +62,9 @@ export async function walkSelling({ browser, step, out, port }) {
       if (!r.ok) throw new Error(`${name}: ${JSON.stringify(r.error)}`);
       return r.data;
     };
+    await api('tokens.update', { patch: DESIGN });
+    await api('media.upload', { path: 'brand/wide.svg', data: Buffer.from(LOGO).toString('base64'), alt: 'Demo Books' });
+    await api('site.update', { patch: { logo: { src: '/media/brand/wide.svg', alt: 'Demo Books' } } });
     await api('publish');
     const errors = [];
     const open = async (width, height) => {
@@ -79,6 +93,22 @@ export async function walkSelling({ browser, step, out, port }) {
         if (!phone) return page.locator('nav.m');
         await button('More', page.locator('nav.tabs-b')).click();
         return dialog;
+      };
+      /** What a page looks like: of the website itself, then of the pages of the purchase, which have to have the same. */
+      const lookOf = (on) => on.evaluate(async () => {
+        await document.fonts.ready;
+        const { backgroundColor, color, fontFamily } = getComputedStyle(document.body), heading = getComputedStyle(document.querySelector('h1,h2'));
+        return JSON.stringify([backgroundColor, color, fontFamily, heading.fontFamily, heading.fontWeight]);
+      });
+      const looksLike = async (shot, on, wanted) => {
+        await fits(shot, on);
+        const found = await lookOf(on), logo = await on.getByRole('link', { name: 'Demo Books' }).getByRole('img').evaluate(async (img) => {
+          await img.decode();
+          const { width, height } = img.getBoundingClientRect();
+          return { width, ratio: width / height, own: img.naturalWidth / img.naturalHeight, room: img.closest('main').clientWidth };
+        });
+        check(found === wanted, `${shot} does not look like the website: ${found}, not ${wanted}`);
+        check(Math.abs(logo.ratio / logo.own - 1) < 0.02 && logo.width <= logo.room, `${shot}: the logo lost its shape: ${JSON.stringify(logo)}`);
       };
       const card = (title) => page.locator('section', { has: page.getByRole('heading', { name: title, exact: true }) }).last();
       const start = (what) => button('Start', page.locator('.shop-steps li', { hasText: what })).click();
@@ -152,14 +182,17 @@ export async function walkSelling({ browser, step, out, port }) {
       await step(`${at} a visitor buys it and gets the same file`, async () => {
         const visitor = await open(width, height);
         await visitor.goto(base);
+        const look = await lookOf(visitor);
+        check(look.includes('rgb(14, 17, 22)') && look.includes('Lora') && look.includes('Playfair Display'), `the website does not have its design: ${look}`);
         const box = visitor.locator('section', { has: visitor.getByRole('heading', { name, exact: true }) }).last();
         check((await box.innerText()).includes('29'), 'the page does not have the launch price');
         await box.getByRole('link', { name: 'Buy now' }).click();
         await visitor.getByLabel('Your email address').fill(buyer);
+        await looksLike('checkout', visitor, look);
         await visitor.getByRole('button', { name: /PayPal/ }).click();
         await visitor.getByRole('button', { name: 'Pay', exact: true }).click();
         await visitor.getByText('Paid. Thank you!').waitFor();
-        await fits('bought', visitor);
+        await looksLike('bought', visitor, look);
         const [download] = await Promise.all([visitor.waitForEvent('download'), visitor.locator(`a[href*="${id}.pdf"]`).first().click()]);
         check(sha(fs.readFileSync(await download.path())) === sha(file), 'the download is another file');
         await visitor.context().close();

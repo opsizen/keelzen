@@ -13,8 +13,8 @@ export const MANIFEST_PATH = '/site.webmanifest';
 /** Media path of the site icon ("brand/icon.svg"), or undefined when not set. */
 export const iconMediaPath = (d: Pick<SiteData, 'settings'>) => d.settings.icon?.replace(/^\/media\//, '');
 
-/** <link> tags for the document head. */
-export function iconLinks(d: Pick<SiteData, 'settings' | 'media' | 'snapshotId'>): string[] {
+/** <link> tags of the icon for the document head, without the manifest. */
+export function iconTags(d: Pick<SiteData, 'settings' | 'media' | 'snapshotId'>): string[] {
   const path = iconMediaPath(d);
   const item = path ? d.media.get(path) : undefined;
   if (!item) return [];
@@ -23,8 +23,12 @@ export function iconLinks(d: Pick<SiteData, 'settings' | 'media' | 'snapshotId'>
     item.mime === 'image/svg+xml' && item.size <= 20_000 ? `<link rel="icon" href="${mediaUrl(item, d.snapshotId === null)}" type="image/svg+xml">` : '<link rel="icon" href="/_kz/icon-192.png" type="image/png" sizes="192x192">',
     '<link rel="icon" href="/favicon.ico" sizes="48x48">',
     '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
-    `<link rel="manifest" href="${MANIFEST_PATH}">`,
   ];
+}
+/** The same with the manifest, for the pages of the site. */
+export function iconLinks(d: Pick<SiteData, 'settings' | 'media' | 'snapshotId'>): string[] {
+  const tags = iconTags(d);
+  return tags.length ? [...tags, `<link rel="manifest" href="${MANIFEST_PATH}">`] : [];
 }
 
 /** Bytes of one icon file: a square PNG of the size (cached in Blob), or the original when the port cannot transform. */

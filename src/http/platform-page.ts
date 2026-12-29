@@ -49,7 +49,7 @@ pre{margin:.5rem 0 1rem;padding:.8rem 1rem;white-space:pre-wrap}${BREAKS[lang] ?
  * or copy, such as the address that an access goes to, gets no hyphen that is not part of it. Japanese headings break between phrases.
  */
 const COMPOUNDS = '\nmain{hyphens:auto;hyphenate-limit-chars:12 4 4}code,pre,dd,a,strong,button,.err{hyphens:manual}';
-const BREAKS: Record<string, string> = { de: COMPOUNDS, nb: COMPOUNDS, ja: '\nmain{line-break:strict}h1,legend,button{word-break:auto-phrase}' };
+export const BREAKS: Record<string, string> = { de: COMPOUNDS, nb: COMPOUNDS, ja: '\nmain{line-break:strict}h1,legend,button{word-break:auto-phrase}' };
 
 /** The languages that the browser names, the best first. */
 export const acceptedLanguages = (c: Context): string[] => (c.req.header('accept-language') ?? '').split(',').map((x) => { const [tag, q] = x.trim().split(/\s*;\s*q=/); return { tag: tag!, q: q === undefined ? 1 : Number(q) || 0 }; }).filter((x) => x.q > 0).sort((a, b) => b.q - a.q).map((x) => x.tag);
@@ -73,20 +73,6 @@ export function platformPage(title: string, body: string, lang = 'en'): string {
 <link rel="icon" href="${ICON_URL}" type="image/svg+xml">
 <style>${css(lang)}</style></head>
 <body><main><div class="brand"><img src="${ICON_URL}" alt="" width="36" height="36">Keelzen</div>
-${body}</main></body></html>`;
-}
-
-/** For the buyers of a website (http/shop.ts): the same plain page with the name of the website, which is all that they know. `body` is HTML; the caller escapes what comes from outside. */
-export function shopPage(title: string, body: string, lang: string, site: string): string {
-  return `<!doctype html><html lang="${escAttr(textLocale(lang))}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escHtml(`${title} | ${site}`)}</title>
-<style>${css(uiLocale(lang) ?? 'en')}
-.price{margin:.25rem 0;font-size:1.75rem;font-weight:700}
-h2{margin:2rem 0 .5rem;font-size:1.2rem}
-h3{margin:1.5rem 0 0;font-size:1rem}
-h3+p{margin:0 0 .5rem}
-.button{display:inline-block;padding:.6rem 1.2rem;border-radius:6px;background:#0b1e2d;color:#fff;font-weight:600;text-decoration:none}
-.note{margin:1rem 0 0;padding:.6rem .8rem;border-radius:6px;background:#fff4d6}</style></head>
-<body><main><div class="brand">${escHtml(site)}</div>
 ${body}</main></body></html>`;
 }
 

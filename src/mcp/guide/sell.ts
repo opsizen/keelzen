@@ -15,6 +15,7 @@ export const sell: Topic = {
   before: 'sell something or look after orders',
   text: () => `A visitor buys one product, once, pays with PayPal and downloads its files. The price is the total: no cart, no stock, no tax. After
 the payment the buyer gets a private page with receipt and download, and the link to it by email. The receipt is no tax invoice: tell the owner.
+These pages have the published tokens and media logo, not the site CSS.
 
 ${slotLines('sell')}
 
@@ -22,12 +23,11 @@ ${slotLines('sell')}
 ${calls.join('\n')}
 \`\`\`
 **Prices are live at once.** \`products_set\` (scope \`publish\`) waits for no publish, and \`undo\`, \`rollback\` and \`history_restore\` do not touch
-products or orders: agree on every price with the owner before the call. The texts around the slot are normal content, with draft and
+products or orders: agree on every price with the owner first. The texts around the slot are normal content, with draft and
 publish.
-- Amounts are whole numbers of the smallest unit: 1900 is 19.00 USD, but 1900 yen. PayPal takes 24 currencies; for another one the error lists
-  them.
-- \`launch\`: a lower price for the first buyers. A place is kept for 30 minutes while somebody pays. When all are sold the pages show the
-  normal price. A refund does not give a place back; raise \`places\` for that. \`launch: null\` ends it.
+- Amounts are whole numbers of the smallest unit: 1900 is 19.00 USD, but 1900 yen. PayPal takes 24 currencies; the error lists them.
+- \`launch\`: a lower price for the first buyers. A place is kept for 30 minutes while somebody pays. When all are sold, the normal
+  price counts. A refund gives no place back: raise \`places\`. \`launch: null\` ends it.
 - \`products_get\` has \`todo\`: what is missing before visitors can buy. Follow it.
 
 **Files** belong to a version: one to five, of any type, up to 500 MB each. They are no media and have no public address.
@@ -50,8 +50,8 @@ publish.
    \`anyRecipient: true\` when the owner has the Workers Paid plan. Then \`paypal_set\` with \`mode\`: \`"live"\` and the live app. It needs the domain (\`site_domains_add\`). Launch places
    that tests took do not count.
 
-**Orders.** \`paid\` means that Keelzen itself read at PayPal that this very amount was taken. Nothing else is: a mail or a screenshot of
-a buyer is no proof. The others open no file:
+**Orders.** \`paid\` means that Keelzen itself read at PayPal that this very amount was taken. A mail or screenshot of a buyer
+is no proof. The others open no file:
 - \`open\`: at PayPal, not paid; it is asked about by itself for three days. \`pending\`: PayPal holds the money back; wait.
 - \`refused\`, \`expired\`, \`launch_over\` (the last place was gone): no money was taken.
 - \`review\`: PayPal says something else than the order. \`lastError\` says what; the owner looks at it at PayPal.

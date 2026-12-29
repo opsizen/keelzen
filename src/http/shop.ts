@@ -1,7 +1,6 @@
-// What a buyer sees of the shop, below /_kz/shop/: the checkout, and the pages to which PayPal leads back. Made by the server in the language of the page that they come from, without
-// JavaScript, never cached and never indexed. And the address that PayPal itself calls, and the private page of an order with its receipt and its files, where the buyer renews the updates and
-// stops the emails about them. Whether an order is paid is decided
-// in core/shop.ts, and what it opens in core/shop-link.ts, and nowhere here.
+// What a buyer sees of the shop, below /_kz/shop/: the checkout, and the pages to which PayPal leads back. Made by the server in the language of the page that they come from and in the
+// look of the website (shop-page.ts), without JavaScript, never cached and never indexed. And the address that PayPal itself calls, and the private page of an order with its receipt and
+// its files, where the buyer renews the updates and stops the emails about them. Whether an order is paid is decided in core/shop.ts, and what it opens in core/shop-link.ts, and nowhere here.
 import type { Context, Hono } from 'hono';
 import { KzError } from '../core/errors.js';
 import { takeRate } from '../core/leads.js';
@@ -19,15 +18,16 @@ import { t } from '../i18n/access.js';
 import { formatDate, pick } from '../i18n/index.js';
 import { notesHtml } from '../render/product.js';
 import type { Helpers } from './oauth.js';
-import { pageLocale, shopPage, unpublishedPage } from './platform-page.js';
+import { pageLocale, unpublishedPage } from './platform-page.js';
 import { rangeOf } from './range.js';
+import { shopPage } from './shop-page.js';
 
 const CHECKOUT = '/_kz/shop/checkout';
 const MAX_FORM = 8 * 1024, MAX_EVENT = 256 * 1024;
 
-/** `payHost`: only the page with the form may lead to PayPal. */
+/** `payHost`: only the page with the form may lead to PayPal. Logo, icon and fonts come from the host of the page: the address of an order is a private link, and no other host may hear of it. */
 const headers = (payHost = ''): Record<string, string> => ({
-  'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${payHost && ` ${payHost}`}; base-uri 'none'; frame-ancestors 'none'`,
+  'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; form-action 'self'${payHost && ` ${payHost}`}; base-uri 'none'; frame-ancestors 'none'`,
   'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
 });
 
@@ -55,7 +55,7 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
   };
   const checkoutUrl = ({ lang, ticket }: Here, product: string) => `${CHECKOUT}?${new URLSearchParams({ product, lang, ...(ticket ? { test: ticket } : {}) })}`;
   const show = (c: Context, { live, lang }: Here, status: number, o: { title: string; body: string; test?: boolean; payHost?: string }) =>
-    c.html(shopPage(o.title, `${o.test ? `<p class="note">${escHtml(t(lang, 'shop.test'))}</p>` : ''}<h1>${escHtml(o.title)}</h1>\n${o.body}\n<p><a href="/">${escHtml(t(lang, 'shop.back'))}</a></p>`, lang, live.settings.name), status as 200, headers(o.payHost));
+    c.html(shopPage(o.title, `${o.test ? `<p class="note">${escHtml(t(lang, 'shop.test'))}</p>` : ''}<h1>${escHtml(o.title)}</h1>\n${o.body}`, lang, live), status as 200, headers(o.payHost));
   const closed = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.closed'), body: `<p>${escHtml(t(at.lang, 'shop.closed.text'))}</p>` });
 
   /** The product of the checkout with its price of now, where this visitor may buy it. */

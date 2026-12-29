@@ -51,8 +51,8 @@ export type RenderResult =
   | { type: 'redirect'; status: number; location: string };
 
 const cssCache = new WeakMap<SiteData, { head: string; own: string; preload: string[] }>();
-/** Token variables + @font-face rules and the stylesheet of a site (the parts of the inline CSS that do not depend on the page). */
-function siteHeadCss(d: SiteData): { head: string; own: string; preload: string[] } {
+/** Token variables + @font-face rules and the stylesheet of a site (the parts of the inline CSS that do not depend on the page). The pages of a purchase take the first part (http/shop-page.ts). */
+export function siteHeadCss(d: SiteData): { head: string; own: string; preload: string[] } {
   let c = cssCache.get(d);
   if (!c) {
     const fp = fontPlan(d.tokens, d.fonts);

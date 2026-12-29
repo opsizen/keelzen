@@ -6,7 +6,7 @@ import { mediaItem } from '../core/media.js';
 import { logoElement } from '../core/scripts.js';
 import { onPage as t, otherTexts, pick } from '../i18n/index.js';
 import type { Localized, MenuItem, Settings } from '../core/schema.js';
-import { menuLinks } from '../core/urls.js';
+import { menuLinks, type UrlTable } from '../core/urls.js';
 import { addressLine, hoursHtml, imgHtml, languagesHtml, phoneHtml, telHref, type RenderCtx } from './expand.js';
 import { headerSearchHtml } from './search.js';
 
@@ -46,9 +46,11 @@ export function announcementHtml(ctx: RenderCtx): string {
   return `<div class="kz-announce"${until}>${a.href ? `<a href="${settingsLink(ctx, a.href, a.text, text)}">${escHtml(text)}</a>` : escHtml(text)}</div>`;
 }
 
+/** The home page in a language, else that of the main one: where the logo leads. */
+export const homeHref = (s: Settings, table: UrlTable, locale: string): string => table.href(locale !== s.defaultLocale && table.route(`/${locale}`) ? `/${locale}` : '/');
+
 function brand(ctx: RenderCtx): string {
   const s = ctx.data.settings;
-  const href = ctx.locale !== s.defaultLocale && ctx.table.route(`/${ctx.locale}`) ? `/${ctx.locale}` : '/';
   const tagline = pick(s.tagline, ctx.locale, s);
   let inner: string, label = '';
   if (s.logo.src) {
@@ -63,7 +65,7 @@ function brand(ctx: RenderCtx): string {
       label = ` aria-label="${escAttr(s.logo.alt || s.name)}"`;
     }
   } else inner = `<span>${escHtml(s.logo.text ?? s.name)}${tagline ? `<small>${escHtml(tagline)}</small>` : ''}</span>`;
-  return `<a class="kzh-brand" href="${escAttr(ctx.table.href(href))}"${label}>${inner}</a>`;
+  return `<a class="kzh-brand" href="${escAttr(homeHref(s, ctx.table, ctx.locale))}"${label}>${inner}</a>`;
 }
 
 /** The first of these buttons that has a text for this page: as in the admin, there is none without a text. */
