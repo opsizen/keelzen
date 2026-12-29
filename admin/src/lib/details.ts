@@ -187,6 +187,7 @@ const PARTS: Record<string, { name?: string; holds: string[]; shows?: Value[] }>
   home: { holds: ['home'] },
   notFound: { name: 'settings.notFound', holds: ['notFound', 'notFoundPage'], shows: [['notFoundPage', 'settings.notFoundPage', 'id'], ['notFound.title', 'settings.notFoundTitle'], ['notFound.text', 'settings.notFoundText'], ['notFound.button', 'settings.notFoundButton']] },
   gone: { name: 'settings.gone', holds: ['gone'], shows: [['gone.title', 'settings.notFoundTitle'], ['gone.text', 'settings.notFoundText']] },
+  legal: { name: 'settings.legal', holds: ['legal'], shows: [['legal.privacy', 'settings.privacyPage', 'id'], ['legal.terms', 'settings.termsPage', 'id']] },
   transitions: { name: 'settings.pageTransitions', holds: ['pageTransitions'], shows: [['pageTransitions']] },
   domain: { name: 'settings.domain', holds: ['primaryDomain', 'redirectToPrimary', 'trailingSlash'], shows: [['primaryDomain'], ['redirectToPrimary', 'settings.redirect'], ['trailingSlash', 'settings.slash']] },
   seo: { name: 'nav.seo', holds: ['seo', 'description'], shows: [['description', 'seo.textAll'], ['seo.titleTemplate', 'seo.titleTemplate'], ['seo.image', 'seo.image', 'picture'], ['seo.noindex', 'seo.hidden'], ['seo.verification', 'seo.codes', 'id']] },

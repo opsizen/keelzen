@@ -278,6 +278,27 @@ describe('PayPal', () => {
   });
 });
 
+describe('what buyers can read', () => {
+  it('is the contact and the pages as they are published, each with the way to where it is set', async () => {
+    demo = await shop();
+    const { ok } = demo.env;
+    const rows = async () => {
+      await open(demo!.env, <Screen />, { route: 'products/guide' });
+      const box = await card('What buyers can read'), all = [...box.querySelectorAll('dl>div')].map((x) => [...x.children].map((y) => y.textContent)), ways = [...box.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+      expect(box.textContent).toContain('You can sell without it.');
+      cleanup();
+      return { all, ways };
+    };
+    const names = ['Contact address', 'Privacy page', 'Page with your terms'], places = ['Hours & contact', 'Settings: Pages', 'Settings: Pages'], say = (...now: string[]) => now.map((x, i) => [names[i], x, places[i]]);
+    expect(await rows()).toEqual({ all: say('not chosen yet', 'not chosen yet', 'not chosen yet'), ways: ['#/s/demo/business', '#/s/demo/settings/pages', '#/s/demo/settings/pages'] });
+    await ok('pages.create', { id: 'privacy', slug: 'privacy', title: 'Privacy' });
+    await ok('site.update', { patch: { business: { email: 'hello@example.com' }, legal: { privacy: 'privacy' } } });
+    expect((await rows()).all).toEqual(say('Chosen, but not published yet', 'Chosen, but not published yet', 'not chosen yet'));
+    await ok('publish', {});
+    expect((await rows()).all).toEqual(say('hello@example.com', 'Privacy', 'not chosen yet'));
+  });
+});
+
 describe('a product that nobody has bought', () => {
   it('is deleted after a question that names the pages with its price', async () => {
     demo = await shop();

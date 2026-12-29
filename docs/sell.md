@@ -14,12 +14,13 @@ stock.
 5. [Products and prices](#products-and-prices)
 6. [Versions and files](#versions-and-files)
 7. [What the buyer gets](#what-the-buyer-gets)
-8. [After twelve months](#after-twelve-months)
-9. [Email](#email)
-10. [Orders](#orders)
-11. [Refunds](#refunds)
-12. [Buyers by hand](#buyers-by-hand)
-13. [When something is wrong](#when-something-is-wrong)
+8. [What buyers can read about you](#what-buyers-can-read-about-you)
+9. [After twelve months](#after-twelve-months)
+10. [Email](#email)
+11. [Orders](#orders)
+12. [Refunds](#refunds)
+13. [Buyers by hand](#buyers-by-hand)
+14. [When something is wrong](#when-something-is-wrong)
 
 You do all of this [in the admin](#in-the-admin), on a computer or a phone. Your agent does the same with commands (`products_set`, topic `sell` of
 the site guide), and so do you in the shell, as shown below. In Windows PowerShell put the two hyphens in quotes, `npm run keelzen "--" cmd ...`.
@@ -41,6 +42,8 @@ From then on the menu has **Orders** and **Products**.
 
 Name, price, launch price, the price of a renewal and the months of new versions count as soon as you save them. As long as it is a test, a mark that you cannot miss
 stands above both screens.
+
+The card **What buyers can read** shows the contact and the pages with privacy and terms that [buyers find now](#what-buyers-can-read-about-you), and leads to where you set them.
 
 **Orders** finds an order by email or number and shows each state; **Look at it** has those that need you, and the home screen names them too. An open order shows the payment, the end of the
 updates, the emails and the downloads. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
@@ -129,8 +132,28 @@ npm run keelzen "--" cmd sections.create page=home id=buy "html=<section class='
 npm run keelzen "--" cmd publish --site my-site
 ```
 
-**6. Buy it.** Open `http://localhost:8080/`, select **Buy now**, enter an address like `buyer@example.com` and select **Pay with PayPal**. The
-practice PayPal asks what the buyer should do:
+**6. Say whom to ask, and what the terms are.** Buyers look for a contact, a privacy page and your terms before they pay. The first two commands make two pages that are still
+empty, the third one chooses them and gives the contact, and the last one publishes all of it. In the admin it is **Hours & contact** for the address, **Pages** for the two pages, and
+**Settings**, **Pages** for the choice.
+
+```sh
+npm run keelzen -- cmd pages.create id=privacy slug=privacy title=Privacy --site my-site
+npm run keelzen -- cmd pages.create id=terms slug=terms "title=Terms of sale" --site my-site
+npm run keelzen -- cmd site.update patch.legal.privacy=privacy patch.legal.terms=terms patch.business.email=hello@example.com --site my-site
+npm run keelzen -- cmd publish --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd pages.create id=privacy slug=privacy title=Privacy --site my-site
+npm run keelzen "--" cmd pages.create id=terms slug=terms "title=Terms of sale" --site my-site
+npm run keelzen "--" cmd site.update patch.legal.privacy=privacy patch.legal.terms=terms patch.business.email=hello@example.com --site my-site
+npm run keelzen "--" cmd publish --site my-site
+```
+
+What stands on these pages is [yours to write](#what-buyers-can-read-about-you).
+
+**7. Buy it.** Open `http://localhost:8080/`, select **Buy now**. Below the button of the checkout stand the links **Privacy** and **Terms of sale**, and at its foot
+`hello@example.com`. Enter an address like `buyer@example.com` and select **Pay with PayPal**. The practice PayPal asks what the buyer should do:
 
 | Button | What you see then |
 |---|---|
@@ -142,7 +165,7 @@ practice PayPal asks what the buyer should do:
 The email to the buyer and the one to you stand in the terminal of the server, because this site has no mail service yet. The link in the first one
 opens the same page again.
 
-**7. Look at the order:**
+**8. Look at the order:**
 
 ```sh
 npm run keelzen -- cmd orders.list --site my-site
@@ -155,7 +178,7 @@ npm run keelzen "--" cmd orders.list --site my-site
 It has `"status": "paid"`, and `"test": true` because no real money is behind it. Close the browser after **Pay** instead of coming back, and
 the order is paid a few minutes later all the same: Keelzen asks PayPal by itself.
 
-**8. Let the new versions end, and renew.** A buyer gets [new versions for twelve months](#after-twelve-months). Release one, and the page of your order, behind the link
+**9. Let the new versions end, and renew.** A buyer gets [new versions for twelve months](#after-twelve-months). Release one, and the page of your order, behind the link
 in the email, has 1.0 and 1.1 to download:
 
 ```sh
@@ -186,7 +209,7 @@ npm run keelzen "--" cmd products.versions.release product=checklist version=1.2
 Load the page of the order again. 1.0 and 1.1 are still there to download, and 1.2 stands under "Released since then", without a download. Select **Renew for $19** and pay:
 the same link has 1.2 too.
 
-**9. Add a buyer by hand**, as for somebody who [paid by bank transfer](#buyers-by-hand):
+**10. Add a buyer by hand**, as for somebody who [paid by bank transfer](#buyers-by-hand):
 
 ```sh
 npm run keelzen -- cmd orders.add product=checklist email=bank@example.com send:=true --site my-site
@@ -247,8 +270,10 @@ npm run keelzen -- cmd paypal.get --site my-site
 1. The website has [its domain](../README.md#go-live), with https, and is published. [Email](#email) reaches every buyer, and not only addresses that are verified at Cloudflare.
 2. In the PayPal dashboard switch from **Sandbox** to **Live** and create an app there. It has a client ID and a secret of its own.
 3. Store them with `paypal.set` as above, with `"mode":"live"`. It is refused while a product is on sale and email does not reach every buyer. From now on visitors see the button and pay with real money.
-4. `products.get id=checklist` has an empty `todo` when nothing is missing.
-5. Buy the product once yourself, and send the money back with [orders.refund](#refunds).
+4. Buyers find [whom to ask, your privacy page and your terms](#what-buyers-can-read-about-you): `products.get id=checklist` shows them under `buyerInfo`, with `null` for what is missing.
+   Keelzen sells without them too. Whether the law asks for them where you and your buyers live is for you to find out.
+5. `products.get id=checklist` has an empty `todo` when nothing is missing.
+6. Buy the product once yourself, and send the money back with [orders.refund](#refunds).
 
 `paypal.set` also tells PayPal which address of your website it should call when something happens to a payment, and
 `paypal.check` does it when you added the domain later. Nothing depends on that call: without it Keelzen asks PayPal by itself, only some
@@ -342,6 +367,36 @@ them with the next publish.
 
 The pages of PayPal and the emails do not take part in this.
 
+## What buyers can read about you
+
+Somebody who is about to pay wants to know whom to ask and what they agree to. Three things answer that, and all of them wait for a publish like every other change of your website:
+
+| What | Where you set it in the admin | With a command |
+|---|---|---|
+| the contact | **Hours & contact** | `business.email` or `business.phone` in `site.update` |
+| the privacy page | **Settings**, **Pages**, **Privacy page** | `legal.privacy` in `site.update` |
+| the page with your terms | **Settings**, **Pages**, **Page with your terms** | `legal.terms` in `site.update` |
+
+```json
+{"patch":{"business":{"email":"hello@example.com"},"legal":{"privacy":"privacy","terms":"terms"}}}
+```
+
+This is the input of `site.update`, with the ids of two pages of your website. `null` in place of an id takes a page out. Choosing needs the right **design**.
+
+**What buyers see.** At the foot of the checkout and of every page of an order stands "Do you have a question?" with the email address, or with the phone number when there is no address. The links to
+the two pages stand below the button that pays, and at the foot of the other pages. They have the titles of your pages, open in a new tab, and lead to the translation in the language of the
+buyer, or to the page in your main language where there is none. The emails with the private link and those about a new version name the contact as well, and an answer to them goes to that same email address.
+What is missing is left out, without an empty line.
+
+**The pages are yours.** Keelzen writes no terms and guesses nothing from an address like `/privacy`: only the pages that you choose are linked. Both have to be pages of this website, not a file and not an
+address elsewhere. The one that stands at wrong addresses cannot be chosen, because it has no address. When a chosen page is a draft or was deleted, buyers find no link, and the check before a publish says so;
+you can publish all the same.
+
+**No box to tick.** The checkout does not ask buyers to accept anything, and does not say that they do by paying: Keelzen does not know what the law asks of you. Ask somebody who knows the law of your country
+which pages you need and what has to stand there.
+
+**Products** in the admin shows under **What buyers can read** what is published now, and `products.get` says it as `buyerInfo`. It is advice and no condition: a product is on sale without it too.
+
 ## After twelve months
 
 `updateMonths` of the product says how long new versions are included: twelve months when you do not say it. The page of the order names the day. Afterwards
@@ -361,8 +416,8 @@ There is no subscription: nothing is charged by itself, and nobody is reminded. 
 ## Email
 
 The buyer gets the private link in the language of the purchase, and you get an email about each order at the addresses of your
-notifications, without the link. Both go through the mail service of the website, `notifications.set`. If it does not answer, Keelzen tries
-again: after one minute, then five, thirty, two hours and six hours, also after a restart.
+notifications, without the link. The one to the buyer names [whom to ask](#what-buyers-can-read-about-you), and an answer goes there. Both go
+through the mail service of the website, `notifications.set`. If it does not answer, Keelzen tries again: after one minute, then five, thirty, two hours and six hours, also after a restart.
 
 **With live PayPal a product is on sale only while email reaches buyers.** The providers do this:
 

@@ -3,6 +3,7 @@
 import { cssForStyleTag } from '../core/html/safe.js';
 import { mediaItem, mediaSrc } from '../core/media.js';
 import type { Tokens } from '../core/schema.js';
+import { contactOf, LEGAL, legalPage, withSiteName } from '../core/shop-seller.js';
 import { iconTags } from '../core/site-icon.js';
 import type { SiteData } from '../core/site.js';
 import { contrast, mix, readable } from '../core/tokens.js';
@@ -64,6 +65,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:.35rem 1rem;margin:1rem 0;pad
 dt{color:${p.boxMuted[0]}}
 dd{margin:0}
 code{padding:.1rem .35rem;border-radius:var(--kz-r-s);${look(p.box)}}
+.legal{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem}
 @media (max-width:30rem){dl{grid-template-columns:1fr;gap:0}dd+dt{margin-top:.5rem}}${BREAKS[lang] ?? ''}`;
 }
 
@@ -80,13 +82,23 @@ function logoHtml(d: SiteData): string {
   return `<img src="${escAttr(mediaSrc(d, logo.src!))}" alt="${escAttr(logo.alt || name)}"${size}>`;
 }
 
-/** `d`: the published website. `body` is HTML; the caller escapes what comes from outside. */
-export function shopPage(title: string, body: string, lang: string, d: SiteData): string {
+/** The links to the pages with privacy and terms, each by its title in the language of the buyer. In a new tab, so that nobody loses what is typed; nothing where none is published. */
+export function legalLinks(d: SiteData, lang: string): string {
+  const table = urlTableOf(d), pages = LEGAL.flatMap((which) => legalPage(d, table, which, lang) ?? []);
+  return pages.length ? `<p class="legal">${pages.map((p) => `<a href="${escAttr(table.href(p.path))}" target="_blank" rel="noopener">${escHtml(p.title)}</a>`).join('')}</p>\n` : '';
+}
+function questionHtml(d: SiteData, lang: string): string {
+  const c = contactOf(d.settings);
+  return c ? `<p>${escHtml(t(lang, 'shop.question'))} <a href="${escAttr(c.href)}">${escHtml(c.text)}</a></p>\n` : '';
+}
+
+/** `d`: the published website. `body` is HTML; the caller escapes what comes from outside. `hasLegal`: legalLinks stand in it already, beside the button that pays. */
+export function shopPage(title: string, body: string, lang: string, d: SiteData, { hasLegal = false } = {}): string {
   const home = escAttr(homeHref(d.settings, urlTableOf(d), lang));
-  return `<!doctype html><html lang="${escAttr(textLocale(lang))}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escHtml(`${title} | ${d.settings.name}`)}</title>
+  return `<!doctype html><html lang="${escAttr(textLocale(lang))}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escHtml(withSiteName(title, d.settings.name))}</title>
 ${[`<meta name="theme-color" content="${escAttr(d.tokens.colors.surface)}">`, ...iconTags(d)].join('\n')}
 <style>${cssForStyleTag(siteHeadCss(d).head + css(d.tokens, uiLocale(lang) ?? 'en'))}</style></head>
 <body><main><div class="brand"><a href="${home}">${logoHtml(d)}</a></div>
 ${body}
-<p><a href="${home}">${escHtml(t(lang, 'shop.back'))}</a></p></main></body></html>`;
+${questionHtml(d, lang)}${hasLegal ? '' : legalLinks(d, lang)}<p><a href="${home}">${escHtml(t(lang, 'shop.back'))}</a></p></main></body></html>`;
 }

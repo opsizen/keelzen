@@ -416,6 +416,32 @@ describe('the page for a wrong address', () => {
   });
 });
 
+describe('the pages for buyers', () => {
+  const page = (id: string, locale: string, slug: string, title: string) => ({ id, locale, slug, title, status: 'published', path: `/${slug}`, group: id.replace('-vi', ''), sections: [] });
+  const PAGES = [page('home', 'en', '', 'Home'), page('privacy-vi', 'vi', 'rieng-tu', 'Quyền riêng tư'), page('privacy', 'en', 'privacy', 'Privacy'), page('terms', 'en', 'terms', 'Terms of sale'), page('lost', 'en', 'lost', 'Lost page')];
+  const chosen = () => ['Privacy page', 'Page with your terms'].map((name) => field(name) as unknown as HTMLSelectElement);
+  it('are chosen among those of the site that have an address, and taken out again', async () => {
+    const { saved, now, show } = open({ locales: ['en', 'vi'], notFoundPage: 'lost' }, { answers: { 'pages.list': { pages: PAGES } } });
+    await waitFor(() => expect(chosen().map((x) => [...x.options].map((o) => o.text))).toEqual([['Not chosen', 'Privacy', 'Terms of sale'], ['Not chosen', 'Privacy', 'Terms of sale']]));
+    expect(screen.getByText(/^Buyers find a link to each at the checkout/)).toBeTruthy();
+    write(chosen()[0]!, 'privacy');
+    write(chosen()[1]!, 'terms');
+    await save(1, saved);
+    expect(saved()[0]).toEqual({ legal: { privacy: 'privacy', terms: 'terms' } });
+    now.settings.legal = { privacy: 'privacy', terms: 'terms' };
+    show();
+    expect(chosen().map((x) => x.selectedOptions[0]!.text)).toEqual(['Privacy', 'Terms of sale']);
+    write(chosen()[0]!, '');
+    await save(2, saved);
+    expect(saved()[1]).toEqual({ legal: { privacy: null } });
+    now.settings.legal = { terms: 'terms' };
+    show();
+    write(chosen()[1]!, '');
+    await save(3, saved);
+    expect(saved()[2]).toEqual({ legal: null });
+  });
+});
+
 it('the fade between pages can be switched on and off', async () => {
   const { saved, now, show } = open();
   const box = () => screen.getByRole('checkbox', { name: /^Fade from one page to the next/ }) as HTMLInputElement;

@@ -542,7 +542,8 @@ export const NEW: NewThing[] = [
       await newPage(on, 'checklist', 'Check list', '<kz-slot name="product" of="checklist"></kz-slot><p>As a PDF.</p>');
     },
     read: async (on) => {
-      const shown = await main(on, '/checklist'), product = await on.cmd('products.get', { id: 'checklist' });
+      // What buyers can read about the seller is no part of the product, and older releases do not say it.
+      const shown = await main(on, '/checklist'), { buyerInfo: _, ...product } = await on.cmd('products.get', { id: 'checklist' });
       expect(shown).toMatch(/€9<\/span> <s>€19<\/s>.*As a PDF\./s);
       expect(product).toMatchObject({ price: 1900, launch: { price: 900, places: 50, left: 50 }, onSale: false });
       return [shown, product, (await on.cmd('orders.list', { product: 'checklist' })).total];
@@ -596,5 +597,20 @@ export const NEW: NewThing[] = [
       expect(back).toMatchObject({ status: 'refunded', refund: { status: 'refunded', amount: 2900 } });
       return [paid, back];
     },
+  },
+  {
+    since: '1.0.9', what: 'the two pages that buyers find at the checkout',
+    make: async (on) => {
+      await newPage(on, 'data-protection', 'Data protection', '<p>What we keep.</p>');
+      await newPage(on, 'terms-of-sale', 'Terms of sale', '<p>What we promise.</p>');
+      await on.cmd('site.update', { patch: { legal: { privacy: 'data-protection', terms: 'terms-of-sale' } } });
+    },
+    read: async (on) => {
+      const { legal } = (await on.cmd('site.get')).settings, links = [...(await page(on, '/_kz/shop/checkout?product=none', 404)).matchAll(/<a href="([^"]*)" target="_blank" rel="noopener">([^<]*)</g)].map((m) => [m[1], m[2]]);
+      expect(legal).toEqual({ privacy: 'data-protection', terms: 'terms-of-sale' });
+      expect(links).toEqual([['/data-protection', 'Data protection'], ['/terms-of-sale', 'Terms of sale']]);
+      return [legal, links];
+    },
+    older: async (on) => { expect(await drafted(on, '/terms-of-sale')).toContain('What we promise.'); },
   },
 ];

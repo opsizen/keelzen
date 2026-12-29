@@ -1,7 +1,7 @@
 // The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
 // seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; a visitor buys and downloads it; and the
 // seller finds the order, sends its link again, adds a buyer by hand and refunds. No command line, and no screen that has to be moved sideways. The website is dark and has a wide logo,
-// and the checkout and the page of the order look like it.
+// and the checkout and the page of the order look like it. Both name whom to ask, and lead to the pages with privacy and terms.
 // It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -28,6 +28,9 @@ const DESIGN = {
   fonts: { heading: { family: 'playfair-display', weight: 600 }, body: { family: 'lora', weight: 400 } },
 };
 const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="100"><path fill="#f5b841" d="M0 0h100v100H0zM140 30h860v40H140z"/></svg>';
+
+/** Whom buyers ask, and the pages that the seller chose for them. */
+const CONTACT = 'hello@example.com', LEGAL = [['privacy', 'Privacy and your data'], ['terms', 'Terms of sale and of refunds']];
 
 /** `step(name, fn)` runs and reports one step; `port` has to be free. */
 export async function walkSelling({ browser, step, out, port }) {
@@ -64,7 +67,8 @@ export async function walkSelling({ browser, step, out, port }) {
     };
     await api('tokens.update', { patch: DESIGN });
     await api('media.upload', { path: 'brand/wide.svg', data: Buffer.from(LOGO).toString('base64'), alt: 'Demo Books' });
-    await api('site.update', { patch: { logo: { src: '/media/brand/wide.svg', alt: 'Demo Books' } } });
+    for (const [id, title] of LEGAL) await api('pages.create', { id, slug: id, title });
+    await api('site.update', { patch: { logo: { src: '/media/brand/wide.svg', alt: 'Demo Books' }, business: { email: CONTACT }, legal: { privacy: LEGAL[0][0], terms: LEGAL[1][0] } } });
     await api('publish');
     const errors = [];
     const open = async (width, height) => {
@@ -109,6 +113,19 @@ export async function walkSelling({ browser, step, out, port }) {
         });
         check(found === wanted, `${shot} does not look like the website: ${found}, not ${wanted}`);
         check(Math.abs(logo.ratio / logo.own - 1) < 0.02 && logo.width <= logo.room, `${shot}: the logo lost its shape: ${JSON.stringify(logo)}`);
+      };
+      /** The contact and both links can be seen, and each link opens its page beside this one. */
+      const namesSeller = async (shot, on) => {
+        const contact = on.getByRole('link', { name: CONTACT, exact: true });
+        check(await contact.isVisible() && await contact.getAttribute('href') === `mailto:${CONTACT}`, `${shot} does not say whom to ask`);
+        for (const [id, title] of LEGAL) {
+          const link = on.getByRole('link', { name: title, exact: true });
+          check(await link.isVisible(), `${shot} has no link "${title}"`);
+          const [other] = await Promise.all([on.context().waitForEvent('page'), link.click()]);
+          await other.waitForLoadState();
+          check(new URL(other.url()).pathname === `/${id}` && (await other.title()).startsWith(title), `${shot}: "${title}" leads to ${other.url()}`);
+          await other.close();
+        }
       };
       const card = (title) => page.locator('section', { has: page.getByRole('heading', { name: title, exact: true }) }).last();
       const start = (what) => button('Start', page.locator('.shop-steps li', { hasText: what })).click();
@@ -189,10 +206,13 @@ export async function walkSelling({ browser, step, out, port }) {
         await box.getByRole('link', { name: 'Buy now' }).click();
         await visitor.getByLabel('Your email address').fill(buyer);
         await looksLike('checkout', visitor, look);
+        await namesSeller('checkout', visitor);
+        check(await visitor.getByLabel('Your email address').inputValue() === buyer, 'a look at the terms took away what was typed');
         await visitor.getByRole('button', { name: /PayPal/ }).click();
         await visitor.getByRole('button', { name: 'Pay', exact: true }).click();
         await visitor.getByText('Paid. Thank you!').waitFor();
         await looksLike('bought', visitor, look);
+        await namesSeller('bought', visitor);
         const [download] = await Promise.all([visitor.waitForEvent('download'), visitor.locator(`a[href*="${id}.pdf"]`).first().click()]);
         check(sha(fs.readFileSync(await download.path())) === sha(file), 'the download is another file');
         await visitor.context().close();

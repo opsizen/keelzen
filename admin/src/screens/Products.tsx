@@ -10,7 +10,7 @@ import { useLive } from '../lib/live';
 import { Said } from '../lib/refused';
 import { go, goSaved, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
-import { amountIn, firstCurrency, typedAmount, type Missing, type Mode, type PayPal, type Product, type ProductMore, type Version } from '../lib/shop';
+import { amountIn, firstCurrency, typedAmount, type BuyerInfo, type Missing, type Mode, type PayPal, type Product, type ProductMore, type Version } from '../lib/shop';
 import { useI18n, useT } from '../i18n';
 import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Card, CopyBtn, ErrorBox, Field, Icon, Loading, PageHead, Refused, Saver, Switch, useAction, useConfirm, useLoad } from '../ui/kit';
@@ -146,6 +146,7 @@ function One({ id, mode }: { id: string; mode: Mode | null }) {
           </div>
         </Card>
         <OnPage product={p} ask={() => setAsked({ of: 'page' })} />
+        <ForBuyers info={p.buyerInfo} />
         {paypal && <PayPalCard paypal={paypal} nameOf={(x) => (x === id ? loc(p.name, site.locale) : x)} onChange={() => setAsked({ of: 'paypal' })} reload={load.reload} />}
         {s.can('products.delete') && <div><button type="button" className="link" onClick={() => void del()}><Icon name="trash" size={15} />{t('shop.delete')}</button></div>}
       </div>
@@ -257,6 +258,27 @@ function OnPage({ product: p, ask }: { product: ProductMore; ask: () => void }) 
         {!p.pages.length && !waits.length && <p className="sub">{t('shop.pageNone')}</p>}
         <Allowed cmd="sections.create"><div><Btn icon="plus" onClick={ask}>{t('shop.putOn')}</Btn></div></Allowed>
         <div className="stack shop-line"><span className="hint">{t('shop.line')}</span><code>{p.slot}</code><div><CopyBtn text={p.slot} label={t('shop.copyLine')} /></div></div>
+      </div>
+    </Card>
+  );
+}
+
+/** Whom buyers can ask and what they can read, as it is published now, with the way to where each is set. Advice: nothing here stops a sale. */
+function ForBuyers({ info }: { info: BuyerInfo }) {
+  const t = useT();
+  const site = useSite();
+  const { business: b, legal } = site.info!.settings as { business?: { email?: string; phone?: string }; legal?: { privacy?: string; terms?: string } };
+  const contact = { to: siteHref(site.slug, 'business'), where: t('nav.business') }, pages = { to: siteHref(site.slug, 'settings', 'pages'), where: t('common.pair', { label: t('nav.settings'), value: t('settings.group.pages') }) };
+  const rows = [
+    { name: t('shop.buyers.contact'), now: info.contact, set: !!(b?.email || b?.phone), ...contact },
+    { name: t('settings.privacyPage'), now: info.privacy?.title, set: !!legal?.privacy, ...pages },
+    { name: t('settings.termsPage'), now: info.terms?.title, set: !!legal?.terms, ...pages },
+  ];
+  return (
+    <Card title={t('shop.buyers')}>
+      <div className="stack">
+        <p className="hint">{t('shop.buyers.hint')}</p>
+        <dl className="shop-buyers">{rows.map((x) => <div key={x.name}><dt>{x.name}</dt><dd className={x.now ? 'wrap-any' : 'sub'}>{x.now ?? t(x.set ? 'shop.buyers.waits' : 'shop.buyers.none')}</dd><dd><a className="link" href={x.to} aria-label={t('common.pair', { label: x.name, value: x.where })}>{x.where}</a></dd></div>)}</dl>
       </div>
     </Card>
   );

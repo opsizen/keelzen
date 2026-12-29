@@ -6,7 +6,7 @@ import { SCOPES, hasScope, normHost, type Scope } from '../core/instance.js';
 import { mainDomain } from '../core/domain.js';
 import { mappedDomains, noteRemoved, strangeMain, withoutRemoved } from '../core/origin.js';
 import { sayCall } from '../core/calls.js';
-import { SettingsSchema, localeStr, type Settings } from '../core/schema.js';
+import { SettingsSchema, localeStr, type Page, type Settings } from '../core/schema.js';
 import { allNames, namesAt, rightName, unknownName } from '../core/names.js';
 import { PRESETS } from '../core/tokens.js';
 import { fail } from '../core/errors.js';
@@ -16,6 +16,7 @@ import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { counted, languageRemarks, twins, type NewLanguages } from '../core/languages.js';
 import { mediaItem } from '../core/media.js';
 import { products } from '../core/shop.js';
+import { LEGAL } from '../core/shop-seller.js';
 import { logoElement } from '../core/scripts.js';
 import { isPlainObject, stableJson } from '../core/util.js';
 import { VERSION, type Platform } from '../core/platform.js';
@@ -151,12 +152,27 @@ function checkLogo(site: Site, cur: Settings, next: Settings): void {
   if (!picture?.width || !picture.height) fail('logo_needs_picture', `The logo <${element}> needs a picture of the media library with a known size: people without JavaScript see it, and its shape keeps the room in the header.`, 'Upload it with media.upload and send logo.src with its /media/… path, or take the element out with "element": null.', 'patch.logo.src');
 }
 
+/** The page that a setting names, by its id or its translation group. */
+function chosenPage(site: Site, id: string, field: string): Page {
+  const pages = site.pages();
+  return pages.find((p) => p.id === id) ?? pages.find((p) => p.group === id) ?? fail('page_not_found', `No page "${id}".`, 'List pages with pages.list, or create one for it first with pages.create.', field);
+}
 /** The page that is to stand at wrong addresses, as it is stored: its translation group, so that every language shows its own. */
 function notFoundGroup(site: Site, id: string): string {
-  const pages = site.pages(), field = 'patch.notFoundPage';
-  const page = pages.find((p) => p.id === id) ?? pages.find((p) => p.group === id) ?? fail('page_not_found', `No page "${id}".`, 'List pages with pages.list, or create one for it first with pages.create.', field);
+  const field = 'patch.notFoundPage', page = chosenPage(site, id, field);
   if (!page.slug && !page.parent) fail('page_is_home', `"${id}" is a home page, and it would have no address any more.`, 'Create a page for it with pages.create, for example with the slug "not-found".', field);
   return page.group;
+}
+/** The pages for buyers in the same way. One that stands at wrong addresses has no address to which a link could lead, whichever of the two settings came first. */
+function withLegalGroups(site: Site, cur: Settings, next: Settings): Settings {
+  const legal = { ...next.legal };
+  for (const k of LEGAL) {
+    const id = legal[k], chosen = id !== undefined && id !== cur.legal?.[k], field = chosen ? `patch.legal.${k}` : 'patch.notFoundPage';
+    if (id === undefined || (!chosen && next.notFoundPage === cur.notFoundPage)) continue;
+    if (chosen) legal[k] = chosenPage(site, id, field).group;
+    if (legal[k] === next.notFoundPage) fail('page_has_no_address', `"${id}" cannot stand at wrong addresses (notFoundPage) and be a page for buyers (legal.${k}): a page there has no address of its own, so no link can lead to it.`, 'Take another page for one of the two, or create one with pages.create.', field);
+  }
+  return next.legal ? { ...next, legal } : next;
 }
 
 /** Languages that go although something is written in them: whoever changes the list says what becomes of it. */
@@ -202,7 +218,7 @@ function checkNames(patch: Record<string, unknown>, saved: Settings): void {
 
 define({
   name: 'site.update', title: 'Update site settings', scope: 'content', write: true, atomic: true,
-  description: `JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Scope "content" changes only ${CONTENT_SETTINGS}; every other setting needs "design". Locales: send the full list; defaultLocale must be in it. When the main language goes and the new one has no page yet, everything written in the old one is in the new one from then on: so a site that began in the wrong language is put right. Any other language that goes while something is written in it is refused (language_in_use, with the number and names) until formerLocales says what becomes of it: {"nb":"hide"} keeps it stored, unseen until the language is back; {"nb":"en"} makes all of it "en", also of a language that went earlier. Links go on leading to the same pages when another language is the main one. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), logo ({src, alt}; element: "my-logo" puts a custom element of the site's scripts in its place, with the picture inside for people without JavaScript), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, trailingSlash (true: every address on the site ends with "/", as those of a former website did; commands go on without it), seo.image (share picture of every page without its own), seo.verification ({google, bing, pinterest, yandex, facebook}: the code, or the whole <meta> tag, with which each of them knows whose website it is), header.search ("/blog": a search field in the header that leads to this page; site.guide {"topic":"search"}), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), notFound (title, text and button of the 404 page) or notFoundPage ("not-found": the sections of this page of the site stand there instead, in each language that it has; it has no address of its own then), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ. Links are web addresses or /media/… paths; javascript: and other schemes are refused (invalid_link). ifVersion: the version you read (site.get); refused (settings_changed, with who and when in data) when somebody saved the settings since.`,
+  description: `JSON merge patch on settings: objects merge, arrays replace, null deletes a key. Scope "content" changes only ${CONTENT_SETTINGS}; every other setting needs "design". Locales: send the full list; defaultLocale must be in it. When the main language goes and the new one has no page yet, everything written in the old one is in the new one from then on: so a site that began in the wrong language is put right. Any other language that goes while something is written in it is refused (language_in_use, with the number and names) until formerLocales says what becomes of it: {"nb":"hide"} keeps it stored, unseen until the language is back; {"nb":"en"} makes all of it "en", also of a language that went earlier. Links go on leading to the same pages when another language is the main one. Draft only until publish. Useful keys: icon ("/media/icon.png" or .svg → favicon, touch icon, manifest), logo ({src, alt}; element: "my-logo" puts a custom element of the site's scripts in its place, with the picture inside for people without JavaScript), primaryDomain ("example.com" → canonical URLs, sitemap, export) and redirectToPrimary, trailingSlash (true: every address on the site ends with "/", as those of a former website did; commands go on without it), seo.image (share picture of every page without its own), seo.verification ({google, bing, pinterest, yandex, facebook}: the code, or the whole <meta> tag, with which each of them knows whose website it is), header.search ("/blog": a search field in the header that leads to this page; site.guide {"topic":"search"}), header.cta / header.ctaOnMobile, footer.note (closing line instead of "All rights reserved"; {year} = current year, "" = no line), notFound (title, text and button of the 404 page) or notFoundPage ("not-found": the sections of this page of the site stand there instead, in each language that it has; it has no address of its own then), legal ({"privacy":"privacy","terms":"terms"}: the pages of this site with its privacy policy and its terms, by id; buyers find a link to them at the checkout and on the page of their order, in their language, once they are published; null takes one out; ask the owner for them and never invent terms; site.guide {"topic":"sell"}), dock, business.sameAs (profile addresses, shown in the footer), business.hours rows ({days,opens,closes} or {days,closed:true}) and business.hoursUnlisted ("unknown" = days without a row are left out instead of shown Closed). notifications is not changed here but with notifications.set (admin). A new business.email shows on the site after the next publish; who gets the leads changes with it only when an admin token sends it, and the answer warns when they differ. Links are web addresses or /media/… paths; javascript: and other schemes are refused (invalid_link). ifVersion: the version you read (site.get); refused (settings_changed, with who and when in data) when somebody saved the settings since.`,
   input: o({
     patch: z.record(z.string(), z.unknown()), ifVersion: z.string().max(40).optional(),
     formerLocales: z.record(localeStr, z.union([z.literal('hide'), localeStr])).optional().describe('What becomes of what is written in languages that are not in locales (any more): "hide", or a language of the site'),
@@ -220,7 +236,7 @@ define({
     }
     // Whoever decides about the main address goes by what site.get says of it.
     const cur = 'primaryDomain' in input.patch || 'redirectToPrimary' in input.patch ? withoutRemoved(ctx.platform, slug, saved) : saved;
-    const next = patchedSettings(cur, input.patch);
+    let next = patchedSettings(cur, input.patch);
     const admin = hasScope(ctx.actor.scopes, 'admin');
     if (stableJson(next.notifications) !== stableJson(cur.notifications)) {
       if (!admin) fail('forbidden', 'Changing the notification settings needs scope "admin": they decide at once who gets the leads.', 'Leave notifications out of the patch, and ask an admin to call notifications.set.', 'patch.notifications');
@@ -230,6 +246,7 @@ define({
     if ((beyond || input.formerLocales) && !hasScope(ctx.actor.scopes, 'design')) fail('forbidden', `Changing ${beyond ?? 'the languages'} needs scope "design"; scope "content" changes only ${CONTENT_SETTINGS}.`, widerScope(ctx.actor, 'design'), beyond ? `patch.${beyond}` : 'formerLocales');
     if (stableJson(next.logo) !== stableJson(cur.logo)) checkLogo(ctx.site, cur, next);
     if (next.notFoundPage && next.notFoundPage !== cur.notFoundPage) next.notFoundPage = notFoundGroup(ctx.site, next.notFoundPage);
+    next = withLegalGroups(ctx.site, cur, next);
     const known = ctx.batch?.patches?.some((x) => stableJson(x) === stableJson(input.patch)), languages: Remark[] = [];
     changeSettings(ctx.site, ctx.actor, next, { former: input.formerLocales, back: known, look: (change, was) => { if (!known) checkLost(was, change); languages.push(...languageRemarks(was, change)); } });
     const sent = isPlainObject(input.patch.business) && 'email' in input.patch.business;

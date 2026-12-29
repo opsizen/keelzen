@@ -11,8 +11,10 @@ export const isTest = (mode: Mode | null | undefined): mode is 'practice' | 'san
 /** Amounts are in the smallest unit: 4900 is 49.00 USD. `renewalFixed`: renewalPrice was set for itself; else it is the price, and follows it. */
 export interface Product { id: string; name: Localized; currency: string; price: number; renewalPrice: number; renewalFixed: boolean; launch: { price: number; places: number; taken: number; left: number } | null; updateMonths: number; onSale: boolean; now: { price: number } }
 export type Missing = 'paypal' | 'version' | 'email' | 'sale' | 'page' | 'practice' | 'sandbox' | 'domain';
+/** What buyers can read about the seller, as it is published now; null for what they find nowhere. */
+export interface BuyerInfo { contact: string | null; privacy: { title: string; path: string } | null; terms: { title: string; path: string } | null }
 /** `noEmail`: why buyers would not get their email; `only_verified`: Cloudflare may write only to addresses that are confirmed in the account. */
-export interface ProductMore extends Product { slot: string; pages: string[]; inDraft: string[]; missing: Missing[]; noEmail: 'off' | 'log' | 'webhook' | 'setup' | 'only_verified' | null }
+export interface ProductMore extends Product { slot: string; pages: string[]; inDraft: string[]; missing: Missing[]; noEmail: 'off' | 'log' | 'webhook' | 'setup' | 'only_verified' | null; buyerInfo: BuyerInfo }
 
 export interface Version {
   version: string; status: 'draft' | 'released' | 'withdrawn'; releasedAt: string | null; notes: Localized; files: { file: string; size: number; sha256: string }[];

@@ -255,8 +255,8 @@ describe('first run on Node', () => {
     const blocks = (shell: string) => [...third.matchAll(/^```(\w+)\n([\s\S]*?)^```$/gm)].filter((m) => m[1] === shell).map((m) => m[2]!);
     const sh = blocks('sh'), powershell = blocks('powershell');
     expect(powershell).toEqual(sh.map((x) => x.replace(/^export (\w+)=(.*)$/gm, '$env:$1 = "$2"').replaceAll(' -- ', ' "--" ')));
-    expect([...sh.join('').matchAll(/^npm run (?:keelzen -- cmd )?(\S+)/gm)].map((m) => m[1])).toEqual(['products.set', 'product:upload', 'products.versions.release', 'products.set', 'sections.create', 'publish', 'orders.list',
-      'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add']);
+    expect([...sh.join('').matchAll(/^npm run (?:keelzen -- cmd )?(\S+)/gm)].map((m) => m[1])).toEqual(['products.set', 'product:upload', 'products.versions.release', 'products.set', 'sections.create', 'publish',
+      'pages.create', 'pages.create', 'site.update', 'publish', 'orders.list', 'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add']);
     /** Types these blocks into one terminal of this computer, as they are but for the addresses, the key and the id. Ends at the first command that fails. */
     const copied = async (lines: string[], more: NodeJS.ProcessEnv = {}) => {
       const text = lines.join('').replaceAll('http://127.0.0.1:4010', paypal.url).replaceAll('http://localhost:8080', base).replaceAll('kz_...', token!);
@@ -275,6 +275,11 @@ describe('first run on Node', () => {
     const page = async (url: string, form?: Record<string, string>) => (await fetch(url, form && { method: 'POST', body: new URLSearchParams(form) })).text();
     const link = /href="(\/_kz\/shop\/checkout[^"]*)"[^>]*>Buy now</.exec(await page(base))![1]!.replaceAll('&amp;', '&'), checkout = await page(base + link);
     expect(checkout).toContain('Pay with PayPal');
+    // What the guide says that stands below the button and at the foot.
+    const legal = [...checkout.matchAll(/<a href="(\/[^"]*)" target="_blank" rel="noopener">([^<]*)</g)].map((m) => [m[1], m[2]]);
+    expect(legal).toEqual([['/privacy', 'Privacy'], ['/terms', 'Terms of sale']]);
+    for (const [, title] of legal) expect(steps).toContain(`**${title}**`);
+    expect(checkout).toContain('<a href="mailto:hello@example.com">hello@example.com</a>');
     const hidden = Object.fromEntries([...checkout.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
     const payment = await page(`${base}/_kz/shop/checkout`, { ...hidden, email: 'buyer@example.com' });
     const buttons = [...steps.matchAll(/^\| ((?:Pay|Cancel)[^|]*) \|/gm)].map((m) => m[1]!);

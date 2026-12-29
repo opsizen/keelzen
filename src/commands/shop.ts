@@ -15,6 +15,7 @@ import {
   type Mode, type NoMail, type OrderRow, type Product,
 } from '../core/shop.js';
 import { isOpen } from '../core/shop-link.js';
+import { contactOf, legalPage, type Legal } from '../core/shop-seller.js';
 import { holderOf } from '../core/shop-mail.js';
 import { productPages } from '../core/used-on.js';
 import { urlTableOf } from '../render/page.js';
@@ -46,6 +47,12 @@ function mailTodo({ platform: { shop }, site }: RunCtx): Todo[] {
   return wrong ? [['email', `${mode === 'live' ? 'Set up email: nobody can buy until then.' : 'Set up email before you go live.'} ${wrong.message} ${wrong.fix}`]] : [];
 }
 
+/** What buyers can read about the seller now, null for what they find nowhere. Advice and no condition: it is not in `todo`, and a sale goes on without it. */
+function buyerInfo(ctx: RunCtx) {
+  const live = loadPublished(ctx.site), page = (which: Legal) => (live && legalPage(live, urlTableOf(live), which, live.settings.defaultLocale)) ?? null;
+  return { contact: (live && contactOf(live.settings)?.text) ?? null, privacy: page('privacy'), terms: page('terms') };
+}
+
 /** What is missing before visitors can buy it. */
 function todoOf(ctx: RunCtx, p: Product): { todo: string[]; missing: Todo[0][]; noEmail: NoMail | null } {
   const { shop } = ctx.platform, mode = shop.mode(ctx.site), live = loadPublished(ctx.site);
@@ -73,12 +80,12 @@ define({
 
 define({
   name: 'products.get', title: 'Read a product', scope: 'read',
-  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it. missing: the same as names (paypal, version, email, sale, page, practice, sandbox, domain). noEmail: why buyers would not get the email with their download (off, log, webhook, setup, or only_verified: Cloudflare may write only to addresses that are verified in the account), else null; with live PayPal nobody can buy until that is repaired. renewalFixed: renewalPrice was set and stays when the price changes; false: it is the price, and follows it. inDraft: the pages that show it after the next publish.',
+  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it. missing: the same as names (paypal, version, email, sale, page, practice, sandbox, domain). noEmail: why buyers would not get the email with their download (off, log, webhook, setup, or only_verified: Cloudflare may write only to addresses that are verified in the account), else null; with live PayPal nobody can buy until that is repaired. renewalFixed: renewalPrice was set and stays when the price changes; false: it is the price, and follows it. inDraft: the pages that show it after the next publish. buyerInfo: what buyers can read at the checkout, on the page of an order and in their emails as it is published now: contact (business.email, else business.phone), and the pages privacy and terms ({title, path}) of site.update {"patch":{"legal":{"privacy":"…","terms":"…"}}}; null for what is missing. It is advice for the owner and no part of todo.',
   input: o({ id: idStr }),
   example: { id: 'theme' },
   run(ctx, input) {
     const p = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
-    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], inDraft: productPages(ctx.site.loadDraft({ brief: true }), ctx.site.addresses(), p.id), ...todoOf(ctx, p) };
+    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], inDraft: productPages(ctx.site.loadDraft({ brief: true }), ctx.site.addresses(), p.id), ...todoOf(ctx, p), buyerInfo: buyerInfo(ctx) };
   },
 });
 

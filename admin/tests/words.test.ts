@@ -88,6 +88,9 @@ describe('what the check found', () => {
     expect(said('settings.locales', { locale: 'vi', from: 'en' })).toContain('Under “Settings” you can say which language it is');
     expect(said('pages', { locale: 'vi' })).toMatch(/^Your website has no start page/);
   });
+  it('names which of the two pages for buyers is missing', () => {
+    expect(['privacy', 'terms'].map((k) => notesOf([issue('legal_page', `settings.legal.${k}`)], around, en)[0]!.text.split(' is a draft')[0])).toEqual(['The privacy page', 'The page with your terms']);
+  });
   it('writes an address with its letters', () => {
     const said = (x: Issue) => notesOf([x], around, en)[0]!.text, to = '/caf%C3%A9?x=1#top';
     for (const x of [issue('broken_link', 'page:a', { to }), issue('broken_link', 'settings.dock', { to }), issue('link_gone', 'page:a', { to }), issue('broken_link', 'menu:main:de', { at: { kind: 'menu', id: 'main' }, to, label: 'X' })]) expect(said(x)).toContain('/café?x=1#top');
@@ -99,10 +102,10 @@ describe('what the check found', () => {
       to(issue('duplicate_path', 'page:a', { at: { kind: 'page', id: 'a', title: 'About' }, path: '/a' })),
       to(issue('image_missing', 'entry:n', { at: { kind: 'entry', id: 'n', title: 'News', type: 'article' }, file: '/media/a.jpg' })),
       to(issue('image_missing', 'entry:c', { at: { kind: 'entry', id: 'c', title: 'Cut & dry', type: 'price' }, file: '/media/a.jpg' })),
-      to(issue('icon_missing', 'settings.icon')), to(issue('domain_not_mapped', 'settings.primaryDomain', { to: 'example.org' })), to(issue('no_home', 'pages', { locale: 'vi', from: 'en' })), to(issue('no_home', 'settings.locales', { locale: 'vi', from: 'en' })),
+      to(issue('icon_missing', 'settings.icon')), to(issue('legal_page', 'settings.legal.terms')), to(issue('domain_not_mapped', 'settings.primaryDomain', { to: 'example.org' })), to(issue('no_home', 'pages', { locale: 'vi', from: 'en' })), to(issue('no_home', 'settings.locales', { locale: 'vi', from: 'en' })),
     ]).toEqual([
       { name: 'Menu: At the top', to: '#/s/demo/menus/main/de' }, { name: 'About', to: '#/s/demo/pages/a' }, { name: 'News', to: '#/s/demo/blog/edit/n' }, { name: 'Cut & dry', to: '#/s/demo/items/price?find=Cut%20%26%20dry' },
-      { name: 'Settings', to: '#/s/demo/settings/name' }, { name: 'Settings', to: '#/s/demo/settings/address' }, { name: 'Pages', to: '#/s/demo/pages' }, { name: 'Settings', to: '#/s/demo/settings/languages' },
+      { name: 'Settings', to: '#/s/demo/settings/name' }, { name: 'Settings', to: '#/s/demo/settings/pages' }, { name: 'Settings', to: '#/s/demo/settings/address' }, { name: 'Pages', to: '#/s/demo/pages' }, { name: 'Settings', to: '#/s/demo/settings/languages' },
     ]);
   });
 });

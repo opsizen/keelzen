@@ -20,7 +20,7 @@ import { notesHtml } from '../render/product.js';
 import type { Helpers } from './oauth.js';
 import { pageLocale, unpublishedPage } from './platform-page.js';
 import { rangeOf } from './range.js';
-import { shopPage } from './shop-page.js';
+import { legalLinks, shopPage } from './shop-page.js';
 
 const CHECKOUT = '/_kz/shop/checkout';
 const MAX_FORM = 8 * 1024, MAX_EVENT = 256 * 1024;
@@ -54,8 +54,8 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
     return { site, live, lang: wish && live.settings.locales.includes(wish) ? wish : pageLocale(c), ticket };
   };
   const checkoutUrl = ({ lang, ticket }: Here, product: string) => `${CHECKOUT}?${new URLSearchParams({ product, lang, ...(ticket ? { test: ticket } : {}) })}`;
-  const show = (c: Context, { live, lang }: Here, status: number, o: { title: string; body: string; test?: boolean; payHost?: string }) =>
-    c.html(shopPage(o.title, `${o.test ? `<p class="note">${escHtml(t(lang, 'shop.test'))}</p>` : ''}<h1>${escHtml(o.title)}</h1>\n${o.body}`, lang, live), status as 200, headers(o.payHost));
+  const show = (c: Context, { live, lang }: Here, status: number, o: { title: string; body: string; test?: boolean; payHost?: string; hasLegal?: boolean }) =>
+    c.html(shopPage(o.title, `${o.test ? `<p class="note">${escHtml(t(lang, 'shop.test'))}</p>` : ''}<h1>${escHtml(o.title)}</h1>\n${o.body}`, lang, live, o), status as 200, headers(o.payHost));
   const closed = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.closed'), body: `<p>${escHtml(t(at.lang, 'shop.closed.text'))}</p>` });
 
   /** The product of the checkout with its price of now, where this visitor may buy it. */
@@ -68,7 +68,7 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
     const { site, live, lang, ticket } = at, say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), price = (amount: number) => priceText(amount, p.currency, lang);
     const hidden = { product: p.id, price: `${p.now} ${p.currency}`, lang, ...(ticket ? { test: ticket } : {}) };
     return show(c, at, status, {
-      title: pick(p.name, lang, live.settings), test: isTest(shop.mode(site)), payHost: shop.payHost(site),
+      title: pick(p.name, lang, live.settings), test: isTest(shop.mode(site)), payHost: shop.payHost(site), hasLegal: true,
       body: `<p class="price">${escHtml(price(p.now))}</p>
 ${p.launch ? `<p>${say('shop.launch', { price: price(p.price) })}</p>` : ''}${o.error ? `<p class="err" role="alert">${escHtml(o.error)}</p>` : ''}
 <form method="post" action="${CHECKOUT}">
@@ -76,7 +76,7 @@ ${Object.entries(hidden).map(([name, value]) => `<input type="hidden" name="${na
 <label>${say('shop.email')}<small>${say('shop.email_hint')}</small><input name="email" type="email" required maxlength="254" autocomplete="email" value="${escAttr(o.email ?? '')}"></label>
 <button type="submit">${say('shop.pay')}</button>
 </form>
-<p><small>${say('shop.pay_hint')}</small></p>`,
+${legalLinks(live, lang)}<p><small>${say('shop.pay_hint')}</small></p>`,
     });
   };
 

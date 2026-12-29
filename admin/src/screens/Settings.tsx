@@ -51,12 +51,12 @@ const FORM = 'settings';
 
 /** Texts hold every language, so that choosing another one keeps what was typed. `note` null: the standard line. `main` '': nobody chose the main address. */
 function formOf({ settings: st }: SiteInfo) {
-  const logo = (st.logo ?? {}) as { src?: string; alt?: string; element?: string };
+  const logo = (st.logo ?? {}) as { src?: string; alt?: string; element?: string }, legal = (st.legal ?? {}) as { privacy?: string; terms?: string };
   return {
     name: st.name, tagline: (st.tagline ?? '') as Localized, logo: logo.src ?? '', logoAlt: logo.alt ?? '', logoElement: logo.element ?? '', icon: String(st.icon ?? ''),
     locales: st.locales, defaultLocale: st.defaultLocale, timezone: st.timezone, currency: st.currency ?? '',
     note: (st.footer as { note?: Localized } | undefined)?.note ?? null, profiles: ((st.business as { sameAs?: string[] } | undefined)?.sameAs ?? []).join('\n'),
-    notFound: textsOf('notFound', st.notFound), gone: textsOf('gone', st.gone), notFoundPage: (st.notFoundPage as string | undefined) ?? '', pageTransitions: !!st.pageTransitions,
+    notFound: textsOf('notFound', st.notFound), gone: textsOf('gone', st.gone), notFoundPage: (st.notFoundPage as string | undefined) ?? '', privacy: legal.privacy ?? '', terms: legal.terms ?? '', pageTransitions: !!st.pageTransitions,
     main: st.primaryDomain ?? '', redirect: !!st.redirectToPrimary, slash: !!st.trailingSlash, top: linkOf(st.header, st.locales), bar: linkOf(st.dock, st.locales),
     search: (st.header as { search?: string } | undefined)?.search ?? '',
   };
@@ -77,7 +77,7 @@ function patchOf(x: Form, info: SiteInfo) {
     // An element of a script that draws the logo needs the picture, so it goes with it.
     logo: x.logo ? { src: x.logo, alt: x.logoAlt.trim() || null, element: x.logoElement || null } : { src: null, alt: null, element: null },
     locales: x.locales, defaultLocale: x.defaultLocale, timezone: x.timezone.trim(), currency: x.currency || null,
-    footer: { note: x.note }, business: { sameAs: profiles.length ? profiles : null }, notFound: sentTexts(x.notFound), gone: sentTexts(x.gone), notFoundPage: x.notFoundPage || null, pageTransitions: x.pageTransitions || null,
+    footer: { note: x.note }, business: { sameAs: profiles.length ? profiles : null }, notFound: sentTexts(x.notFound), gone: sentTexts(x.gone), notFoundPage: x.notFoundPage || null, legal: x.privacy || x.terms ? { privacy: x.privacy || null, terms: x.terms || null } : null, pageTransitions: x.pageTransitions || null,
     header: { ...button(x.top, st.header), search: x.search || null }, dock: button(x.bar, st.dock), trailingSlash: x.slash || null,
     // Others lead to the main address only when it was chosen.
     primaryDomain: x.main || x.redirect ? mainOf(x, info) || null : null, redirectToPrimary: x.redirect || null,
@@ -105,7 +105,7 @@ export default function Settings() {
   // A light logo is made for a dark header, and would not be seen on the paper of this screen.
   const ground = useLoad(async () => { const html = s.can('preview.render') ? await pageHtml(site.call, '/') : undefined; return html ? logoGround(stillPage(html, site.slug)) : undefined; }, [site.slug, info.version]);
   const { data: pages, reload: readPages } = useLoad(() => site.call<{ pages: PageSummary[] }>('pages.list').then((r) => r.pages, () => []), [site.slug]);
-  // Of the two that one chooses here each reader gets the translation: the page with the results of the search, and the one for wrong addresses, which no home page can be.
+  // Of those that one chooses here each reader gets the translation: the page with the results of the search, the one for wrong addresses, which no home page can be, and the two for buyers.
   const found = onePerPage((pages ?? []).filter((x) => x.search && x.path), st.defaultLocale), lost = onePerPage((pages ?? []).filter((x) => x.slug || x.parent), st.defaultLocale);
   const hasBar = !!(st.dock as { enabled?: boolean } | undefined)?.enabled;
   const { form: f, base, set, dirty: typed, save: store, drop } = useSettingsForm(formOf, patchOf);
@@ -265,6 +265,21 @@ export default function Settings() {
                     </Field>{!f.notFoundPage && textFields('notFound')}</div>
                   </FieldGroup>
                   <FieldGroup label={inHere(t('settings.gone'))} hint={t('settings.goneHint')} error={err('gone')}><div className="stack">{textFields('gone')}</div></FieldGroup>
+                  <FieldGroup label={t('settings.legal')} hint={t('settings.legalHint')} error={err('legal')}>
+                    <div className="grid g2">{([['privacy', 'settings.privacyPage'], ['terms', 'settings.termsPage']] as const).map(([k, label]) => {
+                      // The page at wrong addresses has no address to which a link could lead.
+                      const offered = lost.filter((x) => x.group !== f.notFoundPage);
+                      return (
+                        <Field key={k} label={t(label)}>
+                          <select className="inp" value={f[k]} onChange={(e) => set({ [k]: e.target.value })}>
+                            <option value="">{t('settings.legalNone')}</option>
+                            {offered.map((x) => <option key={x.id} value={x.group}>{x.title}</option>)}
+                            {f[k] && !offered.some((x) => x.group === f[k]) && <option value={f[k]}>{(pages ?? []).find((x) => x.group === f[k])?.title ?? f[k]}</option>}
+                          </select>
+                        </Field>
+                      );
+                    })}</div>
+                  </FieldGroup>
                   <label className="check"><input type="checkbox" checked={f.pageTransitions} onChange={(e) => set({ pageTransitions: e.target.checked })} /><span>{t('settings.pageTransitions')}<span className="hint block">{t('settings.pageTransitionsHint')}</span></span></label>
                 </fieldset>
               </Part>

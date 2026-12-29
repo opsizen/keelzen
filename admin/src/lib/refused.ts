@@ -48,7 +48,7 @@ export const REFUSED: Record<string, Say> = {
   entry_in_use: ({ title, total, users }, t) => users && t('refused.inUse', { title, names: titles(t, users, total) }),
   type_in_use: ({ name }, t) => name && t('refused.typeInUse', { name: partName(t, name) }), font_in_use: 'refused.fontInUse',
   // Addresses and links.
-  address_taken: taken, slug_taken: taken, address_reserved: 'refused.server', invalid_slug: 'refused.slug',
+  address_taken: taken, slug_taken: taken, address_reserved: 'refused.server', invalid_slug: 'refused.slug', page_has_no_address: 'refused.pageNoAddress',
   bad_path: (_, t, e) => (e.field === 'slug' ? t('refused.slug') : t('refused.path')), redirect_loop: 'refused.loop', invalid_link: 'refused.link', invalid_image: 'refused.picture',
   address_language: ({ path, starts }, t) => starts && t(`${path}/`.startsWith(starts) ? 'refused.otherLanguage' : 'refused.ownLanguage', { starts }),
   site_exists: 'refused.site', site_limit: 'refused.siteLimit', invalid_domain: 'refused.domain', domain_taken: ({ site }, t) => site && t('refused.domainTaken', { site }),

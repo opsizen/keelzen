@@ -21,6 +21,7 @@ import { hiddenRoutes, isNotFoundPage, localePrefix, moveCall, normPath, readabl
 import { KZ_TAGS, textOf } from './expand.js';
 import { renderNotFound, renderRoute, urlTableOf } from './page.js';
 import { shareProblem } from './share.js';
+import { LEGAL, legalPage } from '../core/shop-seller.js';
 import { iconMediaPath } from '../core/site-icon.js';
 import { logoElement } from '../core/scripts.js';
 import { noHome } from '../core/languages.js';
@@ -295,6 +296,8 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   if (s.notFoundPage && !lost.length) warnings.push({ code: 'not_found_page', message: `The page for wrong addresses, "${s.notFoundPage}" (settings.notFoundPage), is not there, not published or a home page: visitors see the texts of settings.notFound.`, fix: 'Publish it (pages.update {"status":"published"}), choose another one with site.update {"patch":{"notFoundPage":"…"}}, or take it out with null.', where: 'settings.notFoundPage' });
   // Every language shows its own, so where that is a draft its visitors see the short text.
   else for (const p of d.pages) if (isNotFoundPage(s, p) && p.status !== 'published' && isOn(p.locale)) warnings.push({ code: 'not_found_page', message: `The page for wrong addresses, "${p.id}", is not published in "${p.locale}": visitors see the texts of settings.notFound there.`, fix: `Publish it: pages.update {"id":"${p.id}","status":"published"}.`, where: `page:${p.id}` });
+  // A buyer without a translation gets the page of the main language, so without that one some find no link.
+  for (const k of LEGAL) if (s.legal?.[k] && !legalPage(d, table, k, s.defaultLocale)) warnings.push({ code: 'legal_page', message: `The page "${s.legal[k]}" (settings.legal.${k}) is not there or not published in the main language, "${s.defaultLocale}": buyers find no link to it at the checkout.`, fix: `Publish it (pages.update {"status":"published"}), choose another one with site.update {"patch":{"legal":{"${k}":"…"}}}, or take it out with null.`, where: `settings.legal.${k}` });
   const todo: (Pick<Route, 'kind' | 'id' | 'locale'> & { route?: Route; n: number })[] = [...table.routes().map((route) => ({ ...route, route, n: 1 })), ...lost.map((p) => ({ kind: 'page' as const, id: p.id, locale: p.locale, n: 1 }))];
   const searches: { to: string; where: string; section?: string }[] = [], results = new Set<string>();
   let styles = true; // the first page has all that somebody can write into the styles, so the others are read without them

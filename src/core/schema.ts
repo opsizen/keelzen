@@ -203,6 +203,7 @@ export const SettingsSchema = z.looseObject({
   notFound: NotFoundSchema.optional().describe('Texts of the 404 page, for all locales or each its own. A text that is left out or empty is the standard one in the language of the page.'),
   gone: z.looseObject({ title: localized.optional(), text: localized.optional() }).optional().describe('The same where something was removed for good (a redirect with code 410); the button there is that of notFound. Above a notFoundPage they stand in one line.'),
   notFoundPage: idStr.optional().describe('Page translation group whose sections stand at every address that is not there, in place of the texts of notFound, each translation in its language. No visitor gets to such a page by an address of its own: it is in no sitemap and no search. Default: none.'),
+  legal: z.looseObject({ privacy: idStr.optional(), terms: idStr.optional() }).optional().describe('Two pages of the site, each as its translation group, that buyers find at the checkout and on every page of an order: the privacy page and the one with the terms. Each buyer gets the translation, else the page of the main language; one that is not published has no link. The owner decides on both and on what they say. Default: none.'),
   dock: z.looseObject({
     enabled: z.boolean().default(false),
     call: z.boolean().default(true),

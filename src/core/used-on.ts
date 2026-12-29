@@ -198,8 +198,8 @@ export function relinked(was: Since, is: SiteData): SiteData {
   };
 }
 
-/** The settings that are the name of something, with its kind; `usual`: what a site shows there without anybody having chosen it. */
-const NAMES: Record<string, { kind: string; usual?: string }> = { 'header.menu': { kind: 'menu', usual: 'main' }, 'footer.menu': { kind: 'menu', usual: 'footer' }, 'logo.element': { kind: 'element' }, notFoundPage: { kind: 'page' } };
+/** The settings that are the name of something, with its kind; `usual`: what a site shows there without anybody having chosen it. A page is named by its translation group, so each translation counts. */
+const NAMES: Record<string, { kind: string; usual?: string }> = { 'header.menu': { kind: 'menu', usual: 'main' }, 'footer.menu': { kind: 'menu', usual: 'footer' }, 'logo.element': { kind: 'element' }, notFoundPage: { kind: 'page' }, 'legal.privacy': { kind: 'page' }, 'legal.terms': { kind: 'page' } };
 
 const isHidden = (html: string) => { const [root] = childEls(parse(html)); return !!root && getAttr(root, 'hidden') !== undefined; };
 
@@ -273,6 +273,6 @@ export function otherwise(was: SiteData, is: SiteData): UsedBy[] {
   for (const [id, items] of is.menus) look?.([{ entity: 'menu', id }], linksOf(items));
   // A whole folder that leads to another one leads to the page of that one too.
   for (const r of is.redirects) if (!r.auto && r.to) look?.([{ entity: 'redirect', id: r.from }], namesIn(r.to.replace(/\/\*$/, '') || '/'));
-  for (const [id, text] of textsOf(is.settings)) { const of = NAMES[id]; look?.([{ entity: 'settings', id }], !of ? namesIn(text) : text === of.usual ? [] : [`${of.kind}:${text}`]); }
+  for (const [id, text] of textsOf(is.settings)) { const of = NAMES[id]; look?.([{ entity: 'settings', id }], !of ? namesIn(text) : text === of.usual ? [] : of.kind === 'page' ? was.pages.filter((p) => p.group === text).map((p) => `page:${p.id}`) : [`${of.kind}:${text}`]); }
   return [...out.values()];
 }

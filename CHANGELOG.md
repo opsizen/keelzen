@@ -3,6 +3,13 @@
 ## Unreleased
 
 - Your buyers see that they are still with you when they pay: the checkout and every page of an order have your logo, your colours and your typeface, also when your design is dark. They come from **Design** and **Settings** as you published them, and the upgrade needs no other step: [docs/sell.md](docs/sell.md#the-look-of-these-pages).
+- Your buyers see whom to ask, and find your privacy page and your terms: the checkout and every page of an order have your email address or phone number and a link to both pages, in the language of the buyer, and the emails name the contact too. You choose the pages under **Settings**, **Pages**, and **Products** shows what buyers can read now. Without them you go on selling as before: [docs/sell.md](docs/sell.md#what-buyers-can-read-about-you).
+- An answer to an email about an order goes to the address that you have published, the same that stands in it. Before, it went to one that you had changed and not published yet.
+- A product with the name of your website has it once in the subject of its emails and in the title of its checkout, “Your download: Opsizen”, and no longer “Your download: Opsizen | Opsizen”.
+
+For agents and developers:
+
+- `site.update` takes `legal`, `{"privacy":"<page id>","terms":"<page id>"}`, `validate` warns with `legal_page` when such a page is not published, and `products.get` has `buyerInfo` with `null` for what is missing.
 
 ## 1.0.8 — 2026-12-29
 

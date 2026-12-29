@@ -29,7 +29,7 @@ export const CHECKED: Record<string, Say> = {
   translation_missing: 'check.translation', translation_draft: 'check.translationDraft',
   sample_text: ({ at, empty, text }, t) => t(empty ? 'check.empty' : at?.section ? 'check.sample' : at ? 'check.samplePage' : 'check.sampleAround', { text: text ?? '' }),
   broken_link: ({ at, to = '', label = '' }, t, where) => (at?.kind === 'menu' ? t('check.menuLink', { label, to: shownAddress(to) }) : where.startsWith('settings.') ? t('check.partLink', { what: t(areaKey(partOf(where.slice(9)))), to: shownAddress(to) }) : t('check.link', { to: shownAddress(to) })),
-  not_found_page: 'check.notFoundPage',
+  not_found_page: 'check.notFoundPage', legal_page: (_, t, where) => t(where.endsWith('.terms') ? 'check.termsPage' : 'check.privacyPage'),
   search_no_results: ({ to = '' }, t, where) => (where.startsWith('settings.') ? t('check.search', { to: shownAddress(to) }) : t('check.built')),
   image_missing: ({ file = '' }, t) => t('check.picture', { file: nameOf(file) }), video_missing: 'check.video', video_heavy: ({ mb = 0 }, t) => t('check.heavy', { mb }),
   h1_count: 'check.heading', share_image_ignored: 'check.shareImage', font_missing: 'check.font', low_contrast: 'check.contrast', invalid_hours: ({ time = '' }, t) => t('check.hours', { time }),
@@ -64,7 +64,7 @@ export function placeOf({ where, data }: Pick<Issue, 'where' | 'data'>, { slug, 
   }
   const [kind = '', part = ''] = where.split(/[:.]/);
   if (kind === 'tokens' || kind === 'component' || part === 'css') return go(t('nav.design'), 'design');
-  if (kind === 'settings') return part === 'business' || part === 'announcement' ? go(t('nav.business'), 'business') : part === 'seo' ? go(t('nav.seo'), 'seo') : go(t('nav.settings'), 'settings', part === 'icon' || part === 'logo' ? 'name' : part === 'header' || part === 'dock' ? 'buttons' : part === 'notFoundPage' ? 'pages' : part === 'locales' ? 'languages' : part === 'primaryDomain' ? 'address' : undefined);
+  if (kind === 'settings') return part === 'business' || part === 'announcement' ? go(t('nav.business'), 'business') : part === 'seo' ? go(t('nav.seo'), 'seo') : go(t('nav.settings'), 'settings', part === 'icon' || part === 'logo' ? 'name' : part === 'header' || part === 'dock' ? 'buttons' : part === 'notFoundPage' || part === 'legal' ? 'pages' : part === 'locales' ? 'languages' : part === 'primaryDomain' ? 'address' : undefined);
   if (kind === 'redirect') return go(t('nav.redirects'), 'redirects');
   return kind === 'pages' || kind === 'page' || kind === 'section' ? go(t('nav.pages'), 'pages') : undefined;
 }
