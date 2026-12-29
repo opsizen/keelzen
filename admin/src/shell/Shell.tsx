@@ -23,8 +23,8 @@ const Account = onDemand(() => import('../screens/Account'));
 
 function useNav() {
   const s = useSession();
-  const types = useContext(SiteCtx)?.types;
-  return useMemo(() => navGroups(s.can, types), [s, types]);
+  const site = useContext(SiteCtx), types = site?.types, sells = !!site?.info?.products;
+  return useMemo(() => navGroups(s.can, types, sells), [s, types, sells]);
 }
 
 function SiteMark({ size = 36 }: { size?: number }) {
@@ -52,19 +52,20 @@ function SiteSwitch({ className = 'switch' }: { className?: string }) {
   );
 }
 
-const MenuLink = ({ to, icon, on, n = 0, children }: { to: string; icon: string; on: boolean; n?: number; children: ReactNode }) => {
+/** `said`: what the number says to somebody who hears it. */
+const MenuLink = ({ to, icon, on, n = 0, said = 'shell.newN', children }: { to: string; icon: string; on: boolean; n?: number; said?: string; children: ReactNode }) => {
   const t = useT();
-  return <a className={'m-i' + (on ? ' on' : '')} href={to} aria-current={on ? 'page' : undefined}><Icon name={icon} /><span className="grow">{children}</span>{n > 0 && <span className="count" aria-label={t('shell.newN', { n })}>{n}</span>}</a>;
+  return <a className={'m-i' + (on ? ' on' : '')} href={to} aria-current={on ? 'page' : undefined}><Icon name={icon} /><span className="grow">{children}</span>{n > 0 && <span className="count" aria-label={t(said, { n })}>{n}</span>}</a>;
 };
 
 /** `only`: these groups; "business" stands for Hours & contact alone, which an owner looks for beside the content on a phone. */
 function MenuList({ only }: { only?: string[] }) {
   const t = useT();
   const { slug, types } = useSite();
-  const { newRequests } = useLive();
+  const { newRequests, ordersToLook } = useLive();
   const groups = useNav();
   const at = navAt(groups, useRoute().parts.slice(2), types);
-  const entry = (n: NavItem) => <MenuLink key={n.id + (n.arg ?? '')} to={siteHref(slug, n.id, n.arg)} icon={n.icon} on={at?.item === n} n={n.count === 'requests' ? newRequests : 0}>{n.name ?? t(n.label!)}</MenuLink>;
+  const entry = (n: NavItem) => <MenuLink key={n.id + (n.arg ?? '')} to={siteHref(slug, n.id, n.arg)} icon={n.icon} on={at?.item === n} n={n.count === 'requests' ? newRequests : n.count === 'orders' ? ordersToLook : 0} said={n.count === 'orders' ? 'order.lookN' : undefined}>{n.name ?? t(n.label!)}</MenuLink>;
   const alone = only?.includes('business') && groups.flatMap((g) => g.items).find((x) => x.id === 'business');
   return <>{alone && <div className="m-g">{entry(alone)}</div>}{groups.filter((g) => !only || only.includes(g.id)).map((g) => (
     <div key={g.id} className="m-g" role="group" aria-label={g.id === 'daily' ? undefined : t('group.' + g.id)}>
@@ -163,14 +164,14 @@ export function Shell({ children }: { children: ReactNode }) {
           <a className="btn view" href={liveUrl(site.info, live.viewed)} target="_blank" rel="noopener" aria-label={t('shell.view')}><Icon name="ext" size={17} /><span>{t('shell.view')}</span></a>
           <div className="no-phone"><StateControl /></div>
         </>}
-        sheets={{ content: <MenuList only={['business', 'content']} />, more: <MenuList only={['website', 'manage']} /> }}
+        sheets={{ content: <MenuList only={['business', 'content']} />, more: <MenuList only={['shop', 'website', 'manage']} /> }}
         dock={({ sheet, open }) => <>
           {!live.strip && <StateControl at="foot" />}
           <nav className="tabs-b" aria-label={t('nav.label')}>
             <Tab icon="home" label={t('nav.home')} on={!sheet && !parts.length} to={siteHref(site.slug)} />
             {s.can('leads.list') && <Tab icon="inbox" label={t('nav.requests')} on={!sheet && parts[0] === 'leads'} to={siteHref(site.slug, 'leads')} n={live.newRequests} />}
             {groups.some((g) => g.id === 'content') && <Tab icon="edit" label={t('group.content')} on={sheet === 'content' || (!sheet && (at?.group.id === 'content' || parts[0] === 'business'))} onClick={() => open('content')} />}
-            <Tab icon="menu" label={t('nav.menu')} on={sheet === 'more' || (!sheet && (at?.group.id === 'website' || at?.group.id === 'manage'))} onClick={() => open('more')} />
+            <Tab icon="menu" label={t('nav.menu')} on={sheet === 'more' || (!sheet && ['shop', 'website', 'manage'].includes(at?.group.id ?? ''))} onClick={() => open('more')} />
           </nav>
         </>}
       >
@@ -182,7 +183,7 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 /** Screens that show the content of one language, when the site has several. An article is written in one, and says so itself. */
-const BY_LANG = new Set(['pages', 'blog', 'items', 'menus', 'seo', 'business', 'settings']);
+const BY_LANG = new Set(['pages', 'blog', 'items', 'menus', 'seo', 'business', 'settings', 'products']);
 function ContentLang({ parts: [screen = '', open] }: { parts: string[] }) {
   const { t, lang } = useI18n();
   const site = useSite();

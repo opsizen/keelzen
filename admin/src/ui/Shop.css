@@ -1,0 +1,5 @@
+/* What the screens of selling share. The mark of a test is the loudest thing on its screen. */
+.test-mark{display:flex;align-items:center;gap:14px;margin-bottom:20px;padding:14px 18px;border:2px dashed var(--on-signal);border-radius:var(--r-l);background:var(--signal);color:var(--on-signal);overflow-wrap:anywhere}.test-mark b{font-size:16px}
+.stack>.test-mark{margin-bottom:0}
+.order-t{gap:5px}
+progress{width:100%;height:10px;border:0;border-radius:99px;overflow:hidden;background:var(--line);accent-color:var(--ok)}progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--ok)}progress::-moz-progress-bar{background:var(--ok)}

@@ -15,8 +15,8 @@ export interface SiteSettings {
   primaryDomain?: string;
   [k: string]: unknown;
 }
-/** `everyName`: the website opens also at names that are not among its `domains`, because the server has no other one or takes it for them. */
-export interface SiteInfo { slug: string; settings: SiteSettings; version?: string; domains: string[]; everyName?: boolean; published: number | null; cssBytes?: number }
+/** `products`: how many it sells. `everyName`: the website opens also at names that are not among its `domains`, because the server has no other one or takes it for them. */
+export interface SiteInfo { slug: string; settings: SiteSettings; version?: string; domains: string[]; everyName?: boolean; published: number | null; cssBytes?: number; products?: number }
 
 export interface Session {
   me: Me;

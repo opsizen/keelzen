@@ -1,0 +1,226 @@
+// The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
+// seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; a visitor buys and downloads it; and the
+// seller finds the order, sends its link again, adds a buyer by hand and refunds. No command line, and no screen that has to be moved sideways.
+// It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { startPractice } from '../../scripts/paypal-practice.mjs';
+import { findChrome } from '../../scripts/smoke.mjs';
+import { tempFolder } from '../../tests/temp.mjs';
+
+const root = path.resolve(import.meta.dirname, '..', '..');
+const builtCli = path.join(root, 'dist', 'entry', 'cli.js');
+const cli = fs.existsSync(builtCli) ? [builtCli] : [path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/entry/cli.ts'];
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/** `step(name, fn)` runs and reports one step; `port` has to be free. */
+export async function walkSelling({ browser, step, out, port }) {
+  const paypal = await startPractice(), { dir: data, remove } = tempFolder('keelzen-e2e-shop'), base = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, KEELZEN_DATA: data, PORT: String(port), KEELZEN_IMAGES: 'none', KEELZEN_PAYPAL_URL: paypal.url };
+  for (const k of Object.keys(env)) if (k.startsWith('CLOUDFLARE_')) delete env[k];
+  const init = spawnSync(process.execPath, [...cli, 'init', '--site', 'demo', '--name', 'Demo Books', '--locales', 'en'], { cwd: root, env, encoding: 'utf8' });
+  if (init.status !== 0) throw new Error('init failed: ' + init.stderr);
+  const token = JSON.parse(init.stdout.slice(init.stdout.indexOf('{'))).adminToken;
+  const server = spawn(process.execPath, [...cli, 'serve', '--port', String(port), '--host', '127.0.0.1'], { cwd: root, env, stdio: 'ignore' }), ended = new Promise((r) => { server.once('exit', r); });
+  const kill = () => server.kill();
+  process.prependListener('exit', kill);
+  const contexts = [];
+  try {
+    for (let i = 0; i < 200; i++) {
+      try { if ((await fetch(base + '/healthz')).ok) break; } catch { /* not yet */ }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const api = async (name, input = {}) => {
+      const r = await (await fetch(`${base}/api/cmd/${name}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-keelzen-site': 'demo' }, body: JSON.stringify(input) })).json();
+      if (!r.ok) throw new Error(`${name}: ${JSON.stringify(r.error)}`);
+      return r.data;
+    };
+    await api('publish');
+    const errors = [];
+    const open = async (width, height) => {
+      const ctx = await browser.newContext({ viewport: { width, height }, acceptDownloads: true }), page = await ctx.newPage();
+      contexts.push(ctx);
+      page.setDefaultTimeout(15_000);
+      // One part of the file is stopped on purpose, and neither the website nor the practice PayPal has an icon.
+      page.on('console', (m) => { if (m.type() === 'error' && !/ERR_FAILED|ERR_CONNECTION/.test(m.text()) && !m.location().url.endsWith('/favicon.ico')) errors.push(`${page.url()}: ${m.text()}`); });
+      page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+      return page;
+    };
+    for (const [width, height, name] of [[390, 844, 'Repair guide'], [1440, 900, 'Pattern book']]) {
+      const phone = width === 390, id = name.toLowerCase().replace(' ', '-'), buyer = `jo.${id}@example.com`, page = await open(width, height), at = `selling at ${width} px:`;
+      const button = (label, within = page) => within.getByRole('button', { name: label, exact: true }), dialog = page.locator('dialog[open]').last(), toast = (re) => page.locator('.toast', { hasText: re }).first().waitFor();
+      /** Nothing stands out at the side, and a picture for whoever looks through them. */
+      const fits = async (shot, on = page) => {
+        const wide = await on.evaluate(() => {
+          const el = document.scrollingElement, box = document.querySelector('dialog[open]') ?? document.querySelector('main') ?? el;
+          return [el, box].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => `${x.localName} ${x.scrollWidth} > ${x.clientWidth}`);
+        });
+        check(!wide.length, `${shot} has to be moved sideways: ${wide.join(', ')}`);
+        await on.screenshot({ path: path.join(out, `40-shop-${shot}-${width}.png`), fullPage: true });
+      };
+      /** The entries of the menu; on a phone they are behind the last button of the bar. */
+      const menu = async () => {
+        if (!phone) return page.locator('nav.m');
+        await button('More', page.locator('nav.tabs-b')).click();
+        return dialog;
+      };
+      const card = (title) => page.locator('section', { has: page.getByRole('heading', { name: title, exact: true }) }).last();
+      const start = (what) => button('Start', page.locator('.shop-steps li', { hasText: what })).click();
+      const closed = () => page.locator('dialog[open]').waitFor({ state: 'detached' });
+
+      await step(`${at} the way to sell is in the settings until there is a product, then the menu has a group for it`, async () => {
+        await page.goto(base + '/admin/');
+        await page.getByPlaceholder('kz_…').fill(token);
+        await button('Sign in').click();
+        await page.waitForURL(/#\/s\/demo$/);
+        if (phone) {
+          const entries = await menu();
+          await entries.getByRole('link', { name: 'Settings', exact: true }).waitFor();
+          check(await entries.getByRole('link', { name: /^(Orders|Products)$/ }).count() === 0, 'the menu shows selling before anything is sold');
+          await entries.getByRole('link', { name: 'Settings', exact: true }).click();
+          await page.getByRole('link', { name: 'Sell a download' }).click();
+          await fits('start');
+        } else {
+          await (await menu()).getByRole('link', { name: 'Products', exact: true }).click();
+          await button('New product').click();
+        }
+        await page.getByLabel(/^Name/).last().fill(name);
+        await page.getByLabel(/^Price in/).last().fill('49');
+        await button('Create').click();
+        await page.waitForURL(new RegExp(`products/${id}$`));
+        await page.locator('.test-mark').waitFor();
+        await fits('steps');
+      });
+
+      const file = randomBytes(9 * 1024 * 1024);
+      await step(`${at} the file goes up in parts, also when the connection breaks, and the version is released with its notes`, async () => {
+        await start('Release a version with a file');
+        let parts = 0;
+        await page.route('**/api/cmd/products.versions.upload', (r) => (++parts === 3 ? r.abort('connectionfailed') : r.continue()));
+        await dialog.locator('input[type=file]').setInputFiles({ name: `${id}.pdf`, mimeType: 'application/pdf', buffer: file });
+        await dialog.locator('progress').waitFor();
+        await dialog.getByLabel(/^What is new/).fill('- Twelve new chapters\n- Better pictures');
+        await dialog.locator('progress').waitFor({ state: 'detached' });
+        await dialog.getByText(`${id}.pdf`).waitFor();
+        check(parts > 4, `only ${parts} requests: the part that broke was not sent again`);
+        await fits('version');
+        await button('Save', dialog).click();
+        await closed();
+        await start('Release a version with a file');
+        await dialog.getByText('There is nobody yet who would get an email about it.').waitFor();
+        await button('Release', dialog).click();
+        await toast(/Version 1\.0 is released/);
+      });
+
+      await step(`${at} a launch price with places counts without a publish, and the product goes on sale and on a page`, async () => {
+        const prices = card('Name and prices');
+        await prices.getByRole('switch').click();
+        await prices.getByLabel(/^Launch price in/).fill('29');
+        await prices.getByLabel(/^Places at this price/).fill('5');
+        await button('Save').click();
+        await toast(/Saved, and live already/);
+        await fits('prices');
+        await start('Put it on sale');
+        await toast(/It is on sale now/);
+        await start('Put the button on a page');
+        await fits('page');
+        await button('Add', dialog).click();
+        await toast(/Added to the page/);
+        await page.locator('dialog.panel[open]').getByRole('button', { name: /^Publish \d+ changes?$/ }).click();
+        await page.locator('dialog.panel[open]').getByRole('button', { name: /^Publish \d+ changes?$/ }).waitFor({ state: 'detached' });
+        if (await dialog.count()) await button('Close', dialog.locator('header').first()).click();
+        await closed();
+        check((await api('publish.pending')).added.length === 0, 'the page with the button was not published');
+      });
+
+      await step(`${at} a visitor buys it and gets the same file`, async () => {
+        const visitor = await open(width, height);
+        await visitor.goto(base);
+        const box = visitor.locator('section', { has: visitor.getByRole('heading', { name, exact: true }) }).last();
+        check((await box.innerText()).includes('29'), 'the page does not have the launch price');
+        await box.getByRole('link', { name: 'Buy now' }).click();
+        await visitor.getByLabel('Your email address').fill(buyer);
+        await visitor.getByRole('button', { name: /PayPal/ }).click();
+        await visitor.getByRole('button', { name: 'Pay', exact: true }).click();
+        await visitor.getByText('Paid. Thank you!').waitFor();
+        await fits('bought', visitor);
+        const [download] = await Promise.all([visitor.waitForEvent('download'), visitor.locator(`a[href*="${id}.pdf"]`).first().click()]);
+        check(sha(fs.readFileSync(await download.path())) === sha(file), 'the download is another file');
+        await visitor.context().close();
+      });
+
+      await step(`${at} the order is there with its download, and its link goes out again`, async () => {
+        await page.goto(`${base}/admin/#/s/demo`);
+        await page.getByRole('heading', { name: 'Orders', exact: true }).waitFor();
+        await page.locator('main').getByText(buyer).waitFor();
+        await (await menu()).getByRole('link', { name: /^Orders/ }).click(); // with the number of those to look at: a buyer added by hand gets no email without a mail service
+        await page.locator('.inbox-r a', { hasText: buyer }).waitFor();
+        await fits('orders');
+        await page.getByRole('searchbox').fill(buyer);
+        await page.locator('.inbox-r a', { hasText: buyer }).click();
+        const order = page.locator('article.order');
+        await order.getByText('$29.00').waitFor();
+        await order.getByText(/^1 time, last/).waitFor();
+        await order.getByText('This is a test. No real money moves.').waitFor();
+        await button('Send the link again', order).click();
+        await toast(/The email with the link is out/);
+        await fits('order');
+      });
+
+      await step(`${at} a buyer is added by hand`, async () => {
+        await page.goto(`${base}/admin/#/s/demo/orders`);
+        await button('Add a buyer').click();
+        const product = dialog.getByLabel(/^Product/);
+        if (await product.count()) await product.selectOption({ label: name });
+        await dialog.getByLabel(/^Email of the buyer/).fill(`bank.${id}@example.com`);
+        await dialog.getByLabel(/^Paid amount in/).fill('39.50');
+        await fits('add');
+        await button('Add and send the link', dialog).click();
+        const order = page.locator('article.order');
+        await order.getByText(`bank.${id}@example.com`).first().waitFor();
+        await order.getByText('$39.50').waitFor();
+        await order.getByText('Added by hand, not paid with PayPal').waitFor();
+      });
+
+      await step(`${at} the refund asks with the amount, and the money goes back at PayPal`, async () => {
+        const { orders: [{ id: bought }] } = await api('orders.list', { q: buyer });
+        await page.goto(`${base}/admin/#/s/demo/orders/${bought}`);
+        const order = page.locator('article.order');
+        await order.getByText(buyer).first().waitFor();
+        await button('Refund', order).click();
+        await dialog.getByText(`PayPal sends $29.00 back to ${buyer}.`).waitFor();
+        await fits('refund');
+        await button('Refund $29.00', dialog).click();
+        await closed();
+        await order.getByText('Ended with the refund').waitFor();
+        const theirs = [...paypal.orders.values()].find((o) => o.purchase_units[0].custom_id === bought);
+        check(theirs.purchase_units[0].payments.captures[0].status === 'REFUNDED', 'PayPal has not sent the money back');
+        await page.context().close();
+      });
+    }
+    await step('selling: no console errors or CSP violations', async () => { check(!errors.length, errors.slice(0, 5).join(' | ')); });
+  } catch (e) {
+    for (const p of contexts.flatMap((c) => c.pages())) await p.screenshot({ path: path.join(out, 'failed-shop.png') }).catch(() => undefined);
+    throw e;
+  } finally {
+    for (const c of contexts) await c.close().catch(() => undefined);
+    server.kill();
+    await ended; // Windows removes no file that a program has open
+    process.off('exit', kill);
+    await paypal.stop();
+    remove();
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { chromium } = await import('playwright-core'), out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'keelzen-admin-e2e'));
+  fs.mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch({ executablePath: findChrome(), headless: true }).catch(() => chromium.launch({ headless: true }));
+  const step = async (name, fn) => { const t0 = Date.now(); await fn().catch((e) => { console.log(`FAIL ${name}`); throw e; }); console.log(`ok   ${name} (${Date.now() - t0} ms)`); };
+  try { await walkSelling({ browser, step, out, port: Number(process.env.E2E_PORT ?? 8791) + 1 }); } catch (e) { console.log(String(e?.stack)); process.exitCode = 1; } finally { await browser.close(); }
+}

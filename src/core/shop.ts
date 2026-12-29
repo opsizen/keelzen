@@ -233,19 +233,19 @@ function judge(o: OrderRow, at: PayPalOrder): Verdict {
   }
 }
 
-/** Why PayPal sends no money back, in plain words, by its name for it: https://developer.paypal.com/checkout/refund-payment. Then nothing has changed, and the order stays paid. */
-const NO_REFUND: [RegExp, string, string][] = [
-  [/180|TIME_LIMIT/, 'PayPal sends money back only within 180 days of the payment, and this payment is older.', 'Agree on another way with the buyer, like a bank transfer. The order stays paid here.'],
-  [/INSUFFICIENT|BALANCE/, 'There is not enough money in your PayPal account for this refund.', 'Add money to the account, or wait for the next sales. Then call orders.refund again.'],
-  [/DISPUTE|CHARGEBACK|CASE/, 'The buyer has opened a case about this payment at PayPal, and it is decided there.', 'Answer it in the Resolution Center of your PayPal account.'],
-  [/PERMISSION|NOT_AUTHORIZED/, 'The app at PayPal may not send money back.', 'Allow it in the developer dashboard of PayPal, in the settings of the app, or make the refund in your PayPal account: Keelzen hears of it, or reads it with orders.check.'],
-  [/RESOURCE_NOT_FOUND|INVALID_RESOURCE_ID/, 'PayPal does not know this payment in the account that is connected.', 'Look whether paypal.set has the account that got the money.'],
+/** Why PayPal sends no money back, by its name for it: a word for programs (data.why), and plain ones. https://developer.paypal.com/checkout/refund-payment. Then nothing has changed, and the order stays paid. */
+const NO_REFUND: [RegExp, string, string, string][] = [
+  [/180|TIME_LIMIT/, 'late', 'PayPal sends money back only within 180 days of the payment, and this payment is older.', 'Agree on another way with the buyer, like a bank transfer. The order stays paid here.'],
+  [/INSUFFICIENT|BALANCE/, 'balance', 'There is not enough money in your PayPal account for this refund.', 'Add money to the account, or wait for the next sales. Then call orders.refund again.'],
+  [/DISPUTE|CHARGEBACK|CASE/, 'dispute', 'The buyer has opened a case about this payment at PayPal, and it is decided there.', 'Answer it in the Resolution Center of your PayPal account.'],
+  [/PERMISSION|NOT_AUTHORIZED/, 'permission', 'The app at PayPal may not send money back.', 'Allow it in the developer dashboard of PayPal, in the settings of the app, or make the refund in your PayPal account: Keelzen hears of it, or reads it with orders.check.'],
+  [/RESOURCE_NOT_FOUND|INVALID_RESOURCE_ID/, 'account', 'PayPal does not know this payment in the account that is connected.', 'Look whether paypal.set has the account that got the money.'],
 ];
 /** The answers with which PayPal says that it has not done it and will not do it. */
 const isNo = (status: number | undefined): boolean => status !== undefined && [400, 403, 404, 422].includes(status);
 function noRefund(issue: string, words: string): never {
-  const [, message, fix] = NO_REFUND.find(([known]) => known.test(issue)) ?? [undefined, `PayPal did not send the money back: ${words}`, 'Look at the payment in your PayPal account. A refund that you make there reaches Keelzen too, by itself or with orders.check.'];
-  return fail('refund_refused', `${message} No money was moved.`, fix, 'id');
+  const [, why, message, fix] = NO_REFUND.find(([known]) => known.test(issue)) ?? [undefined, 'other', `PayPal did not send the money back: ${words}`, 'Look at the payment in your PayPal account. A refund that you make there reaches Keelzen too, by itself or with orders.check.'];
+  return fail('refund_refused', `${message} No money was moved.`, fix, 'id', { why });
 }
 
 const MAIL_FIX = 'An admin sets up email that reaches buyers with notifications.set {provider: "resend" or, on Cloudflare Workers, "cloudflare"}, and tries it with notifications.test.';

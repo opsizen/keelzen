@@ -45,7 +45,8 @@ machine. To run the same yourself:
 
 - **Checks:** `npm install`, `npm test`, `npm run typecheck`, `npm run test:admin`.
 - **Admin in a browser:** `npm run build`, then `npm run e2e:admin -- <full path of a folder for the screenshots>`. It takes the Chromium
-  of Playwright; for another Chrome set `CHROME_PATH` to its program. After a change to a text editor or a dialog, run the steps of the
+  of Playwright; for another Chrome set `CHROME_PATH` to its program. The walk of selling alone, with a practice PayPal of its own:
+  `node admin/scripts/e2e-shop.mjs <folder>`. After a change to a text editor or a dialog, run the steps of the
   article editor in WebKit too, the engine of Safari: `npx playwright-core install webkit` once, then
   `npm run e2e:admin -- <full path of another folder> webkit`. The git host takes WebKit from the ready image of Playwright, in the version of
   the installed `playwright-core`: whoever raises that version raises it at the root and in `admin/`.

@@ -270,6 +270,15 @@ export function changesOf(pending: Pending, revisions: Revision[], liveAt: strin
 export interface Told { k: string; v: Record<string, string | number>; kind: Kind; what?: string }
 /** The line in words. */
 export const sayTold = (t: (k: string, v?: Record<string, any>) => string, x: Told): string => t(x.k, { ...x.v, ...(x.what ? { title: t(x.what) } : {}) });
+/** Selling is no part of the draft: it counts at once and leaves no revision, so what was done there comes from the journal. The sentence for each command. */
+export const DEEDS: Record<string, string> = {
+  'products.set': 'log.shop.product', 'products.delete': 'log.shop.productGone', 'paypal.set': 'log.shop.paypal', 'paypal.check': 'log.shop.paypalTest',
+  'products.versions.set': 'log.shop.version', 'products.versions.upload': 'log.shop.file', 'products.versions.fetch': 'log.shop.file', 'products.versions.release': 'log.shop.release',
+  'products.versions.withdraw': 'log.shop.withdraw', 'products.versions.delete': 'log.shop.versionGone',
+  'orders.add': 'log.shop.buyer', 'orders.resend': 'log.shop.link', 'orders.update': 'log.shop.order', 'orders.refund': 'log.shop.refund', 'orders.check': 'log.shop.orderAsk', 'orders.delete': 'log.shop.orderGone',
+};
+/** One of these, `k`: its sentence. */
+export interface Deed { who: Who; at: string; k: string }
 export interface Story { who?: Who; at?: string; changes: Change[]; told: Told[] }
 
 /** The word for what happened to it, in the keys pending.*, log.one.* and log.items.*. */

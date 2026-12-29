@@ -28,6 +28,8 @@ const Seo = onDemand(() => import('./screens/Seo'));
 const Lists = onDemand(() => import('./screens/Lists'));
 const Records = onDemand(() => import('./screens/Records'));
 const Requests = onDemand(() => import('./screens/Requests'));
+const Orders = onDemand(() => import('./screens/Orders'));
+const Products = onDemand(() => import('./screens/Products'));
 const Forms = onDemand(() => import('./screens/Forms'));
 const History = onDemand(() => import('./screens/History'));
 const People = onDemand(() => import('./screens/People'));
@@ -186,6 +188,8 @@ function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams 
     case 'seo': el = <Seo />; break;
     case 'items': { const type = site.types?.find((x) => x.id === a); el = !type ? <Lists /> : type.kind === 'article' ? <Blog type={type.id} /> : <Records key={type.id + site.locale} type={type} />; break; }
     case 'leads': el = <Requests id={a} />; break;
+    case 'orders': el = <Orders id={a} />; break;
+    case 'products': el = <Products id={a} />; break;
     case 'forms': el = <Forms />; break;
     case 'publish': case 'history': el = <History />; break;
     case 'people': el = <People site={site.slug} />; break;

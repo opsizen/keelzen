@@ -35,10 +35,10 @@ server there is `npm run keelzen -- cmd people.invite '{"name":"Ann Miller","ema
 
 | Role | May |
 |---|---|
-| **Content** | change texts, pictures, prices, opening hours and forms, and read the messages of visitors; somebody else publishes |
+| **Content** | change texts, pictures, prices in lists, opening hours and forms, and read the messages of visitors and [the orders](sell.md#orders); somebody else publishes |
 | **Design** | also change the design and the settings |
-| **Publish** | also publish. Right for the owner of a website |
-| **Admin** | everything on every website, also people, keys and domains |
+| **Publish** | also publish, and [sell](sell.md#in-the-admin): products and their prices, versions, refunds, buyers. Right for the owner of a website |
+| **Admin** | everything on every website, also people, keys, domains and the connection to PayPal |
 
 A person works on one website or on all; an admin always on all. Whoever works on all starts on the website of the address where they sign
 in, and the name at the top left opens the others; at an address that belongs to no website, the admin lists them.

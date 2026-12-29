@@ -616,7 +616,7 @@ describe('what an assistant reads about the tools', () => {
     // A new tool must be put in its list here by hand. Reads:
     expect(names((a) => a.readOnlyHint)).toEqual([
       'auth_apps_list', 'auth_tokens_list', 'auth_whoami', 'classes_list', 'components_get', 'components_list', 'deploy_cloudflare_get', 'deploy_cloudflare_preflight', 'entries_get', 'entries_list', 'fonts_list', 'forms_get', 'forms_list', 'history_list', 'icons_list', 'import_check', 'journal_list',
-      'leads_export', 'leads_get', 'leads_list', 'media_list', 'menus_list', 'notifications_get', 'orders_get', 'orders_list', 'pages_get', 'pages_list', 'paypal_get', 'people_list', 'preview_render', 'products_get', 'products_list', 'products_versions_list', 'publish_pending', 'redirects_list', 'revisions_get', 'revisions_list', 'scripts_get', 'scripts_list', 'sections_get',
+      'leads_export', 'leads_get', 'leads_list', 'media_list', 'menus_list', 'notifications_get', 'orders_export', 'orders_get', 'orders_list', 'pages_get', 'pages_list', 'paypal_get', 'people_list', 'preview_render', 'products_get', 'products_list', 'products_versions_list', 'publish_pending', 'redirects_list', 'revisions_get', 'revisions_list', 'scripts_get', 'scripts_list', 'sections_get',
       'sections_list', 'site_get', 'site_guide', 'site_list', 'theme_getCss', 'tokens_get', 'tokens_presets', 'types_list', 'validate',
     ]);
     // Writes that only add:

@@ -2,8 +2,10 @@
 import { z } from 'zod';
 import { define, o, type RunCtx, type SlowCtx } from './registry.js';
 import { sayCall } from '../core/calls.js';
+import { csvOf } from '../core/csv.js';
+import { CURRENCIES, amountValue, takesCurrency } from '../core/currency.js';
 import { fail } from '../core/errors.js';
-import { CURRENCIES, takesCurrency, type LiveMode } from '../core/paypal.js';
+import type { LiveMode } from '../core/paypal.js';
 import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.js';
 import { loadPublished } from '../core/publish.js';
 import { currencyOf, emailStr, idStr, localized, type Localized } from '../core/schema.js';
@@ -35,44 +37,49 @@ function productView(ctx: RunCtx, p: Product) {
   };
 }
 
+/** What is missing: a name for programs, and a sentence that says what to do. */
+type Todo = ['paypal' | 'version' | 'email' | 'sale' | 'page' | 'practice' | 'sandbox' | 'domain', string];
 /** Email that does not reach buyers: in live mode nobody can buy until that is repaired, and in the sandbox it is the next thing to do. */
-function mailTodo({ platform: { shop }, site }: RunCtx): string[] {
+function mailTodo({ platform: { shop }, site }: RunCtx): Todo[] {
   const mode = shop.mode(site), wrong = mode === 'live' || mode === 'sandbox' ? shop.mailObstacle(site) : undefined;
-  return wrong ? [`${mode === 'live' ? 'Set up email: nobody can buy until then.' : 'Set up email before you go live.'} ${wrong.message} ${wrong.fix}`] : [];
+  return wrong ? [['email', `${mode === 'live' ? 'Set up email: nobody can buy until then.' : 'Set up email before you go live.'} ${wrong.message} ${wrong.fix}`]] : [];
 }
 /** `warnings` of an answer, when there are any. */
 const mailWarned = ({ platform: { shop }, site }: RunCtx): { warnings?: string[] } => { const warnings = shop.mailWarnings(site); return warnings.length ? { warnings } : {}; };
 
 /** What is missing before visitors can buy it. */
-function todoOf(ctx: RunCtx, p: Product): string[] {
+function todoOf(ctx: RunCtx, p: Product): { todo: string[]; missing: Todo[0][] } {
   const { shop } = ctx.platform, mode = shop.mode(ctx.site), live = loadPublished(ctx.site);
-  return [
-    ...(mode ? [] : [`Connect PayPal. ${CONNECT}`]),
-    ...(hasReleased(ctx.site.db, p.id) ? [] : [`Add what buyers get: a version with its file (products.versions.upload, products.versions.fetch, or on a computer npm run product:upload), then ${sayCall('products.versions.release', { product: p.id, version: '1.0.0', notify: false })}.`]),
+  const all: Todo[] = [
+    ...(mode ? [] : [['paypal', `Connect PayPal. ${CONNECT}`] satisfies Todo]),
+    ...(hasReleased(ctx.site.db, p.id) ? [] : [['version', `Add what buyers get: a version with its file (products.versions.upload, products.versions.fetch, or on a computer npm run product:upload), then ${sayCall('products.versions.release', { product: p.id, version: '1.0.0', notify: false })}.`] satisfies Todo]),
     ...mailTodo(ctx),
-    ...(p.onSale ? [] : [`Put it on sale: ${sayCall('products.set', { id: p.id, onSale: true })}.`]),
-    ...(live && productPages(live, urlTableOf(live), p.id).length ? [] : [`Put ${slot(p.id)} in a section, then publish: no published page shows it yet.`]),
-    ...(mode === 'practice' ? ['Keelzen runs with the practice PayPal, so buying works only on this computer and moves no money. To sell, start it without KEELZEN_PAYPAL_URL and connect PayPal.'] : []),
-    ...(mode === 'sandbox' ? [`PayPal is in sandbox mode, so visitors of a domain get no button. Buy it once at the test address of paypal.get, then an admin goes live: ${sayCall('paypal.set', { mode: 'live', clientId: '…', secret: '…' })}.`] : []),
-    ...((mode === 'live' && !shop.webhookUrl(ctx.site)) || (mode === 'sandbox' && !shop.testOrigin(ctx.site, ctx.origin)) ? [`Connect the domain, to which PayPal leads the buyer back; until then the checkout opens only on your own computer: ${sayCall('site.domains.add', { domain: 'example.com' })}.`] : []),
+    ...(p.onSale ? [] : [['sale', `Put it on sale: ${sayCall('products.set', { id: p.id, onSale: true })}.`] satisfies Todo]),
+    ...(live && productPages(live, urlTableOf(live), p.id).length ? [] : [['page', `Put ${slot(p.id)} in a section, then publish: no published page shows it yet.`] satisfies Todo]),
+    ...(mode === 'practice' ? [['practice', 'Keelzen runs with the practice PayPal, so buying works only on this computer and moves no money. To sell, start it without KEELZEN_PAYPAL_URL and connect PayPal.'] satisfies Todo] : []),
+    ...(mode === 'sandbox' ? [['sandbox', `PayPal is in sandbox mode, so visitors of a domain get no button. Buy it once at the test address of paypal.get, then an admin goes live: ${sayCall('paypal.set', { mode: 'live', clientId: '…', secret: '…' })}.`] satisfies Todo] : []),
+    ...((mode === 'live' && !shop.webhookUrl(ctx.site)) || (mode === 'sandbox' && !shop.testOrigin(ctx.site, ctx.origin)) ? [['domain', `Connect the domain, to which PayPal leads the buyer back; until then the checkout opens only on your own computer: ${sayCall('site.domains.add', { domain: 'example.com' })}.`] satisfies Todo] : []),
   ];
+  // Before there is a PayPal no sentence asks for email, but whoever goes through the list wants to know that it comes.
+  const names = all.map(([name]) => name);
+  return { todo: all.map(([, text]) => text), missing: !mode && shop.mailObstacle(ctx.site) ? [...names, 'email'] : names };
 }
 
 define({
   name: 'products.list', title: 'List products', scope: 'read',
-  description: `Every product with its prices, how many places at the launch price are taken, and whether it is on sale. ${PRICES}`,
+  description: `Every product with its prices, how many places at the launch price are taken, and whether it is on sale. mode: which PayPal takes the payments: live, or sandbox and practice, where no real money moves; null while none is connected. ${PRICES}`,
   input: o({}),
-  run: (ctx) => ({ products: products(ctx.site).map((p) => productView(ctx, p)) }),
+  run: (ctx) => ({ products: products(ctx.site).map((p) => productView(ctx, p)), mode: ctx.platform.shop.mode(ctx.site) ?? null }),
 });
 
 define({
   name: 'products.get', title: 'Read a product', scope: 'read',
-  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it.',
+  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it. missing: the same as names (paypal, version, email, sale, page, practice, sandbox, domain). inDraft: the pages that show it after the next publish.',
   input: o({ id: idStr }),
   example: { id: 'theme' },
   run(ctx, input) {
     const p = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
-    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], todo: todoOf(ctx, p), ...mailWarned(ctx) };
+    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], inDraft: productPages(ctx.site.loadDraft({ brief: true }), ctx.site.addresses(), p.id), ...todoOf(ctx, p), ...mailWarned(ctx) };
   },
 });
 
@@ -102,7 +109,7 @@ define({
     if (noMail) return fail('email_required', `It cannot be put on sale with live PayPal: ${noMail.message}`, noMail.fix, 'onSale');
     if (input.onSale && !hasReleased(site.db, input.id)) return fail('version_required', 'It cannot be put on sale before buyers get something for it: no version is released.', `Make the product without onSale, add a file with products.versions.upload or products.versions.fetch, then ${sayCall('products.versions.release', { product: input.id, version: '1.0.0', notify: false })}.`, 'onSale');
     const p = putProduct(site, { id: input.id, name, currency, price, renewalPrice: input.renewalPrice === undefined ? was?.renewalPrice ?? null : input.renewalPrice, launch, updateMonths: input.updateMonths ?? was?.updateMonths ?? 12, onSale: input.onSale ?? was?.onSale ?? false });
-    return { ...productView(ctx, p), slot: slot(p.id), todo: todoOf(ctx, p), ...(p.onSale ? mailWarned(ctx) : {}) };
+    return { ...productView(ctx, p), slot: slot(p.id), ...todoOf(ctx, p), ...(p.onSale ? mailWarned(ctx) : {}) };
   },
 });
 
@@ -194,15 +201,23 @@ define({
 const orderId = z.string().regex(/^ord_[0-9a-f]{32}$/, 'The id of an order, like "ord_0123456789abcdef0123456789abcdef".');
 const MODES = ['practice', 'sandbox', 'live', 'manual'] as const;
 
+/**
+ * The orders that somebody has to look at: PayPal says something else than the order does, the link did not reach the buyer and Keelzen tries no more, or a renewal was paid for an order
+ * whose money had gone back.
+ */
+const LOOK = `(status='review' OR (status='paid' AND ((renews IS NOT NULL AND last_error IS NOT NULL)
+  OR id IN (SELECT order_id FROM shop_mails WHERE id IN (SELECT MAX(id) FROM shop_mails WHERE kind='buyer' GROUP BY order_id) AND sent_at IS NULL AND due_at IS NULL))))`;
+type LookRow = OrderRow & { look: number };
+
 /** `test`: no real money is behind it. */
-function orderView(ctx: RunCtx, row: OrderRow) {
+function orderView(ctx: RunCtx, row: LookRow) {
   const { paypalOrder, paypalCapture, ...x } = orderFromRow(row);
-  return { ...x, test: isTest(x.mode), total: totalOf(ctx, row), paypal: { order: paypalOrder, capture: paypalCapture } };
+  return { ...x, look: !!row.look, test: isTest(x.mode), total: totalOf(ctx, row), paypal: { order: paypalOrder, capture: paypalCapture } };
 }
 const totalOf = (ctx: RunCtx, o: Pick<OrderRow, 'amount' | 'currency'>): string => priceText(o.amount, o.currency, ctx.site.settings().defaultLocale);
 /** With its renewals, whether the buyer wants to hear of new versions, and how its emails went. They are there from the payment on. */
-const wholeOrder = (ctx: RunCtx, row: OrderRow) => {
-  const { mails } = ctx.platform, state = (kind: 'buyer' | 'seller') => mails.stateOf(ctx.site, row.id, kind);
+const wholeOrder = (ctx: RunCtx, { id }: OrderRow) => {
+  const row = ctx.site.db.get<LookRow>(`SELECT *, ${LOOK} AS look FROM orders WHERE id=?`, id)!, { mails } = ctx.platform, state = (kind: 'buyer' | 'seller') => mails.stateOf(ctx.site, row.id, kind);
   return {
     ...orderView(ctx, row), notices: !mails.declined(ctx.site, row), renewals: paidRenewals(ctx.site, row.id).map((r) => ({ id: r.id, number: r.number, status: r.status, paidAt: r.paid_at, total: totalOf(ctx, r) })),
     emails: { buyer: state('buyer'), seller: state('seller') },
@@ -212,18 +227,45 @@ function mustOrder(ctx: RunCtx, id: string): OrderRow {
   return orderOf(ctx.site, id) ?? fail('order_not_found', `No order "${id}".`, 'List them with orders.list.', 'id');
 }
 
+const orderFilters = {
+  status: z.enum(ORDER_STATUSES).optional(), look: z.boolean().optional().describe('true: only those that somebody has to look at.'), mode: z.enum(MODES).optional(), product: idStr.optional(),
+  q: z.string().min(1).max(100).optional().describe('Part of the email, or the number.'),
+};
+interface OrderFilters { status?: string; look?: boolean; mode?: string; product?: string; q?: string }
+function orderQuery({ look, q: text, ...is }: OrderFilters): { only: string; params: (string | number)[] } {
+  const where: string[] = [], params: (string | number)[] = [], q = text?.trim().toLowerCase();
+  for (const field of ['status', 'mode', 'product'] as const) if (is[field]) { where.push(`${field}=?`); params.push(is[field]); }
+  if (look !== undefined) where.push(look ? LOOK : `NOT ${LOOK}`);
+  if (q) { where.push('(instr(lower(email), ?) > 0 OR number=?)'); params.push(q, /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : -1); }
+  return { only: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
 define({
   name: 'orders.list', title: 'List orders', scope: 'content',
-  description: 'Newest first. status: open (the buyer is at PayPal, nothing is paid), pending (PayPal holds the payment back), paid, refused, launch_over (approved, but the last place at the launch price was gone: no money was taken), expired, refunded, or review: PayPal says something else than the order, so look at it there; it counts as not paid. test:true: practice or sandbox, no real money. Filters: status, mode, product, q (part of the email, or the number). Page with offset/limit (next = offset of the next page or null).',
-  input: o({ status: z.enum(ORDER_STATUSES).optional(), mode: z.enum(MODES).optional(), product: idStr.optional(), q: z.string().min(1).max(100).optional(), limit: z.number().int().min(1).max(500).default(50), offset: z.number().int().min(0).default(0) }),
+  description: 'Newest first. status: open (the buyer is at PayPal, nothing is paid), pending (PayPal holds the payment back), paid, refused, launch_over (approved, but the last place at the launch price was gone: no money was taken), expired, refunded, or review: PayPal says something else than the order, so look at it there; it counts as not paid. test:true: practice or sandbox, no real money. look:true: somebody has to look at it, because it is in review, because the email with the link did not reach the buyer and is not tried again, or because a renewal was paid for an order that was refunded. Filters: status, look, mode, product, q (part of the email, or the number). counts: how many there are in all, to look at and of each status, under the other filters. Page with offset/limit (next = offset of the next page or null).',
+  input: o({ ...orderFilters, limit: z.number().int().min(1).max(500).default(50), offset: z.number().int().min(0).default(0) }),
   example: { status: 'paid', limit: 20 },
   run(ctx, input) {
-    const where: string[] = [], params: (string | number)[] = [], q = input.q?.trim().toLowerCase();
-    for (const field of ['status', 'mode', 'product'] as const) if (input[field]) { where.push(`${field}=?`); params.push(input[field]); }
-    if (q) { where.push('(instr(lower(email), ?) > 0 OR number=?)'); params.push(q, /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : -1); }
-    const only = where.length ? `WHERE ${where.join(' AND ')}` : '', total = ctx.site.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${only}`, ...params)!.n;
-    const rows = ctx.site.db.all<OrderRow>(`SELECT * FROM orders ${only} ORDER BY number DESC LIMIT ? OFFSET ?`, ...params, input.limit, input.offset);
-    return { orders: rows.map((r) => orderView(ctx, r)), total, offset: input.offset, limit: input.limit, next: input.offset + rows.length < total ? input.offset + rows.length : null };
+    const { db } = ctx.site, { only, params } = orderQuery(input), among = orderQuery({ mode: input.mode, product: input.product, q: input.q });
+    const total = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${only}`, ...params)!.n, rows = db.all<LookRow>(`SELECT *, ${LOOK} AS look FROM orders ${only} ORDER BY number DESC LIMIT ? OFFSET ?`, ...params, input.limit, input.offset);
+    const each = db.all<{ status: string; n: number; look: number }>(`SELECT status, COUNT(*) AS n, SUM(${LOOK}) AS look FROM orders ${among.only} GROUP BY status`, ...among.params), sum = (of: 'n' | 'look') => each.reduce((n, r) => n + r[of], 0);
+    return { orders: rows.map((r) => orderView(ctx, r)), counts: { all: sum('n'), look: sum('look'), ...Object.fromEntries(each.map((r) => [r.status, r.n])) }, total, offset: input.offset, limit: input.limit, next: input.offset + rows.length < total ? input.offset + rows.length : null };
+  },
+});
+
+define({
+  name: 'orders.export', title: 'Export orders as CSV', scope: 'content',
+  description: 'CSV (RFC 4180, header row) of the orders that match the filters of orders.list, oldest first, for the accounting. amount and refunded have their decimals, like 49.00. test yes: no real money is behind it.',
+  input: o({ ...orderFilters, limit: z.number().int().min(1).max(10_000).default(5000) }),
+  example: { status: 'paid' },
+  run(ctx, input) {
+    const { only, params } = orderQuery(input), all = ctx.site.db.all<OrderRow>(`SELECT * FROM orders ${only} ORDER BY number LIMIT ?`, ...params, input.limit).map(orderFromRow);
+    const header = ['number', 'created_at', 'paid_at', 'status', 'test', 'product', 'kind', 'email', 'locale', 'amount', 'currency', 'refunded', 'refunded_at', 'updates_until', 'downloads', 'mode', 'paypal_order', 'paypal_capture', 'note', 'id'];
+    const lines = all.map((x) => {
+      const back = x.refund && 'amount' in x.refund ? amountValue(x.refund.amount, x.currency) : '', at = x.refund?.status === 'refunded' ? x.refund.at : '';
+      return [x.number, x.createdAt, x.paidAt, x.status, isTest(x.mode) ? 'yes' : 'no', x.product, x.kind, x.email, x.locale, amountValue(x.amount, x.currency), x.currency, back, at, x.updatesUntil, x.downloads.count, x.mode, x.paypalOrder, x.paypalCapture, x.note, x.id].map((v) => String(v ?? ''));
+    });
+    return { csv: csvOf(header, lines), rows: all.length, columns: header, filename: `${ctx.site.slug}-orders-${ctx.site.iso().slice(0, 10)}.csv` };
   },
 });
 

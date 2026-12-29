@@ -5,7 +5,8 @@
 // hours with the keyboard, connects an app on the approval page without JavaScript and ends its access, signs in
 // as a person for every website at two addresses, and takes screenshots at 1440 and 390 px, of the tables also at the widths of a tablet (failed.png:
 // the moment when a step failed). It measures every screen at 1440, 1920 and 2560 px, at five sizes whether something lies over the field that a refused
-// save marked, and in every language the names in the search and, on a phone, the screens that say what waits for a publish while much does.
+// save marked, and in every language the names in the search and, on a phone, the screens that say what waits for a publish while much does. Then it sells
+// something on a second website (e2e-shop.mjs, which also runs alone).
 // Usage: node admin/scripts/e2e.mjs [outDir] [chromium|webkit]   (needs a built admin: npm run build:admin; Chromium from Playwright,
 // or set CHROME_PATH). With webkit, the engine of Safari, only the steps of the article editor run; Playwright brings it with
 // npx playwright-core install webkit. Exits non-zero on the first failed step. E2E_SLOW=6 slows the browser six times (Chromium) and
@@ -20,6 +21,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chromium, webkit } from 'playwright-core';
 import { findChrome, testPng } from '../../scripts/smoke.mjs';
 import { tempFolder } from '../../tests/temp.mjs';
+import { walkSelling } from './e2e-shop.mjs';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'keelzen-admin-e2e'));
@@ -2008,6 +2010,7 @@ try {
     check(await one.locator('.menu button.switch').count() === 0 && !(await one.locator('body').innerText()).includes('Garden'), 'the other website shows');
     await one.context().close();
   });
+  if (engine === chromium) await walkSelling({ browser, step, out, port: port + 1 });
   // Expected noise: the unsafe-HTML step gets a 400 on purpose.
   const relevant = consoleErrors.filter((e) => !/favicon|status of 400/.test(e));
   await step('no console errors or CSP violations', async () => {

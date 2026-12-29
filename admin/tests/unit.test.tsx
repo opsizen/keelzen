@@ -40,10 +40,11 @@ it('there is one field for a day', () => {
   expect(sources(srcDir).filter((f) => /type="date"|'date' : 'text'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.basename(f))).toEqual(['DateInput.tsx']);
 });
 
-// So whoever deletes or takes back something hears first what others lose with it (UndoBar.tsx, useTakeBack.ts). A request is used nowhere, and a whole website asks for its name.
+// So whoever deletes or takes back something hears first what others lose with it (UndoBar.tsx, useTakeBack.ts). A request and an order are used nowhere,
+// a whole website asks for its name, and a product, which no undo brings back, names the pages that show it.
 it('there is one way to take something away, and one to take it back', () => {
   const sent = sources(srcDir).flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/\bcall(?:<.*?>)?\('(undo|revisions\.revert|[\w.]+\.delete)'/g)].map((m) => m[1]!));
-  expect([...new Set(sent)].sort()).toEqual(['leads.delete', 'site.delete']);
+  expect([...new Set(sent)].sort()).toEqual(['leads.delete', 'orders.delete', 'products.delete', 'site.delete']);
 });
 
 describe('i18n', () => {

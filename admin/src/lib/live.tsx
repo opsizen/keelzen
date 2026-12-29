@@ -1,15 +1,19 @@
 // The state of the site, the same for every screen: what is not live yet and who changed it, when the live version was published, what stops a
-// publish, and how many requests are new. It is read again after every write of this page, when the window gets the focus, when somebody
+// publish, how many requests are new, and how many orders somebody has to look at. It is read again after every write of this page, when the window gets the focus, when somebody
 // opens what shows it, and every minute.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Issue } from './issues';
-import { changesOf, isAbout, type Change, type Pending, type Revision } from './log';
+import { changesOf, DEEDS, isAbout, type Change, type Deed, type Pending, type Revision } from './log';
 import { useFresh, useSession, useSite } from './session';
 import { directory, type Who } from './who';
 
 export interface Snapshot { id: number; createdAt: string; actor: string; who?: Who; message: string; published: boolean }
 export interface Live {
   pending?: Pending; changes: Change[]; revisions: Revision[]; snapshots: Snapshot[]; live?: Snapshot; newRequests: number;
+  /** Orders that somebody has to look at; 0 on a website that sells nothing. */
+  ordersToLook: number;
+  /** What was done at once and is no part of the draft, like a price. */
+  deeds: Deed[];
   /** What the check of the website found. It takes seconds on a large one: while it is `checking`, they are those of a draft before this one; `unchecked`: why the check did not come. */
   errors: Issue[]; warnings: Issue[]; checking: boolean; unchecked?: unknown;
   /** Why the server did not say what waits, while nothing is known yet. */
@@ -45,8 +49,8 @@ export function useViewed(key: string, path: string | null | undefined, shown: b
   useEffect(() => { set?.(to); return () => set?.('/'); }, [set, to]);
 }
 
-type Loaded = Pick<Live, 'pending' | 'revisions' | 'snapshots' | 'newRequests'>;
-const NONE: Loaded = { revisions: [], snapshots: [], newRequests: 0 };
+type Loaded = Pick<Live, 'pending' | 'revisions' | 'snapshots' | 'newRequests' | 'ordersToLook' | 'deeds'>;
+const NONE: Loaded = { revisions: [], snapshots: [], newRequests: 0, ordersToLook: 0, deeds: [] };
 /** `of`: the review of the list that the check is about. */
 interface Checked extends Pick<Live, 'errors' | 'warnings'> { of?: string; why?: unknown }
 
@@ -78,7 +82,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const turn = useRef(0), read = useRef(0), asked = useRef<AbortController>(undefined);
   /** The last reading, and the one that a command of this page began by changing something. */
   const newest = useRef<Promise<void>>(undefined), byWrite = useRef<Promise<void>>(undefined);
-  const { call } = site;
+  const { call } = site, sells = !!site.info?.products;
   const readAll = useCallback(async (whole: boolean): Promise<void> => {
     const mine = ++turn.current;
     read.current = Date.now();
@@ -86,19 +90,21 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     asked.current?.abort();
     let why: unknown;
     const opt: Opt = async (cmd, input) => (s.can(cmd) ? call<any>(cmd, input).catch((e) => { why ??= e; }) : undefined);
-    const [pending, revs, hist, leads, journal] = await Promise.all([
+    const [pending, revs, hist, leads, journal, orders] = await Promise.all([
       opt<Pending>('publish.pending', {}),
       revisions(opt),
       opt<{ snapshots: Snapshot[] }>('history.list', { limit: 20 }),
       opt<{ total?: number }>('leads.list', { status: 'new', limit: 1 }),
-      opt<{ entries: { actor: string; via: string }[] }>('journal.list', { limit: 200 }),
+      opt<{ entries: { at: string; actor: string; via: string; command: string; ok: boolean }[] }>('journal.list', { limit: 200 }),
+      sells ? opt<{ total?: number }>('orders.list', { look: true, limit: 1 }) : { total: 0 },
     ]);
     // A later one shows the new state.
     if (mine !== turn.current) return newest.current;
     const who = directory(journal?.entries ?? [], revs ?? []);
     // What did not come this time stays as it was, so that a short break of the connection never says "all is live".
     setData((was) => ({
-      pending: pending ?? was.pending, newRequests: leads?.total ?? was.newRequests,
+      pending: pending ?? was.pending, newRequests: leads?.total ?? was.newRequests, ordersToLook: orders?.total ?? was.ordersToLook,
+      deeds: journal?.entries.filter((x) => x.ok && x.via !== 'cli' && Object.hasOwn(DEEDS, x.command)).map((x) => ({ who: who(x.actor), at: x.at, k: DEEDS[x.command]! })) ?? was.deeds,
       revisions: revs?.map((r) => ({ ...r, who: who(r.actor, r.by) })) ?? was.revisions, snapshots: hist?.snapshots.map((x) => ({ ...x, who: who(x.actor) })) ?? was.snapshots,
     }));
     setFailed(why);
@@ -108,7 +114,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     setCheck((was) => (was.why ? { ...was, of: undefined, why: undefined } : was));
     const came = s.can('validate') ? call<Partial<Checked>>('validate', {}, signal).then(found, (why) => found({ why })) : found({});
     if (whole) await came;
-  }, [call, s]);
+  }, [call, s, sells]);
   const reload = useCallback((whole = false) => (newest.current = readAll(whole)), [readAll]);
   const look = useCallback(() => { if (Date.now() - read.current > 1000) void reload(); }, [reload]);
   const openPanel = useCallback((open: boolean, first?: string) => { setPanel(open && { first }); if (open) look(); }, [look]);

@@ -11,7 +11,7 @@ import type { ItemType } from '../src/screens/shared';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 
 type Answers = Record<string, unknown>;
-interface Stage { settings?: Record<string, unknown>; domains?: string[]; everyName?: boolean; types?: ItemType[]; answers?: Answers; scopes?: any[]; without?: string[]; route?: string; locale?: string }
+interface Stage { settings?: Record<string, unknown>; domains?: string[]; everyName?: boolean; products?: number; types?: ItemType[]; answers?: Answers; scopes?: any[]; without?: string[]; route?: string; locale?: string }
 
 const NONE: Answers = {
   'publish.pending': { live: 1, added: [], changed: [], removed: [], review: '1-a' }, 'revisions.list': { revisions: [], next: null }, 'history.list': { snapshots: [] },
@@ -38,9 +38,9 @@ export function refuseUsed(uses: UsedBy[], { ifUnchanged: seen }: any): void {
 }
 
 /** An answer that is a function gets the input. An answer that a command changes: write to `answers`, which is this very object. Another language that the screen chooses is there after `show()`. */
-export function stage(ui: React.ReactNode, { settings = {}, domains = [], everyName = true, types = [], answers = {}, scopes = ['admin'], without = [], route = '', locale = 'en' }: Stage = {}) {
+export function stage(ui: React.ReactNode, { settings = {}, domains = [], everyName = true, products = 0, types = [], answers = {}, scopes = ['admin'], without = [], route = '', locale = 'en' }: Stage = {}) {
   const calls: [string, any][] = [];
-  const now = { settings: { name: 'Demo', locales: ['en'], defaultLocale: 'en', timezone: 'UTC', ...settings } as any, version: 'v1', domains, everyName, locale };
+  const now = { settings: { name: 'Demo', locales: ['en'], defaultLocale: 'en', timezone: 'UTC', ...settings } as any, version: 'v1', domains, everyName, products, locale };
   const all: Answers = { ...NONE, ...answers };
   const call = async (name: string, input: any = {}): Promise<any> => {
     calls.push([name, input]);
@@ -56,7 +56,7 @@ export function stage(ui: React.ReactNode, { settings = {}, domains = [], everyN
   let view: ReturnType<typeof render> | undefined; // some screens read the settings again as soon as they open
   const show = () => { if (view) act(() => view!.rerender(tree())); };
   const tree = () => {
-    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(now.settings), version: now.version, domains: [...now.domains], everyName: now.everyName, published: 1 }, types, error: undefined, reload: () => show(), renew: async () => show(), epoch: 0, locale: now.locale, setLocale: (l) => { now.locale = l; }, call };
+    const site: SiteState = { slug: 'demo', info: { slug: 'demo', settings: structuredClone(now.settings), version: now.version, domains: [...now.domains], everyName: now.everyName, products: now.products, published: 1 }, types, error: undefined, reload: () => show(), renew: async () => show(), epoch: 0, locale: now.locale, setLocale: (l) => { now.locale = l; }, call };
     return <ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><LiveProvider>{ui}</LiveProvider></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>;
   };
   view = render(tree());

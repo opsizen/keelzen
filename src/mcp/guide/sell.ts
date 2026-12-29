@@ -31,15 +31,15 @@ publish.
 - \`products_get\` has \`todo\`: what is missing before visitors can buy. Follow it.
 
 **Files** belong to a version: one to five, of any type, up to 500 MB each. They are no media and have no public address.
-- \`products_versions_upload\` as above, in parts of at most 4 MB; each answer names the \`next\` one. For a large file on the owner's computer give the owner
-  docs/sell.md, Versions and files (\`npm run product:upload\`). One on the internet: \`products_versions_fetch\` with \`url\`, again while \`done\` is false.
+- \`products_versions_upload\` as above, in parts of at most 4 MB; each answer names the \`next\` one. A large file on the owner's computer goes up in the admin,
+  under Products. One on the internet: \`products_versions_fetch\` with \`url\`, again while \`done\` is false.
 - A released version keeps its files: a change is a new version. New buyers get all released ones, earlier buyers those until their \`updateMonths\` end.
   \`products_versions_withdraw\` takes one back.
 - **Ask the owner before a notice.** \`notify: true\` writes to every buyer who has a right to the version: say how many first, \`emails.next\` in
   \`products_versions_list\`. \`notify: false\` writes to nobody.
 - \`show="versions"\` on the slot lists versions and notes for everybody.
 
-**PayPal** takes an admin token. Without one, give the owner the page docs/sell.md of Keelzen.
+**PayPal** takes an admin token. Without one, the owner does it in the admin, under Products.
 1. The owner makes an app in the developer dashboard of PayPal, under Apps & Credentials, first for Sandbox. Never ask for the secret in a chat that
    others read; it is never returned.
 2. \`paypal_set\` with \`mode\`: \`"sandbox"\`, \`clientId\` and \`secret\`. PayPal is asked at once whether they are right.
@@ -63,7 +63,7 @@ After the months the page of the buyer offers a renewal at \`renewalPrice\`: an 
 is there. \`orders_update\` corrects an address or gives longer updates; \`orders_delete\` takes only tests.
 
 \`orders_check\` asks PayPal about one order now. \`orders_get\` says whether the emails went out; \`orders_resend\` sends the link again, with
-\`newLink: true\` another one. The link is as good as the file, so no command returns it. The email of a buyer is private: do not write it on a page or in a message to others.
+\`newLink: true\` another one. \`orders_export\`: a CSV for the accounting. The link is as good as the file, so no command returns it. The email of a buyer is private: do not write it on a page or in a message to others.
 
 A static export has the normal price and no button, because it has no server.
 `,

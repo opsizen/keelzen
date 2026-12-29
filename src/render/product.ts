@@ -1,7 +1,7 @@
 // <kz-slot name="product" of="<id>">: what a product costs now, how many places are left at the launch price, and the button that leads to the checkout (http/shop.ts), or its versions.
 // All of it comes from the products of now and not from the publish, so a page with it is cached together with them (http/app.ts).
 import { getAttr } from '../core/html/ops.js';
-import { amountValue, inUnits } from '../core/paypal.js';
+import { amountValue, inUnits } from '../core/currency.js';
 import type { Offer } from '../core/shop.js';
 import { escAttr, escHtml } from '../core/util.js';
 import { formatDate, formatMoney, onPage as t, pick } from '../i18n/index.js';

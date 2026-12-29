@@ -11,11 +11,13 @@ import { changesOf, madeBy, sayTold, stories, tell, type Kind, type Revision, ty
 import { listIcon } from '../lib/nav';
 import { whatOf, type Lead } from '../lib/request';
 import { siteHref } from '../lib/router';
-import { useSession, useSite } from '../lib/session';
+import { useFresh, useSession, useSite } from '../lib/session';
+import { moneyIn, type Order } from '../lib/shop';
 import { sameWho, type Who } from '../lib/who';
 import { useI18n, useT } from '../i18n';
 import { useNotes } from '../ui/Issues';
 import { ErrorBox, Icon, useLoad } from '../ui/kit';
+import { OrderTags } from '../ui/Shop';
 import { Drawing, Face, SitePicture, Tile, Today, useSaid, useWho } from '../ui/parts';
 import { Say } from '../ui/Say';
 import './Home.css';
@@ -26,7 +28,7 @@ export function Home() {
   useEffect(() => look(), [look]);
   if (live.failed) return <ErrorBox error={live.failed} onRetry={() => void live.reload()} />;
   if (!live.pending) return <div className="home"><div className="home-wait" aria-busy="true" /></div>;
-  return <div className="home">{live.live ? <><Harbour /><div className="stack home-a"><Waiting /><Lately /></div><div className="stack home-b"><Often /><Better /></div></> : <Steps />}</div>;
+  return <div className="home">{live.live ? <><Harbour /><div className="stack home-a"><Waiting /><Orders /><Lately /></div><div className="stack home-b"><Often /><Better /></div></> : <Steps />}</div>;
 }
 
 const HANDS = ['pointerdown', 'keydown', 'wheel'] as const;
@@ -125,6 +127,32 @@ function Waiting() {
   );
 }
 
+/** On a website that sells: the orders that somebody has to look at, then the latest ones that were paid. */
+function Orders() {
+  const { t, lang } = useI18n();
+  const s = useSession();
+  const site = useSite();
+  const fmt = useSiteFmt();
+  const { ordersToLook } = useLive();
+  const shows = !!site.info!.products && s.can('orders.list');
+  const load = useLoad(async () => {
+    const read = (input: Record<string, unknown>) => site.call<{ orders: Order[] }>('orders.list', { ...input, limit: 4 }).then((r) => r.orders);
+    return shows ? (await Promise.all([read({ look: true }), read({ look: false, status: 'paid' })])).flat().slice(0, 4) : [];
+  }, [site.slug, shows, ordersToLook]);
+  useFresh(load.reload);
+  if (!shows) return null;
+  return (
+    <section className="box waiting">
+      <header className="box-h"><h2>{t('nav.orders')}</h2>{ordersToLook > 0 && <span className="count">{t('order.lookN', { n: ordersToLook })}</span>}<a className="more" href={siteHref(site.slug, 'orders')}>{t('home.all')}</a></header>
+      {load.data && !load.data.length ? <div className="nothing"><Drawing of="harbour" /><p>{t('order.none')}</p></div> : (
+        <ul className="reqs">{load.data?.map((x) => (
+          <li key={x.id}><a className="row grow" href={siteHref(site.slug, 'orders', x.id)}><Face name={x.email} size={38} /><span className="grow"><b className="wrap-any">{x.email}</b><span className="wish-l"><span>{t('order.nr', { nr: String(x.number) })}</span><span>{moneyIn(lang, x.amount, x.currency)}</span></span></span><OrderTags of={x} /><time>{fmt.relative(x.paidAt ?? x.createdAt)}</time></a></li>
+        ))}</ul>
+      )}
+    </section>
+  );
+}
+
 /** What visitors can see of a list: an entry that is switched off is no price and no article of the website. */
 const shown = (list: Entry[] = []) => list.filter((e) => e.status === 'published');
 
@@ -179,7 +207,7 @@ function Often() {
 
 /** What happened on the site by day: who, in whole sentences, and whether visitors see it already. */
 export function useDays() {
-  const { revisions, snapshots, changes, live } = useLive();
+  const { revisions, snapshots, changes, live, deeds } = useLive();
   const { types } = useSite();
   return useMemo(() => {
     const items: { who?: Who; at: string; told: Told[]; waits: boolean }[] = stories(changes).map((x) => ({ who: x.who, at: x.at ?? '', told: x.told, waits: true }));
@@ -191,6 +219,7 @@ export function useDays() {
       const told = tell(changesOf(madeBy(revs), revs, undefined, types, revisions));
       if (told.length) items.push({ who: revs[0]!.who, at: revs[0]!.at, told, waits: false });
     }
+    for (const x of deeds) items.push({ who: x.who, at: x.at, told: [{ k: x.k, v: {}, kind: 'site' }], waits: false });
     items.sort((a, b) => b.at.localeCompare(a.at));
     // What one person did within an hour is one thing: "changed a price" and "published the website".
     const out: typeof items = [];
@@ -200,7 +229,7 @@ export function useDays() {
       else out.push({ ...x });
     }
     return out;
-  }, [revisions, snapshots, changes, live, types]);
+  }, [revisions, snapshots, changes, live, deeds, types]);
 }
 
 export function Lately() {

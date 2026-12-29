@@ -67,7 +67,9 @@ export default function Palette({ site, types, onClose, onAccount }: { site?: st
     if (site && s.can('site.update')) out.push({ key: 'do:day', label: t('business.day'), hint: t('nav.business'), icon: 'calendar', to: siteHref(site, 'business') + '?day=1', find: 'find.day' });
     if (sites) out.push({ key: 'sites', label: t('nav.sites'), hint: t('palette.screen'), icon: 'sites', to: href('sites') });
     if (site) {
-      for (const n of navGroups(s.can, types).flatMap((g) => g.items)) out.push({ key: 'nav:' + n.id + (n.arg ?? ''), label: n.name ?? t(n.label!), hint: t('palette.screen'), icon: n.icon, to: siteHref(site, n.id, n.arg), find: n.id === 'items' ? (n.icon === 'tag' ? 'find.prices' : undefined) : `find.${n.id || 'home'}` });
+      const sells = !!ctx?.info?.products;
+      for (const n of navGroups(s.can, types, sells).flatMap((g) => g.items)) out.push({ key: 'nav:' + n.id + (n.arg ?? ''), label: n.name ?? t(n.label!), hint: t('palette.screen'), icon: n.icon, to: siteHref(site, n.id, n.arg), find: n.id === 'items' ? (n.icon === 'tag' ? 'find.prices' : undefined) : `find.${n.id || 'home'}` });
+      if (!sells && s.can('products.set')) out.push({ key: 'do:sell', label: t('shop.start'), hint: t('palette.do'), icon: 'store', to: siteHref(site, 'products'), find: 'find.products' });
       if (s.can('site.update')) for (const [label, screen, icon] of SETTINGS) out.push({ key: 'set:' + label, label: t(label), hint: t('nav.' + screen), icon, to: siteHref(site, screen) });
       for (const e of entries ?? []) {
         const type = types?.find((x) => x.id === e.type);

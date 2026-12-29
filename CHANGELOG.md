@@ -5,6 +5,7 @@
 - Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).
 - Sell files, up to 500 MB each: whoever has paid gets a private page with the receipt and the download, and the link to it by email, and nobody else gets a byte. A product has versions with notes; for as long as you decide a buyer also gets the new ones. Send a file from your computer with `npm run product:upload`, which goes on after a break: [docs/sell.md](docs/sell.md#versions-and-files).
 - Your buyers get new versions for twelve months, or as long as you say, by email if you want, and renew on their own page afterwards. You send money back with one command, and add a buyer who paid in another way: [docs/sell.md](docs/sell.md#after-twelve-months).
+- You sell without a command line: in the admin, on a computer or a phone, **Products** leads you from PayPal and the file to the button on a page, and **Orders** finds a buyer, sends the link again, refunds and gives you the list for your accounting: [docs/sell.md](docs/sell.md#in-the-admin).
 
 ## 1.0.7 «A fuller search, and a move without loose ends» — 2026-12-26
 

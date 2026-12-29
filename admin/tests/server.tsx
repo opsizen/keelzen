@@ -10,11 +10,11 @@ import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
 interface Actor { id: string; name: string; scopes: Scope[]; site: null; via: 'http' }
 export interface Env { ok: (name: string, input?: object, by?: Actor) => Promise<any>; run: (name: string, input?: object, by?: Actor) => Promise<any>; platform: { site: (slug: string) => any }; close: () => void }
 /** The server and the helpers of its tests, by patterns that the type check does not follow: the admin is also built where those tests are not. */
-const [helpers] = Object.values(import.meta.glob<{ makeEnv: (o: { now: () => Date; locales?: string[] }) => Promise<Env> }>('../../tests/helpers.ts'));
+const [helpers] = Object.values(import.meta.glob<{ makeEnv: (o: { now: () => Date; locales?: string[]; paypal?: string }) => Promise<Env> }>('../../tests/helpers.ts'));
 const [registry] = Object.values(import.meta.glob<{ listCommands: () => CommandInfo[] }>('../../src/commands/registry.ts'));
 const { makeEnv } = await helpers!();
-/** Its clock moves with each change: what happens in the same millisecond as the publish counts as published. */
-export const start = (o: { locales?: string[] } = {}) => { let clock = Date.now(); return makeEnv({ ...o, now: () => new Date(clock += 5) }); };
+/** `paypal`: the address of a practice PayPal. Its clock moves with each change: what happens in the same millisecond as the publish counts as published. */
+export const start = (o: { locales?: string[]; paypal?: string } = {}) => { let clock = Date.now(); return makeEnv({ ...o, now: () => new Date(clock += 5) }); };
 
 export const person = (name: string, scopes: Scope[] = ['admin']): Actor => ({ id: `per_${name.toLowerCase()}`, name, scopes, site: null, via: 'http' });
 /** The screen of `me` on the website "demo"; `meanwhile` runs when a command arrives, before the server does it. */

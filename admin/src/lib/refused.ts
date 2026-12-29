@@ -26,6 +26,8 @@ const size: Say = (d, t) => (d.max ? t('refused.tooLarge', { mb: inMB(d.max) }) 
 const taken: Say = ({ holder: h }, t) => h && t(h.kind === 'page' ? 'refused.page' : 'refused.entry', { title: h.title });
 const FIELD: Record<string, string> = { money: 'refused.number', number: 'refused.number', date: 'refused.date', url: 'refused.link', image: 'refused.picture' };
 const NAMES = 5;
+/** Why PayPal sends no money back, as far as it says so. */
+const REFUND = ['late', 'balance', 'dispute', 'permission', 'account'];
 /** The first of them by title, and how many more there are. */
 const titles = (t: T, list: { title: string }[], total: number) => [...list.slice(0, NAMES).map((x) => x.title), ...(total > NAMES ? [t('media.others', { n: total - NAMES })] : [])];
 
@@ -65,10 +67,17 @@ export const REFUSED: Record<string, Say> = {
   publish_blocked: 'refused.blocked', not_published: 'refused.notPublished',
   invalid_from: 'refused.sender', from_required: 'refused.needSender', secret_required: 'refused.required', invalid_webhook: 'refused.https', provider_unavailable: 'refused.mailHost', provider_not_ready: 'refused.mailHost',
   notify_off: 'refused.mailOff', notify_no_recipients: 'refused.mailNobody', notify_failed: 'mail.why.refused',
+  // Selling. A price that is too high for the launch is said at its field; everything about PayPal has what PayPal answered behind it.
+  currency_not_supported: 'refused.shop.currency', invalid_price: 'refused.shop.launch', product_not_found: 'refused.gone', product_in_use: 'refused.shop.inUse',
+  paypal_not_connected: 'refused.shop.connect', paypal_denied: 'refused.shop.account', paypal_refused: 'refused.shop.paypal', paypal_unreachable: 'refused.shop.silent', email_required: 'refused.shop.email',
+  version_required: 'refused.shop.needVersion', version_needed: 'refused.shop.lastVersion', version_not_found: 'refused.gone', version_released: 'refused.shop.released', version_empty: 'refused.shop.noFile', upload_unfinished: 'refused.shop.unfinished',
+  file_not_found: 'refused.gone', wrong_part: 'refused.upload', checksum_mismatch: 'refused.shop.damaged',
+  order_not_found: 'refused.gone', order_not_paid: 'refused.shop.notPaid', order_is_real: 'refused.shop.real', order_is_renewal: 'refused.shop.renewal', updates_too_short: 'refused.shop.short', date_in_future: 'refused.shop.future', amount_mismatch: 'refused.changed',
+  refund_refused: ({ why }, t) => t(REFUND.includes(why) ? `refused.refund.${why}` : 'refused.refund.other'),
   cloudflare_credentials: 'refused.cfKey', cloudflare_api: 'refused.cf', deploy_failed: 'refused.cfFailed', not_deployed: 'refused.cfNone', capitals_only: ({ path, to }, t) => path && t('refused.capitals', { path, to }),
 };
 /** Here the server knows more than our words say: what another service answered, or which part of a code is meant. */
-const MORE = new Set(['notify_failed', 'notify_off', 'provider_not_ready', 'provider_unavailable', 'cloudflare_credentials', 'cloudflare_api', 'deploy_failed', 'unsafe_html', 'unsafe_css', 'unsafe_svg', 'invalid_section_root']);
+const MORE = new Set(['notify_failed', 'notify_off', 'provider_not_ready', 'provider_unavailable', 'cloudflare_credentials', 'cloudflare_api', 'deploy_failed', 'unsafe_html', 'unsafe_css', 'unsafe_svg', 'invalid_section_root', 'paypal_denied', 'paypal_refused', 'paypal_unreachable', 'email_required', 'refund_refused']);
 
 /** Words for a refusal with a reason of its own; undefined: there are only the general ones. */
 export function wordsFor(e: ApiError, t: T): string | undefined {

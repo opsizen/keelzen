@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { define, o, type RunCtx } from './registry.js';
 import { BookingSchema, FormDefSchema, FormFieldSchema, NotifySchema, NotificationsSchema, emailStr, idStr, localized, FORM_KINDS, type Localized, type Settings } from '../core/schema.js';
+import { csvOf } from '../core/csv.js';
 import { fail } from '../core/errors.js';
 import { hasScope } from '../core/instance.js';
 import { isPlainObject, mergePatch, stableJson } from '../core/util.js';
@@ -297,11 +298,6 @@ define({
   },
 });
 
-const csvCell = (v: string) => {
-  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v; // spreadsheet formula injection guard
-  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-};
-
 define({
   name: 'leads.export', title: 'Export submissions as CSV', scope: 'content',
   description: 'CSV (RFC 4180, header row) of leads matching the filters, oldest first: id, created_at, form, status, one column per field (field_<name> when it clashes), locale, page, internal_notes, source, notified_at, notify_error. Multi-choice values are joined with "; ".',
@@ -316,12 +312,11 @@ define({
     for (const l of leads) for (const k of Object.keys(l.fields)) if (!cols.includes(k)) cols.push(k);
     const meta = ['id', 'created_at', 'form', 'status', 'locale', 'page', 'internal_notes', 'source', 'notified_at', 'notify_error'];
     const header = ['id', 'created_at', 'form', 'status', ...cols.map((c) => (meta.includes(c) ? `field_${c}` : c)), 'locale', 'page', 'internal_notes', 'source', 'notified_at', 'notify_error'];
-    const lines = [header.map(csvCell).join(',')];
-    for (const l of leads) {
+    const lines = leads.map((l) => {
       const vals = cols.map((c) => { const v = l.fields[c]; return Array.isArray(v) ? v.join('; ') : v ?? ''; });
-      lines.push([l.id, l.createdAt, l.form, l.status, ...vals, l.locale, l.page ?? '', l.notes, Object.entries(l.source).map(([k, v]) => `${k}=${v}`).join('; '), l.notify.at ?? '', l.notify.error ?? ''].map((x) => csvCell(String(x))).join(','));
-    }
-    return { csv: lines.join('\r\n') + '\r\n', rows: leads.length, columns: header, filename: `${ctx.site.slug}-leads-${ctx.site.iso().slice(0, 10)}.csv` };
+      return [l.id, l.createdAt, l.form, l.status, ...vals, l.locale, l.page ?? '', l.notes, Object.entries(l.source).map(([k, v]) => `${k}=${v}`).join('; '), l.notify.at ?? '', l.notify.error ?? ''].map(String);
+    });
+    return { csv: csvOf(header, lines), rows: leads.length, columns: header, filename: `${ctx.site.slug}-leads-${ctx.site.iso().slice(0, 10)}.csv` };
   },
 });
 

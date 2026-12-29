@@ -7,21 +7,46 @@ tells you about it. What you sell is files: a theme, a guide, a program.
 A visitor buys one product at a time, once. The price that you set is the total: Keelzen adds no tax and no shipping, and has no cart and no
 stock.
 
-1. [Try it without an account](#try-it-without-an-account)
-2. [Connect PayPal and try its sandbox](#connect-paypal-and-try-its-sandbox)
-3. [Go live](#go-live)
-4. [Products and prices](#products-and-prices)
-5. [Versions and files](#versions-and-files)
-6. [What the buyer gets](#what-the-buyer-gets)
-7. [After twelve months](#after-twelve-months)
-8. [Email](#email)
-9. [Orders](#orders)
-10. [Refunds](#refunds)
-11. [Buyers by hand](#buyers-by-hand)
-12. [When something is wrong](#when-something-is-wrong)
+1. [In the admin](#in-the-admin)
+2. [Try it without an account](#try-it-without-an-account)
+3. [Connect PayPal and try its sandbox](#connect-paypal-and-try-its-sandbox)
+4. [Go live](#go-live)
+5. [Products and prices](#products-and-prices)
+6. [Versions and files](#versions-and-files)
+7. [What the buyer gets](#what-the-buyer-gets)
+8. [After twelve months](#after-twelve-months)
+9. [Email](#email)
+10. [Orders](#orders)
+11. [Refunds](#refunds)
+12. [Buyers by hand](#buyers-by-hand)
+13. [When something is wrong](#when-something-is-wrong)
 
-Everything here is done with commands: your agent runs them (`products_set`, topic `sell` of the site guide), or you do, in the shell as shown.
-In Windows PowerShell put the two hyphens in quotes, `npm run keelzen "--" cmd ...`.
+You do all of this [in the admin](#in-the-admin), on a computer or a phone. Your agent does the same with commands (`products_set`, topic `sell` of
+the site guide), and so do you in the shell, as shown below. In Windows PowerShell put the two hyphens in quotes, `npm run keelzen "--" cmd ...`.
+
+## In the admin
+
+A website that sells nothing shows nothing about it. Open **Settings**, **Sell a download**, or look for "sell" with **Search**, and enter a name and a price.
+From then on the menu has **Orders** and **Products**.
+
+**Products** begins with a list of what is missing until visitors can buy, and **Start** leads through it:
+
+1. **Connect PayPal** with the client ID and the secret of [your PayPal app](#connect-paypal-and-try-its-sandbox), in test mode first. The secret is never shown
+   again. **Test the connection** asks PayPal whether it still works, and in test mode the address for your own test stands there. Only an admin sees this part.
+2. **Release a version with a file.** Choose the file and write what is new while it goes up. When the connection breaks, it goes on where it was; after you have
+   closed the window, choose the same file again within 24 hours. The question before a release says [how many buyers get an email](#a-new-version), and you can write to nobody.
+3. **Set up email**, so that buyers get their link.
+4. **Put it on sale.**
+5. **Put the button on a page.** Price and button come as a new section into the draft, or you copy the line into a section of yours. This is the only part that waits for a publish.
+
+Name, price, launch price, the price of a renewal and the months of new versions count as soon as you save them. As long as it is a test, a mark that you cannot miss
+stands above both screens.
+
+**Orders** finds an order by email or number and shows each state; **Look at it** has those that need you, and the home screen names them too. An open order shows the payment, the end of the
+updates, the emails and the downloads. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
+[refund](#refunds). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
+
+Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
 
 ## Try it without an account
 
@@ -52,6 +77,8 @@ It says "Payments go to the practice PayPal". Set the site up now if it is new, 
 To try it in the simulator of [Workers](workers.md#try-it-on-your-computer), use `npm run start:workers` in place of `npm start`. The address is then
 `http://localhost:8787/`, and `npm run keelzen` does not reach that site: let your agent run the commands of the next steps, or send each one to
 `http://localhost:8787/api/cmd/<name>` as a POST with its fields as JSON and the header `Authorization: Bearer <admin key>`.
+
+In the admin, `http://localhost:8080/admin/`, you now go through [the list under **Products**](#in-the-admin): PayPal is connected already. The next steps do the same with commands.
 
 **3. Make a product**, in a third terminal. Tell this one about the practice PayPal as well, because a product goes on sale only when there is
 a PayPal. `KEELZEN_TOKEN` is the admin key that you got when you set the site up; the next step needs it.
@@ -308,6 +335,9 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 | `expired` | it was never paid | nothing |
 | `refunded` | the money went [back to the buyer](#refunds) | nothing |
 | `review` | PayPal says something else than the order, like another amount | look at the payment in your PayPal account; `lastError` says what is different |
+
+`orders.list look:=true` has only those that need you: in `review`, with an email that did not reach the buyer, or a renewal of a refunded order. `orders.export` gives them as CSV, with the
+same filters.
 
 `orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox.
 

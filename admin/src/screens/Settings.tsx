@@ -10,7 +10,7 @@ import { langName } from '../lib/langs';
 import { useLiveMaybe } from '../lib/live';
 import { currencies, currencyNames, hostOf, isLanguage, languageNames, LANGUAGES, timeIn, timeZones } from '../lib/places';
 import { Said } from '../lib/refused';
-import { goSaved, href, useRoute } from '../lib/router';
+import { goSaved, href, siteHref, useRoute } from '../lib/router';
 import { cleanHref } from '../lib/sectionText';
 import { useSession, useSite, type SiteInfo } from '../lib/session';
 import { logoGround, pageHtml, stillPage } from '../lib/still';
@@ -39,7 +39,7 @@ const TEXTS = {
 /** Those that are stored, and as they are sent: null where there is none. */
 const textsOf = (of: keyof typeof TEXTS, x: unknown): Record<string, Localized> => Object.fromEntries(TEXTS[of].map(([k]) => [k, (x as Record<string, Localized> | undefined)?.[k] ?? '']));
 const sentTexts = (x: Record<string, Localized>) => { const all = Object.entries(x).map(([k, v]) => [k, written(v)] as const); return all.some(([, v]) => v !== null) ? Object.fromEntries(all) : null; };
-const GROUPS = ['name', 'buttons', 'languages', 'footer', 'pages', 'address', 'cloudflare', 'delete'] as const;
+const GROUPS = ['name', 'buttons', 'languages', 'footer', 'pages', 'address', 'sell', 'cloudflare', 'delete'] as const;
 type Group = (typeof GROUPS)[number];
 /** The button of the header, or the one of the bar on phones: its text in each language of the site, and where it leads. */
 interface Link { texts: Record<string, string>; href: string }
@@ -97,6 +97,8 @@ export default function Settings() {
   const info = site.info!, { settings: st, domains } = info;
   const canEdit = hasScope(s.me.scopes, 'design');
   const canDelete = s.can('site.delete');
+  /** Once there is a product the menu leads to it. */
+  const maySell = !site.info?.products && s.can('products.set');
   const canDeploy = s.can('deploy.cloudflare.get') && s.can('deploy.cloudflare.publish');
   const { parts } = useRoute();
   const targets = useTargets();
@@ -169,7 +171,7 @@ export default function Settings() {
   const here = language(site.locale);
   const many = st.locales.length > 1;
   const inHere = (label: string) => (many ? t('settings.inLanguage', { label, language: here }) : label);
-  const groups = GROUPS.filter((g) => (g !== 'delete' || canDelete) && (g !== 'cloudflare' || canDeploy));
+  const groups = GROUPS.filter((g) => (g !== 'delete' || canDelete) && (g !== 'cloudflare' || canDeploy) && (g !== 'sell' || maySell));
   return (
     <>
       <PageHead unsavedIn={[]} title={t('nav.settings')} sub={<>{t('settings.lead')}<NotLive of="settings" /></>} />
@@ -278,6 +280,7 @@ export default function Settings() {
                 <label className="check"><input type="checkbox" form={FORM} checked={f.slash} onChange={(e) => set({ slash: e.target.checked })} /><span>{t('settings.slash')}<span className="hint block">{t('settings.slashHint')}</span></span></label>
               </fieldset>
             </Part>
+            {maySell && <Part id="sell"><p>{t('shop.intro')}</p><div><a className="btn" href={siteHref(site.slug, 'products')}><Icon name="store" size={17} />{t('shop.start')}</a></div></Part>}
             {canDeploy && <Fold id="set-cloudflare" title={t('cf.title')} sub={t('cf.lead')} start={parts[3] === 'cloudflare'}><CloudflarePanel liveSnapshot={live?.live?.id ?? null} /></Fold>}
             {canDelete && <Part id="delete"><Delete /></Part>}
           </div>

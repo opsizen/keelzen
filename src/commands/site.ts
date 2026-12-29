@@ -15,6 +15,7 @@ import { approveBusinessEmail, leadEmailRemarks, remarks, type Remark } from '..
 import { beyondContent, CONTENT_SETTINGS } from '../core/settings-scope.js';
 import { counted, languageRemarks, twins, type NewLanguages } from '../core/languages.js';
 import { mediaItem } from '../core/media.js';
+import { products } from '../core/shop.js';
 import { logoElement } from '../core/scripts.js';
 import { isPlainObject, stableJson } from '../core/util.js';
 import { VERSION, type Platform } from '../core/platform.js';
@@ -172,12 +173,12 @@ function checkLost(was: SiteData, { is, lost }: NewLanguages): void {
 
 define({
   name: 'site.get', title: 'Read site settings', scope: 'read',
-  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. A primaryDomain that was taken off the site (site.domains.remove) is left out: it counts no more, and the first of domains takes its place. everyName: visitors see this site also under names that are none of its domains, because it is the only one of the server or its default one. version stands for exactly these settings: send it as ifVersion with your change.',
+  description: 'Settings (name, locales, currency, business info, header/footer/dock, announcement, SEO defaults), domains and publish state. A primaryDomain that was taken off the site (site.domains.remove) is left out: it counts no more, and the first of domains takes its place. everyName: visitors see this site also under names that are none of its domains, because it is the only one of the server or its default one. products: how many the website has (products.list). version stands for exactly these settings: send it as ifVersion with your change.',
   input: o({}),
   run(ctx) {
     const s = ctx.site.settings(), { slug } = ctx.site;
     const { css, ...rest } = s;
-    return { slug, settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(s), cssBytes: css.length, domains: mappedDomains(ctx.platform, slug), everyName: ctx.platform.siteForHost(undefined) === slug, published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null };
+    return { slug, settings: withoutRemoved(ctx.platform, slug, rest), version: versionOf(s), cssBytes: css.length, domains: mappedDomains(ctx.platform, slug), everyName: ctx.platform.siteForHost(undefined) === slug, published: ctx.site.meta('published') ? Number(ctx.site.meta('published')) : null, products: products(ctx.site).length };
   },
 });
 

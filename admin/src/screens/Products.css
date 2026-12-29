@@ -1,0 +1,7 @@
+/* The steps until visitors can buy, the versions, and the line for a page. */
+.products.picks{margin-bottom:20px}
+.shop-steps>li{align-items:flex-start}.shop-steps .done b{color:var(--muted);font-weight:500}.shop-steps .step-n{width:24px;height:24px;margin-top:-1px;border:2px solid var(--line-2);border-radius:50%}.shop-steps .done .step-n{border-color:var(--ok);background:var(--ok);color:var(--surface)}
+.versions>li{align-items:flex-start}.versions .grow{display:grid;gap:3px}.version-n{white-space:pre-line}.versions .drop-box{flex:none}
+.shop-pages{display:grid;gap:8px}.shop-pages a{display:flex;align-items:center;gap:8px;min-height:28px;text-decoration:underline var(--line-2);text-underline-offset:4px}
+.shop-line{gap:8px;padding-top:14px;border-top:1px solid var(--line)}.shop-line code{padding:8px 10px}
+.sending{gap:8px}
