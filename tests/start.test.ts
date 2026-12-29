@@ -29,6 +29,24 @@ const tempDir = () => {
   return dir;
 };
 
+const windows = process.platform === 'win32';
+/** The source of today as somebody has it who cloned it, with its packages in the folder above. `git` answers what git prints there. */
+async function clone() {
+  const above = tempDir(), dir = path.join(above, 'keelzen'), modules = path.join(above, 'node_modules');
+  for (const name of ['src', 'scripts', 'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.build.json', '.gitignore']) fs.cpSync(path.join(root, name), path.join(dir, name), { recursive: true });
+  fs.symlinkSync(path.join(root, 'node_modules'), modules, 'junction');
+  cleaners.push(() => fs.unlinkSync(modules)); // before the folder goes, so that nobody follows it
+  const git = async (...args: string[]) => {
+    const r = await run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', ...args], dir);
+    expect(r.status, r.out).toBe(0);
+    return r.stdout;
+  };
+  await git('init', '-q');
+  await git('add', '.');
+  await git('commit', '-qm', 'the source');
+  return { dir, git };
+}
+
 describe('npm start builds when it has to', () => {
   /** A checkout with the real start and build scripts; the build steps only note that they ran and write the smallest result. */
   function checkout() {
@@ -223,32 +241,36 @@ describe('first run on Node', () => {
     cleaners.push(async () => { practice.kill(); await ended; });
     const said = await Promise.race([ended, new Promise<string>((r) => { let out = ''; practice.stdout.on('data', (d) => { out += d; if (/npm start\s*$/.test(out)) r(out); }); })]);
     const paypal = { url: /KEELZEN_PAYPAL_URL=(http:\/\/127\.0\.0\.1:\d+) npm start/.exec(said)![1]! };
-    const data = tempDir(), port = await freePort(), base = `http://localhost:${port}`, file = path.join(tempDir(), 'buy.json');
+    const { dir, git } = await clone(), data = path.join(dir, '.data'), port = await freePort(), base = `http://localhost:${port}`;
     const steps = read('docs/sell.md').replaceAll('\r\n', '\n').split('## Try it without an account\n')[1]!.split('\n## ')[0]!;
-    const env = { ...process.env, KEELZEN_DATA: data, KEELZEN_IMAGES: 'none', KEELZEN_PAYPAL_URL: paypal.url };
-    fs.writeFileSync(file, /```json\n([\s\S]*?)```/.exec(steps)![1]!);
-    let beside = ''; // what the last command wrote beside its answer
-    const cli = async (line: string) => {
-      const words = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).map((w) => (w === '@buy.json' ? `@${file}` : w));
-      const r = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', ...words], root, env);
-      expect(r.status, line + r.out).toBe(0);
-      beside = r.stderr;
-      return r.stdout;
-    };
-    const token = /kz_[A-Za-z0-9_-]{20,}/.exec(await cli('init --site my-site --name "My Site" --locales en'))![0];
+    const env: NodeJS.ProcessEnv = { ...process.env, KEELZEN_IMAGES: 'none' };
+    delete env.KEELZEN_DATA;
+    const init = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'init', '--site', 'my-site', '--name', 'My Site', '--locales', 'en'], dir, env);
+    const token = /kz_[A-Za-z0-9_-]{20,}/.exec(init.stdout)?.[0];
+    expect(token, init.out).toBeTruthy();
     await serve(data, port, { KEELZEN_PAYPAL_URL: paypal.url });
-    const typed = [...steps.matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((m) => [...m[1]!.matchAll(/^npm run (?:keelzen -- (.+)|product:upload -- (.+))$/gm)].map((x) => x[1] ?? `upload ${x[2]}`));
-    expect(typed.map((x) => x.split(' ')[x.startsWith('upload') ? 0 : 1])).toEqual(['products.set', 'upload', 'products.versions.release', 'products.set', 'sections.create', 'publish', 'orders.list',
-      'upload', 'products.versions.release', 'orders.update', 'upload', 'products.versions.release', 'orders.add']);
-    const sold = path.join(tempDir(), 'checklist.pdf');
-    fs.writeFileSync(sold, 'twenty checks');
-    const type = async (line: string) => {
-      if (!line.startsWith('upload ')) return cli(line);
-      const r = await run(process.execPath, ['scripts/product-upload.mjs', ...line.replace('upload ', '').replace('http://localhost:8080', base).split(' ').map((x) => (x === 'checklist.pdf' ? sold : x))], root, { ...env, KEELZEN_TOKEN: token });
+
+    // What somebody copies in the third terminal, from step 3 on: the same commands for both kinds of shell.
+    const third = steps.slice(steps.indexOf('\n**3. '));
+    const blocks = (shell: string) => [...third.matchAll(/^```(\w+)\n([\s\S]*?)^```$/gm)].filter((m) => m[1] === shell).map((m) => m[2]!);
+    const sh = blocks('sh'), powershell = blocks('powershell');
+    expect(powershell).toEqual(sh.map((x) => x.replace(/^export (\w+)=(.*)$/gm, '$env:$1 = "$2"').replaceAll(' -- ', ' "--" ')));
+    expect([...sh.join('').matchAll(/^npm run (?:keelzen -- cmd )?(\S+)/gm)].map((m) => m[1])).toEqual(['products.set', 'product:upload', 'products.versions.release', 'products.set', 'sections.create', 'publish', 'orders.list',
+      'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add']);
+    /** Types these blocks into one terminal of this computer, as they are but for the addresses, the key and the id. Ends at the first command that fails. */
+    const copied = async (lines: string[], more: NodeJS.ProcessEnv = {}) => {
+      const text = lines.join('').replaceAll('http://127.0.0.1:4010', paypal.url).replaceAll('http://localhost:8080', base).replaceAll('kz_...', token!);
+      const r = await (windows
+        ? run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', text.replace(/^npm .*$/gm, '$&\nif ($LASTEXITCODE) { exit $LASTEXITCODE }')], dir, { ...env, ...more })
+        : run('sh', ['-ec', text], dir, { ...env, ...more }));
       expect(r.status, r.out).toBe(0);
-      return r.stdout;
+      return r;
     };
-    for (const line of typed.slice(0, 6)) await type(line);
+    const mine = windows ? powershell : sh, listed = mine.findIndex((x) => x.includes('orders.list'));
+    const set = { KEELZEN_PAYPAL_URL: paypal.url, KEELZEN_TOKEN: token }; // what the block of step 3 has set in this terminal
+    fs.writeFileSync(path.join(dir, 'checklist.pdf'), 'twenty checks');
+    await copied(mine.slice(0, listed));
+    expect(await git('status', '--porcelain')).toBe('');
 
     const page = async (url: string, form?: Record<string, string>) => (await fetch(url, form && { method: 'POST', body: new URLSearchParams(form) })).text();
     const link = /href="(\/_kz\/shop\/checkout[^"]*)"[^>]*>Buy now</.exec(await page(base))![1]!.replaceAll('&amp;', '&'), checkout = await page(base + link);
@@ -262,25 +284,27 @@ describe('first run on Node', () => {
     const thanks = await pays(payment);
     expect(thanks).toContain('Paid. Thank you!');
     expect(await page(files(thanks)[0]!.at)).toBe('twenty checks');
-    const orders = await type(typed[6]!);
+    const { stdout: orders } = await copied([mine[listed]!], set);
     for (const part of ['"status": "paid"', '"test": true', 'buyer@example.com']) expect(orders).toContain(part);
 
     // The new versions end, the next one is locked, and a renewal opens it through the same link.
     const home = files(thanks)[0]!.at.replace('/1.0/checklist.pdf', '');
-    for (const line of typed.slice(7, 9)) await type(line);
+    const [next, end, byHand] = mine.slice(listed + 1);
+    await copied([next!], set);
     expect(versions(await page(home))).toEqual(['1.0', '1.1']);
-    for (const line of typed.slice(9, 12)) await type(line.replace('ord_...', /"id": "(ord_\w+)"/.exec(orders)![1]!));
+    await copied([end!.replace('ord_...', /"id": "(ord_\w+)"/.exec(orders)![1]!)], set);
     const locked = await page(home), [, since] = locked.split('Released since then'), [, renew] = />(Renew for \$\d+)</.exec(locked)!;
     expect([versions(locked), since!.includes('Version 1.2'), steps.includes(`**${renew}**`)]).toEqual([['1.0', '1.1'], true, true]);
     await pays(await page(`${home}/renew`, { price: /name="price" value="([^"]+)"/.exec(locked)![1]! }));
     expect(versions(await page(home))).toEqual(['1.0', '1.1', '1.2']);
 
     // The buyer added by hand: the email stands above the answer, with a link that works.
-    const added = JSON.parse(await type(typed[12]!)).data, mail = beside;
-    expect(added).toMatchObject({ mode: 'manual', emails: { buyer: { status: 'sent' }, onlyLogged: true } });
+    const { stdout: answer, stderr: mail } = await copied([byHand!], set);
+    expect(JSON.parse(/^\{[\s\S]*^\}/m.exec(answer)![0]).data).toMatchObject({ mode: 'manual', emails: { buyer: { status: 'sent' }, onlyLogged: true } });
     expect(mail).toContain('To: bank@example.com');
     const theirs = await page(/http:\/\/localhost:8080\/_kz\/shop\/o\/\S+/.exec(mail)![0].replace('http://localhost:8080', base));
     expect([theirs.includes('Receipt'), await page(files(theirs)[0]!.at)]).toEqual([true, 'twenty checks']);
+    expect(await git('status', '--porcelain')).toBe('');
   });
 
   it('does not share a port that another program has on IPv4 only', async () => {
@@ -396,6 +420,17 @@ describe('the README works in a source checkout', () => {
     const code = blocks(read(file));
     for (const [, name] of code.matchAll(/npm run ([\w:]+)/g)) expect(Object.keys(pkg.scripts)).toContain(name);
     expect(code).not.toMatch(/^\s*keelzen /m);
+  });
+
+  it('a file that a command reads stands in quotes, because PowerShell takes a bare @ for its own, and git leaves it out', async () => {
+    const texts = ['README.md', 'src/entry/shell.ts', ...fs.readdirSync(path.join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)].map((f) => [f, read(f)] as const);
+    expect(texts.flatMap(([f, text]) => [...text.matchAll(/(?<!")@[\w.-]+\.json\b/g)].map((m) => `${f}: ${m[0]}`))).toEqual([]);
+    const named = texts.flatMap(([, text]) => [...text.matchAll(/"@([\w.-]+\.json)"|product:upload (?:--|"--") ([\w.-]+)/g)].map((m) => m[1] ?? m[2]!));
+    expect(named).toEqual(expect.arrayContaining(['input.json', 'account.json', 'my-logo.json', 'setup.json', 'checklist.pdf', 'theme-1.4.zip']));
+    const { dir, git } = await clone();
+    for (const name of named) fs.writeFileSync(path.join(dir, name), 'x');
+    expect(await git('status', '--porcelain')).toBe('');
+    expect((await git('ls-files', '--', ':(glob)*.json')).trim().split('\n')).toEqual(['package-lock.json', 'package.json', 'tsconfig.build.json', 'tsconfig.json']);
   });
 
   it('lists every setting the server reads, as the help text does', () => {

@@ -183,7 +183,7 @@ npm run keelzen -- cmd pages.update id=about "title=About us" --site my-site
 
 The input of a command stands behind its name field by field, with `:=` for what is no text (`code:=410`, `patch.trailingSlash:=false`), or as
 JSON: `'{"id":"about","title":"About us"}'`. Windows PowerShell takes the double quotes out of JSON: write fields there, or put the JSON into a
-file and name it, `@input.json`.
+file and name it in quotes, `"@input.json"`. Git leaves out the `.json` files that you put into the folder of Keelzen.
 
 ## Blog
 

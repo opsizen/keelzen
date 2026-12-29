@@ -26,7 +26,7 @@ Most sites need none: menus, forms, tabs, accordions and lists work without one,
 do there are **custom elements**: an admin adds one JavaScript file, and everybody who edits pages can use its elements.
 
 ```sh
-npm run keelzen -- cmd scripts.set @my-logo.json --site my-site
+npm run keelzen -- cmd scripts.set "@my-logo.json" --site my-site
 ```
 
 with `{"id":"my-logo","code":"customElements.define('my-logo', class extends HTMLElement { … });"}` in `my-logo.json`. A section then has

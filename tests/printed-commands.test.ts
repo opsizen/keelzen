@@ -64,7 +64,7 @@ describe('printed commands', () => {
     expect(inputOf([])).toEqual({});
     expect(inputOf(['{"a":"b=c"}'])).toEqual({ a: 'b=c' });
     expect(inputOf(['id=about', 'fields.title=Our "own" words = all', 'n:=3', 'on:=true', 'list:=["a"]', 'code=410'])).toEqual({ id: 'about', fields: { title: 'Our "own" words = all' }, n: 3, on: true, list: ['a'], code: '410' });
-    for (const [given, message, fix] of [[['{from:/a,to:/b}'], 'is no JSON', 'Windows PowerShell'], [['a=1', 'page'], '"page" is no field', 'quotes'], [['a:=x'], 'is no number', 'write a=x'], [['a=1', 'b.__proto__.c=1'], 'is no field', '']] as const) {
+    for (const [given, message, fix] of [[['{from:/a,to:/b}'], 'is no JSON', 'name it in quotes: "@input.json"'], [['a=1', 'page'], '"page" is no field', 'quotes'], [['a:=x'], 'is no number', 'write a=x'], [['a=1', 'b.__proto__.c=1'], 'is no field', '']] as const) {
       let e: any;
       try { inputOf([...given]); } catch (x) { e = x; }
       expect([e?.message, e?.fix], given.join(' ')).toEqual([expect.stringContaining(message), expect.stringContaining(fix)]);

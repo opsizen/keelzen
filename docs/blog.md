@@ -13,7 +13,7 @@ Example writes the articles."* It calls the tool `blog_setup`. From the shell th
 npm run keelzen -- cmd blog.setup '{"categories":["News","Guides"],"authors":["Robin Example"]}' --site my-site
 ```
 
-Shells differ in how they treat quotes; `@setup.json` in place of the text reads it from a file.
+Shells differ in how they treat quotes; `"@setup.json"` in place of the text reads it from a file.
 
 It creates, in the draft:
 

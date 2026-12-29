@@ -31,7 +31,7 @@ export function inputOf(given: string[]): unknown {
   if (!FIELD.test(first)) {
     const text = first === '-' ? fs.readFileSync(0, 'utf8') : first.startsWith('@') ? fs.readFileSync(first.slice(1), 'utf8') : first;
     try { return JSON.parse(text); } catch (e) {
-      throw new Refused(`The input is no JSON: ${(e as Error).message}`, 'Windows PowerShell takes the double quotes out of an argument. Write the fields instead, like title="My page" status=draft, with := for all that is no text: code:=410. Or put the JSON into a file and name it: @input.json');
+      throw new Refused(`The input is no JSON: ${(e as Error).message}`, 'Windows PowerShell takes the double quotes out of an argument. Write the fields instead, like title="My page" status=draft, with := for all that is no text: code:=410. Or put the JSON into a file and name it in quotes: "@input.json"');
     }
   }
   for (const x of given) {

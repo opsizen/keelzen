@@ -97,7 +97,8 @@ npm run keelzen "--" cmd products.set id=checklist "name=Bike check list" curren
 
 `1900` is 19.00 USD: prices are whole numbers of the smallest unit.
 
-**4. Give it a file, and put it on sale.** Take any file of yours in place of `checklist.pdf`. Buyers get it with the version that you release:
+**4. Give it a file, and put it on sale.** Take any file of yours in place of `checklist.pdf`, with its path when it lies in another folder.
+Buyers get it with the version that you release:
 
 ```sh
 npm run product:upload -- checklist.pdf --to http://localhost:8080 --product checklist --version 1.0
@@ -105,17 +106,23 @@ npm run keelzen -- cmd products.versions.release product=checklist version=1.0 n
 npm run keelzen -- cmd products.set id=checklist onSale:=true --site my-site
 ```
 
-**5. Put it on a page.** Write this into a file `buy.json`:
-
-```json
-{"page":"home","id":"buy","html":"<section class=\"kz-section\"><div class=\"kz-container kz-stack\"><h2>Bike check list</h2><kz-slot name=\"product\" of=\"checklist\"></kz-slot></div></section>"}
+```powershell
+npm run product:upload "--" checklist.pdf --to http://localhost:8080 --product checklist --version 1.0
+npm run keelzen "--" cmd products.versions.release product=checklist version=1.0 notify:=false --site my-site
+npm run keelzen "--" cmd products.set id=checklist onSale:=true --site my-site
 ```
 
-Then add the section and publish. Before the first publish nobody can buy anything.
+**5. Put it on a page.** The first command adds a section with the price and the button to the home page, the second one publishes. Before the
+first publish nobody can buy anything.
 
 ```sh
-npm run keelzen -- cmd sections.create @buy.json --site my-site
+npm run keelzen -- cmd sections.create page=home id=buy "html=<section class='kz-section'><div class='kz-container kz-stack'><h2>Bike check list</h2><kz-slot name='product' of='checklist'></kz-slot></div></section>" --site my-site
 npm run keelzen -- cmd publish --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd sections.create page=home id=buy "html=<section class='kz-section'><div class='kz-container kz-stack'><h2>Bike check list</h2><kz-slot name='product' of='checklist'></kz-slot></div></section>" --site my-site
+npm run keelzen "--" cmd publish --site my-site
 ```
 
 **6. Buy it.** Open `http://localhost:8080/`, select **Buy now**, enter an address like `buyer@example.com` and select **Pay with PayPal**. The
@@ -137,6 +144,10 @@ opens the same page again.
 npm run keelzen -- cmd orders.list --site my-site
 ```
 
+```powershell
+npm run keelzen "--" cmd orders.list --site my-site
+```
+
 It has `"status": "paid"`, and `"test": true` because no real money is behind it. Close the browser after **Pay** instead of coming back, and
 the order is paid a few minutes later all the same: Keelzen asks PayPal by itself.
 
@@ -148,6 +159,11 @@ npm run product:upload -- checklist.pdf --to http://localhost:8080 --product che
 npm run keelzen -- cmd products.versions.release product=checklist version=1.1 notify:=false --site my-site
 ```
 
+```powershell
+npm run product:upload "--" checklist.pdf --to http://localhost:8080 --product checklist --version 1.1
+npm run keelzen "--" cmd products.versions.release product=checklist version=1.1 notify:=false --site my-site
+```
+
 You need not wait twelve months for the end. An order of a test takes a day that is over, and its new versions end at this moment. Put the `id` from the list in place of `ord_...`, or
 choose yesterday in the admin, under **Orders**, **Change the end of the updates**. Then release the next version:
 
@@ -157,6 +173,12 @@ npm run product:upload -- checklist.pdf --to http://localhost:8080 --product che
 npm run keelzen -- cmd products.versions.release product=checklist version=1.2 notify:=false --site my-site
 ```
 
+```powershell
+npm run keelzen "--" cmd orders.update id=ord_... updatesUntil=2020-01-01 --site my-site
+npm run product:upload "--" checklist.pdf --to http://localhost:8080 --product checklist --version 1.2
+npm run keelzen "--" cmd products.versions.release product=checklist version=1.2 notify:=false --site my-site
+```
+
 Load the page of the order again. 1.0 and 1.1 are still there to download, and 1.2 stands under "Released since then", without a download. Select **Renew for $19** and pay:
 the same link has 1.2 too.
 
@@ -164,6 +186,10 @@ the same link has 1.2 too.
 
 ```sh
 npm run keelzen -- cmd orders.add product=checklist email=bank@example.com send:=true --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd orders.add product=checklist email=bank@example.com send:=true --site my-site
 ```
 
 While there is no mail service, the command prints the email to this buyer above its answer. Open the private link in it: there are the receipt and the download. In the admin it is **Orders**,
@@ -190,7 +216,7 @@ The sandbox is PayPal's own copy for tests, with invented accounts. You need a P
    ```
 
    ```sh
-   npm run keelzen -- cmd paypal.set @account.json --site my-site
+   npm run keelzen -- cmd paypal.set "@account.json" --site my-site
    ```
 
    Keelzen signs in at PayPal at once, and stores nothing when PayPal refuses. The secret is never shown again: not in an answer, not in the

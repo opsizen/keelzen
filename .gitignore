@@ -14,3 +14,11 @@ coverage/
 # folders that the examples in the documents write to
 /out/
 /cf-build/
+# files that the examples in the documents read: the input of a command, which can hold a secret, and what somebody sells
+/*.json
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/tsconfig.build.json
+/*.pdf
+/*.zip
