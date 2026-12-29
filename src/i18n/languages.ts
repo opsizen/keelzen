@@ -17,7 +17,7 @@ export type MessageKey = keyof typeof en;
 /** The texts of public pages, forms and email. */
 export const SITE_TEXTS: Texts<MessageKey> = { en, vi, es, fr, de, nb, ja, zh, hi };
 /**
- * The texts of signing in, invitations and the setup. Two lists, because the Worker that takes the requests of a static site
+ * The texts of signing in, invitations, the setup and what a buyer gets. Two lists, because the Worker that takes the requests of a static site
  * (deploy/cloudflare/worker.ts) needs only the first and the bundler leaves out what nobody reads.
  */
 export const ACCESS_TEXTS: Texts<keyof typeof enAccess> = {

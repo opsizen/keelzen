@@ -1,5 +1,7 @@
-// Selling in the real Workers runtime (local simulator) against the practice PayPal: from the page to the paid order, and by the alarm when the buyer never comes back.
+// Selling in the real Workers runtime (local simulator) against the practice PayPal: from the page to the paid order and its file, and by the alarm when the buyer never comes back.
+import crypto from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
+import { released } from './helpers.js';
 import { script, setUp, simDir, startSim, type Sim } from './workers-sim.js';
 
 const { startPractice } = await script('paypal-practice.mjs');
@@ -12,8 +14,8 @@ const until = async (what: string, ok: () => boolean | Promise<boolean>) => {
   throw new Error(`timed out waiting: ${what}`);
 };
 
-async function shop() {
-  const paypal = await startPractice(), d = simDir(), o = { entry, vars: { KEELZEN_PAYPAL_URL: paypal.url } };
+async function shop(more: { outbound?: (req: Request) => Response | Promise<Response> } = {}) {
+  const paypal = await startPractice(), d = simDir(), o = { entry, vars: { KEELZEN_PAYPAL_URL: paypal.url }, ...more };
   cleaners.push(d.clean, paypal.stop);
   const running: Sim[] = [];
   cleaners.push(async () => { for (const s of running.splice(0)) await s.stop(); });
@@ -21,7 +23,9 @@ async function shop() {
   const stop = async () => { for (const s of running.splice(0)) await s.stop(); };
   const s = await start(), token = await setUp(s.url);
   const ok = async (on: Sim, name: string, input?: unknown) => { const r = await on.cmd(token, name, input); expect(r.ok, JSON.stringify(r)).toBe(true); return r.data; };
-  await ok(s, 'products.set', { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900, launch: { price: 2900, places: 1 }, onSale: true });
+  await ok(s, 'products.set', { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900, launch: { price: 2900, places: 1 } });
+  await released((name, input) => ok(s, name, input), 'guide');
+  await ok(s, 'products.set', { id: 'guide', onSale: true });
   await ok(s, 'sections.create', { page: 'home', id: 'buy', html: '<section class="kz-section"><kz-slot name="product" of="guide"></kz-slot></section>' });
   await ok(s, 'publish', {});
   return { paypal, s, start, stop, ok };
@@ -64,5 +68,51 @@ describe('selling on Workers', () => {
     const again = await start(); // nobody calls it: only the stored alarm can start the object
     await until('the alarm has asked PayPal', () => paypal.calls.some((c: string) => c.endsWith('/capture')));
     await until('the order is paid', async () => (await ok(again, 'orders.get', { id })).status === 'paid');
+  });
+
+  it('gives the buyer a file of more than 20 MB, the same bytes whole and in a range, and to nobody else', async () => {
+    const { paypal, s, ok } = await shop(), MB = 1024 * 1024, PART = 4 * MB, file = crypto.randomBytes(21 * MB + 9), at = { product: 'guide', version: '2.0.0', file: 'guide.bin' };
+    for (let i = 0; i * PART < file.length; i++) expect(await ok(s, 'products.versions.upload', { ...at, index: i, data: file.subarray(i * PART, (i + 1) * PART).toString('base64') })).toMatchObject({ next: i + 1 });
+    const sha256 = crypto.createHash('sha256').update(file).digest('hex');
+    expect(await ok(s, 'products.versions.upload', { ...at, done: true, sha256 })).toMatchObject({ done: true, sha256 });
+    await ok(s, 'products.versions.release', { product: 'guide', version: '2.0.0' });
+    const home = paypal.choose(await toPayPal(s, paypal), 'pay'), page = await fetch(home), html = await page.text();
+    expect([page.status, page.headers.get('cache-control'), html.includes(sha256)]).toEqual([200, 'no-store', true]);
+    const href = [...html.matchAll(/href="(\/_kz\/shop\/o\/[^"]+\/guide\.bin)"/g)][0]![1]!;
+    for (let n = 0; n < 2; n++) {
+      const whole = await fetch(s.url + href), bytes = Buffer.from(await whole.arrayBuffer());
+      expect([whole.status, whole.headers.get('content-length'), whole.headers.get('cache-control'), bytes.equals(file)]).toEqual([200, String(file.length), 'private, no-store', true]);
+    }
+    const part = await fetch(s.url + href, { headers: { range: `bytes=${PART - 5}-${3 * PART + 5}` } }), middle = Buffer.from(await part.arrayBuffer());
+    expect([part.status, middle.length, middle.equals(file.subarray(PART - 5, 3 * PART + 6))]).toEqual([206, 2 * PART + 11, true]);
+    // The two whole ones were counted, so no cache in front of the object has answered.
+    expect((await ok(s, 'orders.list')).orders[0].downloads.count).toBe(2);
+    expect((await fetch(s.url + href.replace(/.(?=\/2\.0\.0\/)/, (x) => (x === '0' ? '1' : '0')))).status).toBe(404);
+    // Deleted from the storage too: the parts were rows of the database.
+    expect(await ok(s, 'products.versions.delete', { product: 'guide', version: '2.0.0' })).toMatchObject({ freed: file.length });
+    expect((await fetch(s.url + href)).status).toBe(404);
+  });
+
+  it('sends the email again from the alarm after the service has failed, also when the object is no longer in memory', async () => {
+    const got: any[] = [];
+    let up = false;
+    const { paypal, s, start, stop, ok } = await shop({ outbound: async (req) => {
+      // The practice PayPal is asked over the same way.
+      if (!req.url.includes('api.resend.com')) return fetch(req.url, { method: req.method, headers: Object.fromEntries(req.headers), body: req.method === 'GET' ? undefined : await req.text() });
+      got.push(await req.json());
+      return up ? Response.json({ id: '1' }) : new Response('busy', { status: 503 });
+    } });
+    await ok(s, 'notifications.set', { provider: 'resend', from: 'Shop <shop@example.com>', to: ['owner@example.com'], secret: 're_0123456789abcdef' });
+    const theirs = await toPayPal(s, paypal), id = theirs.purchase_units[0].custom_id;
+    await (await fetch(paypal.choose(theirs, 'pay'))).text();
+    await until('both were tried', async () => { const { emails: { buyer, seller } } = await ok(s, 'orders.get', { id }); return buyer?.error && seller?.error; });
+    expect((await ok(s, 'orders.get', { id })).emails.buyer).toMatchObject({ status: 'waiting', attempts: 1 });
+    await fetch(`${s.url}/__test/retry-in?ms=6000`, { method: 'POST' });
+    await stop();
+    [up, got.length] = [true, 0];
+    const again = await start();
+    await until('the alarm has sent them', () => got.length >= 2);
+    await until('it is stored', async () => (await ok(again, 'orders.get', { id })).emails.buyer.status === 'sent');
+    expect(got.map((m) => m.to[0]).sort()).toEqual(['jo.buyer@example.com', 'owner@example.com']);
   });
 });

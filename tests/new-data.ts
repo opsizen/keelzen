@@ -555,4 +555,27 @@ export const NEW: NewThing[] = [
       await on.cmd('sections.patch', { id: 'checklist-text', ops: [{ op: 'setText', path: '0.0', text: 'The check list' }] });
     },
   },
+  {
+    since: '1.0.8', what: 'the versions of a product: one that is released, with its file, and an upload that is not complete',
+    make: async (on) => {
+      const at = { product: 'planner', version: '1.0.0' };
+      await on.cmd('products.set', { id: 'planner', name: 'Tour planner', currency: 'EUR', price: 2900 });
+      await on.cmd('products.versions.set', { ...at, notes: { en: '- For long rides' } });
+      await on.cmd('products.versions.upload', { ...at, file: 'planner.zip', index: 0, data: 'VGhlIHBsYW4u', done: true });
+      await on.cmd('products.versions.release', at);
+      await on.cmd('products.versions.upload', { ...at, version: '1.1.0', file: 'planner.zip', index: 0, data: 'VGhlIG5leHQ=' });
+      await newPage(on, 'planner', 'Planner', '<kz-slot name="product" of="planner" show="versions"></kz-slot><p>For the road.</p>');
+    },
+    read: async (on) => {
+      const shown = await main(on, '/planner'), all = await on.cmd('products.versions.list', { product: 'planner' });
+      expect(shown).toMatch(/<h3>Version 1\.0\.0<\/h3>.*<li>For long rides<\/li>/s);
+      expect(all.versions).toMatchObject([{ version: '1.1.0', status: 'draft', uploads: [{ file: 'planner.zip', next: 1 }] }, { version: '1.0.0', status: 'released', files: [{ file: 'planner.zip', size: 9 }] }]);
+      return [shown, all];
+    },
+    older: async (on) => {
+      const shown = await drafted(on, '/planner');
+      expect(shown).toContain('For the road.');
+      expect(shown).not.toContain('Version 1.0.0');
+    },
+  },
 ];

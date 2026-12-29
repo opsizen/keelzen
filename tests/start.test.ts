@@ -233,11 +233,17 @@ describe('first run on Node', () => {
       expect(r.status, line + r.out).toBe(0);
       return r.stdout;
     };
-    await cli('init --site my-site --name "My Site" --locales en');
+    const token = /kz_[A-Za-z0-9_-]{20,}/.exec(await cli('init --site my-site --name "My Site" --locales en'))![0];
     await serve(data, port, { KEELZEN_PAYPAL_URL: paypal.url });
-    const typed = [...steps.matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((m) => [...m[1]!.matchAll(/^npm run keelzen -- (.+)$/gm)].map((x) => x[1]!));
-    expect(typed.map((x) => x.split(' ')[1])).toEqual(['products.set', 'sections.create', 'publish', 'orders.list']);
-    for (const line of typed.slice(0, 3)) await cli(line);
+    const typed = [...steps.matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((m) => [...m[1]!.matchAll(/^npm run (?:keelzen -- (.+)|product:upload -- (.+))$/gm)].map((x) => x[1] ?? `upload ${x[2]}`));
+    expect(typed.map((x) => x.split(' ')[x.startsWith('upload') ? 0 : 1])).toEqual(['products.set', 'upload', 'products.versions.release', 'products.set', 'sections.create', 'publish', 'orders.list']);
+    const sold = path.join(tempDir(), 'checklist.pdf');
+    fs.writeFileSync(sold, 'twenty checks');
+    for (const line of typed.slice(0, -1)) {
+      if (!line.startsWith('upload ')) { await cli(line); continue; }
+      const r = await run(process.execPath, ['scripts/product-upload.mjs', ...line.replace('upload ', '').replace('http://localhost:8080', base).split(' ').map((x) => (x === 'checklist.pdf' ? sold : x))], root, { ...env, KEELZEN_TOKEN: token });
+      expect(r.status, r.out).toBe(0);
+    }
 
     const page = async (url: string, form?: Record<string, string>) => (await fetch(url, form && { method: 'POST', body: new URLSearchParams(form) })).text();
     const link = /href="(\/_kz\/shop\/checkout[^"]*)"[^>]*>Buy now</.exec(await page(base))![1]!.replaceAll('&amp;', '&'), checkout = await page(base + link);
@@ -246,8 +252,10 @@ describe('first run on Node', () => {
     const payment = await page(`${base}/_kz/shop/checkout`, { ...hidden, email: 'buyer@example.com' });
     const buttons = [...steps.matchAll(/^\| ((?:Pay|Cancel)[^|]*) \|/gm)].map((m) => m[1]!);
     expect([...payment.matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(buttons);
-    expect(await page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(payment)![1]!, how: 'pay' })).toContain('Paid. Thank you!');
-    const orders = await cli(typed[3]!);
+    const thanks = await page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(payment)![1]!, how: 'pay' });
+    expect(thanks).toContain('Paid. Thank you!');
+    expect(await page(base + /href="(\/_kz\/shop\/o\/[^"]+\/checklist\.pdf)"/.exec(thanks)![1]!)).toBe('twenty checks');
+    const orders = await cli(typed.at(-1)!);
     for (const part of ['"status": "paid"', '"test": true', 'buyer@example.com']) expect(orders).toContain(part);
   });
 

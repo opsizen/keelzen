@@ -2,12 +2,14 @@
 //   npm run smoke -- <url> --setup-key <key> [--wait <seconds>]
 // It does what a newcomer and an agent do: first-run setup, MCP connection, tools, guide, four pages with a menu and colors,
 // publish, visitor posts the form, the lead arrives, a picture is uploaded and shown on a published page in every size, edit,
-// publish, one more page, a blog with three articles and its feed, an article is edited and rolled back, undo, the admin UI is
-// served, somebody signs in there and publishes, and the site is rolled back to its first version.
+// publish, one more page, a blog with three articles and its feed, an article is edited and rolled back, undo, a file is sold and
+// downloaded, the admin UI is served, somebody signs in there and publishes, and the site is rolled back to its first version.
+// The sale needs the practice PayPal: npm run paypal:practice, and KEELZEN_PAYPAL_URL for the server. Without it the step is left out.
 // The admin is used in a browser: the Chrome of CHROME_PATH, or else the Chromium of Playwright. Without one the smoke test sends the
 // requests that the screens of the admin send, and the names of these steps say so.
 // The installation must be new (the setup page works once). With --wait it first asks /healthz until the server is up, for at most
 // that long. Prints one line per step, and exits non-zero at the first one that fails, with the answer it got.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -226,7 +228,7 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
   try {
     await step('list the tools', async () => {
       const names = (await client.listTools()).tools.map((t) => t.name);
-      for (const n of ['site_guide', 'pages_create', 'sections_create', 'menus_set', 'tokens_update', 'forms_create', 'media_upload', 'blog_setup', 'entries_create', 'entries_update', 'publish', 'undo', 'rollback', 'leads_list'])
+      for (const n of ['site_guide', 'pages_create', 'sections_create', 'menus_set', 'tokens_update', 'forms_create', 'media_upload', 'blog_setup', 'entries_create', 'entries_update', 'publish', 'undo', 'rollback', 'leads_list', 'products_versions_upload', 'orders_get'])
         check(names.includes(n), `tool ${n} is missing among ${names.join(', ')}`);
     });
     await step('read the guide', async () => {
@@ -337,6 +339,48 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
       await tool('undo');
       await tool('publish', { message: 'Smoke test: without the mistake' });
       await shows('/smoke-page', ['Second version', '/media/smoke/picture.png'], ['A mistake']);
+    });
+    if ((await tool('paypal_get')).mode !== 'practice') log('left out: sell a file and download it (the server runs without the practice PayPal, KEELZEN_PAYPAL_URL)');
+    else await step('sell a file and download it', async () => {
+      // More than one part, and nothing that a page or an archive would have.
+      const file = crypto.randomBytes(5 * 1024 * 1024 + 11), PART = 4 * 1024 * 1024, sha256 = crypto.createHash('sha256').update(file).digest('hex'), what = { product: 'smoke-guide', version: '1.0.0' };
+      await tool('products_set', { id: 'smoke-guide', name: 'Smoke guide', currency: 'USD', price: 1900 });
+      for (let i = 0; i * PART < file.length; i++) await tool('products_versions_upload', { ...what, file: 'smoke guide.zip', index: i, data: file.subarray(i * PART, (i + 1) * PART).toString('base64') });
+      const up = await tool('products_versions_upload', { ...what, file: 'smoke guide.zip', done: true, sha256 });
+      check(up.done && up.size === file.length, `the file was stored as ${JSON.stringify(up)}`);
+      await tool('products_versions_set', { ...what, notes: '- Sold by the smoke test' });
+      await tool('products_versions_release', what);
+      await tool('products_set', { id: 'smoke-guide', onSale: true });
+      await tool('sections_create', { id: 'smoke-buy', page: 'services', html: section('smoke-buy', 'Smoke guide', '<kz-slot name="product" of="smoke-guide"></kz-slot><kz-slot name="product" of="smoke-guide" show="versions"></kz-slot>') });
+      await tool('publish', { message: 'Smoke test: a product' });
+      const { text } = await shows('/services', ['$19', 'Sold by the smoke test'], ['smoke guide.zip']);
+      const checkout = /href="(\/_kz\/shop\/checkout[^"]*)"/.exec(text)?.[1]?.replaceAll('&amp;', '&');
+      check(checkout, `the page has no button to buy: ${said(text)}`);
+      const form = await shows(checkout, ['$19']);
+      const fields = Object.fromEntries([...form.text.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+      const go = await fetch(`${base}/_kz/shop/checkout`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ ...fields, email: 'buyer@example.com' }) });
+      check(go.status === 303, `the checkout answered ${go.status}: ${said(await go.text())}`);
+      const paypal = new URL(go.headers.get('location'));
+      const paid = await fetch(`${paypal.origin}/checkoutnow`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ token: paypal.searchParams.get('token'), how: 'pay' }) });
+      check(paid.status === 303, `the practice PayPal answered ${paid.status}`);
+      const back = await fetch(paid.headers.get('location'), { redirect: 'manual' }), own = back.headers.get('location');
+      check(back.status === 303 && own?.startsWith('/_kz/shop/o/'), `the buyer who paid is not led to the download: ${back.status} ${said(await back.text())}`);
+      const order = await shows(own, ['Smoke guide', '$19', sha256]);
+      const href = /href="(\/_kz\/shop\/o\/[^"]+\/1\.0\.0\/[^"]+)"/.exec(order.text)?.[1];
+      check(href, `the page of the order has no download: ${said(order.text)}`);
+      const whole = await fetch(base + href), bytes = Buffer.from(await whole.arrayBuffer());
+      check(whole.status === 200 && bytes.equals(file), `the download answered ${whole.status} with ${bytes.length} bytes, which are not the file`);
+      const part = await fetch(base + href, { headers: { range: 'bytes=4194300-4194310' } }), middle = Buffer.from(await part.arrayBuffer());
+      check(part.status === 206 && middle.equals(file.subarray(4194300, 4194311)), `a part of the download answered ${part.status} with ${middle.length} bytes`);
+      const wrong = await fetch(base + href.replace(/.(?=\/1\.0\.0\/)/, (x) => (x === '0' ? '1' : '0')));
+      check(wrong.status === 404, `a wrong link answered ${wrong.status}`);
+      const { orders: [sold] } = await tool('orders_list', { product: 'smoke-guide' });
+      check(sold?.status === 'paid' && sold.downloads.count === 1, `the order is ${JSON.stringify(sold)}`);
+      for (const end = Date.now() + 15_000; ; await new Promise((r) => setTimeout(r, 200))) {
+        const { emails } = await tool('orders_get', { id: sold.id });
+        if (emails.buyer?.status === 'sent' && emails.seller?.status === 'sent') break;
+        check(Date.now() < end, `the emails about the order did not go out: ${JSON.stringify(emails)}`);
+      }
     });
     await step('/admin/ serves the built admin', async () => {
       const p = await page('/admin/');

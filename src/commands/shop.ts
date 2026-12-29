@@ -4,6 +4,7 @@ import { define, o, type RunCtx, type SlowCtx } from './registry.js';
 import { sayCall } from '../core/calls.js';
 import { fail } from '../core/errors.js';
 import { CURRENCIES, type LiveMode } from '../core/paypal.js';
+import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.js';
 import { loadPublished } from '../core/publish.js';
 import { currencyOf, idStr, localized, type Localized } from '../core/schema.js';
 import { CONNECT, ORDER_STATUSES, checkCurrency, hasAccount, hasOrders, isTest, noteWebhook, orderFromRow, orderOf, paypalSettings, placesTaken, priceText, productOf, products, putProduct, savePayPal, usualCurrency, type OrderRow, type Product } from '../core/shop.js';
@@ -16,8 +17,8 @@ const amount = z.number().int().min(1).max(999_999_999);
 const PRICES = 'Amounts are whole numbers of the smallest unit: 4900 is 49.00 USD, and 4900 JPY is 4900 yen (HUF, JPY and TWD have no decimals).';
 const slot = (id: string) => `<kz-slot name="product" of="${id}"></kz-slot>`;
 
-function mustProduct(ctx: RunCtx, id: string): Product {
-  return productOf(ctx.site, id) ?? fail('product_not_found', `No product "${id}".`, 'List them with products.list, or make it with products.set.', 'id');
+export function mustProduct(ctx: RunCtx, id: string, field = 'id'): Product {
+  return productOf(ctx.site, id) ?? fail('product_not_found', `No product "${id}".`, 'List them with products.list, or make it with products.set.', field);
 }
 
 function productView(ctx: RunCtx, p: Product) {
@@ -29,11 +30,21 @@ function productView(ctx: RunCtx, p: Product) {
   };
 }
 
+/** Email that does not reach buyers: in live mode nobody can buy until that is repaired, and in the sandbox it is the next thing to do. */
+function mailTodo({ platform: { shop }, site }: RunCtx): string[] {
+  const mode = shop.mode(site), wrong = mode === 'live' || mode === 'sandbox' ? shop.mailObstacle(site) : undefined;
+  return wrong ? [`${mode === 'live' ? 'Set up email: nobody can buy until then.' : 'Set up email before you go live.'} ${wrong.message} ${wrong.fix}`] : [];
+}
+/** `warnings` of an answer, when there are any. */
+const mailWarned = ({ platform: { shop }, site }: RunCtx): { warnings?: string[] } => { const warnings = shop.mailWarnings(site); return warnings.length ? { warnings } : {}; };
+
 /** What is missing before visitors can buy it. */
 function todoOf(ctx: RunCtx, p: Product): string[] {
   const { shop } = ctx.platform, mode = shop.mode(ctx.site), live = loadPublished(ctx.site);
   return [
     ...(mode ? [] : [`Connect PayPal. ${CONNECT}`]),
+    ...(hasReleased(ctx.site.db, p.id) ? [] : [`Add what buyers get: a version with its file (products.versions.upload, products.versions.fetch, or on a computer npm run product:upload), then ${sayCall('products.versions.release', { product: p.id, version: '1.0.0' })}.`]),
+    ...mailTodo(ctx),
     ...(p.onSale ? [] : [`Put it on sale: ${sayCall('products.set', { id: p.id, onSale: true })}.`]),
     ...(live && productPages(live, urlTableOf(live), p.id).length ? [] : [`Put ${slot(p.id)} in a section, then publish: no published page shows it yet.`]),
     ...(mode === 'practice' ? ['Keelzen runs with the practice PayPal, so buying works only on this computer and moves no money. To sell, start it without KEELZEN_PAYPAL_URL and connect PayPal.'] : []),
@@ -56,13 +67,13 @@ define({
   example: { id: 'theme' },
   run(ctx, input) {
     const p = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
-    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], todo: todoOf(ctx, p) };
+    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], todo: todoOf(ctx, p), ...mailWarned(ctx) };
   },
 });
 
 define({
   name: 'products.set', title: 'Create or change a product', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. renewalPrice (default: the price) and updateMonths (default 12) are for later versions of what is sold. onSale:true is refused while PayPal is not connected. Show it with ${slot('<id>')}, topic sell of site.guide.`,
+  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. updateMonths (default 12): for so many months from the payment on a buyer also gets new versions. renewalPrice (default: the price) is stored for later. onSale:true is refused while PayPal is not connected, while no version is released (products.versions.release), and with live PayPal while email does not reach buyers. Show it with ${slot('<id>')}, topic sell of site.guide.`,
   input: o({
     id: idStr, name: localized.optional().describe('As buyers read it, also at PayPal. May be localized {"en":"Theme","de":"Vorlage"}.'),
     currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional().describe(`One that PayPal takes: ${CURRENCIES.join(', ')}`),
@@ -82,20 +93,25 @@ define({
     const launch = input.launch === undefined ? was?.launch ?? null : input.launch;
     if (launch && launch.price >= price) return fail('invalid_price', `The launch price (${priceText(launch.price, currency, 'en')}) is not lower than the price (${priceText(price, currency, 'en')}).`, 'Send a lower launch.price, or launch:null.', 'launch.price');
     if (input.onSale && !platform.shop.mode(site)) return fail('paypal_not_connected', 'It cannot be put on sale while PayPal is not connected.', CONNECT, 'onSale');
+    const noMail = input.onSale ? platform.shop.mailMissing(site) : undefined;
+    if (noMail) return fail('email_required', `It cannot be put on sale with live PayPal: ${noMail.message}`, noMail.fix, 'onSale');
+    if (input.onSale && !hasReleased(site.db, input.id)) return fail('version_required', 'It cannot be put on sale before buyers get something for it: no version is released.', `Make the product without onSale, add a file with products.versions.upload or products.versions.fetch, then ${sayCall('products.versions.release', { product: input.id, version: '1.0.0' })}.`, 'onSale');
     const p = putProduct(site, { id: input.id, name, currency, price, renewalPrice: input.renewalPrice === undefined ? was?.renewalPrice ?? null : input.renewalPrice, launch, updateMonths: input.updateMonths ?? was?.updateMonths ?? 12, onSale: input.onSale ?? was?.onSale ?? false });
-    return { ...productView(ctx, p), slot: slot(p.id), todo: todoOf(ctx, p) };
+    return { ...productView(ctx, p), slot: slot(p.id), todo: todoOf(ctx, p), ...(p.onSale ? mailWarned(ctx) : {}) };
   },
 });
 
 define({
   name: 'products.delete', title: 'Delete a product', scope: 'publish', write: true, atomic: true,
-  description: 'Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. pages: the published ones that still have its slot, which is empty now.',
+  description: 'Deletes its versions and files too. Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. pages: the published ones that still have its slot, which is empty now.',
   input: o({ id: idStr }),
   example: { id: 'theme' },
   run(ctx, input) {
     const { id } = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
     if (hasOrders(ctx.site, id)) fail('product_in_use', `The product "${id}" has orders, which name it.`, `Take it off sale instead: ${sayCall('products.set', { id, onSale: false })}.`, 'id');
     ctx.site.db.run('DELETE FROM products WHERE id=?', id);
+    removeVersionsOf(ctx.site, id);
+    ctx.platform.ports.runner.defer('shop-files', () => dropExpired(ctx.platform, ctx.site.slug));
     return { deleted: id, pages: live ? productPages(live, urlTableOf(live), id) : [] };
   },
 });
@@ -134,7 +150,7 @@ async function tellAddress(ctx: SlowCtx, mode: LiveMode): Promise<{ problem?: st
 
 define({
   name: 'paypal.set', title: 'Connect PayPal', scope: 'admin', write: true, slow: true, openWorld: true,
-  description: 'Chooses the mode and connects the account for it: client ID and secret of an app in the developer dashboard of PayPal (Apps & Credentials), where sandbox and live have their own. They are kept for each mode, so a call with only mode goes back to one that was connected before. PayPal is asked at once whether they are right, and nothing is stored when they are not. The secret is stored apart from settings: never returned, published, exported or journaled. Tells PayPal the address to call when the site has a domain. secret:null takes the account of this mode away, and nobody can buy until there is another. Takes effect at once.',
+  description: 'Chooses the mode and connects the account for it: client ID and secret of an app in the developer dashboard of PayPal (Apps & Credentials), where sandbox and live have their own. They are kept for each mode, so a call with only mode goes back to one that was connected before. PayPal is asked at once whether they are right, and nothing is stored when they are not. The secret is stored apart from settings: never returned, published, exported or journaled. Tells PayPal the address to call when the site has a domain. secret:null takes the account of this mode away, and nobody can buy until there is another. mode "live" is refused while a product is on sale and email does not reach buyers (notifications.set). Takes effect at once.',
   input: o({ mode: z.enum(['sandbox', 'live']), clientId: z.string().regex(/^[\w-]{10,200}$/, 'The client ID as PayPal shows it, without spaces.').optional(), secret: z.string().regex(/^[\w-]{10,200}$/, 'The secret as PayPal shows it, without spaces.').nullable().optional() }),
   example: { mode: 'sandbox', clientId: 'AbCdEf0123456789', secret: 'EfGhIj0123456789' },
   async run(given, { mode, clientId, secret }) {
@@ -145,11 +161,13 @@ define({
     }
     if (secret === undefined && ((clientId && clientId !== known) || !hasAccount(site, mode))) fail('secret_required', `PayPal is not connected for ${mode}: the secret is missing.`, 'Send clientId and secret of the same app.', 'secret');
     if (secret !== undefined && !(clientId ?? known)) fail('field_required', 'The client ID is missing.', 'Send clientId and secret of the same app.', 'clientId');
+    const noMail = products(site).some((p) => p.onSale) ? shop.mailMissing(site, mode) : undefined;
+    if (noMail) fail('email_required', `PayPal cannot go live while a product is on sale: ${noMail.message}`, noMail.fix, 'mode');
     const account = secret === undefined ? undefined : { clientId: (clientId ?? known)!, secret };
     await shop.client(site, mode, account).signIn();
     await ctx.save(() => savePayPal(site, mode, account));
     const { problem } = await tellAddress(ctx, mode);
-    return { ...paypalView(ctx), ...(problem ? { problem } : {}) };
+    return { ...paypalView(ctx), ...(problem ? { problem } : {}), ...(mode === 'live' ? mailWarned(ctx) : {}) };
   },
 });
 
@@ -176,6 +194,8 @@ function orderView(ctx: RunCtx, row: OrderRow) {
   const { paypalOrder, paypalCapture, ...x } = orderFromRow(row);
   return { ...x, test: isTest(x.mode), total: priceText(x.amount, x.currency, ctx.site.settings().defaultLocale), paypal: { order: paypalOrder, capture: paypalCapture } };
 }
+/** With how its emails went. They are there from the payment on. */
+const wholeOrder = (ctx: RunCtx, row: OrderRow) => ({ ...orderView(ctx, row), emails: { buyer: ctx.platform.mails.stateOf(ctx.site, row.id, 'buyer'), seller: ctx.platform.mails.stateOf(ctx.site, row.id, 'seller') } });
 function mustOrder(ctx: RunCtx, id: string): OrderRow {
   return orderOf(ctx.site, id) ?? fail('order_not_found', `No order "${id}".`, 'List them with orders.list.', 'id');
 }
@@ -197,10 +217,10 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError.',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. updatesUntil: versions released up to then belong to it. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
-  run: (ctx, input) => orderView(ctx, mustOrder(ctx, input.id)),
+  run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
 });
 
 define({
@@ -212,6 +232,24 @@ define({
     const ctx = given as SlowCtx;
     mustOrder(ctx, input.id);
     await ctx.platform.shop.settle(ctx.site.slug, input.id, ctx.save);
-    return orderView(ctx, mustOrder(ctx, input.id));
+    return wholeOrder(ctx, mustOrder(ctx, input.id));
+  },
+});
+
+define({
+  name: 'orders.resend', title: 'Send the buyer the download link again', scope: 'publish', write: true, slow: true, openWorld: true,
+  description: 'Sends the email with the private link to the address of a paid order again, now. emails.buyer of the answer says whether it went out, and why not; while it is waiting Keelzen tries again by itself. newLink:true makes another link and ends the one before at once: for a link that got into other hands. The buyer opens it without signing in, so it goes to nobody else.',
+  input: o({ id: orderId, newLink: z.boolean().default(false) }),
+  example: { id: 'ord_0123456789abcdef0123456789abcdef' },
+  async run(given, { id, newLink }) {
+    const ctx = given as SlowCtx, { mails } = ctx.platform, { slug } = ctx.site;
+    const mail = await ctx.save(() => {
+      const row = mustOrder(ctx, id);
+      if (row.status !== 'paid') return fail('order_not_paid', `The order is ${row.status}, so there is nothing to download.`, row.status === 'open' || row.status === 'pending' ? 'Ask PayPal how it stands with orders.check.' : 'Only a paid order has a download.', 'id');
+      if (newLink) ctx.site.db.run('UPDATE orders SET link=link+1, updated_at=? WHERE id=?', ctx.site.iso(), id);
+      return mails.again(ctx.site, id);
+    });
+    await mails.deliver(slug, mail);
+    return wholeOrder(ctx, mustOrder(ctx, id));
   },
 });

@@ -22,8 +22,8 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
 - **A blog** with categories, authors, paged lists, a search, an RSS feed and structured data, set up with one command: [docs/blog.md](docs/blog.md).
 - **A blog on WordPress moves in** with its articles, pictures and addresses, and a check says whether every old address leads somewhere:
   [docs/move-from-wordpress.md](docs/move-from-wordpress.md).
-- **Sell with PayPal**: a price and a button on a page, a launch price for the first buyers, and an order that is paid only when PayPal
-  confirms it to the server; try it on your computer without an account: [docs/sell.md](docs/sell.md).
+- **Sell files with PayPal**: a price and a button on a page, a launch price for the first buyers, and an order that is paid only when PayPal
+  confirms it to the server. The buyer gets a private link to the download, on the page and by email; try it on your computer without an account: [docs/sell.md](docs/sell.md).
 - **Video and motion** without a script of your own: silent loops, parts that come in, scenes that follow the scroll; calm by default,
   and never in the way of people who want less motion: [docs/motion.md](docs/motion.md).
 - **A character of its own** for each site: its typeface, and small scripts that only an admin can set, as data and not as a changed

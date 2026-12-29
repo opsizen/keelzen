@@ -156,6 +156,7 @@
   "shop.unknown.text": "Chúng tôi chưa biết tiền đã bị trừ hay chưa và vẫn đang hỏi PayPal. Vui lòng không thanh toán lần nữa. Hãy kiểm tra lại sau vài phút.",
   "shop.paid": "Đã thanh toán. Cảm ơn bạn!",
   "shop.paid.text": "Chúng tôi đã nhận {price} cho {product}. Vui lòng giữ lại mã số đơn hàng.",
+  "shop.version": "Phiên bản {version}",
   "shop.refunded": "Tiền đã được hoàn lại",
   "shop.refunded.text": "PayPal đã hoàn lại khoản thanh toán này. Có thể mất vài ngày bạn mới thấy tiền.",
   "shop.review": "Chúng tôi cần xem lại khoản thanh toán này",

@@ -10,18 +10,10 @@ const K = new Uint32Array([
 ]);
 const enc = new TextEncoder();
 
-export function sha256Bytes(input: string | Uint8Array): Uint8Array {
-  const msg = typeof input === 'string' ? enc.encode(input) : input;
-  const len = msg.length;
-  const total = Math.ceil((len + 9) / 64) * 64;
-  const buf = new Uint8Array(total);
-  buf.set(msg);
-  buf[len] = 0x80;
-  const bits = len * 8;
-  const view = new DataView(buf.buffer);
-  view.setUint32(total - 8, Math.floor(bits / 0x100000000));
-  view.setUint32(total - 4, bits >>> 0);
-  const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+const START = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+
+/** Takes the first `total` bytes of `view`, whole blocks of 64, into the hash `h`. */
+function blocks(h: Uint32Array, view: DataView, total: number): void {
   const w = new Uint32Array(64);
   for (let off = 0; off < total; off += 64) {
     for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
@@ -44,10 +36,54 @@ export function sha256Bytes(input: string | Uint8Array): Uint8Array {
     h[0] = (h[0]! + a) >>> 0; h[1] = (h[1]! + b) >>> 0; h[2] = (h[2]! + c) >>> 0; h[3] = (h[3]! + d) >>> 0;
     h[4] = (h[4]! + e) >>> 0; h[5] = (h[5]! + f) >>> 0; h[6] = (h[6]! + g) >>> 0; h[7] = (h[7]! + hh) >>> 0;
   }
-  const out = new Uint8Array(32);
-  const ov = new DataView(out.buffer);
+}
+
+/** The end: `rest` are the bytes since the last whole block, `len` counts all of them. */
+function finish(h: Uint32Array, rest: Uint8Array, len: number): Uint8Array {
+  const total = Math.ceil((rest.length + 9) / 64) * 64, buf = new Uint8Array(total), view = new DataView(buf.buffer);
+  buf.set(rest);
+  buf[rest.length] = 0x80;
+  const bits = len * 8;
+  view.setUint32(total - 8, Math.floor(bits / 0x100000000));
+  view.setUint32(total - 4, bits >>> 0);
+  blocks(h, view, total);
+  const out = new Uint8Array(32), ov = new DataView(out.buffer);
   for (let i = 0; i < 8; i++) ov.setUint32(i * 4, h[i]!);
   return out;
+}
+
+export function sha256Bytes(input: string | Uint8Array): Uint8Array {
+  const msg = typeof input === 'string' ? enc.encode(input) : input;
+  return finish(Uint32Array.from(START), msg, msg.length);
+}
+
+/**
+ * The same digest from part to part, for a file that is never whole in memory. `state` says how far it got, as a text to store beside the parts: the hash so far, the
+ * number of bytes, and the bytes that fill no block of 64 yet. '' is the beginning.
+ */
+export function sha256Add(state: string, part: Uint8Array): string {
+  const { h, len, rest } = stateOf(state), open = rest.length + part.length, whole = open - (open % 64);
+  // Only what stands between two parts is put together; everything else is read where it is.
+  const head = rest.length && whole ? 64 - rest.length : 0;
+  if (head) {
+    const block = new Uint8Array(64);
+    block.set(rest);
+    block.set(part.subarray(0, head), rest.length);
+    blocks(h, new DataView(block.buffer), 64);
+  }
+  const inPart = whole ? whole - (head ? 64 : 0) : 0;
+  if (inPart) blocks(h, new DataView(part.buffer, part.byteOffset + head, inPart), inPart);
+  const left = whole ? part.subarray(head + inPart) : new Uint8Array([...rest, ...part]);
+  return `${Array.from(h, (x) => x.toString(16).padStart(8, '0')).join('')}.${len + part.length}.${toHex(left)}`;
+}
+/** The digest of everything that `state` has seen. It can go on afterwards. */
+export function sha256Of(state: string): string {
+  const { h, len, rest } = stateOf(state);
+  return toHex(finish(h, rest, len));
+}
+function stateOf(state: string): { h: Uint32Array; len: number; rest: Uint8Array } {
+  const [h = '', len = '0', rest = ''] = state.split('.');
+  return { h: Uint32Array.from(h ? h.match(/.{8}/g)!.map((x) => parseInt(x, 16)) : START), len: Number(len), rest: Uint8Array.from(rest.match(/../g) ?? [], (x) => parseInt(x, 16)) };
 }
 
 export const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');

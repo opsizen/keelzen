@@ -17,6 +17,8 @@ import { currencyOf, type Localized } from './schema.js';
 import { hmacSha256Hex, safeEqual } from './sha256.js';
 import type { Site } from './site.js';
 import { takeRate } from './leads.js';
+import { dropExpired, nextExpiry, publicVersions, type PublicVersion } from './shop-files.js';
+import { addMonths, ensureLinkSecret, returnProof } from './shop-link.js';
 import { randomHex } from './util.js';
 import { formatMoney } from '../i18n/index.js';
 
@@ -59,11 +61,12 @@ export interface Product { id: string; name: Localized; currency: string; price:
 interface ProductRow { id: string; name: string; currency: string; price: number; renewal_price: number | null; launch_price: number | null; launch_places: number | null; update_months: number; on_sale: number; created_at: string; updated_at: string }
 export interface Order {
   id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; launch: boolean; mode: Mode; status: OrderStatus;
-  paypalOrder: string | null; paypalCapture: string | null; origin: string; createdAt: string; updatedAt: string; paidAt: string | null; nextCheckAt: string | null; lastError: string | null;
+  paypalOrder: string | null; paypalCapture: string | null; origin: string; createdAt: string; updatedAt: string; paidAt: string | null; updatesUntil: string | null; downloads: { count: number; last: string | null }; nextCheckAt: string | null; lastError: string | null;
 }
 export interface OrderRow {
   id: string; number: number; product: string; kind: string; renews: string | null; email: string; locale: string; amount: number; currency: string; launch: number; held_until: string | null; mode: string; status: string;
   paypal_order: string | null; paypal_capture: string | null; origin: string; created_at: string; updated_at: string; capture_at: string | null; paid_at: string | null; checks: number; next_check_at: string | null; last_error: string | null;
+  updates_until: string | null; link: number; downloads: number; downloaded_at: string | null;
 }
 const productFromRow = (r: ProductRow): Product => ({
   id: r.id, name: JSON.parse(r.name) as Localized, currency: r.currency, price: r.price, renewalPrice: r.renewal_price, launch: r.launch_price !== null && r.launch_places !== null ? { price: r.launch_price, places: r.launch_places } : null,
@@ -71,7 +74,7 @@ const productFromRow = (r: ProductRow): Product => ({
 });
 export const orderFromRow = (r: OrderRow): Order => ({
   id: r.id, number: r.number, product: r.product, kind: r.kind as Order['kind'], renews: r.renews, email: r.email, locale: r.locale, amount: r.amount, currency: r.currency, launch: !!r.launch, mode: r.mode as Mode, status: r.status as OrderStatus,
-  paypalOrder: r.paypal_order, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, nextCheckAt: r.next_check_at, lastError: r.last_error,
+  paypalOrder: r.paypal_order, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, updatesUntil: r.updates_until, downloads: { count: r.downloads, last: r.downloaded_at }, nextCheckAt: r.next_check_at, lastError: r.last_error,
 });
 /** Whether no real money is behind an order of this mode. */
 export const isTest = (mode: string | undefined): boolean => mode === 'practice' || mode === 'sandbox';
@@ -105,8 +108,8 @@ export const priceText = (amount: number, currency: string, locale: string): str
 export const placesTaken = (db: SiteDb, product: string, mode: Mode | undefined, now: Date, but = ''): number => db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders WHERE product=? AND mode=? AND launch=1 AND id<>?
   AND (status IN ('paid','pending','refunded') OR (status IN ('open','review') AND capture_at IS NOT NULL) OR (status='open' AND held_until>?))`, product, mode ?? '', but, now.toISOString())!.n;
 
-/** What a product costs now. `launch`: how many places are left at that price, while there are any. */
-export interface Offer { id: string; name: Localized; currency: string; price: number; now: number; launch?: { left: number }; onSale: boolean }
+/** What a product costs now. `launch`: how many places are left at that price, while there are any. `versions`: the released ones, for the pages. */
+export interface Offer { id: string; name: Localized; currency: string; price: number; now: number; launch?: { left: number }; onSale: boolean; versions?: PublicVersion[] }
 /** What the pages show of the products: those of now, not of the publish. `buy`: whether whoever sees the page can buy, so it has the button. */
 export interface ShopView { offers: Record<string, Offer>; buy: boolean }
 
@@ -115,7 +118,10 @@ export function offerOf(site: Site, p: Product, mode: Mode | undefined, now: Dat
   return { id: p.id, name: p.name, currency: p.currency, price: p.price, now: left > 0 ? p.launch!.price : p.price, ...(left > 0 ? { launch: { left } } : {}), onSale: p.onSale };
 }
 /** For a copy without a server: nobody can buy there, and nobody would tell it that the launch price is over. */
-export const viewForCopy = (site: Site): ShopView => ({ buy: false, offers: Object.fromEntries(products(site).map((p) => [p.id, { id: p.id, name: p.name, currency: p.currency, price: p.price, now: p.price, onSale: p.onSale }])) });
+export function viewForCopy(site: Site): ShopView {
+  const versions = publicVersions(site);
+  return { buy: false, offers: Object.fromEntries(products(site).map((p) => [p.id, { id: p.id, name: p.name, currency: p.currency, price: p.price, now: p.price, onSale: p.onSale, versions: versions.get(p.id) }])) };
+}
 
 /** A name of one's own computer or network, which nobody else can open. A public IP address is none. */
 const ownHost = (host: string): boolean => (isIPv4(host) || host.startsWith('[') ? isPrivateAddress(host) : localHost(host));
@@ -163,6 +169,8 @@ function judge(o: OrderRow, at: PayPalOrder): Verdict {
     default: return review(`the payment is ${c.status}`);
   }
 }
+
+const MAIL_FIX = 'An admin sets up email that reaches buyers with notifications.set {provider: "resend" or, on Cloudflare Workers, "cloudflare"}, and tries it with notifications.test.';
 
 /** Stores in one transaction; of a slow command it is ctx.save. */
 type Save = <T>(fn: () => T) => T | Promise<T>;
@@ -228,6 +236,39 @@ export class Shop {
     return at && `https://${at}`;
   }
 
+  /**
+   * Where the private link of an order begins, for an email: a domain that an admin has given to the site, the one of the purchase when it still is one. On one's own computer the address where
+   * the order was made, with its port.
+   */
+  linkOrigin(site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): string | undefined {
+    const host = normHost(new URL(o.origin).host), domains = this.domains(site);
+    if (ownHost(host) && (o.mode === 'practice' || !domains.length)) return o.origin;
+    const at = domains.includes(host) ? host : domains[0];
+    return at && `https://${at}`;
+  }
+
+  /**
+   * Why the buyers of real orders would not get the email with their download. Then nothing is on sale: it could not be put there, and if the email was switched off later, nobody can
+   * buy until it is back.
+   */
+  mailObstacle(site: Site): { message: string; fix: string } | undefined {
+    const provider = site.settings().notifications?.provider ?? 'none';
+    const message = provider === 'none' ? 'Email is off, so buyers would not get the link to their download.'
+      : provider === 'log' ? 'Emails only go to the server log (provider "log"), so buyers would not get the link to their download.'
+        : provider === 'webhook' ? 'Emails go to a webhook (provider "webhook") and not to the buyers, who would not get the link to their download.'
+          : this.platform.notifier.obstacle(site);
+    return message ? { message, fix: MAIL_FIX } : undefined;
+  }
+  /** The same while the site takes real money; with the practice PayPal and the sandbox nobody has paid for something. */
+  mailMissing(site: Site, mode: Mode | undefined = this.mode(site)): { message: string; fix: string } | undefined {
+    return mode === 'live' ? this.mailObstacle(site) : undefined;
+  }
+  /** What may keep the emails from some buyers without anybody noticing before the first sale. */
+  mailWarnings(site: Site): string[] {
+    return this.mode(site) !== 'practice' && site.settings().notifications?.provider === 'cloudflare'
+      ? ['Email goes out through Cloudflare. On the Workers Free plan Cloudflare delivers only to addresses that were verified in your account, so buyers get no email with their download; to send to anybody the account needs the Workers Paid plan. Send a test with notifications.test to an address that is not verified there, or use the provider "resend".'] : [];
+  }
+
   /** The part of an address that opens the checkout in sandbox mode for a day. */
   testTicket(site: Site): { value: string; until: Date } | undefined {
     const key = site.secret(TEST_KEY), until = this.platform.now().getTime() + TEST_MS;
@@ -245,7 +286,7 @@ export class Shop {
   open(site: Site, host: string | undefined, ticket?: string): boolean {
     const mode = this.mode(site), h = normHost(host ?? '');
     if (!mode || !this.originFor(site, host, 'here')) return false;
-    if (mode === 'live') return true;
+    if (mode === 'live') return !this.mailMissing(site, mode);
     return mode === 'practice' ? ownHost(h) : this.isTicket(site, ticket) || (ownHost(h) && !this.domains(site).length);
   }
 
@@ -254,8 +295,8 @@ export class Shop {
 
   /** What the pages show at `host`. */
   view(site: Site, host: string | undefined, preview = false): ShopView {
-    const mode = this.mode(site), now = this.platform.now(), all = products(site);
-    return { buy: all.length > 0 && (preview || this.open(site, host)), offers: Object.fromEntries(all.map((p) => [p.id, offerOf(site, p, mode, now)])) };
+    const mode = this.mode(site), now = this.platform.now(), all = products(site), versions = all.length ? publicVersions(site) : undefined;
+    return { buy: all.length > 0 && (preview || this.open(site, host)), offers: Object.fromEntries(all.map((p) => [p.id, { ...offerOf(site, p, mode, now), versions: versions?.get(p.id) }])) };
   }
 
   // ---- buying ----
@@ -271,6 +312,7 @@ export class Shop {
     const made = site.db.transaction((): Offer | undefined => {
       const p = productOf(site, o.product);
       if (!p?.onSale) return fail('product_not_on_sale', `"${o.product}" is not on sale.`, 'Put it on sale with products.set.', 'product');
+      ensureLinkSecret(site);
       const offer = offerOf(site, p, mode, this.platform.now());
       if (offer.now !== o.shown.amount || offer.currency !== o.shown.currency) return offer;
       site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, launch, held_until, mode, status, origin, created_at, updated_at, next_check_at)
@@ -279,7 +321,7 @@ export class Shop {
     });
     if (made) return { changed: made };
     try {
-      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
+      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}${page === 'return' ? `&proof=${returnProof(this.platform.site(slug), id)}` : ''}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
       const { id: paypal, approve } = await client.createOrder({ id, amount: o.shown.amount, currency: o.shown.currency, name: o.name, brand: site.settings().name, returnUrl: back('return'), cancelUrl: back('cancel') });
       db().run('UPDATE orders SET paypal_order=?, next_check_at=?, updated_at=? WHERE id=?', paypal, at(OPEN_EVERY[0]), at(), id);
       this.scan(this.platform.site(slug));
@@ -385,8 +427,13 @@ export class Shop {
   private become(slug: string, o: OrderRow, status: OrderStatus, { capture, why }: { capture?: string; why?: string }): void {
     const site = this.platform.site(slug), now = site.iso(), next = status === 'pending' ? new Date(this.platform.now().getTime() + PENDING_EVERY[0]!).toISOString() : null;
     const done = site.db.run(`UPDATE orders SET status=?, paypal_capture=COALESCE(?, paypal_capture), capture_at=CASE WHEN ? IS NULL THEN capture_at ELSE COALESCE(capture_at, ?) END, held_until=NULL,
-      paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at, ?) ELSE paid_at END, checks=0, next_check_at=?, last_error=?, updated_at=? WHERE id=? AND status=?`,
-    status, capture ?? null, capture ?? null, now, status, now, next, why ?? null, now, o.id, o.status).changes;
+      paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at, ?) ELSE paid_at END, updates_until=CASE WHEN ?='paid' THEN COALESCE(updates_until, ?) ELSE updates_until END, checks=0, next_check_at=?, last_error=?, updated_at=? WHERE id=? AND status=?`,
+    status, capture ?? null, capture ?? null, now, status, now, status, addMonths(now, productOf(site, o.product)?.updateMonths ?? 12), next, why ?? null, now, o.id, o.status).changes;
+    // In the same transaction: no paid order without its emails, whatever happens next.
+    if (done && status === 'paid' && !o.paid_at) {
+      ensureLinkSecret(site);
+      for (const kind of ['buyer', 'seller'] as const) this.platform.mails.sendSoon(slug, this.platform.mails.add(site, o.id, kind));
+    }
     if (done) this.platform.log(status === 'review' ? 'warn' : 'info', `order is ${status}`, { site: slug, order: o.id, number: o.number, mode: o.mode, ...(why ? { why } : {}) });
   }
 
@@ -428,7 +475,7 @@ export class Shop {
     for (const { id } of found) if (this.mayAsk(site, id)) this.platform.ports.runner.defer(`paypal:${id}`, () => this.settle(site.slug, id).catch(() => undefined));
   }
 
-  /** Ask about everything that is due, the sites side by side. Called by the timer; on Workers by the alarm of the object. */
+  /** Ask about every order that is due, and free the storage of files that nobody can get any more, the sites side by side. Called by the timer; on Workers by the alarm of the object. */
   async tick(): Promise<void> {
     const now = this.platform.now();
     for (const site of this.platform.openSites()) this.scan(site);
@@ -443,6 +490,7 @@ export class Shop {
       // An order takes up to five requests, and a Worker may send only so many before it has to be called again.
       const max = Math.floor((this.platform.ports.fetcher.perCall ?? 250) / 5);
       for (const { id } of this.platform.site(slug).db.all<{ id: string }>('SELECT id FROM orders WHERE next_check_at<=? ORDER BY next_check_at LIMIT ?', until, max)) await this.settle(slug, id).catch(() => undefined);
+      await dropExpired(this.platform, slug);
       this.scan(this.platform.site(slug));
     } catch (e) {
       this.platform.log('error', 'open orders not looked at, trying again soon', { site: slug, error: String((e as Error)?.message ?? e) });
@@ -451,8 +499,8 @@ export class Shop {
     }
   }
 
-  /** The earliest time at which an order of the site is asked about. */
-  nextCheck = (site: Site): string | null => site.db.get<{ at: string | null }>('SELECT MIN(next_check_at) AS at FROM orders WHERE next_check_at IS NOT NULL')?.at ?? null;
+  /** The earliest time at which an order of the site is asked about, or the time of a file is over. */
+  nextCheck = (site: Site): string | null => [site.db.get<{ at: string | null }>('SELECT MIN(next_check_at) AS at FROM orders WHERE next_check_at IS NOT NULL')?.at, nextExpiry(site.db)].filter((x) => !!x).sort()[0] ?? null;
   /** Note that time, when the site opens and with every run of the timer. */
   scan(site: Site): void {
     const next = this.nextCheck(site);

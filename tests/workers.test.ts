@@ -54,9 +54,9 @@ describe('Node keeps what Workers cannot do', () => {
     expect(listCommands().map((c) => c.name)).toEqual(expect.arrayContaining(['deploy.cloudflare.get', 'deploy.cloudflare.publish', 'leads.pull']));
   });
 
-  it('passes the same smoke test on a Node server', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-smoke-'));
-    const s = await startServer({ port: 0, host: '127.0.0.1', dataDir: dir, images: 'none', quiet: true, setupKey: 'node-key' });
+  it.each([['with the practice PayPal', true], ['without it, and says what is left out', false]])('passes the same smoke test on a Node server, %s', async (_, practice) => {
+    const paypal = practice ? await (await script('paypal-practice.mjs')).startPractice() : undefined, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-smoke-'));
+    const s = await startServer({ port: 0, host: '127.0.0.1', dataDir: dir, images: 'none', quiet: true, setupKey: 'node-key', paypalUrl: paypal?.url });
     try {
       s.platform.ports.assets.admin = async (p) => (p === 'index.html' ? new TextEncoder().encode(ADMIN_HTML) : p === 'assets/index-test.js' ? new TextEncoder().encode('1') : null);
       if (!s.server.listening) await new Promise<void>((r) => s.server.once('listening', () => r()));
@@ -65,17 +65,18 @@ describe('Node keeps what Workers cannot do', () => {
       const smoke = await script('smoke.mjs');
       const lines: string[] = [];
       await smoke.runSmoke(url, { setupKey: 'node-key', log: (l: string) => lines.push(l) });
-      expect(lines.map((l) => /^ok {3}(.+) \(\d+ ms\)$/.exec(l)?.[1])).toEqual([
+      expect(lines.map((l) => /^ok {3}(.+) \(\d+ ms\)$/.exec(l)?.[1] ?? /^left out: [^(]+(?= \()/.exec(l)?.[0])).toEqual([
         'first-run setup', 'connect to /mcp', 'list the tools', 'read the guide', 'make four pages with a menu, colors and a form', 'publish', 'read the four live pages',
         'post the form and find the lead', 'upload a picture and show it on a published page', 'edit, publish and see the change without a restart',
         'add a page to the published site', 'set up a blog, write three articles and read the feed', 'edit an article and publish it', 'roll back the article',
-        'undo an edit and keep another one', '/admin/ serves the built admin', 'sign in to the admin by its requests, without a browser',
+        'undo an edit and keep another one', practice ? 'sell a file and download it' : 'left out: sell a file and download it', '/admin/ serves the built admin', 'sign in to the admin by its requests, without a browser',
         'publish in the admin by its requests, without a browser', 'roll back to the first version',
       ]);
       for (const at of ['/', '/services', '/about', '/smoke-page']) expect((await fetch(url + at)).status, at).toBe(200);
       await expect(smoke.runSmoke(url, { setupKey: 'node-key', log: () => undefined })).rejects.toThrow('already set up');
     } finally {
       await s.close();
+      await paypal?.stop();
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows may hold files briefly */ }
     }
   });

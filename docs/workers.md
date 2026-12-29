@@ -268,11 +268,16 @@ Daily limits start again at 00:00 UTC.
 | [Requests to Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 a day | the same, less the pictures that come from the cache |
 | Active time of Durable Objects | 13,000 GB-s a day | one installation cannot use more than about 11,000 |
 | Rows read / written | 5 million / 100,000 a day | a file takes one row per MB, a lead a few |
-| [Storage](https://developers.cloudflare.com/durable-objects/platform/limits/) | 1 GB per installation, 5 GB per account | pages, pictures with their sizes, published versions, leads |
+| [Storage](https://developers.cloudflare.com/durable-objects/platform/limits/) | 1 GB per installation, 5 GB per account | pages, pictures with their sizes, published versions, leads, and the [files that you sell](sell.md#versions-and-files) |
 | [Cloudflare Images](https://developers.cloudflare.com/images/pricing/) | 5,000 new sizes a month | up to 5 per picture, about 1,000 pictures |
 
 Over a daily limit, visitors get an error page until the next day. Nothing is charged on the free plan. If you come near a limit, take
 the paid plan of Workers or the [static copy](deploy-cloudflare.md).
+
+**Files that you sell** take the most: ten versions with 50 MB each are half of the storage. `products.versions.list` says what the versions of a product take, and
+`products.versions.delete` frees it at once. A download goes through the Durable Object piece by piece, so its size does not count toward the memory, but each MB is one
+row read. On the free plan Cloudflare sends email only to addresses that you have verified, so [selling](sell.md#email) needs the paid plan of Workers or the provider
+`resend`.
 
 Deleting a picture in the media library does not free its storage, because an older published version may still show it. Deleting the site
 frees everything.
@@ -325,11 +330,12 @@ npm run smoke -- http://localhost:8787 --setup-key <key>
 
 It does what a newcomer and an agent do: first-run setup, connect to MCP, make four pages with a menu, colors and a form, publish, post
 the form, find the lead, upload a picture and load it in every size, edit, publish, add another page, write a small blog and read its feed,
-edit an article and roll it back, undo an edit, sign in to the admin and publish there, and roll back to the first version. It prints a
+edit an article and roll it back, undo an edit, sell a file and download it, sign in to the admin and publish there, and roll back to the first version. It prints a
 line for each step and stops at the first that fails, with the answer it got. It uses the admin in the Chrome whose path is in
 `CHROME_PATH`, or in the Chromium of Playwright; without a browser it only sends the requests of the admin, and says so. `--wait 60`
 gives the server up to 60 seconds to start. It works on any host (Workers, Docker, Node) but needs a **new** installation, because the
-setup page works once. It leaves its test site behind. The key is in the
+setup page works once. The sale needs the [practice PayPal](sell.md#try-it-without-an-account), in the variable `KEELZEN_PAYPAL_URL` of the server; without it
+the step is left out, and a line says so. It leaves its test site behind. The key is in the
 address printed at start; the one of the local simulator is also in `.dev.vars`.
 
 ## How it works
@@ -346,7 +352,8 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
   binding to `dist/workers/wrangler.json` and uses it.
 - The flag `nodejs_compat` is on for one thing: unpacking the font files that you upload.
 - A lead notification that fails or is cut off is tried again by an alarm of the Durable Object, set to the time of the earliest
-  waiting one. It also runs when the object was no longer in memory. Orders that [wait for PayPal](sell.md#orders) are asked about by the same alarm.
+  waiting one. It also runs when the object was no longer in memory. Orders that [wait for PayPal](sell.md#orders) are asked about by the same alarm, and it
+  sends the emails about them again and frees what is left of an upload after 24 hours.
 - `npm run build` prints the compressed size of the Worker and fails above 3 MB.
 
 ## What is different from Docker and Node

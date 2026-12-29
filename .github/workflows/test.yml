@@ -110,12 +110,17 @@ jobs:
             package-lock.json
             admin/package-lock.json
       - run: npm install
+      # The smoke test buys something with it.
+      - name: npm run paypal:practice
+        run: npm run paypal:practice > "$RUNNER_TEMP/paypal.log" 2>&1 &
       - name: npm start
         run: npm start > "$RUNNER_TEMP/server.log" 2>&1 &
+        env:
+          KEELZEN_PAYPAL_URL: http://127.0.0.1:4010
       - run: npm run smoke -- http://localhost:8080 --setup-key "$KEELZEN_SETUP_KEY" --wait 240
       - name: Output of npm start
         if: failure()
-        run: cat "$RUNNER_TEMP/server.log"
+        run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/paypal.log"
       - name: The checkout is unchanged
         run: |
           git status --porcelain
@@ -139,14 +144,19 @@ jobs:
             package-lock.json
             admin/package-lock.json
       - run: npm install
+      # The smoke test buys something with it.
+      - name: npm run paypal:practice
+        run: npm run paypal:practice > "$RUNNER_TEMP/paypal.log" 2>&1 &
       - name: npm run start:workers
         run: |
           echo "KEELZEN_SETUP_KEY=$KEELZEN_SETUP_KEY" > .dev.vars
           npm run start:workers > "$RUNNER_TEMP/server.log" 2>&1 &
+        env:
+          KEELZEN_PAYPAL_URL: http://127.0.0.1:4010
       - run: npm run smoke -- http://localhost:8787 --setup-key "$KEELZEN_SETUP_KEY" --wait 240
       - name: Output of npm run start:workers
         if: failure()
-        run: cat "$RUNNER_TEMP/server.log"
+        run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/paypal.log"
       - run: npm run deploy:workers -- --name my-site --dry-run
       - name: The checkout is unchanged
         run: |

@@ -314,6 +314,10 @@ ALTER TABLE item_types ADD COLUMN ord INTEGER;
  * rollback or restore touches them. Amounts are whole numbers of the smallest unit of the currency. `renewal_price` NULL: the price.
  * `held_until`: how long an order keeps its launch place without being paid. `capture_at`: since when PayPal is asked to take the money; from then on the
  * place is kept until the outcome is known. `next_check_at`: when PayPal is asked again, NULL: not by itself. No order is ever deleted, so `number` counts up.
+ * `updates_until`: versions released up to then belong to the order; it is set with `paid_at`. `link`: the number in the private link of the buyer; a higher one ends the link before.
+ * `product_files`: `parts` has the size of each stored part, in order, as JSON; `hash` is how far the SHA-256 got (sha256.ts) until `sha` is there; `source` is where a file is fetched
+ * from. What has an `expires_at` goes at that time, with its parts: an upload that nobody goes on with, and at once what was replaced or deleted.
+ * `shop_mails`: the queue of the emails about orders (shop-mail.ts). `due_at` NULL: nothing waits any more; it was sent, or `error` says why not.
  */
 const SITE_V10 = `
 CREATE TABLE IF NOT EXISTS products(
@@ -352,11 +356,52 @@ CREATE TABLE IF NOT EXISTS orders(
   paid_at TEXT,
   checks INTEGER NOT NULL DEFAULT 0,
   next_check_at TEXT,
-  last_error TEXT
+  last_error TEXT,
+  updates_until TEXT,
+  link INTEGER NOT NULL DEFAULT 1,
+  downloads INTEGER NOT NULL DEFAULT 0,
+  downloaded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS orders_next ON orders(next_check_at) WHERE next_check_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS orders_product ON orders(product, mode, launch);
 CREATE INDEX IF NOT EXISTS orders_capture ON orders(paypal_capture) WHERE paypal_capture IS NOT NULL;
+CREATE TABLE IF NOT EXISTS product_versions(
+  id TEXT PRIMARY KEY,
+  product TEXT NOT NULL,
+  label TEXT NOT NULL,
+  notes TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  released_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(product, label)
+);
+CREATE TABLE IF NOT EXISTS product_files(
+  id TEXT PRIMARY KEY,
+  version TEXT NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  parts TEXT NOT NULL DEFAULT '[]',
+  hash TEXT NOT NULL DEFAULT '',
+  sha TEXT,
+  source TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT
+);
+CREATE INDEX IF NOT EXISTS product_files_version ON product_files(version);
+CREATE INDEX IF NOT EXISTS product_files_expires ON product_files(expires_at) WHERE expires_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS shop_mails(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  due_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS shop_mails_order ON shop_mails(order_id);
+CREATE INDEX IF NOT EXISTS shop_mails_due ON shop_mails(due_at) WHERE due_at IS NOT NULL;
 `;
 
 /**

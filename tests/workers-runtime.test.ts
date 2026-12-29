@@ -79,9 +79,11 @@ describe('Keelzen on Workers', () => {
   });
 
   it('passes the smoke test, and keeps site, leads and keys over a restart', async () => {
-    const dir = fresh();
-    const a = await start(dir);
-    const { token } = await (await script('smoke.mjs')).runSmoke(a.url, { setupKey: SETUP_KEY, log: () => undefined });
+    const dir = fresh(), lines: string[] = [], paypal = await (await script('paypal-practice.mjs')).startPractice();
+    const a = await start(dir, { vars: { KEELZEN_PAYPAL_URL: paypal.url } });
+    const { token } = await (await script('smoke.mjs')).runSmoke(a.url, { setupKey: SETUP_KEY, log: (l: string) => lines.push(l) });
+    await paypal.stop();
+    expect(lines.filter((l) => l.startsWith('ok   sell a file and download it'))).toHaveLength(1);
     await a.stop();
     running.pop();
 

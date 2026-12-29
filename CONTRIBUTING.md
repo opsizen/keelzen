@@ -11,7 +11,8 @@
   write lock and stores with `ctx.save`.
 - What agents must know about a feature that only some sites need goes into a topic of the guide: one file in `src/mcp/guide/` and one line in
   its `index.ts`. Agents read all of the main guide (`src/mcp/skill.ts`) each time, so it only names the topic where the matter comes up.
-- Interface text goes through `src/i18n/locales/*.json`, that of signing in, invitations and the setup page through `src/i18n/access/*.json`;
+- Interface text goes through `src/i18n/locales/*.json`, that of signing in, invitations, the setup page and the page and email of a
+  buyer through `src/i18n/access/*.json`, which the small Worker of a static site does not carry;
   add the key to `en.json` first, then to every other language.
 - Nothing of one website lives in the source ([docs/upgrade.md](docs/upgrade.md)): what a site needs becomes data, a setting or an option of the deploy.
 - The database goes forward only: append a step to the lists at the end of `src/core/db-schema.ts`, never edit a released one. Older releases must go on
@@ -50,7 +51,8 @@ machine. To run the same yourself:
   the installed `playwright-core`: whoever raises that version raises it at the root and in `admin/`.
 - **Each way to install:** start a Keelzen that has no data yet. In a second terminal run
   `npm run smoke -- http://localhost:8080 --setup-key <key>` with the key from the address that the start prints. It signs in to the
-  admin with the same browser as above; without one it only sends the requests of the admin, which does not show a broken screen.
+  admin with the same browser as above; without one it only sends the requests of the admin, which does not show a broken screen. When Keelzen was started with
+  the [practice PayPal](docs/sell.md#try-it-without-an-account), it also sells a file and downloads it; without it a line says that this was left out.
   - source: `npm start`
   - Cloudflare Workers: `npm run start:workers` (port 8787), and `npm run deploy:workers -- --name my-site --dry-run`
   - package: `npm run package`, unpack the zip from `dist-package/` into an empty folder, and run there `npm install --omit=dev` and `npm start`

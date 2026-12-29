@@ -1,4 +1,4 @@
-// Texts of signing in and of invitations, beside those of public pages. The Worker that takes the requests of a static site
+// Texts of signing in, of invitations and of what a buyer gets, beside those of public pages. The Worker that takes the requests of a static site
 // (deploy/cloudflare/worker.ts) carries all of locales/ and has to stay small, so what only Keelzen itself shows is here.
 import { translate } from './index.js';
 import { ACCESS_TEXTS, SITE_TEXTS } from './languages.js';

@@ -6,7 +6,7 @@ import { practiceOrigin } from '../src/core/paypal.js';
 import { createSite } from '../src/commands/site.js';
 import { exportSite } from '../src/export/static.js';
 import { chrome, inPage, launch, listen } from './browser.js';
-import { ADMIN, makeEnv, type Env } from './helpers.js';
+import { ADMIN, makeEnv, released, type Env } from './helpers.js';
 
 const { startPractice, onThisComputer } = await import(new URL('../scripts/paypal-practice.mjs', import.meta.url).href);
 const MINUTE = 60_000, HOUR = 60 * MINUTE, BUYER = 'jo.buyer@example.com', PRODUCT = { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900 };
@@ -20,7 +20,9 @@ async function start(o: { real?: boolean; product?: object; locales?: string[] }
   clock = { now: new Date('2027-03-01T09:00:00Z') };
   paypal = await startPractice();
   env = await makeEnv({ now: () => clock.now, paypal: o.real ? undefined : paypal.url, locales: o.locales });
-  await env.ok('products.set', { ...PRODUCT, ...(o.real ? {} : { onSale: true }), ...o.product });
+  await env.ok('products.set', { ...PRODUCT, ...o.product });
+  await released(env.ok, 'guide');
+  if (!o.real) await env.ok('products.set', { id: 'guide', onSale: true });
   await env.ok('sections.create', { page: 'home', id: 'buy', html: SLOT });
   await env.ok('publish', {});
 }
@@ -42,8 +44,8 @@ async function toPayPal(email = BUYER) {
   expect(r.status, await r.clone().text()).toBe(303);
   return paypal.orders.get(new URL(r.headers.get('location')!).searchParams.get('token'));
 }
-/** Opens the address to which PayPal leads the buyer back. */
-const back = async (href: string) => { const u = new URL(href), r = await env.get(u.pathname + u.search, u.host); return { status: r.status, headers: r.headers, html: await r.text() }; };
+/** Opens the address to which PayPal leads the buyer back, and goes on to the page of the order when it is paid. */
+const back = async (href: string) => { const u = new URL(href), first = await env.get(u.pathname + u.search, u.host), r = first.status === 303 ? await env.get(first.headers.get('location')!, u.host) : first; return { status: r.status, headers: r.headers, html: await r.text() }; };
 const webhook = (body: unknown) => env.app.request('/_kz/shop/paypal', { method: 'POST', headers: { host: 'demo.test', 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const ours = (o: any): string => o.purchase_units[0].custom_id;
 const until = async (what: string, ok: () => boolean | Promise<boolean>) => {
@@ -64,6 +66,8 @@ function asRealPayPal() {
     },
   };
 }
+/** Email that reaches buyers, without which nothing is sold for real money. */
+const withEmail = () => env.ok('notifications.set', { provider: 'resend', from: 'Shop <shop@example.com>', to: ['owner@example.com'], secret: 're_0123456789abcdef' });
 const connect = (mode: 'sandbox' | 'live') => env.ok('paypal.set', { mode, clientId: `client-of-${mode}`, secret: SECRETS[mode] });
 
 describe('buying', () => {
@@ -93,7 +97,7 @@ describe('buying', () => {
     expect(await (await fetch(at)).text()).toContain('49.00 USD');
     const paid = await fetch(`${paypal.url}/checkoutnow`, { method: 'POST', body: new URLSearchParams({ token: theirs.id, how: 'pay' }), redirect: 'manual' });
     const home = paid.headers.get('location')!, thanks = await back(home);
-    for (const part of ['Paid. Thank you!', 'We have received $49 for Repair guide.', 'Order number: 1']) expect(thanks.html).toContain(part);
+    for (const part of ['Paid. Thank you!', 'We have received $49 for Repair guide.', '<dt>Order number</dt><dd>1</dd>']) expect(thanks.html).toContain(part);
     expect([thanks.headers.get('cache-control'), thanks.headers.get('x-robots-tag')]).toEqual(['no-store', 'noindex, nofollow']);
     expect(await order()).toMatchObject({ status: 'paid', paidAt: clock.now.toISOString(), nextCheckAt: null, lastError: null, paypal: { order: theirs.id, capture: captures()[0].id } });
 
@@ -112,7 +116,7 @@ describe('buying', () => {
         await page.click('button[type=submit]');
         await page.waitForURL(`${paypal.url}/checkoutnow?*`);
         await page.click('button[value=pay]');
-        await page.waitForURL(`${site.url}/_kz/shop/return?*`);
+        await page.waitForURL(`${site.url}/_kz/shop/o/*`);
         expect(await page.textContent('h1')).toBe('Paid. Thank you!');
       });
     } finally { await browser.close(); await site.stop(); }
@@ -401,7 +405,9 @@ describe('who may buy where', () => {
     const from = async (origin: string, name: string, input = {}) => (await execute({ platform: env.platform, actor: ADMIN, siteSlug: 'demo', origin }, name, input) as any).data;
     await env.ok('publish', {});
     await connect('sandbox');
-    await env.ok('products.set', { ...PRODUCT, onSale: true });
+    await env.ok('products.set', PRODUCT);
+    await released(env.ok, 'guide');
+    await env.ok('products.set', { id: 'guide', onSale: true });
     const at = async (origin: string) => (await from(origin, 'paypal.get')).test.addresses.map((x: any) => new URL(x.url)), todo = async (origin: string) => (await from(origin, 'products.get', { id: 'guide' })).todo.join(' ');
     const [own] = await at('http://localhost:8080');
     expect([own.origin, (await checkout(own.pathname + own.search, own.host)).status]).toEqual(['http://localhost:8080', 200]);
@@ -417,6 +423,7 @@ describe('who may buy where', () => {
 
   it('in live mode everybody, and PayPal leads back to a domain of the site, whatever name the request had', async () => {
     await real();
+    await withEmail();
     await connect('live');
     await env.ok('products.set', { id: 'guide', onSale: true });
     await env.ok('site.domains.add', { domain: 'www.example.com' });
@@ -474,6 +481,7 @@ describe('the account at PayPal', () => {
     expect(paypal.webhooks.map((w: any) => w.url)).toEqual(['https://www.example.com/_kz/shop/paypal']);
     expect(paypal.webhooks[0].event_types.map((x: any) => x.name)).toEqual(expect.arrayContaining(['CHECKOUT.ORDER.APPROVED', 'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.REFUNDED']));
 
+    await withEmail();
     await ask('products.set', { id: 'guide', onSale: true });
     await send({ ...fieldsOf((await checkout(undefined, 'www.example.com')).html), email: BUYER }, 'www.example.com');
     const { id } = await order();
@@ -526,7 +534,7 @@ describe('products', () => {
     await env.ok('history.restore', { snapshot: live });
     await env.ok('rollback', { snapshot: live });
     expect(await env.ok('products.get', { id: 'guide' })).toMatchObject({ price: 5900, pages: ['/'] });
-    expect((await env.ok('journal.list', { command: 'products.set' })).entries).toHaveLength(2);
+    expect((await env.ok('journal.list', { command: 'products.set' })).entries).toHaveLength(3);
 
     await env.ok('products.set', { id: 'spare', name: 'Spare', price: 100 });
     expect(await env.ok('products.delete', { id: 'spare' })).toEqual({ deleted: 'spare', pages: [] });
@@ -545,7 +553,7 @@ describe('products', () => {
   it('say what is missing before they can be sold, and validate names a slot without its product', async () => {
     env = await makeEnv();
     const { todo } = await env.ok('products.set', PRODUCT);
-    expect(todo.map((x: string) => x.split(/[ :]/)[0])).toEqual(['Connect', 'Put', 'Put']);
+    expect(todo.map((x: string) => x.split(/[ :]/)[0])).toEqual(['Connect', 'Add', 'Put', 'Put']);
     await env.ok('sections.create', { page: 'home', id: 'buy', html: SLOT.replace('of="guide"', 'of="nothing"') });
     expect((await env.ok('validate')).errors).toMatchObject([{ code: 'product_missing' }]);
   });

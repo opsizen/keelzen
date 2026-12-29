@@ -1,14 +1,9 @@
 // Blob port in the object's own SQLite: files are cut into parts of 1 MB, because one value may hold at most 2 MB. Parts are
 // read one by one, so a file is in memory at most once, and pictures on their way to visitors one part at a time.
 import type { Blob, BlobObject, ByteRange, SiteDb } from '../../core/ports.js';
+import { withLength } from '../../core/util.js';
 
 const PART = 1024 * 1024;
-
-/** On Workers a stream has to know its length: an answer without a Content-Length is no good for a video. */
-const withLength = (body: ReadableStream<Uint8Array>, length: number): ReadableStream<Uint8Array> => {
-  const Fixed = (globalThis as { FixedLengthStream?: new (n: number) => ReadableWritablePair<Uint8Array, Uint8Array> }).FixedLengthStream;
-  return Fixed ? body.pipeThrough(new Fixed(length)) : body;
-};
 
 export class SqliteBlob implements Blob {
   /** How often a key was replaced since the object started, so a stream notices that its file is another one now. */

@@ -26,6 +26,7 @@ import { handleMcp, inputJsonSchema } from '../mcp/server.js';
 import { mountOAuth, type Helpers } from './oauth.js';
 import { mountPeople, passwordError } from './people.js';
 import { mountSearch } from './search.js';
+import { withoutKey } from '../core/shop-link.js';
 import { mountShop } from './shop.js';
 import { PREVIEW_SANDBOX, mountSiteFiles } from './site-files.js';
 import { TOPICS, skillMd, topicMd } from '../mcp/skill.js';
@@ -600,7 +601,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
 
   app.onError((err, c) => {
     if (err instanceof KzError) return c.json({ ok: false, error: err.toJSON() }, (err.code === 'site_not_found' ? 404 : err.code === 'too_large' ? 413 : 400) as any);
-    platform.log('error', 'unhandled request error', { path: c.req.path, error: String((err as Error).stack ?? err) });
+    platform.log('error', 'unhandled request error', { path: withoutKey(c.req.path), error: String((err as Error).stack ?? err) });
     return jsonError(c, 500, 'internal', 'Internal server error.', 'Try again; if it persists, check the server log.');
   });
 

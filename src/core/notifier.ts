@@ -77,14 +77,14 @@ export class Notifier {
     return this.fetchImpl ?? fetchViaPort(this.platform.ports.fetcher);
   }
 
-  /** Mailer for a site's settings, or a reason why there is none. */
-  mailerFor(site: Site, cfg = site.settings().notifications): { mailer: Mailer | null; from: string; secret?: string; reason?: string } {
+  /** Mailer for a site's settings, or a reason why there is none. `what`: how the provider "log" calls the message. */
+  mailerFor(site: Site, cfg = site.settings().notifications, what = 'lead notification'): { mailer: Mailer | null; from: string; secret?: string; reason?: string } {
     const provider = cfg?.provider ?? 'none';
     const secret = site.secret(NOTIFY_SECRET);
     const from = cfg?.from || `${site.settings().name.replace(/[<>"\r\n]/g, '')} <noreply@keelzen.local>`;
     if (provider === 'none') return { mailer: null, from, reason: 'off' };
     if (provider === 'log') {
-      return { from, mailer: { send: async (m: MailMessage) => { this.platform.log('info', 'lead notification (log provider)', { site: site.slug, to: m.to.join(', ') || '(no recipients)', subject: m.subject, text: m.text.slice(0, 2000) }); } } };
+      return { from, mailer: { send: async (m: MailMessage) => { this.platform.log('info', `${what} (log provider)`, { site: site.slug, to: m.to.join(', ') || '(no recipients)', subject: m.subject, text: m.text.slice(0, 2000) }); } } };
     }
     if (provider === 'cloudflare') {
       const host = this.platform.ports.email;

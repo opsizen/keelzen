@@ -156,6 +156,7 @@
   "shop.unknown.text": "We do not know yet whether the money was taken, and we keep asking PayPal. Please do not pay again. Check again in a few minutes.",
   "shop.paid": "Paid. Thank you!",
   "shop.paid.text": "We have received {price} for {product}. Please keep the order number.",
+  "shop.version": "Version {version}",
   "shop.refunded": "The money was sent back",
   "shop.refunded.text": "PayPal has refunded this payment. It can take some days until you see the money.",
   "shop.review": "We have to look at this payment",

@@ -156,6 +156,7 @@
   "shop.unknown.text": "我们还不知道是否已扣款，正在继续向 PayPal 查询。请不要再次付款。请过几分钟再次查看。",
   "shop.paid": "已付款，谢谢！",
   "shop.paid.text": "我们已收到 {product} 的款项 {price}。请保存订单号。",
+  "shop.version": "版本 {version}",
   "shop.refunded": "款项已退回",
   "shop.refunded.text": "PayPal 已退还这笔付款。款项可能需要几天才能到账。",
   "shop.review": "我们需要核查这笔付款",

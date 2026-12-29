@@ -158,6 +158,12 @@ export function tryDecode(s: string, decode: (s: string) => string = decodeURICo
   try { return decode(s); } catch { return undefined; }
 }
 
+/** On Workers a stream has to know its length: an answer without a Content-Length is no good for a video or a download. */
+export const withLength = (body: ReadableStream<Uint8Array>, length: number): ReadableStream<Uint8Array> => {
+  const Fixed = (globalThis as { FixedLengthStream?: new (n: number) => ReadableWritablePair<Uint8Array, Uint8Array> }).FixedLengthStream;
+  return Fixed ? body.pipeThrough(new Fixed(length)) : body;
+};
+
 /** Drop empty values of a JSON-LD object (undefined, "", []). */
 export const prune = <T extends Record<string, any>>(o: T): T => {
   for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === '' || (Array.isArray(o[k]) && !o[k].length)) delete o[k];

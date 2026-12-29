@@ -1,5 +1,6 @@
 // What a buyer sees of the shop, below /_kz/shop/: the checkout, and the pages to which PayPal leads back. Made by the server in the language of the page that they come from, without
-// JavaScript, never cached and never indexed. And the address that PayPal itself calls. Whether an order is paid is decided in core/shop.ts and nowhere here.
+// JavaScript, never cached and never indexed. And the address that PayPal itself calls, and the private page of an order with its receipt and its files. Whether an order is paid is decided
+// in core/shop.ts, and what it opens in core/shop-link.ts, and nowhere here.
 import type { Context, Hono } from 'hono';
 import { KzError } from '../core/errors.js';
 import { takeRate } from '../core/leads.js';
@@ -8,11 +9,17 @@ import { loadPublished } from '../core/publish.js';
 import { emailStr } from '../core/schema.js';
 import { sha256Hex } from '../core/sha256.js';
 import { SHOP_LIMITS, isTest, offerOf, priceText, productOf, type Offer, type OrderRow } from '../core/shop.js';
+import { sendFile } from '../core/shop-files.js';
+import { countDownload, fileFor, isReturn, orderOfKey, orderPath, versionsFor } from '../core/shop-link.js';
+import { receiptRows, sellerLine } from '../core/shop-mail.js';
 import type { Site, SiteData } from '../core/site.js';
 import { escAttr, escHtml } from '../core/util.js';
-import { pick, t } from '../i18n/index.js';
+import { t } from '../i18n/access.js';
+import { formatDate, pick } from '../i18n/index.js';
+import { notesHtml } from '../render/product.js';
 import type { Helpers } from './oauth.js';
 import { pageLocale, shopPage, unpublishedPage } from './platform-page.js';
+import { rangeOf } from './range.js';
 
 const CHECKOUT = '/_kz/shop/checkout';
 const MAX_FORM = 8 * 1024, MAX_EVENT = 256 * 1024;
@@ -22,6 +29,14 @@ const headers = (payHost = ''): Record<string, string> => ({
   'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${payHost && ` ${payHost}`}; base-uri 'none'; frame-ancestors 'none'`,
   'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
 });
+
+/** A file goes to the disk and is never shown: it can be anything, and it comes from the address of the website. */
+const attachment = (name: string) => `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\%]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+/** The size of a file, in MB as computers show it. */
+const sizeText = (bytes: number, lang: string) => {
+  const [n, unit] = bytes < 1024 ? [bytes, 'byte'] : bytes < 1024 ** 2 ? [bytes / 1024, 'kilobyte'] : [bytes / 1024 ** 2, 'megabyte'];
+  return new Intl.NumberFormat(lang, { style: 'unit', unit, maximumFractionDigits: n < 10 ? 1 : 0 }).format(n);
+};
 
 /** What the pages need to know of a request. */
 interface Here { site: Site; live: SiteData; lang: string; ticket?: string }
@@ -95,14 +110,14 @@ ${Object.entries(hidden).map(([name, value]) => `<input type="hidden" name="${na
     }
   });
 
-  /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. */
-  const result = (c: Context, at: Here, o: OrderRow, key: string) => {
+  /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. `proof`: see returnProof. */
+  const result = (c: Context, at: Here, o: OrderRow, key: string, proof = '') => {
     const { site, live, lang } = at, product = productOf(site, o.product), name = product ? pick(product.name, lang, live.settings) : o.product, now = product && offerOf(site, product, shop.mode(site), platform.now());
     const vars = { product: name, number: o.number, price: key === 'launch_over' && now ? priceText(now.now, now.currency, lang) : priceText(o.amount, o.currency, lang) };
     const again = ['open', 'cancelled', 'refused', 'launch_over', 'expired'].includes(key), wait = key === 'pending' || key === 'unknown';
     const link = again && now?.onSale ? `<p><a class="button" href="${escAttr(checkoutUrl(at, o.product))}">${escHtml(t(lang, 'shop.again'))}</a></p>`
-      : wait ? `<p><a class="button" href="${escAttr(`/_kz/shop/return?${new URLSearchParams({ order: o.id, lang, ...(at.ticket ? { test: at.ticket } : {}) })}`)}">${escHtml(t(lang, 'shop.check'))}</a></p>` : '';
-    return show(c, at, 200, { title: t(lang, `shop.${key}`), test: isTest(o.mode), body: `<p>${escHtml(t(lang, `shop.${key}.text`, vars))}</p>${link}\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` });
+      : wait ? `<p><a class="button" href="${escAttr(`/_kz/shop/return?${new URLSearchParams({ order: o.id, ...(proof ? { proof } : {}), ...(at.ticket ? { test: at.ticket } : {}) })}`)}">${escHtml(t(lang, 'shop.check'))}</a></p>` : '';
+    return show(c, at, 200, { title: t(lang, `shop.${key}`), test: isTest(o.mode), body: `<p>${escHtml(t(lang, `shop.${key}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${link}\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` });
   };
   /** The order of a page that PayPal leads back to, in the language in which it was made. */
   const ofOrder = (c: Context): { at: Here; id: string } | Response => {
@@ -115,8 +130,14 @@ ${Object.entries(hidden).map(([name, value]) => `<input type="hidden" name="${na
   app.get('/_kz/shop/return', async (c) => {
     const r = ofOrder(c);
     if (r instanceof Response) return r;
-    const o = await shop.returned(r.at.site, r.id);
-    return o ? result(c, r.at, o, pageOf(o)) : closed(c, r.at);
+    const o = await shop.returned(r.at.site, r.id), proof = c.req.query('proof'), site = platform.site(r.at.site.slug);
+    if (!o) return closed(c, r.at);
+    // Once the seller has sent another link, this address is as old as the first one: whoever has it does not get the new one from it.
+    if (o.status === 'paid' && o.link === 1 && isReturn(site, o.id, proof)) {
+      for (const [name, value] of Object.entries(headers())) c.header(name, value);
+      return c.redirect(orderPath(site, o), 303);
+    }
+    return result(c, r.at, o, pageOf(o), proof);
   });
   app.get('/_kz/shop/cancel', (c) => {
     const r = ofOrder(c);
@@ -125,6 +146,51 @@ ${Object.entries(hidden).map(([name, value]) => `<input type="hidden" name="${na
     shop.cancel(site, r.id);
     const o = site.db.get<OrderRow>('SELECT * FROM orders WHERE id=?', r.id)!, page = pageOf(o);
     return result(c, r.at, o, page === 'open' ? 'cancelled' : page);
+  });
+
+  /** The order of a private address with the published website. The same answer for everything that is no key, or not any more. */
+  const ofKey = (c: Context): { at: Here; o: OrderRow } | Response => {
+    const slug = h.siteOf(c), o = slug ? orderOfKey(platform.site(slug), c.req.param('key') ?? '') : undefined, at = here(c, o?.locale, undefined);
+    if (at instanceof Response) return at;
+    return o ? { at, o } : show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>` });
+  };
+
+  app.get('/_kz/shop/o/:key', (c) => {
+    const r = ofKey(c);
+    if (r instanceof Response) return r;
+    const { at, o } = r, { site, live, lang } = at;
+    if (o.status !== 'paid') return result(c, at, o, pageOf(o));
+    const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), product = productOf(site, o.product), name = product ? pick(product.name, lang, live.settings) : o.product;
+    const rows = [...receiptRows({ product: name, locale: lang, order: o }), [t(lang, 'shop.receipt.seller'), sellerLine(live.settings)], [t(lang, 'shop.receipt.updates'), formatDate(o.updates_until!, lang)]];
+    const versions = versionsFor(site, o).map((v) => `<h3>${say('shop.version', { version: v.label })}</h3>
+<p><small>${escHtml(formatDate(v.releasedAt!, lang))}</small></p>
+${v.files.map((f) => `<p><a class="button" href="${escAttr(`${orderPath(site, o)}/${encodeURIComponent(v.label)}/${encodeURIComponent(f.name)}`)}">${say('shop.download')}</a></p>
+<p>${escHtml(f.name)} <small>(${escHtml(sizeText(f.size, lang))})</small><br><small>SHA-256: <code>${f.sha}</code></small></p>`).join('\n')}
+${notesHtml(pick(v.notes, lang, live.settings))}`);
+    return show(c, at, 200, {
+      title: t(lang, 'shop.paid'), test: isTest(o.mode),
+      body: `<p>${say('shop.paid.text', { product: name, price: priceText(o.amount, o.currency, lang) })}</p>
+<h2>${say('shop.files')}</h2>
+<p>${say(versions.length ? 'shop.files.text' : 'shop.files.none')}</p>
+${versions.join('\n')}${versions.length ? `\n<p><small>${say('shop.receipt.sha')}</small></p>` : ''}
+<h2>${say('shop.receipt')}</h2>
+<dl>${rows.map(([label, value]) => `<dt>${escHtml(label!)}</dt><dd>${escHtml(value!)}</dd>`).join('')}</dl>`,
+    });
+  });
+
+  app.get('/_kz/shop/o/:key/:version/:file', (c) => {
+    const r = ofKey(c);
+    if (r instanceof Response) return r;
+    const { at, o } = r, { site, lang } = at, f = fileFor(site, o, c.req.param('version'), c.req.param('file'));
+    if (!f) return show(c, at, 404, { title: t(lang, 'shop.no_file'), body: `<p>${escHtml(t(lang, 'shop.no_file.text'))}</p><p><a class="button" href="${escAttr(orderPath(site, o))}">${escHtml(t(lang, 'shop.files'))}</a></p>` });
+    const etag = `"${f.sha}"`, range = rangeOf((c.req.header('if-range') ?? etag) === etag ? c.req.header('range') : undefined, f.size);
+    const about = { ...headers(), 'cache-control': 'private, no-store', 'content-type': 'application/octet-stream', 'accept-ranges': 'bytes', etag };
+    if (range === 'none') return c.body(null, 416, { ...about, 'content-range': `bytes */${f.size}` });
+    // A browser that goes on with a download asks from the middle: that is no second one.
+    const get = c.req.method === 'GET';
+    if (get && !range?.start) countDownload(platform, site.slug, o.id);
+    const { start, end } = range ?? { start: 0, end: f.size - 1 };
+    return new Response(get ? sendFile(platform, site.slug, f, range) : null, { status: range ? 206 : 200, headers: { ...about, 'content-disposition': attachment(f.name), 'content-length': String(end - start + 1), ...(range ? { 'content-range': `bytes ${start}-${end}/${f.size}` } : {}) } });
   });
 
   // PayPal, or whoever pretends to be it. Nothing in it is believed: it only names orders to ask PayPal about, and everybody gets the same answer.

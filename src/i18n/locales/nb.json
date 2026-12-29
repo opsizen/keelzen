@@ -156,6 +156,7 @@
   "shop.unknown.text": "Vi vet ikke ennå om pengene er trukket, og vi fortsetter å spørre PayPal. Ikke betal en gang til. Sjekk igjen om noen minutter.",
   "shop.paid": "Betalt. Takk!",
   "shop.paid.text": "Vi har mottatt {price} for {product}. Ta vare på bestillingsnummeret.",
+  "shop.version": "Versjon {version}",
   "shop.refunded": "Pengene er sendt tilbake",
   "shop.refunded.text": "PayPal har refundert denne betalingen. Det kan ta noen dager før du ser pengene.",
   "shop.review": "Vi må se på denne betalingen",

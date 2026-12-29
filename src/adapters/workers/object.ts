@@ -2,7 +2,7 @@
 //
 // Lead notification retries: the notifier's memory is lost when the object sleeps, but the lead rows keep notify_next_at. The
 // object's alarm is set to the earliest one; when it fires the notifier reads the rows and the due retries run. The orders that
-// wait for PayPal (core/shop.ts) go by the same alarm, with next_check_at.
+// wait for PayPal (core/shop.ts), the emails about them (core/shop-mail.ts) and the uploads that nobody goes on with go by the same alarm.
 import { createApp } from '../../http/app.js';
 import '../../commands/index.js';
 import { analyticsOf } from '../../core/csp.js';
@@ -70,16 +70,16 @@ export class KeelzenObject {
   /** The object has one alarm for everything that waits, so all of the queues run; each takes only what is due. */
   async alarm(): Promise<void> {
     this.alarmAt = null;
-    for (const { slug } of this.platform.instance.sites()) { const site = this.platform.site(slug); this.platform.notifier.scan(site); this.platform.shop.scan(site); }
-    for (const queue of ['notify-retry', 'shop-check']) await this.runner.runOnce(queue);
+    for (const { slug } of this.platform.instance.sites()) { const site = this.platform.site(slug); this.platform.notifier.scan(site); this.platform.shop.scan(site); this.platform.mails.scan(site); }
+    for (const queue of ['notify-retry', 'shop-check', 'shop-mail']) await this.runner.runOnce(queue);
     await this.setRetryAlarm();
   }
 
-  /** Point the alarm at the earliest time of all queues, the leads and the open orders, or remove it when nothing waits. */
+  /** Point the alarm at the earliest time of all queues, the leads, the open orders and their emails, or remove it when nothing waits. */
   private async setRetryAlarm(): Promise<void> {
     const [first] = this.platform.instance.sites(), site = first && this.platform.site(first.slug);
     const lead = site?.db.get<{ at: string | null }>('SELECT MIN(notify_next_at) AS at FROM leads WHERE notify_next_at IS NOT NULL')?.at;
-    const [next] = [lead, site && this.platform.shop.nextCheck(site)].filter((x) => !!x).sort();
+    const [next] = [lead, site && this.platform.shop.nextCheck(site), site && this.platform.mails.nextDue(site)].filter((x) => !!x).sort();
     if (!next) {
       if (this.alarmAt !== null) await this.state.storage.deleteAlarm();
       this.alarmAt = null;

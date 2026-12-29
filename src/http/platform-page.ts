@@ -81,6 +81,9 @@ export function shopPage(title: string, body: string, lang: string, site: string
   return `<!doctype html><html lang="${escAttr(textLocale(lang))}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escHtml(`${title} | ${site}`)}</title>
 <style>${css(uiLocale(lang) ?? 'en')}
 .price{margin:.25rem 0;font-size:1.75rem;font-weight:700}
+h2{margin:2rem 0 .5rem;font-size:1.2rem}
+h3{margin:1.5rem 0 0;font-size:1rem}
+h3+p{margin:0 0 .5rem}
 .button{display:inline-block;padding:.6rem 1.2rem;border-radius:6px;background:#0b1e2d;color:#fff;font-weight:600;text-decoration:none}
 .note{margin:1rem 0 0;padding:.6rem .8rem;border-radius:6px;background:#fff4d6}</style></head>
 <body><main><div class="brand">${escHtml(site)}</div>

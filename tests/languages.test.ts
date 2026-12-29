@@ -366,10 +366,11 @@ describe('the Worker of a static site', () => {
     expect(says(await post({ _form: 'contact', _kz_locale: 'zh-TW', email: 'nope' }))).toEqual(['en', 'Please enter a valid email address.']);
   });
 
-  it('carries the texts of all languages, none of signing in, and stays far below what the free plan takes', async () => {
+  it('carries the texts of all languages, none of signing in or for a buyer, and stays far below what the free plan takes', async () => {
     const code = await workerBundle();
     for (const id of real) expect(code, id).toContain(JSON.stringify(SITE_TEXTS[id]!['lead.rate_limited']).slice(1, -1));
     expect(code).not.toContain(ACCESS_TEXTS.en['setup.no_key']);
+    expect(code).not.toContain(ACCESS_TEXTS.en['shop.mail.private']);
     expect(Buffer.byteLength(code)).toBeLessThan(MAX_BUNDLE_BYTES);
   });
 });

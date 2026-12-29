@@ -156,6 +156,7 @@
   "shop.unknown.text": "代金が引き落とされたかどうかまだ分からないため、PayPalに確認を続けています。もう一度支払わないでください。数分後にもう一度確認してください。",
   "shop.paid": "お支払いが完了しました。ありがとうございます。",
   "shop.paid.text": "{product} の代金 {price} を受け取りました。注文番号を控えておいてください。",
+  "shop.version": "バージョン {version}",
   "shop.refunded": "返金されました",
   "shop.refunded.text": "PayPalがこのお支払いを返金しました。反映まで数日かかることがあります。",
   "shop.review": "このお支払いを確認する必要があります",

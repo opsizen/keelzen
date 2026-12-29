@@ -10,6 +10,7 @@ import { OAuth } from './oauth.js';
 import { People } from './people.js';
 import { MAX_API_BODY } from './media.js';
 import { Shop } from './shop.js';
+import { ShopMails } from './shop-mail.js';
 import { Sizes } from './variants.js';
 
 /** The version of package.json (scripts/gen-assets.mjs). */
@@ -42,6 +43,8 @@ export class Platform {
   readonly notifier: Notifier;
   /** Products, orders and what PayPal says of them. */
   readonly shop: Shop;
+  /** The emails about paid orders, to the buyer and to the seller. */
+  readonly mails: ShopMails;
   /** The smaller sizes of pictures. */
   readonly sizes: Sizes;
   /** Apps that people connect to /mcp by signing in. */
@@ -57,6 +60,7 @@ export class Platform {
     this.instance = new Instance(ports.instanceDb, this.now, ports.instanceTablePrefix);
     this.notifier = new Notifier(this);
     this.shop = new Shop(this);
+    this.mails = new ShopMails(this);
     this.sizes = new Sizes(this);
     this.oauth = new OAuth(this);
     this.people = new People(this);
@@ -92,6 +96,7 @@ export class Platform {
     this.open.set(slug, { site, lastUsed: Date.now() });
     this.notifier.scan(site);
     this.shop.scan(site);
+    this.mails.scan(site);
     const max = this.opts.maxOpen ?? 200;
     if (this.open.size > max) {
       const oldest = [...this.open.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];

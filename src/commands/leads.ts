@@ -11,6 +11,7 @@ import { leadRows } from '../core/notify.js';
 import { bookingHours } from '../core/hours.js';
 import { leadFromRow, LEAD_STATUSES, type LeadRow } from '../core/leads.js';
 import { NOTIFY_SECRET } from '../core/notifier.js';
+import { products } from '../core/shop.js';
 import { t, type MessageKey } from '../i18n/index.js';
 import { EXAMPLES } from '../core/starter.js';
 
@@ -459,7 +460,9 @@ define({
     if (cfg.provider !== 'none' && cfg.provider !== 'log') {
       if (!cfg.to?.length && missing.length) said.push({ note: { code: 'no_recipients', forms: missing }, text: `No recipients for form(s) ${missing.join(', ')}: their leads are stored but not sent. Set to, or notify.to on the form.` });
     }
-    return { ...view, warnings: [], ...remarks(said) };
+    // Products need email more than leads do: with live PayPal nobody can buy while it does not reach the buyers.
+    const { shop } = ctx.platform, noMail = products(ctx.site).some((p) => p.onSale) ? shop.mailMissing(ctx.site) : undefined;
+    return { ...view, warnings: [], ...remarks(said), ...(noMail ? { selling: `Nobody can buy your products now. ${noMail.message} ${noMail.fix}` } : {}) };
   },
 });
 

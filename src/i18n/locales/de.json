@@ -156,6 +156,7 @@
   "shop.unknown.text": "Wir wissen noch nicht, ob das Geld abgebucht wurde, und fragen weiter bei PayPal nach. Bitte bezahlen Sie nicht noch einmal. Prüfen Sie es in ein paar Minuten wieder.",
   "shop.paid": "Bezahlt. Vielen Dank!",
   "shop.paid.text": "Wir haben {price} für {product} erhalten. Bitte bewahren Sie die Bestellnummer auf.",
+  "shop.version": "Version {version}",
   "shop.refunded": "Das Geld wurde zurückgezahlt",
   "shop.refunded.text": "PayPal hat diese Zahlung erstattet. Es kann einige Tage dauern, bis Sie das Geld sehen.",
   "shop.review": "Wir müssen uns diese Zahlung ansehen",
