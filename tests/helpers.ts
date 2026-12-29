@@ -81,7 +81,7 @@ export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]
 /** Gives a product a released version with one small file, without which it does not go on sale. `ok`: runs a command and gives its data. */
 export async function released(ok: (cmd: string, input?: unknown) => Promise<any>, product: string): Promise<void> {
   await ok('products.versions.upload', { product, version: '1.0.0', file: `${product}.txt`, index: 0, data: 'VGhlIGZpbGUu', done: true });
-  await ok('products.versions.release', { product, version: '1.0.0' });
+  await ok('products.versions.release', { product, version: '1.0.0', notify: false });
 }
 
 /** Takes the columns of schema v9 out of a database, for tests that open one of an older version. */

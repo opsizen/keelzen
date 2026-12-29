@@ -97,7 +97,8 @@ function inputError(e: z.ZodError, cmd: Command): KzError {
 
 /** A text of the field `name` without the password that somebody has typed into an address, or with a colon behind the name of the user. */
 const told = (name: string, text: string): string => (name === 'user' ? text.replace(/:[^]*$/, ':…') : withoutPasswords(text, /^(?:url|file|list|skip)$/.test(name) || undefined));
-/** What is sent about an order without the email of its buyer, whatever the field is called: orders need the scope content, the journal only read. */
+/** What is sent about an order without the email of its buyer, whatever the field is called, and without the note, which may say who it is: orders need the scope content, the journal only read. */
+export const aboutOrder = (v: object): object => withoutEmails({ ...v, ...('note' in v && typeof v.note === 'string' ? { note: `[${v.note.length} chars]` } : {}) });
 export const withoutEmails = <T>(v: T): T => remade(v, (x) => (typeof x === 'string' ? x.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '[email]') : undefined));
 /** Short summary of command input for the journal, which every key may read: without secrets, also those in an address, and without the code of a script. */
 export function summarize(v: unknown, depth = 0, name = ''): unknown {
@@ -177,7 +178,7 @@ async function executeInternal(ctx: Ctx, name: string, rawInput: unknown, locked
     // A batch that only reads is no write, like the one that asks what a delete would take from others.
     if (ops ? ops.some((x) => getCommand(x)?.write) : cmd.write) {
       try {
-        const args = ops ? JSON.stringify({ ops }) : JSON.stringify(summarize(cmd.name.startsWith('orders.') ? withoutEmails(parsed.data) : parsed.data)).slice(0, 4000);
+        const args = ops ? JSON.stringify({ ops }) : JSON.stringify(summarize(cmd.name.startsWith('orders.') ? aboutOrder(parsed.data as object) : parsed.data)).slice(0, 4000);
         const who = `${ctx.actor.name} (${ctx.actor.id})`;
         if (site) site.journal(who, ctx.actor.via, cmd.name, args, res.ok, res.ok ? undefined : res.error.code);
         else ctx.platform.instance.journal(who, ctx.actor.via, cmd.name, args, res.ok, res.ok ? undefined : res.error.code);

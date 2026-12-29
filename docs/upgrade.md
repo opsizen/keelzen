@@ -126,7 +126,9 @@ A release before 1.0.8 cannot sell. Your products, orders and the connection to 
 
 - the place of a product on a page stays empty, and the addresses of the checkout answer 404;
 - the private links of your buyers answer 404 too, and no email about an order goes out. The files stay stored. After the next upgrade the links work again, and what
-  waited is sent;
+  waited is sent, but no email about a new version that has waited for more than seven days;
+- nobody can renew, and nobody asks again about a refund that is `under_way`: the money may have gone back already, so do not send it a second time in your PayPal
+  account. Keelzen reads after the next upgrade what became of it. Before you go back, `orders.check` says how it stands;
 - nobody asks PayPal about an order that is still open. When a buyer approved the payment just before you went back, no money is taken as long as the
   older release runs. After the next upgrade Keelzen asks about it. PayPal closes such an order after some hours, or three days at the most, and the buyer then has to buy again. To be
   sure, take your products off sale with `products.set {"id":"…","onSale":false}` and wait until `orders.list {"status":"open"}` is empty.

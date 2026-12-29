@@ -545,7 +545,7 @@ export const NEW: NewThing[] = [
       const shown = await main(on, '/checklist'), product = await on.cmd('products.get', { id: 'checklist' });
       expect(shown).toMatch(/€9<\/span> <s>€19<\/s>.*As a PDF\./s);
       expect(product).toMatchObject({ price: 1900, launch: { price: 900, places: 50, left: 50 }, onSale: false });
-      return [shown, product, (await on.cmd('orders.list')).total];
+      return [shown, product, (await on.cmd('orders.list', { product: 'checklist' })).total];
     },
     older: async (on) => {
       const shown = await drafted(on, '/checklist');
@@ -562,7 +562,7 @@ export const NEW: NewThing[] = [
       await on.cmd('products.set', { id: 'planner', name: 'Tour planner', currency: 'EUR', price: 2900 });
       await on.cmd('products.versions.set', { ...at, notes: { en: '- For long rides' } });
       await on.cmd('products.versions.upload', { ...at, file: 'planner.zip', index: 0, data: 'VGhlIHBsYW4u', done: true });
-      await on.cmd('products.versions.release', at);
+      await on.cmd('products.versions.release', { ...at, notify: false });
       await on.cmd('products.versions.upload', { ...at, version: '1.1.0', file: 'planner.zip', index: 0, data: 'VGhlIG5leHQ=' });
       await newPage(on, 'planner', 'Planner', '<kz-slot name="product" of="planner" show="versions"></kz-slot><p>For the road.</p>');
     },
@@ -576,6 +576,25 @@ export const NEW: NewThing[] = [
       const shown = await drafted(on, '/planner');
       expect(shown).toContain('For the road.');
       expect(shown).not.toContain('Version 1.0.0');
+    },
+  },
+  {
+    since: '1.0.8', what: 'orders added by hand: one with a note and longer updates, and one that was refunded',
+    make: async (on) => {
+      const at = { product: 'binder', version: '1.0.0' }, add = (more: object) => on.cmd('orders.add', { product: 'binder', email: 'buyer@example.com', send: false, ...more });
+      await on.cmd('products.set', { id: 'binder', name: 'Binder', currency: 'EUR', price: 2900, renewalPrice: 900 });
+      await on.cmd('products.versions.upload', { ...at, file: 'binder.zip', index: 0, data: 'VGhlIGJpbmRlci4=', done: true });
+      await on.cmd('products.versions.release', { ...at, notify: false });
+      const { id } = await add({ note: 'Bank transfer' }), back = await add({ email: 'other@example.com' });
+      await on.cmd('orders.update', { id, updatesUntil: '2099-12-31' });
+      await on.cmd('orders.refund', { id: back.id, amount: 2900, currency: 'EUR' });
+      on.kept.orders = [id, back.id];
+    },
+    read: async (on) => {
+      const [paid, back] = [await on.cmd('orders.get', { id: on.kept.orders[0] }), await on.cmd('orders.get', { id: on.kept.orders[1] })];
+      expect(paid).toMatchObject({ mode: 'manual', status: 'paid', note: 'Bank transfer', updatesUntil: '2099-12-31T23:59:59.999Z', refund: null });
+      expect(back).toMatchObject({ status: 'refunded', refund: { status: 'refunded', amount: 2900 } });
+      return [paid, back];
     },
   },
 ];

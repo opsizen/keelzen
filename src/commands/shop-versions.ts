@@ -11,6 +11,7 @@ import { sha256Of } from '../core/sha256.js';
 import {
   MAX_FILES, MAX_FILE_BYTES, addPart, beginFile, checkPart, comingFile, dropExpired, finishFile, hasReleased, isStored, mustChange, putVersion, removeFile, removeVersion, setStatus, tooBig, versionOf, versionsOf, type ProductFile, type Version,
 } from '../core/shop-files.js';
+import { isTest } from '../core/shop.js';
 import { base64Decode, tryDecode } from '../core/util.js';
 
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/, 'Letters, digits, . _ + and -, up to 40 characters, like "1.4.0".').describe('The label that buyers read, like "1.4.0".');
@@ -37,13 +38,13 @@ function mayGo(ctx: RunCtx, v: Version): void {
 
 define({
   name: 'products.versions.list', title: 'List the versions of a product', scope: 'read',
-  description: 'Every version of a product, the newest first: label, status (draft and withdrawn: no buyer gets it; released), notes, and its files with size and SHA-256. uploads: files that are not complete yet, with the number of the next part. size: what all of it takes in the storage, in bytes.',
+  description: 'Every version of a product, the newest first: label, status (draft and withdrawn: no buyer gets it; released), notes, and its files with size and SHA-256. uploads: files that are not complete yet, with the number of the next part. emails: next is how many buyers get an email when this version is released now with notify:true, so tell the owner that number first; sent, waiting and failed say how the emails about it went. size: what all of it takes in the storage, in bytes.',
   input: o({ product: idStr }),
   example: { product: 'theme' },
   run(ctx, { product }) {
     mustProduct(ctx, product, 'product');
-    const all = versionsOf(ctx.site, product);
-    return { product, versions: all.map(versionView), size: all.flatMap((v) => [...v.files, ...v.coming]).reduce((n, f) => n + f.size, 0) };
+    const all = versionsOf(ctx.site, product), { mails } = ctx.platform, buyers = mails.buyersOf(ctx.site, product);
+    return { product, versions: all.map((v) => ({ ...versionView(v), emails: mails.noticeState(ctx.site, v, buyers) })), size: all.flatMap((v) => [...v.files, ...v.coming]).reduce((n, f) => n + f.size, 0) };
   },
 });
 
@@ -178,27 +179,32 @@ define({
 
 define({
   name: 'products.versions.release', title: 'Release a version', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: 'From now on every buyer gets it whose updates have not ended: updateMonths of the product, from the payment on. New buyers get all released versions. Counts AT ONCE, without a publish, so show the notes to the owner first. The files stay as they are from now on; the notes can change. Nobody gets an email about it. A version that was withdrawn comes back with the moment of its first release.',
-  input: o({ product: idStr, version: label }),
-  example: { product: 'theme', version: '1.4.0' },
+  description: 'From now on every buyer gets it whose updates have not ended: updateMonths of the product, from the payment on. New buyers get all released versions. Counts AT ONCE, without a publish, so show the notes to the owner first. The files stay as they are from now on; the notes can change. notify:true WRITES TO CUSTOMERS: every buyer who has a right to this version gets one email with the notes and the private link, but nobody whose order was refunded or who wants no such emails. ASK THE OWNER before that, with the number that products.versions.list gives as emails.next; notified in the answer is how many get one. They go out in small groups, and over some days when the email service takes only so many a day. notify:false writes to nobody, and stops what still waits about this version. A version that was withdrawn comes back with the moment of its first release, and nobody gets a second email about it.',
+  input: o({ product: idStr, version: label, notify: z.boolean().describe('true: write to the buyers. false: write to nobody.') }),
+  example: { product: 'theme', version: '1.4.0', notify: false },
   run(ctx, input) {
     const v = mustVersion(ctx, input.product, input.version), what = { product: v.product, version: v.label };
     if (v.coming.length) fail('upload_unfinished', `The upload of "${v.coming[0]!.name}" is not finished.`, `Finish it, or take it out: ${sayCall('products.versions.set', { ...what, removeFiles: [v.coming[0]!.name] })}.`, 'version');
     if (!v.files.length) fail('version_empty', `Version ${v.label} has no file.`, 'Add one with products.versions.upload or products.versions.fetch, or on a computer with npm run product:upload.', 'version');
     setStatus(ctx.site, v, 'released');
-    return versionView(versionOf(ctx.site, v.product, v.label)!);
+    const now = versionOf(ctx.site, v.product, v.label)!, { mails, shop } = ctx.platform, to = input.notify ? mails.recipients(ctx.site, now) : [];
+    const wrong = to.some((b) => !isTest(b.mode)) ? shop.mailObstacle(ctx.site) : undefined;
+    if (wrong) fail('email_required', `Nobody can be written to, so the version is not released: ${wrong.message}`, `${wrong.fix} Or release it with notify:false.`, 'notify');
+    if (input.notify) mails.announce(ctx.site, now, to); else mails.hush(ctx.site, now);
+    return { ...versionView(now), notified: to.length, emails: mails.noticeState(ctx.site, now) };
   },
 });
 
 define({
   name: 'products.versions.withdraw', title: 'Withdraw a version', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: 'Nobody gets it any more, also not who has bought it: for a version with a bad fault. Its files stay stored; products.versions.release brings it back. Refused for the only released version of a product that is on sale.',
+  description: 'Nobody gets it any more, also not who has bought it: for a version with a bad fault. Its files stay stored; products.versions.release brings it back. Emails about it that still wait do not go out. Refused for the only released version of a product that is on sale.',
   input: o({ product: idStr, version: label }),
   example: { product: 'theme', version: '1.4.0' },
   run(ctx, input) {
     const v = mustVersion(ctx, input.product, input.version);
     mayGo(ctx, v);
     if (v.status === 'released') setStatus(ctx.site, v, 'withdrawn');
+    ctx.platform.mails.hush(ctx.site, v);
     return versionView(versionOf(ctx.site, v.product, v.label)!);
   },
 });
@@ -210,7 +216,7 @@ define({
   example: { product: 'theme', version: '1.3.0' },
   async run(ctx, input) {
     const v = mustVersion(ctx, input.product, input.version), { slug } = ctx.site;
-    ctx.site.db.transaction(() => { mayGo(ctx, v); removeVersion(ctx.site, v.id); });
+    ctx.site.db.transaction(() => { mayGo(ctx, v); removeVersion(ctx.site, v.id); ctx.platform.mails.hush(ctx.site, v); });
     await dropExpired(ctx.platform, slug);
     return { deleted: v.label, freed: [...v.files, ...v.coming].reduce((n, f) => n + f.size, 0) };
   },

@@ -75,7 +75,7 @@ describe('selling on Workers', () => {
     for (let i = 0; i * PART < file.length; i++) expect(await ok(s, 'products.versions.upload', { ...at, index: i, data: file.subarray(i * PART, (i + 1) * PART).toString('base64') })).toMatchObject({ next: i + 1 });
     const sha256 = crypto.createHash('sha256').update(file).digest('hex');
     expect(await ok(s, 'products.versions.upload', { ...at, done: true, sha256 })).toMatchObject({ done: true, sha256 });
-    await ok(s, 'products.versions.release', { product: 'guide', version: '2.0.0' });
+    await ok(s, 'products.versions.release', { product: 'guide', version: '2.0.0', notify: false });
     const home = paypal.choose(await toPayPal(s, paypal), 'pay'), page = await fetch(home), html = await page.text();
     expect([page.status, page.headers.get('cache-control'), html.includes(sha256)]).toEqual([200, 'no-store', true]);
     const href = [...html.matchAll(/href="(\/_kz\/shop\/o\/[^"]+\/guide\.bin)"/g)][0]![1]!;

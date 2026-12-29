@@ -313,11 +313,16 @@ ALTER TABLE item_types ADD COLUMN ord INTEGER;
  * v10 (additive): what the website sells (shop.ts). Products are no part of the draft: the server charges their price, so it counts at once, and no undo,
  * rollback or restore touches them. Amounts are whole numbers of the smallest unit of the currency. `renewal_price` NULL: the price.
  * `held_until`: how long an order keeps its launch place without being paid. `capture_at`: since when PayPal is asked to take the money; from then on the
- * place is kept until the outcome is known. `next_check_at`: when PayPal is asked again, NULL: not by itself. No order is ever deleted, so `number` counts up.
- * `updates_until`: versions released up to then belong to the order; it is set with `paid_at`. `link`: the number in the private link of the buyer; a higher one ends the link before.
+ * place is kept until the outcome is known. `next_check_at`: when PayPal is asked again, NULL: not by itself. Only orders of tests are ever deleted, and `number` counts up all the same.
+ * `updates_until`: versions released up to then belong to the order. It is counted (updatesEnd in shop.ts) from `paid_at`, `months`, the paid renewals, `granted` (JSON: until when the seller has
+ * given updates, and which renewals were counted by then) and `refunded_at`. `link`: the number in the private link of the buyer; a higher one ends the link before. A renewal has that of the order
+ * that it `renews` at the time, and no `updates_until`: it extends that order.
+ * `refund_at`: since when PayPal is asked to send the money back; NULL again when it has said yes (`refunded_at`) or no, and `refund_no` counts the noes. `refunded_amount`: how much went back, also
+ * when it is only a part. `declined_at`: since when the buyer wants no emails about new versions.
  * `product_files`: `parts` has the size of each stored part, in order, as JSON; `hash` is how far the SHA-256 got (sha256.ts) until `sha` is there; `source` is where a file is fetched
  * from. What has an `expires_at` goes at that time, with its parts: an upload that nobody goes on with, and at once what was replaced or deleted.
- * `shop_mails`: the queue of the emails about orders (shop-mail.ts). `due_at` NULL: nothing waits any more; it was sent, or `error` says why not.
+ * `shop_mails`: the queue of the emails about orders (shop-mail.ts). `due_at` NULL: nothing waits any more; it was sent, or `error` says why not. Of the kind notice, about a new version, `version`
+ * says which one, as "<product>/<label>", and `address` to whom, in small letters: nobody gets two about one version.
  */
 const SITE_V10 = `
 CREATE TABLE IF NOT EXISTS products(
@@ -360,8 +365,17 @@ CREATE TABLE IF NOT EXISTS orders(
   updates_until TEXT,
   link INTEGER NOT NULL DEFAULT 1,
   downloads INTEGER NOT NULL DEFAULT 0,
-  downloaded_at TEXT
+  downloaded_at TEXT,
+  months INTEGER,
+  granted TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  refund_at TEXT,
+  refund_no INTEGER NOT NULL DEFAULT 0,
+  refunded_at TEXT,
+  refunded_amount INTEGER NOT NULL DEFAULT 0,
+  declined_at TEXT
 );
+CREATE INDEX IF NOT EXISTS orders_renews ON orders(renews) WHERE renews IS NOT NULL;
 CREATE INDEX IF NOT EXISTS orders_next ON orders(next_check_at) WHERE next_check_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS orders_product ON orders(product, mode, launch);
 CREATE INDEX IF NOT EXISTS orders_capture ON orders(paypal_capture) WHERE paypal_capture IS NOT NULL;
@@ -398,8 +412,11 @@ CREATE TABLE IF NOT EXISTS shop_mails(
   due_at TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   sent_at TEXT,
-  error TEXT
+  error TEXT,
+  version TEXT,
+  address TEXT
 );
+CREATE INDEX IF NOT EXISTS shop_mails_version ON shop_mails(version) WHERE version IS NOT NULL;
 CREATE INDEX IF NOT EXISTS shop_mails_order ON shop_mails(order_id);
 CREATE INDEX IF NOT EXISTS shop_mails_due ON shop_mails(due_at) WHERE due_at IS NOT NULL;
 `;

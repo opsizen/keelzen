@@ -13,9 +13,12 @@ stock.
 4. [Products and prices](#products-and-prices)
 5. [Versions and files](#versions-and-files)
 6. [What the buyer gets](#what-the-buyer-gets)
-7. [Email](#email)
-8. [Orders](#orders)
-9. [When something is wrong](#when-something-is-wrong)
+7. [After twelve months](#after-twelve-months)
+8. [Email](#email)
+9. [Orders](#orders)
+10. [Refunds](#refunds)
+11. [Buyers by hand](#buyers-by-hand)
+12. [When something is wrong](#when-something-is-wrong)
 
 Everything here is done with commands: your agent runs them (`products_set`, topic `sell` of the site guide), or you do, in the shell as shown.
 In Windows PowerShell put the two hyphens in quotes, `npm run keelzen "--" cmd ...`.
@@ -71,7 +74,7 @@ npm run keelzen "--" cmd products.set id=checklist "name=Bike check list" curren
 
 ```sh
 npm run product:upload -- checklist.pdf --to http://localhost:8080 --product checklist --version 1.0
-npm run keelzen -- cmd products.versions.release product=checklist version=1.0 --site my-site
+npm run keelzen -- cmd products.versions.release product=checklist version=1.0 notify:=false --site my-site
 npm run keelzen -- cmd products.set id=checklist onSale:=true --site my-site
 ```
 
@@ -109,6 +112,9 @@ npm run keelzen -- cmd orders.list --site my-site
 
 It has `"status": "paid"`, and `"test": true` because no real money is behind it. Close the browser after **Pay** instead of coming back, and
 the order is paid a few minutes later all the same: Keelzen asks PayPal by itself.
+
+The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
+PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away.
 
 The checkout with the practice PayPal opens only under names of your own computer or network, like `localhost`. The variable takes no address of another
 computer; Keelzen then says so and does not start. Neither the admin nor an agent can set it.
@@ -153,7 +159,7 @@ npm run keelzen -- cmd paypal.get --site my-site
 2. In the PayPal dashboard switch from **Sandbox** to **Live** and create an app there. It has a client ID and a secret of its own.
 3. Store them with `paypal.set` as above, with `"mode":"live"`. It is refused while a product is on sale and email does not work. From now on visitors see the button and pay with real money.
 4. `products.get id=checklist` has an empty `todo` when nothing is missing.
-5. Buy the product once yourself, and send the money back in your PayPal account.
+5. Buy the product once yourself, and send the money back with [orders.refund](#refunds).
 
 `paypal.set` also tells PayPal which address of your website it should call when something happens to a payment, and
 `paypal.check` does it when you added the domain later. Nothing depends on that call: without it Keelzen asks PayPal by itself, only some
@@ -177,7 +183,7 @@ minutes later. Refunds that you make at PayPal are heard of only through it, or 
   normal price. There are never more sales at this price than places. A refund does not give a place back; raise `places` for that.
 - **Take it off sale** with `onSale:=false`. A product that has orders cannot be deleted.
 - `updateMonths` (12 when you do not say it): for so many months after the payment a buyer also gets new versions. A change counts for later buyers.
-- `renewalPrice` is stored for later: nothing uses it yet.
+- `renewalPrice`: what [a renewal](#after-twelve-months) costs; without it as much as the product. The launch price never counts for one.
 
 On a page, `<kz-slot name="product" of="checklist"></kz-slot>` shows price and button, and tells search engines the offer. With `show="price"` or
 `show="button"` it is only that part. `show="versions"` lists the released versions with their dates and notes, for everybody to read and without a download.
@@ -211,8 +217,8 @@ Then
 
 - `products.versions.set {"product":"theme","version":"1.4","notes":"- New colors"}` writes the notes. Lines that begin with `- ` become a list, and the
   notes may be [in several languages](#products-and-prices), like the name of the product. They can change at any time.
-- `products.versions.release {"product":"theme","version":"1.4"}` gives it to the buyers: new ones, and those whose updates have not ended. Nobody gets an email about it.
-  From now on the files stay as they are; a change is a new version.
+- `products.versions.release {"product":"theme","version":"1.4","notify":false}` gives it to the buyers: new ones, and those whose updates have not ended.
+  From now on the files stay as they are; a change is a new version. With `"notify":true` these buyers also get [an email about it](#a-new-version).
 - `products.versions.withdraw` takes it back: nobody can download it any more, also not who has bought it. `products.versions.release` brings it back.
 - `products.versions.delete` deletes the files and frees their storage.
 - `products.versions.list product=theme` shows all versions with the size and the SHA-256 of each file.
@@ -223,13 +229,29 @@ A product goes on sale only with a released version, and the last one stays whil
 
 After the payment PayPal leads the buyer to a page of the order: product, amount, date, order number, your name and address from the settings, and a
 download for each file with its size and its SHA-256. The address of the page is a private link that needs no account. Whoever has it can download, so treat it like
-the file itself. It works for as long as the order counts as paid; after a refund it opens no file.
+the file itself. It has no end.
 
 The page has every version that was released before the updates end: the moment of the payment plus `updateMonths`, by the calendar. Bought on 31 January with
 one month, it is the last day of February. What was released until then can be downloaded later too.
 
 The page shows a **receipt, and that is no tax invoice**: it has no number of an invoice, no tax and no address of the buyer. If your country asks for an
 invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal.
+
+## After twelve months
+
+`updateMonths` of the product says how long new versions are included: twelve months when you do not say it. The page of the order names the day. Afterwards
+the buyer keeps everything that was released until then, with the same link and for as long as your website is there. The page then lists the versions that
+came later, without a download.
+
+On the same page the buyer can **renew** as soon as the order is paid, at the `renewalPrice`. It is paid like the first purchase, and is an order of
+its own in your list, with `"kind": "renewal"` and the first one in `renews`. The link stays the same.
+
+| Paid | New versions are included |
+|---|---|
+| before the end | until the end so far, and `updateMonths` more |
+| after the end | for `updateMonths` from the payment on. What was released in between comes with it |
+
+There is no subscription: nothing is charged by itself, and nobody is reminded. A renewal is possible while the product is on sale. A refunded order cannot be renewed.
 
 ## Email
 
@@ -254,6 +276,23 @@ npm run keelzen -- cmd orders.resend id=ord_... --site my-site
 
 With `newLink:=true` the buyer gets another link and the one before ends at once: for a link that somebody passed on.
 
+### A new version
+
+`products.versions.release` with `"notify":true` writes to every buyer who has a right to the version: the version, your notes in the language of the order and
+the private link. Nobody gets it whose updates have ended, whose order was refunded, or who does not want it. Whoever bought twice with one address gets one email.
+`products.versions.list` says before, as `next` under `emails`, how many it will be; afterwards it has `sent`, `waiting` and `failed`. To release a version twice, or to withdraw it and
+release it again, writes to nobody twice. Who did not get it because the service refused is tried again then.
+
+At the end of the email a link leads to a page with a button, and one click there stops these emails for this product. The receipt and the link still come.
+
+**How many a day** is up to your mail service, and these emails go out in small groups:
+
+- The free plan of Resend sends 100 emails a day, counted from midnight UTC. Keelzen keeps the last 10 for receipts and links, so about 90 buyers a day hear of a new
+  version. The others wait for the next day, up to seven days: enough for about 600 buyers.
+- The paid plans of Resend have no limit a day, but [one a month](https://resend.com/docs/knowledge-base/account-quotas-and-limits). Cloudflare sets
+  [a limit for each account](https://developers.cloudflare.com/email-service/platform/limits/). When the service says that a day is used up, the emails about versions wait too.
+- What has not gone out after seven days is `failed`. Release the version once more with `"notify":true` to go on with these.
+
 ## Orders
 
 `orders.list` has the newest first; a key with the right **content** can read them, like the requests of your forms. Only `paid` means that you
@@ -267,10 +306,43 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 | `refused` | PayPal did not take the payment | nothing |
 | `launch_over` | the last place at the launch price was gone, so nothing was charged | nothing |
 | `expired` | it was never paid | nothing |
-| `refunded` | you or PayPal sent the money back | nothing |
+| `refunded` | the money went [back to the buyer](#refunds) | nothing |
 | `review` | PayPal says something else than the order, like another amount | look at the payment in your PayPal account; `lastError` says what is different |
 
 `orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox.
+
+## Refunds
+
+```sh
+npm run keelzen -- cmd orders.refund id=ord_... amount:=1900 currency=USD --site my-site
+```
+
+sends the whole amount back to the buyer, with the right **publish**. Amount and currency are there so that you do not hit the wrong order: when they are not those of the
+order, nothing happens. To send a part back use your PayPal account; the order shows it under `refund` and stays paid.
+
+- **New versions are locked** from the moment of the refund. What was released before stays with the buyer, and the page says that the order was refunded.
+- PayPal sends money back [within 180 days](https://developer.paypal.com/checkout/refund-payment) of the payment. When it refuses, the answer says why, and the order stays paid.
+- When PayPal does not answer, `refund` says `under_way`. Keelzen asks again by itself, and the money goes back once, however often you repeat the command.
+- A refund that you make in your PayPal account does the same, and so does a payment that PayPal took back after a complaint. Keelzen hears of it from PayPal,
+  or with `orders.check`.
+- **A renewal** is refunded by its own number: its months go, and the rest of the order stays. A refund of the first order does not send its renewals back; the answer names them.
+
+## Buyers by hand
+
+Somebody paid by bank transfer, or gets the product as a gift:
+
+```json
+{"product":"checklist","email":"buyer@example.com","amount":1900,"currency":"USD","paidAt":"2027-01-31","note":"Bank transfer","send":true}
+```
+
+`orders.add` with it makes a paid order with `"mode": "manual"`. The buyer has the same page, receipt and new versions as any other, and can renew with live PayPal. `"send":true`
+sends the private link now; with `false` you do it later with `orders.resend`. Without `amount` it is the price of the product, without `paidAt` it is
+now, and `locale` is the language of the buyer. It takes no place at the launch price.
+
+- `orders.update` corrects the `email`, writes a `note` that only you see, or gives longer updates with `updatesUntil`. With another address the old private link ends;
+  send the new one with `orders.resend`.
+- `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came.
+- `orders.delete` takes orders of the practice PayPal and of the sandbox away, and no others.
 
 ## When something is wrong
 
@@ -281,6 +353,7 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 - **"It cannot be put on sale".** The message says what is missing: PayPal, a released version, or email that reaches buyers.
 - **The buyer got no email.** `orders.get` says why under `emails`. Repair it, then `orders.resend`. The page after the payment had the download too.
 - **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works.
+- **"PayPal did not send the money back"**, or another reason after `orders.refund`: nothing was moved. Do what the message says, or make the refund in your PayPal account.
 - **An order stays `open` although the buyer has paid.** Call `orders.check`. `lastError` says when PayPal could not be asked.
 - **The buyer reads that Keelzen waits for PayPal.** The payment was asked for and the answer has not come. Keelzen goes on asking; the buyer must not
   pay again.

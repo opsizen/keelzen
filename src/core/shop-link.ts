@@ -45,11 +45,16 @@ export function addMonths(iso: string, months: number): string {
   return d.toISOString();
 }
 
-/** The versions that an order may download, the newest first: the one place that decides it. Only a paid order has any, and of the released ones those up to the end of its updates. */
+/** Whether the private page of an order has a download: it was paid. A refund locks what comes later, and leaves what was there. */
+export const isOpen = (o: Pick<OrderRow, 'status' | 'updates_until'>): boolean => (o.status === 'paid' || o.status === 'refunded') && o.updates_until !== null;
+/** Until when versions are included. A refund that PayPal has not confirmed yet counts from the moment it was asked for. */
+export const includedUntil = (o: Pick<OrderRow, 'updates_until' | 'refund_at'>): string => [o.updates_until ?? '', ...(o.refund_at ? [o.refund_at] : [])].sort()[0]!;
+/** The versions that an order may download, the newest first: the one place that decides it. Of the released ones those up to the end of its updates. */
 export function versionsFor(site: Site, o: OrderRow): Version[] {
-  const until = o.updates_until;
-  return o.status === 'paid' && until ? versionsOf(site, o.product, 'released').filter((v) => v.releasedAt! <= until) : [];
+  return isOpen(o) ? versionsOf(site, o.product, 'released').filter((v) => v.releasedAt! <= includedUntil(o)) : [];
 }
+/** Those that came too late for it: a renewal includes them. */
+export const versionsAfter = (site: Site, o: OrderRow): Version[] => (isOpen(o) ? versionsOf(site, o.product, 'released').filter((v) => v.releasedAt! > includedUntil(o)) : []);
 export const fileFor = (site: Site, o: OrderRow, version: string, name: string): ProductFile | undefined => versionsFor(site, o).find((v) => v.label === version)?.files.find((f) => f.name === name);
 
 /** Somebody has begun to download a file of this order. */

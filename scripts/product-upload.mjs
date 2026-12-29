@@ -122,7 +122,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     if (!token) throw new Refused('set KEELZEN_TOKEN to a key of the website with the right to publish, made in its admin under Assistants & keys.');
     const { sha256, size } = await uploadProduct({ ...q, token });
-    console.log(`\nVersion ${q.version} of ${q.product} has the file (${mb(size)}).\nSHA-256: ${sha256}\nBuyers get it when the version is released: products.versions.release {"product":"${q.product}","version":"${q.version}"}`);
+    console.log(`\nVersion ${q.version} of ${q.product} has the file (${mb(size)}).\nSHA-256: ${sha256}\nBuyers get it when the version is released: products.versions.release {"product":"${q.product}","version":"${q.version}","notify":false}\nWith "notify":true every buyer who has a right to it gets an email.`);
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
     console.error(`product-upload: ${e.message}`);

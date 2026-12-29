@@ -4,7 +4,7 @@ const calls = [
   call('products_set', { id: 'checklist', name: 'Bike check list', currency: 'USD', price: 1900, launch: { price: 900, places: 50 } }),
   call('products_versions_upload', { product: 'checklist', version: '1.0', file: 'checklist.txt', index: 0, data: 'MS4gQnJha2VzCg==', done: true }),
   call('products_versions_set', { product: 'checklist', version: '1.0', notes: '- Twenty checks before a long ride' }),
-  call('products_versions_release', { product: 'checklist', version: '1.0' }),
+  call('products_versions_release', { product: 'checklist', version: '1.0', notify: false }),
   call('pages_create', { id: 'checklist', slug: 'checklist', title: 'Bike check list' }),
   call('sections_create', { id: 'checklist-buy', page: 'checklist', html: "<section class='kz-section'><div class='kz-container narrow kz-stack'><h1>Bike check list</h1><p>Twenty checks before a long ride, as a PDF to print.</p><kz-slot name='product' of='checklist'></kz-slot></div></section>" }),
 ];
@@ -13,8 +13,8 @@ export const sell: Topic = {
   id: 'sell',
   title: 'Sell with PayPal',
   before: 'sell something or look after orders',
-  text: () => `A visitor buys one product, once, pays with PayPal and downloads its files. The price is the total: no cart, no stock, no tax calculation. After
-the payment the buyer gets a private page with receipt and download, and the link to it by email. The receipt is no tax invoice: say so to the owner.
+  text: () => `A visitor buys one product, once, pays with PayPal and downloads its files. The price is the total: no cart, no stock, no tax. After
+the payment the buyer gets a private page with receipt and download, and the link to it by email. The receipt is no tax invoice: tell the owner.
 
 ${slotLines('sell')}
 
@@ -35,6 +35,8 @@ publish.
   docs/sell.md, Versions and files (\`npm run product:upload\`). One on the internet: \`products_versions_fetch\` with \`url\`, again while \`done\` is false.
 - A released version keeps its files: a change is a new version. New buyers get all released ones, earlier buyers those until their \`updateMonths\` end.
   \`products_versions_withdraw\` takes one back.
+- **Ask the owner before a notice.** \`notify: true\` writes to every buyer who has a right to the version: say how many first, \`emails.next\` in
+  \`products_versions_list\`. \`notify: false\` writes to nobody.
 - \`show="versions"\` on the slot lists versions and notes for everybody.
 
 **PayPal** takes an admin token. Without one, give the owner the page docs/sell.md of Keelzen.
@@ -52,7 +54,13 @@ a buyer is no proof. The others open no file:
 - \`open\`: at PayPal, not paid; it is asked about by itself for three days. \`pending\`: PayPal holds the money back; wait.
 - \`refused\`, \`expired\`, \`launch_over\` (the last place was gone): no money was taken.
 - \`review\`: PayPal says something else than the order. \`lastError\` says what; the owner looks at it in the PayPal account.
-- \`refunded\`: the money went back. Refunds are made at PayPal, not here.
+- \`refunded\`: the money went back. What was released before stays with the buyer, later versions do not come.
+
+After the months the page of the buyer offers a renewal at \`renewalPrice\`: an order of its own, and the link stays.
+
+**Ask the owner before a refund**, with number, buyer and total: \`orders_refund\` sends the whole amount back at once, and nothing undoes it.
+\`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for a buyer who paid in another way, when the owner says that the money
+is there. \`orders_update\` corrects an address or gives longer updates; \`orders_delete\` takes only tests.
 
 \`orders_check\` asks PayPal about one order now. \`orders_get\` says whether the emails went out; \`orders_resend\` sends the link again, with
 \`newLink: true\` another one. The link is as good as the file, so no command returns it. The email of a buyer is private: do not write it on a page or in a message to others.

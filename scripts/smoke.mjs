@@ -349,7 +349,7 @@ export async function runSmoke(url, { setupKey, wait = 0, chrome, log = console.
       const up = await tool('products_versions_upload', { ...what, file: 'smoke guide.zip', done: true, sha256 });
       check(up.done && up.size === file.length, `the file was stored as ${JSON.stringify(up)}`);
       await tool('products_versions_set', { ...what, notes: '- Sold by the smoke test' });
-      await tool('products_versions_release', what);
+      await tool('products_versions_release', { ...what, notify: false });
       await tool('products_set', { id: 'smoke-guide', onSale: true });
       await tool('sections_create', { id: 'smoke-buy', page: 'services', html: section('smoke-buy', 'Smoke guide', '<kz-slot name="product" of="smoke-guide"></kz-slot><kz-slot name="product" of="smoke-guide" show="versions"></kz-slot>') });
       await tool('publish', { message: 'Smoke test: a product' });

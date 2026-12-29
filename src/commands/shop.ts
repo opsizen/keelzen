@@ -3,11 +3,16 @@ import { z } from 'zod';
 import { define, o, type RunCtx, type SlowCtx } from './registry.js';
 import { sayCall } from '../core/calls.js';
 import { fail } from '../core/errors.js';
-import { CURRENCIES, type LiveMode } from '../core/paypal.js';
+import { CURRENCIES, takesCurrency, type LiveMode } from '../core/paypal.js';
 import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.js';
 import { loadPublished } from '../core/publish.js';
-import { currencyOf, idStr, localized, type Localized } from '../core/schema.js';
-import { CONNECT, ORDER_STATUSES, checkCurrency, hasAccount, hasOrders, isTest, noteWebhook, orderFromRow, orderOf, paypalSettings, placesTaken, priceText, productOf, products, putProduct, savePayPal, usualCurrency, type OrderRow, type Product } from '../core/shop.js';
+import { currencyOf, emailStr, idStr, localized, type Localized } from '../core/schema.js';
+import {
+  CONNECT, ORDER_STATUSES, addOrder, checkCurrency, grantUpdates, hasAccount, hasOrders, isTest, noteWebhook, orderFromRow, orderOf, paidRenewals, paypalSettings, placesTaken, priceText, productOf, products, putProduct, removeOrder, savePayPal, updatesEnd, usualCurrency,
+  type Mode, type OrderRow, type Product,
+} from '../core/shop.js';
+import { isOpen } from '../core/shop-link.js';
+import { holderOf } from '../core/shop-mail.js';
 import { productPages } from '../core/used-on.js';
 import { urlTableOf } from '../render/page.js';
 
@@ -43,7 +48,7 @@ function todoOf(ctx: RunCtx, p: Product): string[] {
   const { shop } = ctx.platform, mode = shop.mode(ctx.site), live = loadPublished(ctx.site);
   return [
     ...(mode ? [] : [`Connect PayPal. ${CONNECT}`]),
-    ...(hasReleased(ctx.site.db, p.id) ? [] : [`Add what buyers get: a version with its file (products.versions.upload, products.versions.fetch, or on a computer npm run product:upload), then ${sayCall('products.versions.release', { product: p.id, version: '1.0.0' })}.`]),
+    ...(hasReleased(ctx.site.db, p.id) ? [] : [`Add what buyers get: a version with its file (products.versions.upload, products.versions.fetch, or on a computer npm run product:upload), then ${sayCall('products.versions.release', { product: p.id, version: '1.0.0', notify: false })}.`]),
     ...mailTodo(ctx),
     ...(p.onSale ? [] : [`Put it on sale: ${sayCall('products.set', { id: p.id, onSale: true })}.`]),
     ...(live && productPages(live, urlTableOf(live), p.id).length ? [] : [`Put ${slot(p.id)} in a section, then publish: no published page shows it yet.`]),
@@ -73,7 +78,7 @@ define({
 
 define({
   name: 'products.set', title: 'Create or change a product', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. updateMonths (default 12): for so many months from the payment on a buyer also gets new versions. renewalPrice (default: the price) is stored for later. onSale:true is refused while PayPal is not connected, while no version is released (products.versions.release), and with live PayPal while email does not reach buyers. Show it with ${slot('<id>')}, topic sell of site.guide.`,
+  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. updateMonths (default 12): for so many months from the payment on a buyer also gets new versions. renewalPrice (default: the price, never the launch price): what a buyer pays on the page of the order for the same number of months more, while the product is on sale. onSale:true is refused while PayPal is not connected, while no version is released (products.versions.release), and with live PayPal while email does not reach buyers. Show it with ${slot('<id>')}, topic sell of site.guide.`,
   input: o({
     id: idStr, name: localized.optional().describe('As buyers read it, also at PayPal. May be localized {"en":"Theme","de":"Vorlage"}.'),
     currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional().describe(`One that PayPal takes: ${CURRENCIES.join(', ')}`),
@@ -95,7 +100,7 @@ define({
     if (input.onSale && !platform.shop.mode(site)) return fail('paypal_not_connected', 'It cannot be put on sale while PayPal is not connected.', CONNECT, 'onSale');
     const noMail = input.onSale ? platform.shop.mailMissing(site) : undefined;
     if (noMail) return fail('email_required', `It cannot be put on sale with live PayPal: ${noMail.message}`, noMail.fix, 'onSale');
-    if (input.onSale && !hasReleased(site.db, input.id)) return fail('version_required', 'It cannot be put on sale before buyers get something for it: no version is released.', `Make the product without onSale, add a file with products.versions.upload or products.versions.fetch, then ${sayCall('products.versions.release', { product: input.id, version: '1.0.0' })}.`, 'onSale');
+    if (input.onSale && !hasReleased(site.db, input.id)) return fail('version_required', 'It cannot be put on sale before buyers get something for it: no version is released.', `Make the product without onSale, add a file with products.versions.upload or products.versions.fetch, then ${sayCall('products.versions.release', { product: input.id, version: '1.0.0', notify: false })}.`, 'onSale');
     const p = putProduct(site, { id: input.id, name, currency, price, renewalPrice: input.renewalPrice === undefined ? was?.renewalPrice ?? null : input.renewalPrice, launch, updateMonths: input.updateMonths ?? was?.updateMonths ?? 12, onSale: input.onSale ?? was?.onSale ?? false });
     return { ...productView(ctx, p), slot: slot(p.id), todo: todoOf(ctx, p), ...(p.onSale ? mailWarned(ctx) : {}) };
   },
@@ -192,10 +197,17 @@ const MODES = ['practice', 'sandbox', 'live', 'manual'] as const;
 /** `test`: no real money is behind it. */
 function orderView(ctx: RunCtx, row: OrderRow) {
   const { paypalOrder, paypalCapture, ...x } = orderFromRow(row);
-  return { ...x, test: isTest(x.mode), total: priceText(x.amount, x.currency, ctx.site.settings().defaultLocale), paypal: { order: paypalOrder, capture: paypalCapture } };
+  return { ...x, test: isTest(x.mode), total: totalOf(ctx, row), paypal: { order: paypalOrder, capture: paypalCapture } };
 }
-/** With how its emails went. They are there from the payment on. */
-const wholeOrder = (ctx: RunCtx, row: OrderRow) => ({ ...orderView(ctx, row), emails: { buyer: ctx.platform.mails.stateOf(ctx.site, row.id, 'buyer'), seller: ctx.platform.mails.stateOf(ctx.site, row.id, 'seller') } });
+const totalOf = (ctx: RunCtx, o: Pick<OrderRow, 'amount' | 'currency'>): string => priceText(o.amount, o.currency, ctx.site.settings().defaultLocale);
+/** With its renewals, whether the buyer wants to hear of new versions, and how its emails went. They are there from the payment on. */
+const wholeOrder = (ctx: RunCtx, row: OrderRow) => {
+  const { mails } = ctx.platform, state = (kind: 'buyer' | 'seller') => mails.stateOf(ctx.site, row.id, kind);
+  return {
+    ...orderView(ctx, row), notices: !mails.declined(ctx.site, row), renewals: paidRenewals(ctx.site, row.id).map((r) => ({ id: r.id, number: r.number, status: r.status, paidAt: r.paid_at, total: totalOf(ctx, r) })),
+    emails: { buyer: state('buyer'), seller: state('seller') },
+  };
+};
 function mustOrder(ctx: RunCtx, id: string): OrderRow {
   return orderOf(ctx.site, id) ?? fail('order_not_found', `No order "${id}".`, 'List them with orders.list.', 'id');
 }
@@ -217,7 +229,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. updatesUntil: versions released up to then belong to it. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. The private link itself is never returned.',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
@@ -225,7 +237,7 @@ define({
 
 define({
   name: 'orders.check', title: 'Ask PayPal about an order now', scope: 'content', write: true, slow: true, openWorld: true,
-  description: 'Reads from PayPal how the payment stands and stores it, like Keelzen does by itself while an order is open or pending. An order that the buyer has approved is paid with it. The answer is the order as it is then.',
+  description: 'Reads from PayPal how the payment stands and stores it, like Keelzen does by itself while an order is open or pending. An order that the buyer has approved is paid with it, and a refund that somebody made at PayPal, or that is under way, is stored. The answer is the order as it is then.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   async run(given, input) {
@@ -238,18 +250,116 @@ define({
 
 define({
   name: 'orders.resend', title: 'Send the buyer the download link again', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: 'Sends the email with the private link to the address of a paid order again, now. emails.buyer of the answer says whether it went out, and why not; while it is waiting Keelzen tries again by itself. newLink:true makes another link and ends the one before at once: for a link that got into other hands. The buyer opens it without signing in, so it goes to nobody else.',
+  description: 'Sends the email with the private link to the address of a paid order again, now; after a refund too, because what was released before it can still be downloaded. emails.buyer of the answer says whether it went out, and why not; while it is waiting Keelzen tries again by itself. newLink:true makes another link and ends the one before at once: for a link that got into other hands. The buyer opens it without signing in, so it goes to nobody else.',
   input: o({ id: orderId, newLink: z.boolean().default(false) }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   async run(given, { id, newLink }) {
     const ctx = given as SlowCtx, { mails } = ctx.platform, { slug } = ctx.site;
     const mail = await ctx.save(() => {
-      const row = mustOrder(ctx, id);
-      if (row.status !== 'paid') return fail('order_not_paid', `The order is ${row.status}, so there is nothing to download.`, row.status === 'open' || row.status === 'pending' ? 'Ask PayPal how it stands with orders.check.' : 'Only a paid order has a download.', 'id');
-      if (newLink) ctx.site.db.run('UPDATE orders SET link=link+1, updated_at=? WHERE id=?', ctx.site.iso(), id);
+      const row = mustOrder(ctx, id), holder = holderOf(ctx.site, row);
+      if (!isOpen(holder) || !row.paid_at) return fail('order_not_paid', `The order is ${row.status}, so there is nothing to download.`, row.status === 'open' || row.status === 'pending' ? 'Ask PayPal how it stands with orders.check.' : 'Only a paid order has a download.', 'id');
+      if (newLink) ctx.site.db.run('UPDATE orders SET link=link+1, updated_at=? WHERE id=?', ctx.site.iso(), holder.id);
       return mails.again(ctx.site, id);
     });
     await mails.deliver(slug, mail);
     return wholeOrder(ctx, mustOrder(ctx, id));
+  },
+});
+
+/** Where a private link of this website begins, for an order that no buyer has made here. */
+const originHere = (ctx: RunCtx): string => ctx.platform.shop.testOrigin(ctx.site, ctx.origin) ?? ctx.origin ?? 'http://localhost:8080';
+/** A moment that somebody names: a day, or a day and a time with its zone. */
+const moment = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/, 'A day like "2027-01-31", or a moment like "2027-01-31T09:00:00Z".').refine((x) => !Number.isNaN(Date.parse(x)), 'There is no such day or time.');
+const paidAmount = z.number().int().min(0).max(999_999_999);
+const note = z.string().max(2000).describe('Only for the seller, like the number of an invoice. Buyers never see it.');
+
+define({
+  name: 'orders.add', title: 'Add a buyer by hand', scope: 'publish', write: true, slow: true, openWorld: true,
+  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update and refunded, but not deleted.`,
+  input: o({
+    product: idStr, email: emailStr, amount: paidAmount.optional(), currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional(), paidAt: moment.optional(), locale: z.string().max(35).optional(), note: note.optional(),
+    send: z.boolean().describe('true: the buyer gets the email with the private link now.'),
+  }),
+  example: { product: 'theme', email: 'buyer@example.com', amount: 4900, currency: 'USD', note: 'Bank transfer', send: true },
+  async run(given, input) {
+    const ctx = given as SlowCtx, { mails } = ctx.platform, { slug } = ctx.site;
+    const { id, mail } = await ctx.save(() => {
+      const product = mustProduct(ctx, input.product, 'product'), { locales, defaultLocale } = ctx.site.settings(), currency = input.currency ?? product.currency, locale = input.locale ?? defaultLocale;
+      if (!takesCurrency(currency)) fail('currency_not_supported', `Orders are not counted in ${currency}.`, `Send the amount in one of these: ${CURRENCIES.join(', ')}.`, 'currency');
+      if (currency !== product.currency && input.amount === undefined) fail('field_required', `The price of the product is in ${product.currency}, and nobody has said how much was paid in ${currency}.`, 'Send amount too.', 'amount');
+      if (!locales.includes(locale)) fail('unknown_locale', `The website has no language "${locale}".`, `Send one of ${locales.join(', ')}, or leave locale out.`, 'locale');
+      const paidAt = input.paidAt ? new Date(input.paidAt).toISOString() : ctx.site.iso();
+      if (paidAt > ctx.site.iso()) fail('date_in_future', 'paidAt is in the future.', 'Add the order when the money is there, or leave paidAt out.', 'paidAt');
+      const made = addOrder(ctx.site, { product, email: input.email, locale, amount: input.amount ?? product.price, currency, origin: originHere(ctx), paidAt, note: input.note ?? '' });
+      return { id: made, mail: input.send ? mails.add(ctx.site, made, 'buyer') : undefined };
+    });
+    if (mail !== undefined) await mails.deliver(slug, mail);
+    return wholeOrder(ctx, mustOrder(ctx, id));
+  },
+});
+
+define({
+  name: 'orders.update', title: 'Correct an order', scope: 'publish', write: true, atomic: true,
+  description: 'Corrects the email address of a buyer, writes a note, or gives longer updates. email: the old private link ends at once and nothing is sent, so call orders.resend afterwards; the answer says so. updatesUntil: new versions are included up to then, a day up to its end (UTC); never less than what the buyer has paid for. A renewal that is paid later counts from there.',
+  input: o({ id: orderId, email: emailStr.optional(), note: note.optional(), updatesUntil: moment.optional() }),
+  example: { id: 'ord_0123456789abcdef0123456789abcdef', email: 'new.address@example.com' },
+  run(ctx, { id, email, note: text, updatesUntil }) {
+    const { site } = ctx, row = mustOrder(ctx, id), moved = email !== undefined && email !== row.email;
+    if (email === undefined && text === undefined && updatesUntil === undefined) fail('nothing_to_change', 'Nothing was sent to change.', 'Send email, note or updatesUntil.');
+    if (row.renews && (email !== undefined || updatesUntil !== undefined)) fail('order_is_renewal', 'This is a renewal. The address and the updates belong to the order that it renews.', `Change that one: ${sayCall('orders.update', { id: row.renews, ...(email === undefined ? {} : { email: '…' }), ...(updatesUntil === undefined ? {} : { updatesUntil }) })}.`, 'id');
+    if (text !== undefined) site.db.run('UPDATE orders SET note=?, updated_at=? WHERE id=?', text, site.iso(), id);
+    if (moved) {
+      site.db.run('UPDATE orders SET email=?, link=link+1, updated_at=? WHERE id=?', email, site.iso(), id);
+      site.db.run('UPDATE orders SET email=? WHERE renews=?', email, id);
+      site.db.run("UPDATE shop_mails SET address=lower(?) WHERE order_id=? AND kind='notice' AND sent_at IS NULL", email, id);
+    }
+    if (updatesUntil !== undefined) {
+      if (row.status !== 'paid' || row.refund_at) fail('order_not_paid', `The order is ${row.refund_at ? 'about to be refunded' : row.status}, so it gets no new versions.`, 'Only a paid order can have longer updates.', 'id');
+      const until = new Date(updatesUntil.includes('T') ? updatesUntil : `${updatesUntil}T23:59:59.999Z`).toISOString(), own = updatesEnd(site, row, true);
+      if (until < own) fail('updates_too_short', `The buyer has paid for new versions until ${own}.`, 'Send a later day.', 'updatesUntil');
+      grantUpdates(site, id, until);
+    }
+    return { ...wholeOrder(ctx, mustOrder(ctx, id)), ...(moved && isOpen(row) ? { next: `The old private link does not work any more, and nobody has the new one yet. Send it: ${sayCall('orders.resend', { id })}.` } : {}) };
+  },
+});
+
+define({
+  name: 'orders.refund', title: 'Refund an order', scope: 'publish', write: true, slow: true, openWorld: true,
+  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order with mode manual it only notes the refund: the money has to be returned outside Keelzen.',
+  input: o({ id: orderId, amount: paidAmount.describe('The amount of the order in the smallest unit.'), currency: z.string().max(10).describe('The currency of the order.') }),
+  example: { id: 'ord_0123456789abcdef0123456789abcdef', amount: 4900, currency: 'USD' },
+  async run(given, { id, amount: sent, currency }) {
+    const ctx = given as SlowCtx, { shop } = ctx.platform, { slug } = ctx.site, row = mustOrder(ctx, id), total = totalOf(ctx, row);
+    if (sent !== row.amount || currency !== row.currency) fail('amount_mismatch', `Nothing was refunded: order ${row.number} is about ${total} (${row.amount} ${row.currency}), and you have sent ${sent} ${currency}.`, 'Read the order with orders.get and make sure that it is the one that the owner means.', sent !== row.amount ? 'amount' : 'currency');
+    const renewals = paidRenewals(ctx.site, id).filter((r) => r.status === 'paid').map((r) => r.number);
+    const answer = (next?: string) => ({ ...wholeOrder(ctx, mustOrder(ctx, id)), ...(next ? { next } : {}) });
+    const others = renewals.length ? `Its renewals were paid apart and are not refunded with it (order ${renewals.join(', ')}).` : undefined;
+    if (row.status === 'refunded') return answer();
+    if (row.status !== 'paid') return fail('order_not_paid', `The order is ${row.status}, so there is nothing to refund here.`, row.status === 'review' || row.status === 'pending' ? 'Look at the payment in your PayPal account. A refund that you make there reaches Keelzen too.' : 'Only a paid order can be refunded.', 'id');
+    if (row.mode === 'manual') {
+      await ctx.save(() => shop.noteRefund(slug, id));
+      return answer([`The refund is only noted here. Return ${total} to the buyer yourself, outside Keelzen, in the way that it was paid.`, others].filter(Boolean).join(' '));
+    }
+    // Without the account nothing could be asked: say so before the order says that a refund is under way.
+    shop.client(ctx.site, row.mode as Mode);
+    try {
+      await shop.refund(slug, id, ctx.save);
+    } catch (e) {
+      if (!mustOrder(ctx, id).refund_at) throw e;
+    }
+    return answer([mustOrder(ctx, id).refund_at ? 'PayPal has not confirmed the refund yet. Keelzen asks again by itself; orders.check asks now. Do not refund it at PayPal too.' : undefined, others].filter(Boolean).join(' ') || undefined);
+  },
+});
+
+define({
+  name: 'orders.delete', title: 'Delete an order of a test', scope: 'publish', write: true, atomic: true,
+  description: 'Deletes an order of the practice PayPal or of the sandbox, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: refund it with orders.refund, or correct it with orders.update.',
+  input: o({ id: orderId }),
+  example: { id: 'ord_0123456789abcdef0123456789abcdef' },
+  run(ctx, { id }) {
+    const row = mustOrder(ctx, id);
+    if (!isTest(row.mode)) fail('order_is_real', `Order ${row.number} is no test, so it stays.`, 'Send the money back with orders.refund, or correct the order with orders.update.', 'id');
+    removeOrder(ctx.site, row);
+    return { deleted: id, number: row.number };
   },
 });

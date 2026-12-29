@@ -41,7 +41,7 @@ async function upload(bytes: Uint8Array, o: { version?: string; file?: string; r
   const at = { product: 'guide', version: o.version ?? '1.0.0', file: o.file ?? 'guide.zip' }, part = o.part ?? PART;
   let r: any;
   for (let i = 0; i * part < bytes.length; i++) r = await env.ok('products.versions.upload', { ...at, index: i, data: b64(bytes.subarray(i * part, (i + 1) * part)), done: (i + 1) * part >= bytes.length });
-  if (o.release !== false) await env.ok('products.versions.release', { product: at.product, version: at.version });
+  if (o.release !== false) await env.ok('products.versions.release', { product: at.product, version: at.version, notify: false });
   return r;
 }
 async function onSale(bytes: Uint8Array = Buffer.from('the file of the guide')) { await upload(bytes); await env.ok('products.set', { id: 'guide', onSale: true }); }
@@ -113,7 +113,7 @@ describe('a file', () => {
     await site();
     const text = Buffer.from('<script>alert(1)</script>'.repeat(200));
     await upload(text, { file: 'Räder & "x".html'.replace(/"/g, ''), release: false });
-    await env.ok('products.versions.release', V1);
+    await env.ok('products.versions.release', { ...V1, notify: false });
     await env.ok('products.set', { id: 'guide', onSale: true });
     const { id, at: own } = await buy(), [at] = downloads((await page(own)).html);
     const r = await withCompression(env.app.fetch as any)(new Request(`http://demo.test${at}`, { headers: { host: 'demo.test', 'accept-encoding': 'gzip, br' } }));
@@ -151,7 +151,7 @@ describe('a file', () => {
     expect(await env.ok('products.versions.upload', part(1))).toMatchObject({ next: 2, received: 2000 });
     expect((await env.run('products.versions.upload', { ...part(1), data: b64(file.subarray(0, 1000)) })).error).toMatchObject({ code: 'wrong_part', data: { next: 2 } });
     expect((await env.run('products.versions.upload', { ...part(2), index: 3 })).error).toMatchObject({ code: 'wrong_part', data: { next: 2 } });
-    expect((await env.run('products.versions.release', V1)).error.code).toBe('upload_unfinished');
+    expect((await env.run('products.versions.release', { ...V1, notify: false })).error.code).toBe('upload_unfinished');
     expect((await env.run('products.versions.upload', { ...part(2), done: true, sha256: '0'.repeat(64) })).error).toMatchObject({ code: 'checksum_mismatch', data: { next: 0 } });
     const whole = { ...at, done: true, size: 3000, sha256: sha(file) };
     expect(await env.ok('products.versions.upload', { ...part(2), done: true, sha256: sha(file) })).toEqual(whole);
@@ -343,7 +343,7 @@ describe('the private link', () => {
     expect((await page(openAt)).html).not.toContain('guide.zip');
     await no(openAt + file);
     await no(openAt + file, { range: 'bytes=0-3' });
-    for (const status of ['open', 'pending', 'refused', 'launch_over', 'expired', 'refunded', 'review']) { db.run('UPDATE orders SET status=? WHERE id=?', status, idB); await no(b.at + file); }
+    for (const status of ['open', 'pending', 'refused', 'launch_over', 'expired', 'review']) { db.run('UPDATE orders SET status=? WHERE id=?', status, idB); await no(b.at + file); }
     // Other versions and files of the right order.
     for (const wrong of ['/1.0.1/guide.zip', '/1.0.0/other.zip', '/1.0.0/..%2Fguide.zip', '/1.0.0/']) await no(a.at + wrong);
 
@@ -399,7 +399,7 @@ describe('the private link', () => {
     await upload(Buffer.from('two'), { version: '2.0.0', release: false });
     expect(has()).toEqual(['1.0.0']);
     clock.now = new Date('2027-02-28T09:00:00.000Z');
-    await env.ok('products.versions.release', { product: 'guide', version: '2.0.0' });
+    await env.ok('products.versions.release', { product: 'guide', version: '2.0.0', notify: false });
     clock.now = new Date('2027-02-28T09:00:00.001Z');
     await upload(Buffer.from('three'), { version: '3.0.0' });
     expect(has()).toEqual(['2.0.0', '1.0.0']);
@@ -409,7 +409,7 @@ describe('the private link', () => {
     expect([has(), (await env.get(`${at}/2.0.0/guide.zip`)).status]).toEqual([['1.0.0'], 404]);
     // Back with the moment of its first release, so it still belongs to the order.
     clock.now = new Date('2027-06-01T00:00:00.000Z');
-    await env.ok('products.versions.release', { product: 'guide', version: '2.0.0' });
+    await env.ok('products.versions.release', { product: 'guide', version: '2.0.0', notify: false });
     expect(has()).toEqual(['2.0.0', '1.0.0']);
     const home = await (await env.get('/')).text();
     expect([...home.matchAll(/<h3>Version ([\d.]+)<\/h3>/g)].map((m) => m[1])).toEqual(['3.0.0', '2.0.0', '1.0.0']);
@@ -561,9 +561,9 @@ describe('with live PayPal', () => {
     (env.platform.ports as any).email = { mailer: { send: async () => undefined } };
     await env.ok('notifications.set', { provider: 'cloudflare', from: 'Shop <shop@example.com>', to: ['owner@example.com'] });
     expect((await env.run('products.set', { id: 'guide', onSale: true })).error).toMatchObject({ code: 'version_required', fix: expect.stringContaining('products.versions') });
-    expect((await env.run('products.versions.release', V1)).error.code).toBe('version_not_found');
+    expect((await env.run('products.versions.release', { ...V1, notify: false })).error.code).toBe('version_not_found');
     await env.ok('products.versions.set', V1);
-    expect((await env.run('products.versions.release', V1)).error.code).toBe('version_empty');
+    expect((await env.run('products.versions.release', { ...V1, notify: false })).error.code).toBe('version_empty');
     await upload(Buffer.from('x'));
     expect((await env.ok('products.set', { id: 'guide', onSale: true })).warnings).toEqual([expect.stringMatching(/Workers Free plan.*verified/)]);
   });

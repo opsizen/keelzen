@@ -353,7 +353,7 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
 - The flag `nodejs_compat` is on for one thing: unpacking the font files that you upload.
 - A lead notification that fails or is cut off is tried again by an alarm of the Durable Object, set to the time of the earliest
   waiting one. It also runs when the object was no longer in memory. Orders that [wait for PayPal](sell.md#orders) are asked about by the same alarm, and it
-  sends the emails about them again and frees what is left of an upload after 24 hours.
+  sends the emails about them again, those about a new version in groups of eight, and frees what is left of an upload after 24 hours.
 - `npm run build` prints the compressed size of the Worker and fails above 3 MB.
 
 ## What is different from Docker and Node

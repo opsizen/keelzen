@@ -7,25 +7,33 @@ import { EMAIL_RE, optionLabel, pageSent, type FormDef, type FormField } from '.
 
 export interface MailMessage { to: string[]; from: string; replyTo?: string; subject: string; text: string; html?: string }
 export interface Mailer {
-  /** `missed`: the message went out, but not to everybody; it names who is left out and why. Throws when nobody got it. */
-  send(msg: MailMessage): Promise<{ missed: string } | void>;
+  /**
+   * `missed`: the message went out, but not to everybody; it names who is left out and why. Throws when nobody got it.
+   * `left`: how many more the service takes today, when it says so.
+   */
+  send(msg: MailMessage): Promise<{ missed?: string; left?: number } | void>;
 }
 
 const TIMEOUT_MS = 15_000;
+/** The names that Resend (https://resend.com/docs/api-reference/errors) and Cloudflare have for a day or a month that is used up. */
+const FULL = /daily_quota_exceeded|monthly_quota_exceeded|E_DAILY_LIMIT_EXCEEDED/;
+/** What the free plan of Resend sends a day (UTC): https://resend.com/docs/knowledge-base/account-quotas-and-limits. Only there an answer counts them. */
+const RESEND_FREE = 100, RESEND_COUNT = 'x-resend-daily-quota';
 /** The fonts of an email, behind those that the language needs (systemFonts). */
 export const MAIL_FONTS = '-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
 
 /**
  * A failed send. `data.retryable`: trying again later can help (network error, 429, 5xx, or somebody repairs it at the provider);
- * `data.refused`: the provider did answer, and it will say no until somebody changes something, which `fix` names when it is known.
+ * `data.refused`: the provider did answer, and it will say no until somebody changes something, which `fix` names when it is known;
+ * `data.full`: it takes no more today.
  */
 export function sendError(provider: string, status: number | null, detail: string, canRetry?: boolean, fix?: string): KzError {
   const retryable = canRetry ?? (status === null || status === 429 || status >= 500);
   return new KzError('notify_failed', `${provider} did not accept the message${status ? ` (HTTP ${status})` : ''}: ${detail.slice(0, 300)}`,
-    fix ?? (retryable ? 'Try again in a while; a lead that waits is sent again automatically. Check the status of the provider if it keeps failing.' : 'Check the notification settings (notifications.set) and the provider account.'), undefined, { status, retryable, refused: !retryable || fix !== undefined });
+    fix ?? (retryable ? 'Try again in a while; a lead that waits is sent again automatically. Check the status of the provider if it keeps failing.' : 'Check the notification settings (notifications.set) and the provider account.'), undefined, { status, retryable, refused: !retryable || fix !== undefined, full: FULL.test(detail) });
 }
 
-async function post(provider: string, fetchImpl: typeof fetch, url: string, headers: Record<string, string>, body: unknown): Promise<void> {
+async function post(provider: string, fetchImpl: typeof fetch, url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
   let res: Response;
   try {
     const signal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(TIMEOUT_MS) : undefined;
@@ -36,20 +44,24 @@ async function post(provider: string, fetchImpl: typeof fetch, url: string, head
     throw sendError(provider, null, String((e as Error)?.message ?? e), permanent ? false : undefined);
   }
   if (!res.ok) throw sendError(provider, res.status, await res.text().catch(() => ''));
+  return res;
 }
 
 /** Resend (https://resend.com) transactional email API. */
 export function resendMailer(apiKey: string, fetchImpl: typeof fetch = (...a) => globalThis.fetch(...a)): Mailer {
   return {
-    send: (m) => post('Resend', fetchImpl, 'https://api.resend.com/emails', { authorization: `Bearer ${apiKey}` }, {
-      from: m.from, to: m.to, subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}), ...(m.replyTo ? { reply_to: m.replyTo } : {}),
-    }),
+    send: async (m) => {
+      const { headers } = await post('Resend', fetchImpl, 'https://api.resend.com/emails', { authorization: `Bearer ${apiKey}` }, {
+        from: m.from, to: m.to, subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}), ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+      }), used = headers.get(RESEND_COUNT);
+      return used && /^\d+$/.test(used) ? { left: Math.max(0, RESEND_FREE - Number(used)) } : undefined;
+    },
   };
 }
 
 /** POST the message as JSON to a URL (bridges to Telegram, Slack, Zapier, n8n…). */
 export function webhookMailer(url: string, fetchImpl: typeof fetch = (...a) => globalThis.fetch(...a)): Mailer {
-  return { send: (m) => post('Webhook', fetchImpl, url, {}, m) };
+  return { send: async (m) => { await post('Webhook', fetchImpl, url, {}, m); } };
 }
 
 // ---------- message content ----------

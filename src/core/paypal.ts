@@ -1,6 +1,7 @@
 // PayPal over the Fetcher port, without its SDK: an access token by client credentials, Orders v2 with the intent CAPTURE, and the list of webhooks.
 //   orders     https://developer.paypal.com/api/rest/integration/orders-api/api-use-cases/standard
 //   errors     https://developer.paypal.com/api/rest/reference/orders/v2/errors/
+//   refunds    https://developer.paypal.com/checkout/refund-payment
 //   webhooks   https://developer.paypal.com/api/rest/webhooks/rest/
 // What an answer means for an order of ours is decided in shop.ts. Nothing here says a client secret or an access token in an error.
 import { KzError } from './errors.js';
@@ -35,9 +36,11 @@ export interface PayPalOrder {
   id: string;
   status: string;
   links?: { rel?: string; href?: string }[];
-  purchase_units?: { custom_id?: string; amount?: Money; payments?: { captures?: PayPalCapture[] } }[];
+  purchase_units?: { custom_id?: string; amount?: Money; payments?: { captures?: PayPalCapture[]; refunds?: PayPalRefund[] } }[];
 }
 interface Money { currency_code?: string; value?: string }
+/** Money on its way back to the buyer. `status`: COMPLETED, PENDING, FAILED or CANCELLED. */
+export interface PayPalRefund { id?: string; status?: string; amount?: Money; create_time?: string }
 export interface PayPalCapture { id: string; status: string; amount?: Money; custom_id?: string; status_details?: { reason?: string } }
 
 /** What PayPal answered with an error: `issue` is its name for it, as in the errors of its documentation. */
@@ -137,6 +140,11 @@ export class PayPal {
   /** Take the money of an approved order. What came of it is read with order(). */
   async capture(id: string, requestId: string): Promise<void> {
     await this.call('POST', `/v2/checkout/orders/${encodeURIComponent(id)}/capture`, {}, { 'paypal-request-id': requestId });
+  }
+
+  /** Send all the money of a payment back, or what is left of it: https://developer.paypal.com/api/payments/v2/captures-refund/. The same `requestId` again does nothing twice. */
+  async refund(capture: string, requestId: string): Promise<PayPalRefund> {
+    return await this.call('POST', `/v2/payments/captures/${encodeURIComponent(capture)}/refund`, {}, { 'paypal-request-id': requestId, prefer: 'return=representation' });
   }
 
   /** Have PayPal call `url` when something happens to an order, once however often this is asked. */

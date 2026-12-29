@@ -247,7 +247,7 @@ export class Notifier {
     const replyTo = replyField && typeof lead.fields[replyField] === 'string' ? (lead.fields[replyField] as string) : undefined;
     let missed: string | undefined;
     try {
-      missed = (await mailer.send({ to, from, ...(replyTo ? { replyTo } : {}), ...mail }))?.missed.slice(0, 500);
+      missed = (await mailer.send({ to, from, ...(replyTo ? { replyTo } : {}), ...mail }))?.missed?.slice(0, 500);
     } catch (e) {
       const msg = redact(String((e as Error)?.message ?? e), [secret]).slice(0, 500);
       result({ message: msg, fix: (e as KzError).fix, why: whyFailed(e) });

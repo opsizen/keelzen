@@ -3,8 +3,10 @@
 // An order becomes paid in one place, Shop.settle, and only because the server itself has read from PayPal that the money of this very order was taken. The buyer who comes
 // back, the call of PayPal (a webhook) and the timer all lead there: what they say is no more than the hint to ask. The rows are the queue, as with the leads (notifier.ts):
 // memory only holds which sites have something waiting, so a sale survives a restart, a closed window and a webhook that never comes.
+//
+// A refund goes the same way: that it was asked for is stored first, and it is one only when PayPal has said so. What an order includes is counted in one place, updatesEnd.
 import { sayCall } from './calls.js';
-import { fail } from './errors.js';
+import { KzError, fail } from './errors.js';
 import { normHost } from './instance.js';
 import { isIPv4, isPrivateAddress } from './net.js';
 import { redact } from './notify.js';
@@ -62,11 +64,15 @@ interface ProductRow { id: string; name: string; currency: string; price: number
 export interface Order {
   id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; launch: boolean; mode: Mode; status: OrderStatus;
   paypalOrder: string | null; paypalCapture: string | null; origin: string; createdAt: string; updatedAt: string; paidAt: string | null; updatesUntil: string | null; downloads: { count: number; last: string | null }; nextCheckAt: string | null; lastError: string | null;
+  note: string; refund: Refund | null;
 }
+/** under_way: PayPal was asked for it and has not confirmed it. partial: a part went back, which somebody did at PayPal; it locks nothing. */
+export type Refund = { status: 'under_way'; since: string } | { status: 'refunded'; at: string | null; amount: number } | { status: 'partial'; amount: number };
 export interface OrderRow {
   id: string; number: number; product: string; kind: string; renews: string | null; email: string; locale: string; amount: number; currency: string; launch: number; held_until: string | null; mode: string; status: string;
   paypal_order: string | null; paypal_capture: string | null; origin: string; created_at: string; updated_at: string; capture_at: string | null; paid_at: string | null; checks: number; next_check_at: string | null; last_error: string | null;
   updates_until: string | null; link: number; downloads: number; downloaded_at: string | null;
+  months: number | null; granted: string | null; note: string; refund_at: string | null; refund_no: number; refunded_at: string | null; refunded_amount: number; declined_at: string | null;
 }
 const productFromRow = (r: ProductRow): Product => ({
   id: r.id, name: JSON.parse(r.name) as Localized, currency: r.currency, price: r.price, renewalPrice: r.renewal_price, launch: r.launch_price !== null && r.launch_places !== null ? { price: r.launch_price, places: r.launch_places } : null,
@@ -75,6 +81,7 @@ const productFromRow = (r: ProductRow): Product => ({
 export const orderFromRow = (r: OrderRow): Order => ({
   id: r.id, number: r.number, product: r.product, kind: r.kind as Order['kind'], renews: r.renews, email: r.email, locale: r.locale, amount: r.amount, currency: r.currency, launch: !!r.launch, mode: r.mode as Mode, status: r.status as OrderStatus,
   paypalOrder: r.paypal_order, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, updatesUntil: r.updates_until, downloads: { count: r.downloads, last: r.downloaded_at }, nextCheckAt: r.next_check_at, lastError: r.last_error,
+  note: r.note, refund: r.status === 'refunded' ? { status: 'refunded', at: r.refunded_at, amount: r.refunded_amount || r.amount } : r.refund_at ? { status: 'under_way', since: r.refund_at } : r.refunded_amount ? { status: 'partial', amount: r.refunded_amount } : null,
 });
 /** Whether no real money is behind an order of this mode. */
 export const isTest = (mode: string | undefined): boolean => mode === 'practice' || mode === 'sandbox';
@@ -90,6 +97,53 @@ export function putProduct(site: Site, p: Omit<Product, 'createdAt' | 'updatedAt
 }
 export const orderOf = (site: Site, id: string): OrderRow | undefined => site.db.get<OrderRow>('SELECT * FROM orders WHERE id=?', id);
 export const hasOrders = (site: Site, product: string): boolean => !!site.db.get('SELECT id FROM orders WHERE product=? LIMIT 1', product);
+
+// ---------- what an order includes ----------
+
+/** Until when the seller has given updates, and the renewals that were paid by then: they count no more. */
+interface Granted { until: string; after: string[] }
+const renewalsOf = (site: Site, id: string): OrderRow[] => site.db.all<OrderRow>("SELECT * FROM orders WHERE renews=? AND status='paid' ORDER BY paid_at, number", id);
+/** The renewals of an order that somebody has paid, also those whose money went back. */
+export const paidRenewals = (site: Site, id: string): OrderRow[] => site.db.all<OrderRow>('SELECT * FROM orders WHERE renews=? AND paid_at IS NOT NULL ORDER BY number', id);
+/**
+ * Until when new versions are included in a paid order: its own months, then each paid renewal after the other, from the end before it or, when that was over, from its payment. So a renewal whose
+ * money went back takes away what it brought, and nothing else. A refund of the order itself ends them, and never makes them longer. `own`: only what was paid for, without what the seller gave.
+ */
+export function updatesEnd(site: Site, o: OrderRow, own = false): string {
+  const months = (r: OrderRow) => r.months ?? productOf(site, r.product)?.updateMonths ?? 12, given = !own && o.granted ? JSON.parse(o.granted) as Granted : undefined;
+  let end = given?.until ?? addMonths(o.paid_at!, months(o));
+  for (const r of renewalsOf(site, o.id)) if (!given?.after.includes(r.id)) end = addMonths(r.paid_at! <= end ? end : r.paid_at!, months(r));
+  return o.refunded_at && o.refunded_at < end ? o.refunded_at : end;
+}
+/** Count it again, after everything that can change it. Called in the transaction of the change. */
+function recount(site: Site, id: string): void {
+  const o = orderOf(site, id);
+  if (o?.paid_at) site.db.run('UPDATE orders SET updates_until=? WHERE id=?', updatesEnd(site, o), id);
+}
+/** The seller gives updates until then. */
+export function grantUpdates(site: Site, id: string, until: string): void {
+  site.db.run('UPDATE orders SET granted=?, updated_at=? WHERE id=?', JSON.stringify({ until, after: renewalsOf(site, id).map((r) => r.id) } satisfies Granted), site.iso(), id);
+  recount(site, id);
+}
+
+/** The number of the next order: no number comes twice, also when the order that had it was deleted. */
+const NUMBER = 'shop.number', NEXT_NUMBER = `(SELECT MAX(COALESCE((SELECT MAX(number) FROM orders),0), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='${NUMBER}'),0))+1)`;
+/** An order that was paid outside PayPal. */
+export function addOrder(site: Site, o: { product: Product; email: string; locale: string; amount: number; currency: string; origin: string; paidAt: string; note: string }): string {
+  const id = `ord_${randomHex(16)}`, now = site.iso();
+  ensureLinkSecret(site);
+  site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, mode, status, origin, created_at, updated_at, paid_at, months, note) VALUES(?,${NEXT_NUMBER},?,?,?,?,?,'manual','paid',?,?,?,?,?,?)`,
+    id, o.product.id, o.email, o.locale, o.amount, o.currency, o.origin, now, now, o.paidAt, o.product.updateMonths, o.note);
+  recount(site, id);
+  return id;
+}
+/** An order of a test goes, with its renewals and emails. */
+export function removeOrder(site: Site, o: OrderRow): void {
+  site.setMeta(NUMBER, String(site.db.get<{ n: number }>(`SELECT ${NEXT_NUMBER}-1 AS n`)!.n));
+  site.db.run('DELETE FROM shop_mails WHERE order_id IN (SELECT id FROM orders WHERE id=? OR renews=?)', o.id, o.id);
+  site.db.run('DELETE FROM orders WHERE id=? OR renews=?', o.id, o.id);
+  if (o.renews) recount(site, o.renews);
+}
 
 /** The currency of a new product: that of the site when PayPal takes it. */
 export const usualCurrency = (site: Site): string | undefined => { const c = currencyOf(site.settings()); return takesCurrency(c) ? c : undefined; };
@@ -112,6 +166,9 @@ export const placesTaken = (db: SiteDb, product: string, mode: Mode | undefined,
 export interface Offer { id: string; name: Localized; currency: string; price: number; now: number; launch?: { left: number }; onSale: boolean; versions?: PublicVersion[] }
 /** What the pages show of the products: those of now, not of the publish. `buy`: whether whoever sees the page can buy, so it has the button. */
 export interface ShopView { offers: Record<string, Offer>; buy: boolean }
+
+/** What a renewal costs, and until when versions are included with it. */
+export interface Renewal { price: number; currency: string; until: string }
 
 export function offerOf(site: Site, p: Product, mode: Mode | undefined, now: Date): Offer {
   const left = p.launch ? p.launch.places - placesTaken(site.db, p.id, mode, now) : 0;
@@ -142,7 +199,11 @@ export function savePayPal(site: Site, mode: LiveMode, account: { clientId: stri
 export const noteWebhook = (site: Site, mode: LiveMode, url: string): void => { const s = paypalSettings(site); site.setMeta(SETTINGS, JSON.stringify({ ...s, webhook: { ...s.webhook, [mode]: url } })); };
 
 /** What PayPal says of an order, as far as it counts for ours. */
-type Verdict = { is: 'waiting' | 'approved' | 'gone'; capture?: undefined; why?: undefined } | { is: Exclude<OrderStatus, 'open' | 'expired' | 'launch_over'>; capture?: string; why?: string };
+type Verdict = { is: 'waiting' | 'approved' | 'gone'; capture?: undefined; why?: undefined; back?: undefined } | {
+  is: Exclude<OrderStatus, 'open' | 'expired' | 'launch_over'>; capture?: string; why?: string;
+  /** How much of the money went back, when that was it, and whether more is on its way. */
+  back?: number; backAt?: string; returning?: boolean;
+};
 /** The answers to a capture that say that another call was faster: what came of it is read. */
 const FASTER = new Set(['ORDER_ALREADY_CAPTURED', 'ORDER_COMPLETION_IN_PROGRESS', 'PREVIOUS_REQUEST_IN_PROGRESS']);
 
@@ -157,17 +218,34 @@ function judge(o: OrderRow, at: PayPalOrder): Verdict {
     ...(x?.custom_id === o.id || (x === c && x?.custom_id === undefined) ? [] : ['the custom_id is that of something else']),
   ])[0] ?? (at.id !== o.paypal_order ? 'it is another order' : at.purchase_units!.length > 1 ? 'it has more than one part' : undefined);
   const capture = c?.id, review = (why: string): Verdict => ({ is: 'review', capture, why: `PayPal says something else than this order: ${why}.` });
+  const refunds = unit?.payments?.refunds ?? [], gone = refunds.filter((r) => r.status === 'COMPLETED');
   if (!c) {
     if (at.status === 'VOIDED') return { is: 'gone' };
     return at.status !== 'APPROVED' ? { is: 'waiting' } : wrong ? review(wrong) : { is: 'approved' };
   }
   switch (c.status) {
-    case 'COMPLETED': case 'PARTIALLY_REFUNDED': return wrong ? review(wrong) : { is: 'paid', capture };
+    case 'COMPLETED': case 'PARTIALLY_REFUNDED': return wrong ? review(wrong) : { is: 'paid', capture, back: gone.reduce((n, r) => n + (amountOf(r.amount?.value, o.currency) ?? 0), 0), returning: refunds.some((r) => r.status === 'PENDING') };
     case 'PENDING': return { is: 'pending', capture, why: `PayPal holds the payment back${c.status_details?.reason ? ` (${c.status_details.reason})` : ''}.` };
-    case 'REFUNDED': return { is: 'refunded', capture };
+    // REVERSED: the buyer or the bank took the money back.
+    case 'REFUNDED': case 'REVERSED': return { is: 'refunded', capture, backAt: gone.at(-1)?.create_time };
     case 'DECLINED': case 'FAILED': return { is: 'refused', capture, why: `PayPal did not take the payment (${[c.status, c.status_details?.reason].filter(Boolean).join(', ')}).` };
     default: return review(`the payment is ${c.status}`);
   }
+}
+
+/** Why PayPal sends no money back, in plain words, by its name for it: https://developer.paypal.com/checkout/refund-payment. Then nothing has changed, and the order stays paid. */
+const NO_REFUND: [RegExp, string, string][] = [
+  [/180|TIME_LIMIT/, 'PayPal sends money back only within 180 days of the payment, and this payment is older.', 'Agree on another way with the buyer, like a bank transfer. The order stays paid here.'],
+  [/INSUFFICIENT|BALANCE/, 'There is not enough money in your PayPal account for this refund.', 'Add money to the account, or wait for the next sales. Then call orders.refund again.'],
+  [/DISPUTE|CHARGEBACK|CASE/, 'The buyer has opened a case about this payment at PayPal, and it is decided there.', 'Answer it in the Resolution Center of your PayPal account.'],
+  [/PERMISSION|NOT_AUTHORIZED/, 'The app at PayPal may not send money back.', 'Allow it in the developer dashboard of PayPal, in the settings of the app, or make the refund in your PayPal account: Keelzen hears of it, or reads it with orders.check.'],
+  [/RESOURCE_NOT_FOUND|INVALID_RESOURCE_ID/, 'PayPal does not know this payment in the account that is connected.', 'Look whether paypal.set has the account that got the money.'],
+];
+/** The answers with which PayPal says that it has not done it and will not do it. */
+const isNo = (status: number | undefined): boolean => status !== undefined && [400, 403, 404, 422].includes(status);
+function noRefund(issue: string, words: string): never {
+  const [, message, fix] = NO_REFUND.find(([known]) => known.test(issue)) ?? [undefined, `PayPal did not send the money back: ${words}`, 'Look at the payment in your PayPal account. A refund that you make there reaches Keelzen too, by itself or with orders.check.'];
+  return fail('refund_refused', `${message} No money was moved.`, fix, 'id');
 }
 
 const MAIL_FIX = 'An admin sets up email that reaches buyers with notifications.set {provider: "resend" or, on Cloudflare Workers, "cloudflare"}, and tries it with notifications.test.';
@@ -299,13 +377,25 @@ export class Shop {
     return { buy: all.length > 0 && (preview || this.open(site, host)), offers: Object.fromEntries(all.map((p) => [p.id, { ...offerOf(site, p, mode, now), versions: versions?.get(p.id) }])) };
   }
 
+  /**
+   * What a renewal of an order costs whoever opens its page at `host`, and until when versions would be included with it; undefined while nobody can buy one: only of a paid order whose money is not on its
+   * way back, while the product is on sale. The PayPal of now has to be of the kind that the order was paid with: a test account may extend no real order.
+   */
+  renewalFor(site: Site, o: OrderRow, host: string | undefined): Renewal | undefined {
+    const p = productOf(site, o.product), mode = this.mode(site), now = site.iso();
+    if (!p?.onSale || !mode || o.kind !== 'new' || o.status !== 'paid' || o.refund_at || !o.updates_until) return undefined;
+    if (mode !== o.mode && (o.mode !== 'manual' || mode === 'sandbox')) return undefined;
+    if (!this.originFor(site, host, 'here') || this.mailMissing(site, mode) || (mode === 'practice' && !ownHost(normHost(host ?? '')))) return undefined;
+    return { price: p.renewalPrice ?? p.price, currency: p.currency, until: addMonths(now <= o.updates_until ? o.updates_until : now, p.updateMonths) };
+  }
+
   // ---- buying ----
 
   /**
    * Make an order and have PayPal wait for its buyer. `shown`: the price that the buyer has read; when it is another one by now, nothing is made and the offer of now comes back.
-   * The place at the launch price is taken in the same transaction that counts them.
+   * The place at the launch price is taken in the same transaction that counts them. `renews`: the order that is renewed, at the renewal price and never at the launch price.
    */
-  async checkout(site: Site, o: { product: string; shown: { amount: number; currency: string }; email: string; locale: string; origin: string; name: string; ticket?: string }): Promise<{ changed: Offer } | { order: string; approve: string }> {
+  async checkout(site: Site, o: { product: string; shown: { amount: number; currency: string }; email: string; locale: string; origin: string; name: string; ticket?: string; renews?: { id: string; host: string | undefined } }): Promise<{ changed: Offer } | { order: string; approve: string }> {
     const { slug } = site, mode = this.mode(site), db = () => this.platform.site(slug).db, id = `ord_${randomHex(16)}`;
     if (!mode) return fail('paypal_not_connected', 'PayPal is not connected.', CONNECT);
     const client = this.client(site, mode), at = (ms = 0) => new Date(this.platform.now().getTime() + ms).toISOString();
@@ -313,15 +403,17 @@ export class Shop {
       const p = productOf(site, o.product);
       if (!p?.onSale) return fail('product_not_on_sale', `"${o.product}" is not on sale.`, 'Put it on sale with products.set.', 'product');
       ensureLinkSecret(site);
-      const offer = offerOf(site, p, mode, this.platform.now());
+      const old = o.renews && orderOf(site, o.renews.id), renewal = old && this.renewalFor(site, old, o.renews!.host);
+      if (o.renews && !renewal) return fail('order_not_renewable', 'This order cannot be renewed.', 'Only a paid order can, while its product is on sale.', 'id');
+      const { launch, ...normal } = offerOf(site, p, mode, this.platform.now()), offer: Offer = renewal ? { ...normal, now: renewal.price } : { ...normal, launch };
       if (offer.now !== o.shown.amount || offer.currency !== o.shown.currency) return offer;
-      site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, launch, held_until, mode, status, origin, created_at, updated_at, next_check_at)
-        VALUES(?,(SELECT COALESCE(MAX(number),0)+1 FROM orders),?,?,?,?,?,?,?,?,'open',?,?,?,?)`, id, p.id, o.email, o.locale, offer.now, offer.currency, offer.launch ? 1 : 0, offer.launch ? at(HOLD_MS) : null, mode, o.origin, at(), at(), at(LOST_MS));
+      site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, launch, held_until, mode, status, origin, created_at, updated_at, next_check_at, months, kind, renews, link)
+        VALUES(?,${NEXT_NUMBER},?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?)`, id, p.id, o.email, o.locale, offer.now, offer.currency, offer.launch ? 1 : 0, offer.launch ? at(HOLD_MS) : null, mode, o.origin, at(), at(), at(LOST_MS), p.updateMonths, old ? 'renewal' : 'new', old?.id ?? null, old?.link ?? 1);
       return undefined;
     });
     if (made) return { changed: made };
     try {
-      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}${page === 'return' ? `&proof=${returnProof(this.platform.site(slug), id)}` : ''}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
+      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}${page === 'return' || o.renews ? `&proof=${returnProof(this.platform.site(slug), id)}` : ''}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
       const { id: paypal, approve } = await client.createOrder({ id, amount: o.shown.amount, currency: o.shown.currency, name: o.name, brand: site.settings().name, returnUrl: back('return'), cancelUrl: back('cancel') });
       db().run('UPDATE orders SET paypal_order=?, next_check_at=?, updated_at=? WHERE id=?', paypal, at(OPEN_EVERY[0]), at(), id);
       this.scan(this.platform.site(slug));
@@ -348,6 +440,31 @@ export class Shop {
     return mine;
   }
 
+  /** Have PayPal send the money of a paid order back. What comes of it is stored like everything that PayPal says; until then the order says since when it was asked. */
+  async refund(slug: string, id: string, save: Save): Promise<void> {
+    await save(() => this.platform.site(slug).db.run("UPDATE orders SET refund_at=COALESCE(refund_at, ?), checks=0, next_check_at=?, updated_at=? WHERE id=? AND status='paid'", this.platform.site(slug).iso(), new Date(this.platform.now().getTime() + OPEN_EVERY[0]!).toISOString(), this.platform.site(slug).iso(), id));
+    // Whoever asks about this order already does not know of it yet.
+    await this.asking.get(`${slug}/${id}`)?.catch(() => undefined);
+    await this.settle(slug, id, save);
+  }
+  /** It went back outside PayPal, and somebody says so. Called in a transaction. */
+  noteRefund(slug: string, id: string): void { this.become(slug, orderOf(this.platform.site(slug), id)!, 'refunded', {}); }
+
+  /** The one place that asks for the money back, with a request id that stays the same until PayPal has said no: however often it is asked, the money goes once. */
+  private async giveBack(client: PayPal, o: OrderRow, said: Verdict & { is: 'paid' }, read: () => Promise<Verdict>): Promise<Verdict> {
+    if (said.returning) return said;
+    try {
+      const { status } = await client.refund(said.capture!, `${o.id}-refund${o.refund_no ? `-${o.refund_no + 1}` : ''}`);
+      if (status === 'FAILED' || status === 'CANCELLED') return noRefund(status, `the refund is ${status}.`);
+      return status === 'COMPLETED' ? { is: 'refunded', capture: said.capture } : said;
+    } catch (e) {
+      if (!isNo(statusOf(e)) || FASTER.has(issueOf(e) ?? '')) throw e;
+      // Somebody was faster, at PayPal.
+      const now = await read();
+      return now.is === 'refunded' ? now : noRefund(issueOf(e) ?? '', (e as Error).message);
+    }
+  }
+
   private async ask(slug: string, id: string, save: Save): Promise<void> {
     const o = orderOf(this.platform.site(slug), id);
     if (!o) return;
@@ -357,7 +474,7 @@ export class Shop {
     }
     try {
       const client = this.client(this.platform.site(slug), o.mode as Mode);
-      const read = async () => { try { return judge(o, await client.order(o.paypal_order!)); } catch (e) { if (statusOf(e) === 404) return { is: 'gone' } as const; throw e; } };
+      const read = async (): Promise<Verdict> => { try { return judge(o, await client.order(o.paypal_order!)); } catch (e) { if (statusOf(e) === 404) return { is: 'gone' } as const; throw e; } };
       let said = await read();
       if (said.is === 'approved' && ['open', 'expired'].includes(o.status)) {
         if (!(await save(() => this.mayTake(slug, id)))) return;
@@ -375,9 +492,15 @@ export class Shop {
         said = await read();
         if (refused && (said.is === 'approved' || said.is === 'waiting')) said = { is: 'refused', why: refused };
       }
+      if (o.refund_at && o.status === 'paid' && said.is === 'paid') said = await this.giveBack(client, o, { ...said, is: 'paid' }, read);
       await save(() => this.record(slug, id, said));
     } catch (e) {
       const why = this.words(this.platform.site(slug), e);
+      if (e instanceof KzError && e.code === 'refund_refused') {
+        await save(() => this.platform.site(slug).db.run('UPDATE orders SET refund_at=NULL, refund_no=refund_no+1, checks=0, next_check_at=NULL, last_error=?, updated_at=? WHERE id=? AND refund_at IS NOT NULL', why, this.platform.site(slug).iso(), id));
+        this.platform.log('warn', 'PayPal refused a refund', { site: slug, order: id, error: why });
+        throw e;
+      }
       await save(() => this.later(slug, id, why));
       this.platform.log('warn', 'PayPal could not be asked about an order', { site: slug, order: id, error: why });
       throw e;
@@ -397,6 +520,13 @@ export class Shop {
   private mayTake(slug: string, id: string): boolean {
     const site = this.platform.site(slug), o = orderOf(site, id), now = this.platform.now();
     if (!o || !['open', 'expired'].includes(o.status)) return false;
+    if (o.renews) {
+      const old = orderOf(site, o.renews);
+      if (old?.status !== 'paid' || old.refund_at) {
+        this.become(slug, o, 'expired', { why: 'The order that it renews was refunded before the buyer approved the payment. No money was taken.' });
+        return false;
+      }
+    }
     if (o.launch && !(o.status === 'open' && o.capture_at) && !(o.held_until && o.held_until > now.toISOString())) {
       const { launch } = productOf(site, o.product) ?? {};
       if (!launch || placesTaken(site.db, o.product, o.mode as Mode, now, id) >= launch.places) {
@@ -409,7 +539,7 @@ export class Shop {
   }
 
   private record(slug: string, id: string, said: Verdict): void {
-    const o = orderOf(this.platform.site(slug), id);
+    const site = () => this.platform.site(slug), o = orderOf(site(), id);
     if (!o) return;
     if (said.is === 'waiting' || said.is === 'approved') return this.later(slug, id, null);
     if (said.is === 'gone') {
@@ -419,16 +549,25 @@ export class Shop {
     }
     // A payment that was taken is not undone because PayPal holds or refuses something now: somebody has to look. Money that went back stays gone.
     const is = o.status === 'refunded' ? 'refunded' : o.status === 'paid' && (said.is === 'pending' || said.is === 'refused') ? 'review' : said.is;
-    if (is === o.status) this.later(slug, id, is === 'pending' ? said.why ?? null : null);
-    else this.become(slug, o, is, said);
+    if (is !== o.status) return this.become(slug, o, is, said);
+    if (is === 'paid' && said.back !== undefined && said.back !== o.refunded_amount) site().db.run('UPDATE orders SET refunded_amount=?, updated_at=? WHERE id=?', said.back, site().iso(), id);
+    this.later(slug, id, is === 'pending' ? said.why ?? null : null);
   }
 
   /** Whoever comes first makes the change: the condition is the status that it was judged by. */
-  private become(slug: string, o: OrderRow, status: OrderStatus, { capture, why }: { capture?: string; why?: string }): void {
+  private become(slug: string, o: OrderRow, status: OrderStatus, { capture, why, backAt }: { capture?: string; why?: string; backAt?: string }): void {
     const site = this.platform.site(slug), now = site.iso(), next = status === 'pending' ? new Date(this.platform.now().getTime() + PENDING_EVERY[0]!).toISOString() : null;
     const done = site.db.run(`UPDATE orders SET status=?, paypal_capture=COALESCE(?, paypal_capture), capture_at=CASE WHEN ? IS NULL THEN capture_at ELSE COALESCE(capture_at, ?) END, held_until=NULL,
-      paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at, ?) ELSE paid_at END, updates_until=CASE WHEN ?='paid' THEN COALESCE(updates_until, ?) ELSE updates_until END, checks=0, next_check_at=?, last_error=?, updated_at=? WHERE id=? AND status=?`,
-    status, capture ?? null, capture ?? null, now, status, now, status, addMonths(now, productOf(site, o.product)?.updateMonths ?? 12), next, why ?? null, now, o.id, o.status).changes;
+      paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at, ?) ELSE paid_at END, checks=0, next_check_at=?, last_error=?, updated_at=? WHERE id=? AND status=?`,
+    status, capture ?? null, capture ?? null, now, status, now, next, why ?? null, now, o.id, o.status).changes;
+    if (done && status === 'refunded') {
+      // The moment it was asked for here, or the one that PayPal names when somebody did it there; heard of only now, it may be long ago.
+      const there = Date.parse(backAt ?? ''), at = there > Date.parse(o.paid_at ?? now) && there <= Date.parse(now) ? new Date(there).toISOString() : now;
+      site.db.run('UPDATE orders SET refunded_at=COALESCE(refund_at, ?), refund_at=NULL, refunded_amount=amount WHERE id=?', at, o.id);
+    }
+    // A renewal has no updates of its own: it is the order that it renews which gets longer, or shorter again.
+    if (done) recount(site, o.renews ?? o.id);
+    if (done && status === 'paid' && o.renews && orderOf(site, o.renews)?.status !== 'paid') site.db.run('UPDATE orders SET last_error=? WHERE id=?', 'The order that it renews was refunded meanwhile, so it brings nothing: send this money back too, with orders.refund.', o.id);
     // In the same transaction: no paid order without its emails, whatever happens next.
     if (done && status === 'paid' && !o.paid_at) {
       ensureLinkSecret(site);
@@ -446,7 +585,7 @@ export class Shop {
       if (why && o.capture_at) return this.become(slug, o, 'review', { why: `PayPal was asked to take the money, and what came of it could not be read: ${why}` });
       return this.become(slug, o, 'expired', { why: why ?? 'The buyer did not pay.' });
     }
-    const undecided = o.status === 'open' || o.status === 'pending', every = o.status === 'pending' ? PENDING_EVERY : OPEN_EVERY, again = undecided || (why !== null && o.checks < OPEN_EVERY.length);
+    const undecided = o.status === 'open' || o.status === 'pending' || o.refund_at !== null, every = o.status === 'pending' ? PENDING_EVERY : OPEN_EVERY, again = undecided || (why !== null && o.checks < OPEN_EVERY.length);
     const at = now + every[Math.min(o.checks + 1, every.length - 1)]!, next = !again ? null : new Date(o.status === 'open' ? Math.min(at, Date.parse(o.created_at) + OPEN_MS) : at).toISOString();
     site.db.run('UPDATE orders SET checks=?, next_check_at=?, last_error=? WHERE id=? AND status=?', again ? o.checks + 1 : 0, next, undecided ? why : o.last_error, id, o.status);
   }

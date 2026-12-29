@@ -1,5 +1,6 @@
 // npm run paypal:practice [-- --port 4010] — a small stand-in for PayPal on this computer, to try selling without an account (docs/sell.md). It answers the
 // calls that Keelzen makes (src/core/paypal.ts) like PayPal does, and where PayPal shows its payment page, this shows four buttons: pay, cancel, refused, pending.
+// Its own page, "/", stands for the account of the seller: it lists the payments, and sends the money of one back, or a part of it.
 // Start Keelzen with KEELZEN_PAYPAL_URL set to its address. It keeps everything in memory, forgets it when it ends, and moves no money.
 // The tests use the same server, and `tamper` to have it say something else than the truth.
 import http from 'node:http';
@@ -32,11 +33,12 @@ const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf
 
 /**
  * Starts it on 127.0.0.1. `port` 0: any free one. The answer: `url`, `stop()`, `orders` by the id at PayPal, `calls` (each "METHOD /path"), `webhooks`, `choose(order, how)`, which does
- * what a click on the page does, `refund(order)`, and `tamper`, a function that gets each order before it is sent and may change it.
+ * what a click on the page does, `refund(order, value)`, which sends the money back at PayPal, or only a part like "10.00", `tamper`, a function
+ * that gets each order before it is sent and may change it, and `noRefund`, the name of the reason for which it refuses a refund that Keelzen asks for.
  */
 export async function startPractice({ port = 0 } = {}) {
   const orders = new Map(), done = new Map(), calls = [], webhooks = [], tokens = new Set();
-  const self = { orders, calls, webhooks, tamper: undefined };
+  const self = { orders, calls, webhooks, tamper: undefined, noRefund: undefined };
 
   /** What the buyer did: the address where the browser goes on. */
   const choose = (order, how) => {
@@ -72,6 +74,19 @@ export async function startPractice({ port = 0 } = {}) {
     return { status: 201, body: shown(order) };
   };
 
+  /** The money goes back, all that is left of it or a part. */
+  const refund = (order, value) => {
+    const [unit] = order.purchase_units, c = unit.payments?.captures[0], digits = c?.amount.value.split('.')[1]?.length ?? 0, back = (unit.payments?.refunds ?? []).reduce((n, r) => n + Number(r.amount.value), 0), left = c ? Number(c.amount.value) - back : 0;
+    if (c?.status === 'REFUNDED') return refuse(422, 'UNPROCESSABLE_ENTITY', 'CAPTURE_FULLY_REFUNDED', 'The capture has already been fully refunded.');
+    if (!['COMPLETED', 'PARTIALLY_REFUNDED'].includes(c?.status)) return refuse(422, 'UNPROCESSABLE_ENTITY', 'REFUND_NOT_ALLOWED', 'This payment cannot be refunded in its current state.');
+    if (Number(value ?? left) > left) return refuse(422, 'UNPROCESSABLE_ENTITY', 'REFUND_AMOUNT_EXCEEDED', 'The refund amount must be less than or equal to the capture amount that has not yet been refunded.');
+    const made = { id: id(), status: 'COMPLETED', amount: { value: Number(value ?? left).toFixed(digits), currency_code: c.amount.currency_code }, create_time: new Date().toISOString(), links: [{ rel: 'up', method: 'GET', href: `/v2/payments/captures/${c.id}` }] };
+    (unit.payments.refunds ??= []).push(made);
+    c.status = back + Number(made.amount.value) >= Number(c.amount.value) ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
+    delete c.status_details;
+    return { status: 201, body: made };
+  };
+
   const api = async (req, url) => {
     const text = await read(req);
     if (url.pathname === '/v1/oauth2/token') {
@@ -86,8 +101,9 @@ export async function startPractice({ port = 0 } = {}) {
     if (key && done.has(key)) return done.get(key);
     let body = {};
     try { body = text ? JSON.parse(text) : {}; } catch { return refuse(400, 'INVALID_REQUEST', 'MALFORMED_REQUEST_JSON', 'The request JSON is not well formed.'); }
+    const paid = /^\/v2\/payments\/captures\/([^/]+)\/refund$/.exec(url.pathname)?.[1], payment = paid && [...orders.values()].find((o) => o.purchase_units[0].payments?.captures[0].id === paid);
     const [, order, step] = /^\/v2\/checkout\/orders\/([^/]+)(\/capture)?$/.exec(url.pathname) ?? [], found = orders.get(order);
-    const answer = url.pathname === '/v2/checkout/orders' && req.method === 'POST' ? create(body, `http://${req.headers.host}`)
+    const answer = payment && req.method === 'POST' ? (self.noRefund ? refuse(422, 'UNPROCESSABLE_ENTITY', self.noRefund, 'The refund was refused.') : refund(payment, body.amount?.value)) : url.pathname === '/v2/checkout/orders' && req.method === 'POST' ? create(body, `http://${req.headers.host}`)
       : url.pathname === '/v1/notifications/webhooks' && req.method === 'GET' ? { status: 200, body: { webhooks } }
         : url.pathname === '/v1/notifications/webhooks' ? (webhooks.push({ id: id(), url: body.url, event_types: body.event_types }), { status: 201, body: webhooks.at(-1) })
           : !found ? refuse(404, 'RESOURCE_NOT_FOUND', 'INVALID_RESOURCE_ID', 'Specified resource ID does not exist.')
@@ -100,7 +116,18 @@ export async function startPractice({ port = 0 } = {}) {
     const url = new URL(req.url, 'http://127.0.0.1');
     const html = (status, body) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(body);
     try {
-      if (url.pathname === '/') return html(200, page('Practice PayPal', '<p>This stands in for PayPal on this computer. Start Keelzen with <code>KEELZEN_PAYPAL_URL</code> set to this address, and buy something on your website.</p>'));
+      if (url.pathname === '/') {
+        if (req.method === 'POST') {
+          const params = new URLSearchParams(await read(req)), order = orders.get(params.get('token')), whole = params.get('how') === 'all', amount = order?.purchase_units[0].payments?.captures[0].amount.value;
+          if (amount) refund(order, whole ? undefined : (Number(amount) / 10).toFixed(amount.split('.')[1]?.length ?? 0));
+          return res.writeHead(303, { location: '/' }).end();
+        }
+        const paid = [...orders.values()].filter((o) => o.purchase_units[0].payments).map((o) => {
+          const [unit] = o.purchase_units, [c] = unit.payments.captures;
+          return `<h2>${esc(unit.description ?? '')}</h2><p>${esc(c.amount.value)} ${esc(c.amount.currency_code)}, ${esc(c.status)}</p>${['COMPLETED', 'PARTIALLY_REFUNDED'].includes(c.status) ? `<form method="post" action="/"><input type="hidden" name="token" value="${esc(o.id)}"><button name="how" value="all">Send the money back</button><button name="how" value="part">Send a tenth of it back</button></form>` : ''}`;
+        });
+        return html(200, page('Practice PayPal', `<p>This stands in for PayPal on this computer. Start Keelzen with <code>KEELZEN_PAYPAL_URL</code> set to this address, and buy something on your website.</p>${paid.length ? `<p>These payments are in the account of the seller:</p>${paid.join('')}` : ''}`));
+      }
       if (url.pathname === '/checkoutnow') {
         const params = req.method === 'POST' ? new URLSearchParams(await read(req)) : url.searchParams, order = orders.get(params.get('token')), how = params.get('how');
         if (!order) return html(404, page('Practice PayPal', '<p>There is no such payment. The practice PayPal forgets all of them when it is started again.</p>'));
@@ -121,7 +148,7 @@ export async function startPractice({ port = 0 } = {}) {
   self.choose = choose;
   /** What a seller does at PayPal: the held payment comes through, or the money goes back. */
   self.finish = (order, status = 'COMPLETED') => { const [c] = order.purchase_units[0].payments.captures; c.status = status; delete c.status_details; };
-  self.refund = (order) => self.finish(order, 'REFUNDED');
+  self.refund = refund;
   self.stop = () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
   return self;
 }
