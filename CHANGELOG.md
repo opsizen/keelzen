@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- You practise adding a buyer by hand, and your accounting stays right: an order that you add while Keelzen runs with the practice PayPal is a test for good. The export says so, you can delete it, and its buyer hears of no new version once you sell with real money. A buyer who paid by bank transfer in your real shop stays a real sale: [docs/sell.md](docs/sell.md#buyers-by-hand).
-- You try the end of the new versions by choosing yesterday in the admin, at any hour and wherever you are: the updates of the test order end at this moment, and the next version stays locked until the renewal. Before, in the early morning in Asia, the next version was still open: [docs/sell.md](docs/sell.md#try-it-without-an-account).
-- You run Keelzen on another port, like 3000, and the links that its commands print open as they stand there: the receipt of a buyer added by hand, the test address of the checkout and an invitation to the admin. Before, they named port 8080: [docs/sell.md](docs/sell.md#try-it-without-an-account).
-
 ## 1.0.8 — 2026-12-29
 
 - Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).
@@ -17,6 +11,9 @@
 - You try on your computer what happens after twelve months: a test order takes an end that is over, so you see the version that is locked, renew with the practice PayPal and download it: [docs/sell.md](docs/sell.md#try-it-without-an-account).
 - You try a buyer added by hand without a mail service: with the practice PayPal, **Add and send the link** writes the email with the private link into the terminal, and the link opens the receipt and the download: [docs/sell.md](docs/sell.md#try-it-without-an-account).
 - You try selling in Windows PowerShell with the commands of the guide as they stand there, and need no file for the page with the button. Files that commands read, like the one with the secret of PayPal, stay out of git: [docs/sell.md](docs/sell.md#try-it-without-an-account).
+- You practise adding a buyer by hand, and your accounting stays right: an order that you add while Keelzen runs with the practice PayPal is a test for good. The export says so, you can delete it, and its buyer hears of no new version once you sell with real money. A buyer who paid by bank transfer in your real shop stays a real sale: [docs/sell.md](docs/sell.md#buyers-by-hand).
+- You try the end of the new versions by choosing yesterday in the admin, at any hour and wherever you are: the updates of the test order end at this moment, and the next version stays locked until the renewal. Before, in the early morning in Asia, the next version was still open: [docs/sell.md](docs/sell.md#try-it-without-an-account).
+- You run Keelzen on another port, like 3000, and the links that its commands print open as they stand there: the receipt of a buyer added by hand, the test address of the checkout and an invitation to the admin. Before, they named port 8080: [docs/sell.md](docs/sell.md#try-it-without-an-account).
 
 ## 1.0.7 «A fuller search, and a move without loose ends» — 2026-12-26
 
