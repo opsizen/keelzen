@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.9 — 2026-12-30
 
 - Your buyers see that they are still with you when they pay: the checkout and every page of an order have your logo, your colours and your typeface, also when your design is dark. They come from **Design** and **Settings** as you published them, and the upgrade needs no other step: [docs/sell.md](docs/sell.md#the-look-of-these-pages).
 - Your buyers see whom to ask, and find your privacy page and your terms: the checkout and every page of an order have your email address or phone number and a link to both pages, in the language of the buyer, and the emails name the contact too. You choose the pages under **Settings**, **Pages**, and **Products** shows what buyers can read now. Without them you go on selling as before: [docs/sell.md](docs/sell.md#what-buyers-can-read-about-you).
