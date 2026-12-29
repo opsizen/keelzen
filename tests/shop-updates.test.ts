@@ -1,10 +1,10 @@
 // What comes after the purchase: the months of new versions and their renewal, the emails about a new version, refunds, and buyers that the seller adds. Against the practice PayPal
 // (scripts/paypal-practice.mjs), with a set clock. How an order gets paid is in shop.test.ts, and what a buyer downloads in shop-files.test.ts.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getCommand, listCommands, toolName } from '../src/commands/index.js';
+import { execute, getCommand, listCommands, toolName } from '../src/commands/index.js';
 import { KzError } from '../src/core/errors.js';
 import { PayPal } from '../src/core/paypal.js';
-import { makeEnv, type Env } from './helpers.js';
+import { ADMIN, makeEnv, type Env } from './helpers.js';
 
 const { startPractice } = await import(new URL('../scripts/paypal-practice.mjs', import.meta.url).href);
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, BUYER = 'jo.buyer@example.com', START = '2027-01-31T09:00:00.000Z', END = '2028-01-31T09:00:00.000Z';
@@ -120,6 +120,37 @@ describe('the months of new versions', () => {
     expect([r.status, priceIn(await r.text())]).toEqual([409, '2500 USD']);
     await env.ok('products.set', { id: 'guide', onSale: false });
     expect([(await post(`${home}/renew`, { price: '2500 USD' })).status, priceIn((await page(home)).html), paypal.calls.length]).toEqual([409, undefined, calls]);
+  });
+
+  it('are renewed at the amount that was set, also when it was the same as the price, and at the price when none was set', async () => {
+    await shop({ renewalPrice: 4900 });
+    const { home } = await buy(), set = (patch: object) => env.ok('products.set', { id: 'guide', ...patch });
+    expect(await set({ price: 5900 })).toMatchObject({ price: 5900, renewalPrice: 4900, renewalFixed: true });
+    expect((await toRenew(home)).purchase_units[0].amount).toEqual({ value: '49.00', currency_code: 'USD' });
+    expect(await set({ renewalPrice: null })).toMatchObject({ renewalPrice: 5900, renewalFixed: false });
+    await set({ price: 6900 });
+    expect((await env.ok('products.list')).products[0]).toMatchObject({ renewalPrice: 6900, renewalFixed: false });
+    expect(priceIn((await page(home)).html)).toBe('6900 USD');
+  });
+
+  it('of a test end at once with a day that is over: what was released stays, the next version is locked, and a renewal opens it through the same link', async () => {
+    await shop();
+    const { id, home } = await buy(), files = async () => [await file(home, '1.0.0'), await file(home, '1.1.0'), await file(home, '1.2.0')];
+    later(HOUR);
+    await release('1.1.0');
+    later(HOUR);
+    expect((await env.ok('orders.update', { id, updatesUntil: '2020-01-01' })).updatesUntil).toBe(clock.now.toISOString());
+    later(HOUR);
+    await release('1.2.0');
+    expect(await files()).toEqual([200, 200, 404]);
+    const { html } = await page(home);
+    for (const part of ['New versions were included until January 31, 2027.', 'Released since then:', '<li>Version 1.2.0', 'Renew for $20']) expect(html).toContain(part);
+    expect(await pay(await toRenew(home))).toBe(home);
+    expect(await files()).toEqual([200, 200, 200]);
+    // And once more, after the renewal; a day to come is taken as it is.
+    later(HOUR);
+    expect((await env.ok('orders.update', { id, updatesUntil: '2027-01-31T00:00:00Z' })).updatesUntil).toBe(clock.now.toISOString());
+    expect((await env.ok('orders.update', { id, updatesUntil: '2027-03-01' })).updatesUntil).toBe('2027-03-01T23:59:59.999Z');
   });
 });
 
@@ -340,6 +371,25 @@ describe('a buyer added by hand', () => {
     const journal = JSON.stringify(await env.ok('journal.list', { limit: 500 }));
     expect(journal).toContain('orders.add');
     for (const part of ['hand@example.com', 'right@example.com', 'Jo Sample']) expect(journal).not.toContain(part);
+  });
+
+  it('gets the private link in the server log while the practice PayPal runs without a mail service, and nobody finds that of an order from the website there', async () => {
+    await shop();
+    const add = (origin: string, email: string) => execute({ platform: env.platform, actor: ADMIN, siteSlug: 'demo', origin }, 'orders.add', { product: 'guide', email, send: true }) as Promise<any>;
+    const logged = (kind: string) => vi.mocked(env.platform.log).mock.calls.filter(([, said]) => said === `${kind} (log provider)`).map(([, , about]) => about as { to: string; text: string });
+    const { data: made } = await add('http://localhost:8080', 'hand@example.com'), [mail, ...more] = logged('email about an order to the buyer');
+    expect(made).toMatchObject({ mode: 'manual', test: false, emails: { buyer: { status: 'sent', error: null }, onlyLogged: true } });
+    expect([mail!.to, more]).toEqual(['hand@example.com', []]);
+    const home = /http:\/\/localhost:8080(\/_kz\/shop\/o\/\S+)/.exec(mail!.text)![1]!, shown = await env.get(home, 'localhost:8080');
+    expect([shown.status, (await shown.text()).includes('Receipt'), await (await env.get(`${home}/1.0.0/guide.zip`, 'localhost:8080')).text()]).toEqual([200, true, 'file 1.0.0']);
+    // A new version reaches them in the same way.
+    later(DAY);
+    expect((await release('2.0.0', true)).notified).toBe(1);
+    await send();
+    expect([logged('email about a new version to the buyer').map((m) => [m.to, m.text.includes(home)]), await file(home, '2.0.0')]).toEqual([[['hand@example.com', true]], 200]);
+
+    expect((await add('https://www.example.com', 'real@example.com')).data.emails).toMatchObject({ buyer: { status: 'failed', error: expect.stringContaining('Email is off') }, onlyLogged: false });
+    expect(JSON.stringify(vi.mocked(env.platform.log).mock.calls)).not.toContain('real@example.com');
   });
 
   it('is not deleted, and an order of a test is, and no number comes twice', async () => {

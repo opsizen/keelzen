@@ -4,7 +4,7 @@
 // is recorded, so a restart loses none. The rows are the queue: every run of the timer reads what is due from the database,
 // and memory only holds which sites have something waiting.
 import { KzError } from './errors.js';
-import { leadEmail, autoReplyEmail, redact, resendMailer, webhookMailer, type Mailer, type MailMessage } from './notify.js';
+import { ONLY_VERIFIED, leadEmail, autoReplyEmail, redact, resendMailer, webhookMailer, type Mailer, type MailMessage } from './notify.js';
 import { defaultRecipients, liveForm, placedForms, recipientsFor } from './form-data.js';
 import type { FormDef } from './forms.js';
 import type { Fetcher } from './ports.js';
@@ -55,6 +55,11 @@ type StoredMail = LastMail & { why?: MailProblem };
 const whyFailed = (e: unknown): MailProblem => (!(e instanceof KzError) ? 'unknown' : (e.data as { refused?: boolean } | undefined)?.refused ? 'refused' : 'unreachable');
 /** Site meta: LastMail as JSON; "" = none since the settings were changed. */
 const LAST_MAIL = 'notify.last';
+/**
+ * Site meta: whether email through Cloudflare reaches every address, or only those that are verified in the account, as on the Workers Free plan. A Worker cannot ask which plan it is on
+ * (https://developers.cloudflare.com/email-service/platform/limits/). "yes": an admin has said so. "refused": since then Cloudflare has refused an address that is not verified. Else nobody has said it.
+ */
+const ANY_RECIPIENT = 'notify.any';
 
 /** Why nobody hears of the leads of a form: notifications are off, only write to the server log, cannot send, or have no recipient. */
 export type Unheard = 'off' | 'log' | 'cannot_send' | 'no_recipients';
@@ -88,11 +93,42 @@ export class Notifier {
     }
     if (provider === 'cloudflare') {
       const host = this.platform.ports.email;
-      return host ? { mailer: host.mailer, from } : { mailer: null, from, reason: 'Provider "cloudflare" works only where Keelzen runs on Cloudflare Workers; choose another with notifications.set.' };
+      return host ? { mailer: this.watched(site.slug, host.mailer), from } : { mailer: null, from, reason: 'Provider "cloudflare" works only where Keelzen runs on Cloudflare Workers; choose another with notifications.set.' };
     }
     if (!secret) return { mailer: null, from, reason: `Provider "${provider}" has no secret; set it with notifications.set {secret}.` };
     if (provider === 'resend') return { mailer: resendMailer(secret, this.fetch()), from, secret };
     return { mailer: webhookMailer(secret, this.fetch()), from, secret };
+  }
+
+  /** Every email through Cloudflare goes this way, whatever it is about: a refusal of an address that is not verified outweighs what an admin has said about the account. */
+  private watched(slug: string, mailer: Mailer): Mailer {
+    const heard = (said: string | undefined) => {
+      const site = this.platform.site(slug);
+      if (said && ONLY_VERIFIED.test(said) && site.meta(ANY_RECIPIENT) === 'yes') site.setMeta(ANY_RECIPIENT, 'refused');
+    };
+    return { send: async (m) => {
+      try {
+        const r = await mailer.send(m);
+        heard(r?.missed);
+        return r;
+      } catch (e) {
+        heard(String((e as Error)?.message ?? e));
+        throw e;
+      }
+    } };
+  }
+  /** Whether email reaches an address that nobody has verified; null: the provider has no such limit. */
+  anyRecipient(site: Site): boolean | null {
+    return site.settings().notifications?.provider === 'cloudflare' ? site.meta(ANY_RECIPIENT) === 'yes' : null;
+  }
+  sayAnyRecipient(site: Site, yes: boolean): void {
+    if (yes || site.meta(ANY_RECIPIENT)) site.setMeta(ANY_RECIPIENT, yes ? 'yes' : '');
+  }
+  /** Why only verified addresses can be counted on; undefined: every address can. */
+  onlyVerified(site: Site): string | undefined {
+    if (this.anyRecipient(site) !== false) return undefined;
+    return site.meta(ANY_RECIPIENT) === 'refused' ? 'Email goes out through Cloudflare, which has refused an address because it is not verified in the account. So other buyers would not get the link to their download.'
+      : 'Email goes out through Cloudflare. On the Workers Free plan that reaches only addresses that are verified in the account, so buyers would not get the link to their download, and nobody has said that the account has the Workers Paid plan.';
   }
 
   /** What stands in the way of every mail of this site; undefined: nothing that is known before one is sent. */

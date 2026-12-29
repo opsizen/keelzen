@@ -136,6 +136,24 @@ describe('prices', () => {
     expect((await product()).now.price).toBe(2900);
   });
 
+  it('keep an amount for a renewal that is the same as the price when only the price changes, and an empty field follows the price', async () => {
+    demo = await shop();
+    await demo.env.ok('products.set', { id: 'guide', renewalPrice: 4900 });
+    const { sent } = await open(demo.env, <Screen />, { route: 'products/guide' }), form = within(await card('Name and prices'));
+    const field = (name: RegExp) => form.getByLabelText(name) as HTMLInputElement, save = async (n: number) => { await press('Save'); await waitFor(() => expect(sent('products.set')).toHaveLength(n)); await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()); };
+    expect(field(/^Price of a renewal in USD/).value).toBe('49');
+    write(field(/^Price in USD/), '59');
+    await save(1);
+    expect(sent('products.set').at(-1)).toMatchObject({ price: 5900, renewalPrice: 4900 });
+    expect(await product()).toMatchObject({ price: 5900, renewalPrice: 4900 });
+    write(field(/^Price of a renewal in USD/), '');
+    await save(2);
+    write(field(/^Price in USD/), '69');
+    await save(3);
+    expect(field(/^Price of a renewal in USD/).value).toBe('');
+    expect(await product()).toMatchObject({ price: 6900, renewalPrice: 6900 });
+  });
+
   it('that somebody else changed meanwhile are not overwritten in silence', async () => {
     demo = await shop();
     await open(demo.env, <Screen />, { route: 'products/guide' });
@@ -227,6 +245,36 @@ describe('PayPal', () => {
     expect(document.body.innerHTML).not.toContain('SandboxSecret');
     await press('Test the connection');
     await screen.findByText('PayPal answers. The connection works.');
+  });
+
+  it('that is live sells nothing while Cloudflare writes only to confirmed addresses, and the screen says how buyers get their email', async () => {
+    env = await start();
+    const ports = (env.platform as any).ports;
+    ports.fetcher = { safeFetch: async (url: string) => ({ ok: true, status: 200, url, headers: {}, body: new TextEncoder().encode(url.endsWith('/token') ? '{"access_token":"t","expires_in":3600}' : '{"webhooks":[],"id":"wh"}') }) };
+    ports.email = { mailer: { send: async () => undefined } };
+    await env.ok('products.set', { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900 });
+    await version(env, '1.0', true);
+    await env.ok('notifications.set', { provider: 'cloudflare', from: 'Demo <shop@example.com>', to: ['owner@example.com'] });
+    await env.ok('paypal.set', { mode: 'live', clientId: 'client-of-live', secret: 'LiveSecret-0123456789' });
+    await open(env, <Screen />, { route: 'products/guide' });
+    expect((await step('Set up email')).textContent).toMatch(/Cloudflare may write only to addresses that are confirmed in your account.*Workers Paid plan.*Resend/);
+    expect(within(await step('Set up email')).getByRole('link', { name: 'Start' }).getAttribute('href')).toBe('#/s/demo/forms');
+    fireEvent.click(screen.getByRole('switch', { name: /Not on sale/ }));
+    await screen.findByText(/In the email settings, tick that the account has the Workers Paid plan, or choose Resend/);
+    expect((await env.ok('products.get', { id: 'guide' })).onSale).toBe(false);
+    cleanup();
+
+    await env.ok('notifications.set', { anyRecipient: true });
+    await open(env, <Screen />, { route: 'products/guide' });
+    expect((await step('Set up email')).className).toBe('done');
+    fireEvent.click(screen.getByRole('switch', { name: /Not on sale/ }));
+    await screen.findByRole('switch', { name: /Visitors can buy/ });
+    cleanup();
+
+    // Taken back later: the switch does not say that visitors can buy.
+    await env.ok('notifications.set', { anyRecipient: false });
+    await open(env, <Screen />, { route: 'products/guide' });
+    await screen.findByRole('switch', { name: /On sale, but nobody can buy until email reaches buyers/ });
   });
 });
 

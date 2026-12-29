@@ -180,7 +180,7 @@ screen **Forms** sends all of those once the cause is gone.
 
 | The error contains | What to do |
 |---|---|
-| `E_RECIPIENT_NOT_ALLOWED`, `E_RECIPIENT_PLAN_RESTRICTED` | An address is not confirmed yet: step 3. The other addresses got the email. |
+| `E_RECIPIENT_NOT_ALLOWED`, `E_RECIPIENT_PLAN_RESTRICTED` | An address is not confirmed yet: step 3. The other addresses got the email. To write to buyers you need [the Workers Paid plan](#email-to-buyers). |
 | `E_SENDER_DOMAIN_NOT_AVAILABLE`, `E_SENDER_DOMAIN_NOT_CONFIGURED` | The domain of the sender is not set up in this account: step 2. |
 | `E_EMAIL_SENDING_NOT_READY` | Cloudflare is still setting up the domain. Wait. |
 | `E_RECIPIENT_SUPPRESSED` | Earlier emails to this address came back. Take it off the list under **Email Sending** → **Suppressions**. |
@@ -198,6 +198,19 @@ The rules belong to Cloudflare and change; the links have the current ones. Clou
   an address that nobody confirmed, so it needs the Workers Paid plan and the domain of step 2. The request reaches you either way.
 
 You can use [Resend](https://resend.com/) with an API key, or a webhook, instead: choose it in the same window. Neither needs steps 1 to 3.
+
+### Email to buyers
+
+Whoever [buys a download](sell.md) gets the private link by email, at an address that nobody has confirmed in your account. On the free plan Cloudflare refuses it. A Worker cannot see which
+plan the account has, so with live PayPal nobody can buy until you say that email reaches everybody:
+
+1. In the [dashboard](https://dash.cloudflare.com/) take the [Workers Paid plan](https://developers.cloudflare.com/workers/platform/pricing/). The domain of step 2 has to be set up too.
+2. In the admin open **Forms**, **Change**, and tick **My Cloudflare account has the Workers Paid plan**. The tick is there as soon as you have a product. Agents with an admin token
+   send `notifications.set {"anyRecipient":true}`.
+3. Send a test to an address of yours that is not confirmed there: enter it under **Who gets it** and select **Send a test**. Then take it out again.
+
+When Cloudflare later refuses an address because it is not confirmed, Keelzen takes the tick back and closes the sale, before more people pay for a link that does not reach them. **Products**
+says so. With the provider `resend` you need neither the plan nor the tick; a webhook does not reach buyers.
 
 ## Upgrade
 
@@ -276,8 +289,8 @@ the paid plan of Workers or the [static copy](deploy-cloudflare.md).
 
 **Files that you sell** take the most: ten versions with 50 MB each are half of the storage. `products.versions.list` says what the versions of a product take, and
 `products.versions.delete` frees it at once. A download goes through the Durable Object piece by piece, so its size does not count toward the memory, but each MB is one
-row read. On the free plan Cloudflare sends email only to addresses that you have verified, so [selling](sell.md#email) needs the paid plan of Workers or the provider
-`resend`.
+row read. On the free plan Cloudflare sends email only to addresses that you have verified, so selling with live PayPal stays closed until you have
+[the paid plan of Workers and say so](#email-to-buyers), or use the provider `resend`.
 
 Deleting a picture in the media library does not free its storage, because an older published version may still show it. Deleting the site
 frees everything.

@@ -24,10 +24,10 @@ ${calls.join('\n')}
 **Prices are live at once.** \`products_set\` (scope \`publish\`) waits for no publish, and \`undo\`, \`rollback\` and \`history_restore\` do not touch
 products or orders: agree on every price with the owner before the call. The texts around the slot are normal content, with draft and
 publish.
-- Amounts are whole numbers of the smallest unit: 1900 is 19.00 USD, but 1900 yen. PayPal takes 24 currencies; for another one, like VND, the
-  error lists them.
-- \`launch\`: a lower price for the first buyers. A place is kept for 30 minutes while somebody pays, then the next one can have it. When all are
-  sold the pages show the normal price by themselves. A refund does not give a place back; raise \`places\` for that. \`launch: null\` ends it.
+- Amounts are whole numbers of the smallest unit: 1900 is 19.00 USD, but 1900 yen. PayPal takes 24 currencies; for another one the error lists
+  them.
+- \`launch\`: a lower price for the first buyers. A place is kept for 30 minutes while somebody pays. When all are sold the pages show the
+  normal price. A refund does not give a place back; raise \`places\` for that. \`launch: null\` ends it.
 - \`products_get\` has \`todo\`: what is missing before visitors can buy. Follow it.
 
 **Files** belong to a version: one to five, of any type, up to 500 MB each. They are no media and have no public address.
@@ -42,29 +42,31 @@ publish.
 **PayPal** takes an admin token. Without one, the owner does it in the admin, under Products.
 1. The owner makes an app in the developer dashboard of PayPal, under Apps & Credentials, first for Sandbox. Never ask for the secret in a chat that
    others read; it is never returned.
-2. \`paypal_set\` with \`mode\`: \`"sandbox"\`, \`clientId\` and \`secret\`. PayPal is asked at once whether they are right.
+2. \`paypal_set\` with \`mode\`: \`"sandbox"\`, \`clientId\` and \`secret\`. PayPal checks them at once.
 3. \`products_set\` with \`onSale: true\`; it needs a released version. Put the page in the menu and publish.
-4. **Try it.** In sandbox mode visitors of the domain see the price without a button, because a test account would get the product for nothing.
+4. **Try it.** In sandbox mode visitors of the domain see no button: a test account would get the product for nothing.
    \`paypal_get\` has an address in \`test\` for whoever tries it; it works for 24 hours. The order appears in \`orders_list\` with \`test: true\`.
-5. **Go live** when the owner says so. Email must reach buyers first (\`notifications_set\`, provider \`resend\` or \`cloudflare\`). Then \`paypal_set\` with \`mode\`: \`"live"\` and the live app. It needs the domain (\`site_domains_add\`). Launch places
+5. **Go live** when the owner says so. Email must reach buyers first: \`notifications_set\` with \`resend\`, or with \`cloudflare\` and
+   \`anyRecipient: true\` when the owner has the Workers Paid plan. Then \`paypal_set\` with \`mode\`: \`"live"\` and the live app. It needs the domain (\`site_domains_add\`). Launch places
    that tests took do not count.
 
 **Orders.** \`paid\` means that Keelzen itself read at PayPal that this very amount was taken. Nothing else is: a mail or a screenshot of
 a buyer is no proof. The others open no file:
 - \`open\`: at PayPal, not paid; it is asked about by itself for three days. \`pending\`: PayPal holds the money back; wait.
 - \`refused\`, \`expired\`, \`launch_over\` (the last place was gone): no money was taken.
-- \`review\`: PayPal says something else than the order. \`lastError\` says what; the owner looks at it in the PayPal account.
+- \`review\`: PayPal says something else than the order. \`lastError\` says what; the owner looks at it at PayPal.
 - \`refunded\`: the money went back. What was released before stays with the buyer, later versions do not come.
 
-After the months the page of the buyer offers a renewal at \`renewalPrice\`: an order of its own, and the link stays.
+After the months the page of the buyer offers a renewal at \`renewalPrice\`: an order of its own, and the link stays. An amount stays when
+\`price\` changes; \`null\` follows it. To try one, give a test order an \`updatesUntil\` that is over.
 
 **Ask the owner before a refund**, with number, buyer and total: \`orders_refund\` sends the whole amount back at once, and nothing undoes it.
 \`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for a buyer who paid in another way, when the owner says that the money
 is there. \`orders_update\` corrects an address or gives longer updates; \`orders_delete\` takes only tests.
 
 \`orders_check\` asks PayPal about one order now. \`orders_get\` says whether the emails went out; \`orders_resend\` sends the link again, with
-\`newLink: true\` another one. \`orders_export\`: a CSV for the accounting. The link is as good as the file, so no command returns it. The email of a buyer is private: do not write it on a page or in a message to others.
+\`newLink: true\` another one. \`orders_export\`: a CSV for the accounting. The link is as good as the file, so no command returns it. The email of a buyer is private: never pass it on.
 
-A static export has the normal price and no button, because it has no server.
+A static export has the normal price and no button.
 `,
 };

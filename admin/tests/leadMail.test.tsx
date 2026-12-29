@@ -22,12 +22,12 @@ const FAILED: Notifications = {
 };
 
 /** The card in a session of an admin or of a token that only edits; `calls`: the commands it ran. */
-function open(data: Notifications, o: { admin?: boolean; answer?: (name: string) => unknown; domains?: string[] } = {}) {
+function open(data: Notifications, o: { admin?: boolean; answer?: (name: string) => unknown; domains?: string[]; products?: number } = {}) {
   const calls: { name: string; input: any }[] = [];
   const admin = o.admin ?? true;
   let reloads = 0;
   const site: SiteState = {
-    slug: 'salon', info: { slug: 'salon', settings: { name: 'Salon', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' }, domains: o.domains ?? ['www.example.com'], published: 1 },
+    slug: 'salon', info: { slug: 'salon', settings: { name: 'Salon', locales: ['en'], defaultLocale: 'en', currency: 'USD', timezone: 'UTC' }, domains: o.domains ?? ['www.example.com'], published: 1, products: o.products },
     error: undefined, reload: () => {}, renew: async () => {}, epoch: 0, locale: 'en', setLocale: () => {}, call: async (name: string, input?: any): Promise<any> => { calls.push({ name, input }); return o.answer?.(name) ?? {}; },
   };
   const commands = [{ name: 'notifications.test', title: '', scope: 'publish' as const, write: true }, { name: 'notifications.set', title: '', scope: 'admin' as const, write: true }];
@@ -176,6 +176,25 @@ describe('email about new requests', () => {
     fireEvent.click(button('Save')!);
     await waitFor(() => expect(o.calls).toHaveLength(1));
     expect(o.calls[0]!.input).toEqual({ provider: 'cloudflare', from: 'Salon <website@example.com>', to: null, businessEmail: 'salon@example.com' });
+  });
+
+  it('asks whoever sells through Cloudflare for the paid plan, and sends the answer only when it changes', async () => {
+    const box = () => screen.queryByLabelText(/^My Cloudflare account has the Workers Paid plan/) as HTMLInputElement | null;
+    const save = async (data: Notifications, products: number | undefined, change: () => void) => {
+      cleanup();
+      const o = open(data, { products });
+      fireEvent.click(button('Change')!);
+      change();
+      fireEvent.click(button('Save')!);
+      await waitFor(() => expect(o.calls).toHaveLength(1));
+      return o.calls[0]!.input;
+    };
+    const sender = () => write(field(/^Sender/), 'Salon <hello@example.com>');
+    expect(await save({ ...ON, anyRecipient: false }, undefined, () => { expect(box()).toBeNull(); sender(); })).not.toHaveProperty('anyRecipient');
+    expect(await save({ ...ON, anyRecipient: false }, 1, () => { expect(box()!.checked).toBe(false); fireEvent.click(box()!); })).toMatchObject({ provider: 'cloudflare', anyRecipient: true });
+    expect(await save({ ...ON, anyRecipient: true }, 1, () => { expect(box()!.checked).toBe(true); sender(); })).not.toHaveProperty('anyRecipient');
+    expect(await save({ ...ON, anyRecipient: true }, 1, () => fireEvent.click(box()!))).toMatchObject({ anyRecipient: false });
+    expect(await save({ ...ON, anyRecipient: true }, 1, () => { write(field(/^Sent through/), 'resend'); expect(box()).toBeNull(); })).not.toHaveProperty('anyRecipient');
   });
 
   it('a Worker without the binding says what to do, and Cloudflare cannot be saved; a server elsewhere does not offer it', () => {

@@ -35,7 +35,7 @@ From then on the menu has **Orders** and **Products**.
    again. **Test the connection** asks PayPal whether it still works, and in test mode the address for your own test stands there. Only an admin sees this part.
 2. **Release a version with a file.** Choose the file and write what is new while it goes up. When the connection breaks, it goes on where it was; after you have
    closed the window, choose the same file again within 24 hours. The question before a release says [how many buyers get an email](#a-new-version), and you can write to nobody.
-3. **Set up email**, so that buyers get their link.
+3. **Set up email**, so that buyers get their link. It is done when email reaches every buyer: through Cloudflare that takes [the Workers Paid plan and a tick](#email).
 4. **Put it on sale.**
 5. **Put the button on a page.** Price and button come as a new section into the draft, or you copy the line into a section of yours. This is the only part that waits for a publish.
 
@@ -140,6 +140,35 @@ npm run keelzen -- cmd orders.list --site my-site
 It has `"status": "paid"`, and `"test": true` because no real money is behind it. Close the browser after **Pay** instead of coming back, and
 the order is paid a few minutes later all the same: Keelzen asks PayPal by itself.
 
+**8. Let the new versions end, and renew.** A buyer gets [new versions for twelve months](#after-twelve-months). Release one, and the page of your order, behind the link
+in the email, has 1.0 and 1.1 to download:
+
+```sh
+npm run product:upload -- checklist.pdf --to http://localhost:8080 --product checklist --version 1.1
+npm run keelzen -- cmd products.versions.release product=checklist version=1.1 notify:=false --site my-site
+```
+
+You need not wait twelve months for the end. An order of a test takes a day that is over, and its new versions end at this moment. Put the `id` from the list in place of `ord_...`, or
+choose yesterday in the admin, under **Orders**, **Change the end of the updates**. Then release the next version:
+
+```sh
+npm run keelzen -- cmd orders.update id=ord_... updatesUntil=2020-01-01 --site my-site
+npm run product:upload -- checklist.pdf --to http://localhost:8080 --product checklist --version 1.2
+npm run keelzen -- cmd products.versions.release product=checklist version=1.2 notify:=false --site my-site
+```
+
+Load the page of the order again. 1.0 and 1.1 are still there to download, and 1.2 stands under "Released since then", without a download. Select **Renew for $19** and pay:
+the same link has 1.2 too.
+
+**9. Add a buyer by hand**, as for somebody who [paid by bank transfer](#buyers-by-hand):
+
+```sh
+npm run keelzen -- cmd orders.add product=checklist email=bank@example.com send:=true --site my-site
+```
+
+While there is no mail service, the command prints the email to this buyer above its answer. Open the private link in it: there are the receipt and the download. In the admin it is **Orders**,
+**Add a buyer**, **Add and send the link**, and the email stands in the terminal of the server.
+
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
 PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away.
 
@@ -182,9 +211,9 @@ npm run keelzen -- cmd paypal.get --site my-site
 
 ## Go live
 
-1. The website has [its domain](../README.md#go-live), with https, and is published. [Email](#email) reaches buyers.
+1. The website has [its domain](../README.md#go-live), with https, and is published. [Email](#email) reaches every buyer, and not only addresses that are verified at Cloudflare.
 2. In the PayPal dashboard switch from **Sandbox** to **Live** and create an app there. It has a client ID and a secret of its own.
-3. Store them with `paypal.set` as above, with `"mode":"live"`. It is refused while a product is on sale and email does not work. From now on visitors see the button and pay with real money.
+3. Store them with `paypal.set` as above, with `"mode":"live"`. It is refused while a product is on sale and email does not reach every buyer. From now on visitors see the button and pay with real money.
 4. `products.get id=checklist` has an empty `todo` when nothing is missing.
 5. Buy the product once yourself, and send the money back with [orders.refund](#refunds).
 
@@ -210,7 +239,8 @@ minutes later. Refunds that you make at PayPal are heard of only through it, or 
   normal price. There are never more sales at this price than places. A refund does not give a place back; raise `places` for that.
 - **Take it off sale** with `onSale:=false`. A product that has orders cannot be deleted.
 - `updateMonths` (12 when you do not say it): for so many months after the payment a buyer also gets new versions. A change counts for later buyers.
-- `renewalPrice`: what [a renewal](#after-twelve-months) costs; without it as much as the product. The launch price never counts for one.
+- `renewalPrice`: what [a renewal](#after-twelve-months) costs. An amount stays when the price changes, also one that was the same as the price. Without it, or with `null`, a renewal always
+  costs as much as the product. In the admin an empty field means that. The launch price never counts for one.
 
 On a page, `<kz-slot name="product" of="checklist"></kz-slot>` shows price and button, and tells search engines the offer. With `show="price"` or
 `show="button"` it is only that part. `show="versions"` lists the released versions with their dates and notes, for everybody to read and without a download.
@@ -291,8 +321,13 @@ again: after one minute, then five, thirty, two hours and six hours, also after 
 | Provider | Buyers get their email |
 |---|---|
 | `resend` | yes. The free plan sends [100 emails a day](https://resend.com/docs/knowledge-base/account-quotas-and-limits) |
-| `cloudflare`, on Workers | with the paid plan of Workers. On the free plan Cloudflare sends [only to addresses that you have verified](https://developers.cloudflare.com/email-service/platform/limits/) in your account, so buyers get nothing |
+| `cloudflare`, on Workers | with the Workers Paid plan, after you have said that you have it. On the free plan Cloudflare sends [only to addresses that you have verified](https://developers.cloudflare.com/email-service/platform/limits/) in your account, so buyers would get nothing |
 | `none`, `log`, `webhook` | no. A product cannot go on sale, and when you choose one of them later, the button disappears from the pages |
+
+**With Cloudflare** a Worker cannot see which plan your account has. Until you say that it is the paid one, nobody can buy with live PayPal, and **Products** tells you why. Take the plan in the
+dashboard of Cloudflare. Then open **Forms**, **Change**, and tick **My Cloudflare account has the Workers Paid plan**, or run `notifications.set {"anyRecipient":true}` with the right
+**admin**. Send a test to an address that is not verified there. When Cloudflare refuses such an address later, for example because the plan has ended, the sale closes by itself, and you tick it
+again once that is repaired.
 
 The link leads to the domain of the website. `orders.get` shows under `emails` whether each one went out, and why not. A buyer who lost it, or whose email
 was wrong at the service, gets it again:
@@ -369,14 +404,15 @@ Somebody paid by bank transfer, or gets the product as a gift:
 sends the private link now; with `false` you do it later with `orders.resend`. Without `amount` it is the price of the product, without `paidAt` it is
 now, and `locale` is the language of the buyer. It takes no place at the launch price.
 
-- `orders.update` corrects the `email`, writes a `note` that only you see, or gives longer updates with `updatesUntil`. With another address the old private link ends;
-  send the new one with `orders.resend`.
+- `orders.update` corrects the `email`, writes a `note` that only you see, or gives longer updates with `updatesUntil`; only [an order of a test](#try-it-without-an-account) can have shorter ones.
+  With another address the old private link ends; send the new one with `orders.resend`.
 - `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came.
 - `orders.delete` takes orders of the practice PayPal and of the sandbox away, and no others.
 
 ## When something is wrong
 
-- **The page shows the price without a button.** `products.get` has the reasons in `todo`.
+- **The page shows the price without a button.** `products.get` has the reasons in `todo`. With Cloudflare as mail service it may be that nobody has said yet that email
+  [reaches every buyer](#email).
 - **The checkout says that the product cannot be bought.** It is off sale, PayPal is in sandbox mode, or the test address is older than 24 hours.
 - **"PayPal does not accept the client ID and secret."** Both must be of the same app, and of the mode that you named: a live app does not work
   in the sandbox.

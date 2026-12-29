@@ -102,6 +102,27 @@ describe('an order', () => {
     await waitFor(async () => expect((await demo.env.ok('orders.get', { id })).note).toBe('Paid by bank'));
   });
 
+  it('of a test ends its updates now with a day that is over, which only the dialog of a test offers', async () => {
+    const id = await demo.buy(), end = async () => (await demo.env.ok('orders.get', { id })).updatesUntil;
+    await see(id);
+    await one();
+    await menu('Change the end of the updates');
+    const box = within(await dialog());
+    box.getByText(/This order is a test, so a day that is over works too/);
+    write(box.getByLabelText(/^New versions until/), '2020-01-01');
+    await press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(Math.abs(Date.now() - Date.parse(await end()))).toBeLessThan(60_000);
+    cleanup();
+    await see((await add('real@example.com')).id);
+    await one();
+    await menu('Change the end of the updates');
+    expect((await dialog()).textContent).not.toContain('This order is a test');
+    write(within(await dialog()).getByLabelText(/^New versions until/), '2020-01-01');
+    await press('Save');
+    await within(await dialog()).findByText('The buyer has paid for new versions beyond that day. Choose a later day.');
+  });
+
   it('is refunded only after a question with the amount and what the buyer keeps, and why PayPal refuses is said in words', async () => {
     const id = await demo.buy(), { sent } = await see(id);
     await one();
@@ -152,6 +173,33 @@ describe('a buyer added by hand', () => {
     await one();
     expect(location.hash).toMatch(/\/orders\/ord_[0-9a-f]{32}$/);
     expect(sent('orders.add')).toEqual([expect.objectContaining({ product: 'guide', email: 'new@example.com', amount: 3950, currency: 'USD', send: true })]);
+  });
+
+  it('gets the link through the server log while there is only the practice PayPal, and the screen says where it is', async () => {
+    const said = vi.spyOn((demo.env as any).platform, 'log'), LOG = 'No email service sends it: the email with the private link is in the server log, in the window where Keelzen runs';
+    await see();
+    await press('Add a buyer');
+    write(within(await dialog()).getByLabelText(/^Email of the buyer/), 'new@example.com');
+    await press('Add and send the link');
+    await waitFor(() => expect([...document.querySelectorAll('.toast')].map((x) => x.textContent).join()).toContain(LOG));
+    const mail = said.mock.calls.map(([, , about]) => about as { to?: string; text?: string }).find((x) => x?.to === 'new@example.com')!;
+    const link = new URL(/https?:\/\/\S+\/_kz\/shop\/o\/\S+/.exec(mail.text!)![0]), request = new Request(`http://demo.test${link.pathname}`);
+    request.headers.set('host', 'demo.test');
+    const page: Response = await (demo.env as any).app.request(request);
+    expect([page.status, (await page.text()).includes('Receipt')]).toEqual([200, true]);
+    expect(within(await one()).getByText(LOG)).toBeTruthy();
+    expect((await one()).textContent).toMatch(/Email to the buyerSent /);
+  });
+
+  it('whose email did not go out is there, and the screen says so at once', async () => {
+    await demo.env.ok('notifications.set', { provider: 'webhook', secret: 'https://hooks.example.com/x' });
+    (demo.env as any).platform.notifier.fetchImpl = async () => new Response('no', { status: 403 });
+    await see();
+    await press('Add a buyer');
+    write(within(await dialog()).getByLabelText(/^Email of the buyer/), 'new@example.com');
+    await press('Add and send the link');
+    await waitFor(() => expect(document.querySelector('.toast.bad')?.textContent).toContain('The email did not go out'));
+    expect((await one()).textContent).toContain('new@example.com');
   });
 });
 

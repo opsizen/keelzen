@@ -32,6 +32,8 @@ export interface NodePlatformOptions extends PlatformOptions {
   resolve?: (host: string) => Promise<Resolved[]>;
   now?: () => Date;
   quiet?: boolean;
+  /** In place of the lines of a server. */
+  log?: Ports['log'];
 }
 
 export async function createNodePlatform(o: NodePlatformOptions): Promise<{ platform: Platform; runner: NodeRunner }> {
@@ -39,7 +41,7 @@ export async function createNodePlatform(o: NodePlatformOptions): Promise<{ plat
   quietSqliteWarning();
   prepareDataDir(o.dataDir);
   const runner = new NodeRunner();
-  const log: Ports['log'] = o.quiet ? undefined : (level, message, data) => console[level === 'info' ? 'log' : level](shown(JSON.stringify({ level, message, ...data, at: new Date().toISOString() })));
+  const log: Ports['log'] = o.log ?? (o.quiet ? undefined : (level, message, data) => console[level === 'info' ? 'log' : level](shown(JSON.stringify({ level, message, ...data, at: new Date().toISOString() }))));
   const ports: Ports = {
     registry: new DiskRegistry(o.dataDir),
     instanceDb: new NodeSqlite(path.join(o.dataDir, 'instance.db')),

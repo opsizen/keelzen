@@ -13,7 +13,7 @@ Forms.
 
 | Provider | Needs |
 |---|---|
-| \`cloudflare\` | no secret; when \`cloudflare.ready\`, else \`todo\` says what the owner does |
+| \`cloudflare\` | no secret; when \`cloudflare.ready\`, else \`todo\` says what the owner does. To write to buyers also \`anyRecipient: true\`, topic \`sell\` |
 | \`resend\` | \`from\` on a domain verified there, \`secret\` = API key; the call is in §3 of the main guide |
 | \`webhook\` | \`secret\` = https URL receiving the message as JSON |
 | \`log\` | no secret and no recipients: server log only, for tests |

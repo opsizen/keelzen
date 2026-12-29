@@ -141,7 +141,7 @@ function One({ id, mode }: { id: string; mode: Mode | null }) {
       <div className="side-c">
         <Card title={t('shop.sale')}>
           <div className="stack">
-            <label className="check"><Switch on={p.onSale} disabled={!can || turning} onChange={(on) => void sell(on)} /><span>{t(p.onSale ? 'shop.on' : 'shop.off')}<span className="hint block">{t('shop.saleHint')}</span></span></label>
+            <label className="check"><Switch on={p.onSale} disabled={!can || turning} onChange={(on) => void sell(on)} /><span>{t(!p.onSale ? 'shop.off' : mode === 'live' && p.noEmail ? 'shop.onNoEmail' : 'shop.on')}<span className="hint block">{t('shop.saleHint')}</span></span></label>
             <Allowed cmd="products.set">{null}</Allowed>
           </div>
         </Card>
@@ -164,12 +164,12 @@ function Steps({ product: p, mode, draft, busy, ask, sell }: { product: ProductM
   const site = useSite();
   const live = useLive();
   const lacks = (x: Missing) => p.missing.includes(x), drafted = lacks('page') && p.inDraft.length > 0;
-  const steps: { k: string; done: boolean; cmd: string; ready?: boolean; to?: string; act?: () => void; text?: string }[] = [
+  const steps: { k: string; done: boolean; cmd: string; ready?: boolean; to?: string; act?: () => void; text?: string; why?: string }[] = [
     { k: 'paypal', done: !lacks('paypal'), cmd: 'paypal.set', act: () => ask({ of: 'paypal' }) },
     { k: 'version', done: !lacks('version'), cmd: 'products.versions.release', act: () => ask(draft?.files.length && !draft.uploads.length ? { of: 'release', version: draft } : { of: 'version', version: draft }) },
-    ...(mode === 'practice' ? [] : [{ k: 'email', done: !lacks('email'), cmd: 'notifications.set', to: siteHref(site.slug, 'forms') }]),
+    ...(mode === 'practice' ? [] : [{ k: 'email', done: !lacks('email'), cmd: 'notifications.set', to: siteHref(site.slug, 'forms'), why: p.noEmail === 'only_verified' ? 'shop.step.email.verified' : undefined }]),
     { k: 'sale', done: !lacks('sale'), cmd: 'products.set', ready: !lacks('paypal') && !lacks('version') && !(mode === 'live' && lacks('email')), act: sell },
-    drafted ? { k: 'page', done: false, cmd: 'publish', act: () => live.openPanel(true), text: 'shop.step.publish' } : { k: 'page', done: !lacks('page'), cmd: 'sections.create', act: () => ask({ of: 'page' }) },
+    drafted ? { k: 'page', done: false, cmd: 'publish', act: () => live.openPanel(true), text: 'shop.step.publish', why: 'shop.step.publish.why' } : { k: 'page', done: !lacks('page'), cmd: 'sections.create', act: () => ask({ of: 'page' }) },
     ...(lacks('domain') ? [{ k: 'domain', done: false, cmd: 'site.domains.add', to: siteHref(site.slug, 'settings', 'address') }] : []),
     ...(lacks('sandbox') ? [{ k: 'live', done: false, cmd: 'paypal.set', act: () => ask({ of: 'paypal', live: true }) }] : []),
   ];
@@ -180,7 +180,7 @@ function Steps({ product: p, mode, draft, busy, ask, sell }: { product: ProductM
       <ol className="rows shop-steps">{steps.map((x) => (
         <li key={x.k} className={x.done ? 'done' : ''}>
           <span className="mid step-n">{x.done && <Icon name="check" size={14} />}</span>
-          <div className="grow"><b>{t(x.text ?? 'shop.step.' + x.k)}</b>{!x.done && <p className="sub">{t(x.text ? 'shop.step.publish.why' : `shop.step.${x.k}.why`)}</p>}{!x.done && <Allowed cmd={x.cmd}>{null}</Allowed>}</div>
+          <div className="grow"><b>{t(x.text ?? 'shop.step.' + x.k)}</b>{!x.done && <p className="sub">{t(x.why ?? `shop.step.${x.k}.why`)}</p>}{!x.done && <Allowed cmd={x.cmd}>{null}</Allowed>}</div>
           {x === next && (x.to ? <a className="btn pri sm" href={x.to}>{t('steps.do')}</a> : <Btn small kind="pri" busy={busy} onClick={x.act}>{t('steps.do')}</Btn>)}
         </li>
       ))}</ol>
@@ -195,7 +195,7 @@ function Prices({ product: p, mode, can, onSaved }: { product: ProductMore; mode
   const { locales } = site.info!.settings;
   const stored = useMemo(() => {
     const at = (amount: number) => typedAmount(lang, amount, p.currency);
-    return { name: p.name, currency: p.currency, price: at(p.price), renewal: p.renewalPrice === p.price ? '' : at(p.renewalPrice), months: String(p.updateMonths), launch: !!p.launch, launchPrice: p.launch ? at(p.launch.price) : '', places: p.launch ? String(p.launch.places) : '' };
+    return { name: p.name, currency: p.currency, price: at(p.price), renewal: p.renewalFixed ? at(p.renewalPrice) : '', months: String(p.updateMonths), launch: !!p.launch, launchPrice: p.launch ? at(p.launch.price) : '', places: p.launch ? String(p.launch.places) : '' };
   }, [p, lang]);
   const { form: f, base, dirty, clash, set, saved } = useTyped(stored);
   useUnsaved(dirty);

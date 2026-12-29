@@ -62,8 +62,13 @@ Environment:
   CLOUDFLARE_ACCOUNT_ID   Cloudflare account for deploy cloudflare / leads pull
 `;
 
-async function platformOnly() {
-  return createNodePlatform({ dataDir: dataDir(), images: imagesMode(), quiet: true, allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1', paypalUrl: env.KEELZEN_PAYPAL_URL });
+/** An email that goes to nobody but the log (provider "log", or a try with the practice PayPal). A command has no log, so whoever typed it reads the email here, beside the answer. */
+const showMail = (_: string, message: string, { to, subject, text }: Record<string, unknown> = {}) => {
+  if (typeof text === 'string') process.stderr.write(shown(`${message}\nTo: ${String(to)}\nSubject: ${String(subject)}\n\n${text}\n\n`));
+};
+
+async function platformOnly(log?: typeof showMail) {
+  return createNodePlatform({ log, dataDir: dataDir(), images: imagesMode(), quiet: true, allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1', paypalUrl: env.KEELZEN_PAYPAL_URL });
 }
 
 const NO_SIZES = `Image sizes are off, because ${imagesMode() === 'none' ? 'KEELZEN_IMAGES is "none"' : 'the package sharp is not installed or does not run on this machine'}. Every picture is shown in the size it was uploaded in.`;
@@ -138,7 +143,7 @@ async function main(argv: string[]): Promise<number> {
     case 'cmd': {
       const [name, ...given] = positionals;
       if (!name) { process.stderr.write('cmd <command> [json | field=value...] [--site <slug>]\n'); return 2; }
-      const input = inputOf(given), { platform } = await platformOnly();
+      const input = inputOf(given), { platform } = await platformOnly(showMail);
       const res = await execute({ platform, actor: CLI_ACTOR, siteSlug: v.site ?? platform.siteForHost(undefined), origin: v.origin }, name, input);
       out(res);
       platform.closeAll();

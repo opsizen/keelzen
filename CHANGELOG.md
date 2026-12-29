@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- You change the price of a product, and an amount that you have set for a renewal stays as it is, also when it was the same as the price. A renewal without an amount of its own follows the price, and the form says which of the two you have: [docs/sell.md](docs/sell.md#products-and-prices).
+- You sell on Cloudflare Workers only when your buyers get their link: with email through Cloudflare the checkout with live PayPal stays closed until you say that your account has the Workers Paid plan, and **Products** tells you how. When Cloudflare refuses a buyer later, the sale closes by itself. If you sell that way already, tick it once after the upgrade: [docs/workers.md](docs/workers.md#email-to-buyers).
+- You try on your computer what happens after twelve months: a test order takes an end that is over, so you see the version that is locked, renew with the practice PayPal and download it: [docs/sell.md](docs/sell.md#try-it-without-an-account).
+- You try a buyer added by hand without a mail service: with the practice PayPal, **Add and send the link** writes the email with the private link into the terminal, and the link opens the receipt and the download: [docs/sell.md](docs/sell.md#try-it-without-an-account).
+
 ## 1.0.8 — 2026-12-29
 
 - Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).

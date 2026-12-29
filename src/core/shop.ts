@@ -249,6 +249,10 @@ function noRefund(issue: string, words: string): never {
 }
 
 const MAIL_FIX = 'An admin sets up email that reaches buyers with notifications.set {provider: "resend" or, on Cloudflare Workers, "cloudflare"}, and tries it with notifications.test.';
+const ANY_FIX = `Take the Workers Paid plan in the Cloudflare account. Then an admin says so with ${sayCall('notifications.set', { anyRecipient: true })} and sends a test with notifications.test to an address that is not verified there. Or use the provider "resend".`;
+/** Why buyers do not get their email, for programs and for the admin, which has its own words for each. */
+export type NoMail = 'off' | 'log' | 'webhook' | 'setup' | 'only_verified';
+export interface MailObstacle { why: NoMail; message: string; fix: string }
 
 /** Stores in one transaction; of a slow command it is ctx.save. */
 type Save = <T>(fn: () => T) => T | Promise<T>;
@@ -297,8 +301,9 @@ export class Shop {
     const [domain] = this.domains(site);
     return domain && `https://${domain}/_kz/shop/paypal`;
   }
-  /** Where the address of a seller's test begins; undefined when the checkout opens nowhere yet. `asked`: the origin under which the seller is here, if any. */
+  /** Where the address of a seller's test begins; undefined when the checkout opens nowhere yet. `asked`: the origin under which the seller is here, if any. With the practice PayPal it never is a domain. */
   testOrigin(site: Site, asked = 'http://localhost:8080'): string | undefined {
+    if (this.platform.ports.practice) return ownHost(normHost(new URL(asked).host)) ? asked : undefined;
     const [domain] = this.domains(site);
     return domain ? `https://${domain}` : this.originFor(site, new URL(asked).host, asked);
   }
@@ -315,36 +320,44 @@ export class Shop {
   }
 
   /**
+   * Whether an order belongs to a try on one's own computer: it was paid with the practice PayPal, or added there by hand while Keelzen runs with it. An order that was added on the website itself,
+   * under its domain, is none, also in a copy of its data.
+   */
+  practised(o: Pick<OrderRow, 'origin' | 'mode'>): boolean {
+    return o.mode === 'practice' || (o.mode === 'manual' && !!this.platform.ports.practice && ownHost(normHost(new URL(o.origin).host)));
+  }
+
+  /**
    * Where the private link of an order begins, for an email: a domain that an admin has given to the site, the one of the purchase when it still is one. On one's own computer the address where
    * the order was made, with its port.
    */
   linkOrigin(site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): string | undefined {
     const host = normHost(new URL(o.origin).host), domains = this.domains(site);
-    if (ownHost(host) && (o.mode === 'practice' || !domains.length)) return o.origin;
+    if (ownHost(host) && (this.practised(o) || !domains.length)) return o.origin;
     const at = domains.includes(host) ? host : domains[0];
     return at && `https://${at}`;
   }
 
+  /** Why no email goes to a buyer at all: there is no way, or it leads to somebody else, who must not have the private link. */
+  mailNowhere(site: Site): MailObstacle | undefined {
+    const provider = site.settings().notifications?.provider ?? 'none', no = (why: NoMail, message: string) => ({ why, message, fix: MAIL_FIX });
+    if (provider === 'none') return no('off', 'Email is off, so buyers would not get the link to their download.');
+    if (provider === 'log') return no('log', 'Emails only go to the server log (provider "log"), so buyers would not get the link to their download.');
+    if (provider === 'webhook') return no('webhook', 'Emails go to a webhook (provider "webhook") and not to the buyers, who would not get the link to their download.');
+    const message = this.platform.notifier.obstacle(site);
+    return message ? no('setup', message) : undefined;
+  }
   /**
-   * Why the buyers of real orders would not get the email with their download. Then nothing is on sale: it could not be put there, and if the email was switched off later, nobody can
-   * buy until it is back.
+   * Why the buyers of real orders would not get the email with their download, or only some of them. Then nothing is on sale: it could not be put there, and if the email was switched off later,
+   * nobody can buy until it is back. Who has paid already is written to all the same when there is a way (mailNowhere).
    */
-  mailObstacle(site: Site): { message: string; fix: string } | undefined {
-    const provider = site.settings().notifications?.provider ?? 'none';
-    const message = provider === 'none' ? 'Email is off, so buyers would not get the link to their download.'
-      : provider === 'log' ? 'Emails only go to the server log (provider "log"), so buyers would not get the link to their download.'
-        : provider === 'webhook' ? 'Emails go to a webhook (provider "webhook") and not to the buyers, who would not get the link to their download.'
-          : this.platform.notifier.obstacle(site);
-    return message ? { message, fix: MAIL_FIX } : undefined;
+  mailObstacle(site: Site): MailObstacle | undefined {
+    const message = this.platform.notifier.onlyVerified(site);
+    return this.mailNowhere(site) ?? (message ? { why: 'only_verified', message, fix: ANY_FIX } : undefined);
   }
   /** The same while the site takes real money; with the practice PayPal and the sandbox nobody has paid for something. */
-  mailMissing(site: Site, mode: Mode | undefined = this.mode(site)): { message: string; fix: string } | undefined {
+  mailMissing(site: Site, mode: Mode | undefined = this.mode(site)): MailObstacle | undefined {
     return mode === 'live' ? this.mailObstacle(site) : undefined;
-  }
-  /** What may keep the emails from some buyers without anybody noticing before the first sale. */
-  mailWarnings(site: Site): string[] {
-    return this.mode(site) !== 'practice' && site.settings().notifications?.provider === 'cloudflare'
-      ? ['Email goes out through Cloudflare. On the Workers Free plan Cloudflare delivers only to addresses that were verified in your account, so buyers get no email with their download; to send to anybody the account needs the Workers Paid plan. Send a test with notifications.test to an address that is not verified there, or use the provider "resend".'] : [];
   }
 
   /** The part of an address that opens the checkout in sandbox mode for a day. */

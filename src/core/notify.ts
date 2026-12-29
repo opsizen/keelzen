@@ -17,6 +17,8 @@ export interface Mailer {
 const TIMEOUT_MS = 15_000;
 /** The names that Resend (https://resend.com/docs/api-reference/errors) and Cloudflare have for a day or a month that is used up. */
 const FULL = /daily_quota_exceeded|monthly_quota_exceeded|E_DAILY_LIMIT_EXCEEDED/;
+/** The names that Cloudflare has for an address that it does not write to because nobody has verified it in the account: https://developers.cloudflare.com/email-service/api/send-emails/workers-api/#error-codes. */
+export const ONLY_VERIFIED = /E_RECIPIENT_(?:PLAN_RESTRICTED|NOT_ALLOWED)/;
 /** What the free plan of Resend sends a day (UTC): https://resend.com/docs/knowledge-base/account-quotas-and-limits. Only there an answer counts them. */
 const RESEND_FREE = 100, RESEND_COUNT = 'x-resend-daily-quota';
 /** The fonts of an email, behind those that the language needs (systemFonts). */

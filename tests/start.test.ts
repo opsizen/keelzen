@@ -217,7 +217,7 @@ describe('first run on Node', () => {
     expect([status, stderr]).toEqual([1, expect.stringContaining('KEELZEN_PAYPAL_URL only takes the address of the practice PayPal')]);
   });
 
-  it('docs/sell.md leads from an empty folder to a paid practice order', async () => {
+  it('docs/sell.md leads from an empty folder to a paid practice order, past the end of its new versions to a renewal, and to a buyer added by hand', async () => {
     const practice = spawn(process.execPath, ['scripts/paypal-practice.mjs', '--port', String(await freePort())], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
     const ended = new Promise<string>((r) => { practice.once('close', () => r('ended')); });
     cleaners.push(async () => { practice.kill(); await ended; });
@@ -227,23 +227,28 @@ describe('first run on Node', () => {
     const steps = read('docs/sell.md').replaceAll('\r\n', '\n').split('## Try it without an account\n')[1]!.split('\n## ')[0]!;
     const env = { ...process.env, KEELZEN_DATA: data, KEELZEN_IMAGES: 'none', KEELZEN_PAYPAL_URL: paypal.url };
     fs.writeFileSync(file, /```json\n([\s\S]*?)```/.exec(steps)![1]!);
+    let beside = ''; // what the last command wrote beside its answer
     const cli = async (line: string) => {
       const words = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).map((w) => (w === '@buy.json' ? `@${file}` : w));
       const r = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', ...words], root, env);
       expect(r.status, line + r.out).toBe(0);
+      beside = r.stderr;
       return r.stdout;
     };
     const token = /kz_[A-Za-z0-9_-]{20,}/.exec(await cli('init --site my-site --name "My Site" --locales en'))![0];
     await serve(data, port, { KEELZEN_PAYPAL_URL: paypal.url });
     const typed = [...steps.matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((m) => [...m[1]!.matchAll(/^npm run (?:keelzen -- (.+)|product:upload -- (.+))$/gm)].map((x) => x[1] ?? `upload ${x[2]}`));
-    expect(typed.map((x) => x.split(' ')[x.startsWith('upload') ? 0 : 1])).toEqual(['products.set', 'upload', 'products.versions.release', 'products.set', 'sections.create', 'publish', 'orders.list']);
+    expect(typed.map((x) => x.split(' ')[x.startsWith('upload') ? 0 : 1])).toEqual(['products.set', 'upload', 'products.versions.release', 'products.set', 'sections.create', 'publish', 'orders.list',
+      'upload', 'products.versions.release', 'orders.update', 'upload', 'products.versions.release', 'orders.add']);
     const sold = path.join(tempDir(), 'checklist.pdf');
     fs.writeFileSync(sold, 'twenty checks');
-    for (const line of typed.slice(0, -1)) {
-      if (!line.startsWith('upload ')) { await cli(line); continue; }
+    const type = async (line: string) => {
+      if (!line.startsWith('upload ')) return cli(line);
       const r = await run(process.execPath, ['scripts/product-upload.mjs', ...line.replace('upload ', '').replace('http://localhost:8080', base).split(' ').map((x) => (x === 'checklist.pdf' ? sold : x))], root, { ...env, KEELZEN_TOKEN: token });
       expect(r.status, r.out).toBe(0);
-    }
+      return r.stdout;
+    };
+    for (const line of typed.slice(0, 6)) await type(line);
 
     const page = async (url: string, form?: Record<string, string>) => (await fetch(url, form && { method: 'POST', body: new URLSearchParams(form) })).text();
     const link = /href="(\/_kz\/shop\/checkout[^"]*)"[^>]*>Buy now</.exec(await page(base))![1]!.replaceAll('&amp;', '&'), checkout = await page(base + link);
@@ -252,11 +257,30 @@ describe('first run on Node', () => {
     const payment = await page(`${base}/_kz/shop/checkout`, { ...hidden, email: 'buyer@example.com' });
     const buttons = [...steps.matchAll(/^\| ((?:Pay|Cancel)[^|]*) \|/gm)].map((m) => m[1]!);
     expect([...payment.matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(buttons);
-    const thanks = await page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(payment)![1]!, how: 'pay' });
+    const pays = (asked: string) => page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(asked)![1]!, how: 'pay' });
+    const files = (html: string) => [...html.matchAll(/href="(\/_kz\/shop\/o\/[^"]+\/([\d.]+)\/checklist\.pdf)"/g)].map((m) => ({ at: base + m[1]!, version: m[2]! })), versions = (html: string) => files(html).map((f) => f.version).sort();
+    const thanks = await pays(payment);
     expect(thanks).toContain('Paid. Thank you!');
-    expect(await page(base + /href="(\/_kz\/shop\/o\/[^"]+\/checklist\.pdf)"/.exec(thanks)![1]!)).toBe('twenty checks');
-    const orders = await cli(typed.at(-1)!);
+    expect(await page(files(thanks)[0]!.at)).toBe('twenty checks');
+    const orders = await type(typed[6]!);
     for (const part of ['"status": "paid"', '"test": true', 'buyer@example.com']) expect(orders).toContain(part);
+
+    // The new versions end, the next one is locked, and a renewal opens it through the same link.
+    const home = files(thanks)[0]!.at.replace('/1.0/checklist.pdf', '');
+    for (const line of typed.slice(7, 9)) await type(line);
+    expect(versions(await page(home))).toEqual(['1.0', '1.1']);
+    for (const line of typed.slice(9, 12)) await type(line.replace('ord_...', /"id": "(ord_\w+)"/.exec(orders)![1]!));
+    const locked = await page(home), [, since] = locked.split('Released since then'), [, renew] = />(Renew for \$\d+)</.exec(locked)!;
+    expect([versions(locked), since!.includes('Version 1.2'), steps.includes(`**${renew}**`)]).toEqual([['1.0', '1.1'], true, true]);
+    await pays(await page(`${home}/renew`, { price: /name="price" value="([^"]+)"/.exec(locked)![1]! }));
+    expect(versions(await page(home))).toEqual(['1.0', '1.1', '1.2']);
+
+    // The buyer added by hand: the email stands above the answer, with a link that works.
+    const added = JSON.parse(await type(typed[12]!)).data, mail = beside;
+    expect(added).toMatchObject({ mode: 'manual', emails: { buyer: { status: 'sent' }, onlyLogged: true } });
+    expect(mail).toContain('To: bank@example.com');
+    const theirs = await page(/http:\/\/localhost:8080\/_kz\/shop\/o\/\S+/.exec(mail)![0].replace('http://localhost:8080', base));
+    expect([theirs.includes('Receipt'), await page(files(theirs)[0]!.at)]).toEqual([true, 'twenty checks']);
   });
 
   it('does not share a port that another program has on IPv4 only', async () => {

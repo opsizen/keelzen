@@ -188,8 +188,8 @@ define({
     if (!v.files.length) fail('version_empty', `Version ${v.label} has no file.`, 'Add one with products.versions.upload or products.versions.fetch, or on a computer with npm run product:upload.', 'version');
     setStatus(ctx.site, v, 'released');
     const now = versionOf(ctx.site, v.product, v.label)!, { mails, shop } = ctx.platform, to = input.notify ? mails.recipients(ctx.site, now) : [];
-    const wrong = to.some((b) => !isTest(b.mode)) ? shop.mailObstacle(ctx.site) : undefined;
-    if (wrong) fail('email_required', `Nobody can be written to, so the version is not released: ${wrong.message}`, `${wrong.fix} Or release it with notify:false.`, 'notify');
+    const wrong = to.some((b) => !isTest(b.mode) && !shop.practised(b)) ? shop.mailObstacle(ctx.site) : undefined;
+    if (wrong) fail('email_required', `The buyers cannot be written to, so the version is not released: ${wrong.message}`, `${wrong.fix} Or release it with notify:false.`, 'notify', { why: wrong.why });
     if (input.notify) mails.announce(ctx.site, now, to); else mails.hush(ctx.site, now);
     return { ...versionView(now), notified: to.length, emails: mails.noticeState(ctx.site, now) };
   },

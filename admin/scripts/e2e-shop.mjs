@@ -26,7 +26,18 @@ export async function walkSelling({ browser, step, out, port }) {
   const init = spawnSync(process.execPath, [...cli, 'init', '--site', 'demo', '--name', 'Demo Books', '--locales', 'en'], { cwd: root, env, encoding: 'utf8' });
   if (init.status !== 0) throw new Error('init failed: ' + init.stderr);
   const token = JSON.parse(init.stdout.slice(init.stdout.indexOf('{'))).adminToken;
-  const server = spawn(process.execPath, [...cli, 'serve', '--port', String(port), '--host', '127.0.0.1'], { cwd: root, env, stdio: 'ignore' }), ended = new Promise((r) => { server.once('exit', r); });
+  const server = spawn(process.execPath, [...cli, 'serve', '--port', String(port), '--host', '127.0.0.1'], { cwd: root, env, stdio: ['ignore', 'pipe', 'ignore'] }), ended = new Promise((r) => { server.once('exit', r); });
+  let log = '';
+  server.stdout.setEncoding('utf8').on('data', (text) => { log += text; });
+  /** The private link in the last email to somebody: there is no mail service, so it stands in the log of the server. */
+  const linkTo = async (email) => {
+    for (let i = 0; i < 100; i++) {
+      const mail = log.split('\n').filter((line) => line.includes(`"to":"${email}"`)).at(-1);
+      if (mail) return /https?:\/\/\S+\/_kz\/shop\/o\/\S+/.exec(JSON.parse(mail).text)[0];
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`the log of the server has no email to ${email}`);
+  };
   const kill = () => server.kill();
   process.prependListener('exit', kill);
   const contexts = [];
@@ -158,7 +169,7 @@ export async function walkSelling({ browser, step, out, port }) {
         await page.goto(`${base}/admin/#/s/demo`);
         await page.getByRole('heading', { name: 'Orders', exact: true }).waitFor();
         await page.locator('main').getByText(buyer).waitFor();
-        await (await menu()).getByRole('link', { name: /^Orders/ }).click(); // with the number of those to look at: a buyer added by hand gets no email without a mail service
+        await (await menu()).getByRole('link', { name: /^Orders/ }).click(); // with the number of those to look at, if any
         await page.locator('.inbox-r a', { hasText: buyer }).waitFor();
         await fits('orders');
         await page.getByRole('searchbox').fill(buyer);
@@ -168,11 +179,11 @@ export async function walkSelling({ browser, step, out, port }) {
         await order.getByText(/^1 time, last/).waitFor();
         await order.getByText('This is a test. No real money moves.').waitFor();
         await button('Send the link again', order).click();
-        await toast(/The email with the link is out/);
+        await toast(/the private link is in the server log/);
         await fits('order');
       });
 
-      await step(`${at} a buyer is added by hand`, async () => {
+      await step(`${at} a buyer is added by hand, and the link in their email opens the receipt and the download`, async () => {
         await page.goto(`${base}/admin/#/s/demo/orders`);
         await button('Add a buyer').click();
         const product = dialog.getByLabel(/^Product/);
@@ -185,6 +196,14 @@ export async function walkSelling({ browser, step, out, port }) {
         await order.getByText(`bank.${id}@example.com`).first().waitFor();
         await order.getByText('$39.50').waitFor();
         await order.getByText('Added by hand, not paid with PayPal').waitFor();
+        await order.getByText(/the private link is in the server log/).waitFor();
+        await fits('by-hand');
+        const theirs = await open(width, height);
+        await theirs.goto(await linkTo(`bank.${id}@example.com`));
+        await theirs.getByText('$39.50').first().waitFor();
+        const [download] = await Promise.all([theirs.waitForEvent('download'), theirs.locator(`a[href*="${id}.pdf"]`).first().click()]);
+        check(sha(fs.readFileSync(await download.path())) === sha(file), 'the buyer added by hand gets another file');
+        await theirs.context().close();
       });
 
       await step(`${at} the refund asks with the amount, and the money goes back at PayPal`, async () => {

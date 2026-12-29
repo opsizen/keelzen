@@ -87,6 +87,17 @@ export default function Orders({ id }: { id?: string }) {
   );
 }
 
+/** Says how the email with the private link went, after it was asked for. `sent`: the words for one that is out. */
+function useMailed() {
+  const t = useT();
+  const toast = useToast();
+  return ({ emails: { buyer: mail, onlyLogged } }: OrderMore, sent: string) => {
+    if (mail?.status === 'sent') toast(t(onlyLogged ? 'order.inLog' : sent), onlyLogged ? 'info' : 'ok');
+    else if (mail?.status === 'failed') toast(t('order.notSent'), 'bad', mail.error ?? undefined);
+    else toast(t('order.sendsLater'), 'info', mail?.error ?? undefined);
+  };
+}
+
 type Asked = 'email' | 'until' | 'refund';
 function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => string; onGone: () => void }) {
   const { t, lang } = useI18n();
@@ -95,6 +106,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const s = useSession();
   const run = useAction();
   const toast = useToast();
+  const sayMailed = useMailed();
   const confirm = useConfirm();
   const load = useKept(() => site.call<OrderMore>('orders.get', { id }), [id]);
   const [asked, setAsked] = useState<Asked>();
@@ -110,7 +122,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
     setBusy('');
     if (now) { load.set(now); said(now); }
   };
-  const mailed = ({ emails: { buyer: mail } }: OrderMore) => toast(t(mail?.status === 'sent' ? 'order.sentAgain' : mail?.status === 'failed' ? 'order.notSent' : 'order.sendsLater'), mail?.status === 'sent' ? 'ok' : mail?.status === 'failed' ? 'bad' : 'info', mail?.status === 'sent' ? undefined : mail?.error ?? undefined);
+  const mailed = (now: OrderMore) => sayMailed(now, 'order.sentAgain');
   const resend = () => work('send', () => site.call('orders.resend', { id }), mailed);
   const renew = async () => { if (await confirm(t('order.newLinkAsk', { email: x.email }), { ok: t('order.newLink') })) await work('link', () => site.call('orders.resend', { id, newLink: true }), mailed); };
   const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t('order.s.' + now.status) }), 'info'));
@@ -149,7 +161,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
         {x.refund && x.refund.status !== 'under_way' && <><dt>{t('order.back')}</dt><dd>{[x.refund.amount !== undefined && moneyIn(lang, x.refund.amount, x.currency), x.refund.at && fmt.date(x.refund.at)].filter(Boolean).join(' · ')}</dd></>}
         {has && <><dt>{t('order.until')}</dt><dd>{x.refund?.status === 'refunded' ? t('order.untilOver') : fmt.dateOnly(x.updatesUntil)}</dd>
           <dt>{t('order.downloads')}</dt><dd>{x.downloads.count ? t('order.downloaded', { n: x.downloads.count, when: fmt.relative(x.downloads.last) }) : t('order.notYet')}</dd>
-          <dt>{t('order.mailBuyer')}</dt><dd>{say(buyer)}{buyer?.error && buyer.status !== 'sent' && <Support text={buyer.error} />}</dd>
+          <dt>{t('order.mailBuyer')}</dt><dd>{say(buyer)}{buyer?.status === 'sent' && x.emails.onlyLogged && <span className="hint block">{t('order.inLog')}</span>}{buyer?.error &&buyer.status !== 'sent' && <Support text={buyer.error} />}</dd>
           <dt>{t('order.mailSeller')}</dt><dd>{say(seller)}{seller?.error && seller.status !== 'sent' && <Support text={seller.error} />}</dd></>}
         {has && !x.notices && <><dt>{t('order.news')}</dt><dd>{t('order.newsOff')}</dd></>}
         <dt>{t('common.language')}</dt><dd>{upper(langName(x.locale, lang), lang)}</dd>
@@ -210,6 +222,7 @@ function ChangeUntil({ order, onClose, onDone }: Question) {
     <FormModal dirty={day !== was} title={t('order.changeUntil')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form={form} busy={busy} disabled={!day || day === was}>{t('common.save')}</Btn>}>
       <form id={form} className="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p>{t('order.untilText')}</p>
+        {isTest(order.mode) && <p>{t('order.untilTest')}</p>}
         <Field label={t('order.until')} error={errs.updatesUntil}><DateInput autoFocus value={day} onChange={(e) => setDay(e.target.value)} /></Field>
       </form>
     </FormModal>
@@ -250,14 +263,17 @@ function AddBuyer({ products, onClose, onDone }: { products: Product[]; onClose:
   const [start] = useState({ product: products[0]!.id, email: '', ...priceOf(products[0]!), paidAt: now, locale: defaultLocale, note: '', send: true });
   const [f, setF] = useState(start);
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
+  const sayMailed = useMailed();
   const { errs, busy, create } = useCreate(['product', 'email', 'amount', 'currency', 'paidAt', 'locale', 'note']);
   const save = async () => {
     const made = await create(() => {
       const amount = amountIn(f.amount, f.currency);
       if (amount === undefined) throw new Said(t('shop.badAmount'), 'amount');
       return site.call<OrderMore>('orders.add', { product: f.product, email: f.email.trim(), amount, currency: f.currency, ...(f.paidAt && f.paidAt !== now ? { paidAt: f.paidAt } : {}), locale: f.locale, note: f.note, send: f.send });
-    }, t('order.added'));
-    if (made) onDone(made.id);
+    }, f.send ? '' : t('order.added'));
+    if (!made) return;
+    if (f.send) sayMailed(made, 'order.added');
+    onDone(made.id);
   };
   return (
     <FormModal dirty={JSON.stringify(f) !== JSON.stringify(start)} title={t('order.add')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form={form} busy={busy}>{t(f.send ? 'order.addSend' : 'common.add')}</Btn>}>

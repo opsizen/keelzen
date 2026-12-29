@@ -8,10 +8,11 @@ export { CURRENCIES };
 export type Mode = 'practice' | 'sandbox' | 'live' | 'manual';
 export const isTest = (mode: Mode | null | undefined): mode is 'practice' | 'sandbox' => mode === 'practice' || mode === 'sandbox';
 
-/** Amounts are in the smallest unit: 4900 is 49.00 USD. */
-export interface Product { id: string; name: Localized; currency: string; price: number; renewalPrice: number; launch: { price: number; places: number; taken: number; left: number } | null; updateMonths: number; onSale: boolean; now: { price: number } }
+/** Amounts are in the smallest unit: 4900 is 49.00 USD. `renewalFixed`: renewalPrice was set for itself; else it is the price, and follows it. */
+export interface Product { id: string; name: Localized; currency: string; price: number; renewalPrice: number; renewalFixed: boolean; launch: { price: number; places: number; taken: number; left: number } | null; updateMonths: number; onSale: boolean; now: { price: number } }
 export type Missing = 'paypal' | 'version' | 'email' | 'sale' | 'page' | 'practice' | 'sandbox' | 'domain';
-export interface ProductMore extends Product { slot: string; pages: string[]; inDraft: string[]; missing: Missing[]; warnings?: string[] }
+/** `noEmail`: why buyers would not get their email; `only_verified`: Cloudflare may write only to addresses that are confirmed in the account. */
+export interface ProductMore extends Product { slot: string; pages: string[]; inDraft: string[]; missing: Missing[]; noEmail: 'off' | 'log' | 'webhook' | 'setup' | 'only_verified' | null }
 
 export interface Version {
   version: string; status: 'draft' | 'released' | 'withdrawn'; releasedAt: string | null; notes: Localized; files: { file: string; size: number; sha256: string }[];
@@ -31,7 +32,8 @@ export interface Order {
   id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
   updatesUntil: string | null; downloads: { count: number; last: string | null }; lastError: string | null; note: string; refund: { status: 'under_way' | 'refunded' | 'partial'; amount?: number; at?: string } | null; look: boolean; test: boolean; paypal: { order: string | null; capture: string | null };
 }
-export interface OrderMore extends Order { notices: boolean; renewals: { id: string; number: number; status: Status; paidAt: string | null }[]; emails: { buyer: Mail | null; seller: Mail | null } }
+/** `onlyLogged`: a test without an email service, so the email with the private link is in the log of the server. */
+export interface OrderMore extends Order { notices: boolean; renewals: { id: string; number: number; status: Status; paidAt: string | null }[]; emails: { buyer: Mail | null; seller: Mail | null; onlyLogged: boolean } }
 
 const forms = new Map<string, Intl.NumberFormat>();
 /** An amount with its currency, as the language writes it: "$49.00", "49,00 €". */

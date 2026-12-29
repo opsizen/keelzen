@@ -34,6 +34,8 @@ export interface Notifications {
   unheard: { form: string; why: Unheard }[];
   /** null: this installation does not run on Cloudflare Workers. */
   cloudflare: { ready: boolean; todo: string | null } | null;
+  /** Through Cloudflare: whether email reaches every address, as buyers need it, and not only those that are confirmed there. null: another way, without that limit. */
+  anyRecipient?: boolean | null;
 }
 
 const WARNING: Record<Unheard, string> = { off: 'mail.unheardOff', log: 'mail.unheardLog', cannot_send: 'mail.unheardCannot', no_recipients: 'mail.unheardNoAddress' };
@@ -128,7 +130,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
   const remarks = useRemarks();
   const domain = domainOf(site);
   const example = `${(site.info?.settings.name ?? '').replace(/[<>"\r\n]/g, '').trim()} <website@${domain ?? 'example.com'}>`;
-  const [start] = useState({ provider: (data.provider !== 'none' ? data.provider : data.cloudflare ? 'cloudflare' : 'resend') as Provider, from: data.from ?? (domain ? example : ''), to: data.to.join('\n'), secret: '', allow: [] as string[], useNow: false });
+  const [start] = useState({ provider: (data.provider !== 'none' ? data.provider : data.cloudflare ? 'cloudflare' : 'resend') as Provider, from: data.from ?? (domain ? example : ''), to: data.to.join('\n'), secret: '', allow: [] as string[], useNow: false, anyone: !!data.anyRecipient });
   const [f, setF] = useState(start);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -157,7 +159,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
       provider: f.provider, ...recipients(),
       ...(f.from.trim() || data.from ? { from: f.from.trim() || null } : {}),
       ...(needsSecret && f.secret.trim() ? { secret: f.secret.trim() } : {}),
-      ...(allowed.length ? { approve: allowed } : {}),
+      ...(allowed.length ? { approve: allowed } : {}), ...(f.provider === 'cloudflare' && f.anyone !== start.anyone ? { anyRecipient: f.anyone } : {}),
     };
     setBusy(true);
     const r = await run(async () => {
@@ -181,6 +183,7 @@ function MailSettings({ data, nameOf, reload, onClose, onSaved }: { data: Notifi
         </Field>
         {todo && <div className="note warn" role="alert"><Icon name="warn" /><div className="grow">{t('refused.mailHost')}<Support text={todo} /></div></div>}
         {f.provider !== 'none' && !todo && <>
+          {f.provider === 'cloudflare' && (!!site.info?.products || start.anyone) && <label className="check"><input type="checkbox" checked={f.anyone} onChange={(e) => set({ anyone: e.target.checked })} /><span>{t('mail.anyone')}<span className="hint block">{t('mail.anyoneHint')}</span></span></label>}
           {f.provider !== 'log' && <Field label={t('mail.from')} error={errs.from} hint={t('mail.fromHint', { example })}><input className="inp" value={f.from} onChange={(e) => set({ from: e.target.value })} /></Field>}
           <Field label={t('mail.to')} error={errs.to ?? Object.entries(errs).find(([k]) => k.startsWith('to.'))?.[1]} hint={!empty ? t('mail.toHint') : t(empty === now ? 'mail.toFallback' : 'mail.toEmpty', { email: empty })}><textarea className="inp" rows={3} value={f.to} onChange={(e) => set({ to: e.target.value })} /></Field>
           {choose && (

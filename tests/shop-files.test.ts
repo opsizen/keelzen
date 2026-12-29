@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNodePlatform } from '../src/adapters/node/platform.js';
 import { withCompression } from '../src/adapters/node/compress.js';
+import { hostMail } from '../src/adapters/workers/email.js';
 import { sha256Add, sha256Hex, sha256Of } from '../src/core/sha256.js';
 import { addMonths, orderKey, versionsFor } from '../src/core/shop-link.js';
 import { orderOf } from '../src/core/shop.js';
@@ -554,17 +555,62 @@ describe('with live PayPal', () => {
     expect((await connect('live')).ok).toBe(true);
   });
 
-  it('email through Cloudflare comes with a warning that names its limit, and nothing is sold without a version', async () => {
+  it('email through Cloudflare opens the sale only once an admin has said that it reaches everybody, and until Cloudflare refuses a buyer', async () => {
+    await site({ paypal: false });
+    asRealPayPal();
+    await env.ok('site.domains.add', { domain: 'www.example.com' });
+    await connect('sandbox');
+    let refusal: { code: string } | undefined;
+    const got: string[] = [], binding = { send: async (m: any) => { if (refusal) throw Object.assign(new Error('refused'), refusal); got.push(...m.to); return { messageId: '1' }; } };
+    (env.platform.ports as any).email = hostMail(binding as any);
+    const CLOUDFLARE = { provider: 'cloudflare', from: 'Shop <shop@example.com>', to: ['owner@example.com'] };
+    const button = async () => (await (await env.get('/', 'www.example.com')).text()).includes('/_kz/shop/checkout'), guide = () => env.ok('products.get', { id: 'guide' });
+    const closed = { code: 'email_required', message: expect.stringContaining('Workers Free plan'), fix: expect.stringContaining('notifications.set {"anyRecipient":true}'), data: { why: 'only_verified' } };
+
+    // Nobody has said anything yet: neither way leads to a live checkout.
+    expect((await env.ok('notifications.set', CLOUDFLARE)).anyRecipient).toBe(false);
+    await onSale();
+    expect((await connect('live')).error).toMatchObject({ ...closed, field: 'mode' });
+    await env.ok('products.set', { id: 'guide', onSale: false });
+    expect((await connect('live')).ok).toBe(true);
+    expect((await env.run('products.set', { id: 'guide', onSale: true })).error).toMatchObject({ ...closed, field: 'onSale' });
+    expect(await guide()).toMatchObject({ noEmail: 'only_verified', missing: expect.arrayContaining(['email']), todo: expect.arrayContaining([expect.stringContaining('Workers Paid plan')]) });
+
+    expect(await env.ok('notifications.set', { anyRecipient: true })).toMatchObject({ provider: 'cloudflare', to: ['owner@example.com'], anyRecipient: true });
+    expect(await env.ok('products.set', { id: 'guide', onSale: true })).toMatchObject({ onSale: true, noEmail: null, missing: [] });
+    expect(await button()).toBe(true);
+    // Another change of the settings leaves it as it was said.
+    expect((await env.ok('notifications.set', { from: 'Shop <hello@example.com>' })).anyRecipient).toBe(true);
+
+    // The plan is not what somebody said: the first buyer that Cloudflare refuses closes the sale again.
+    refusal = { code: 'E_RECIPIENT_PLAN_RESTRICTED' };
+    const { id, emails } = await env.ok('orders.add', { product: 'guide', email: BUYER, send: true });
+    expect([emails.buyer.status, await button(), (await env.ok('notifications.get')).anyRecipient]).toEqual(['waiting', false, false]);
+    expect(await guide()).toMatchObject({ onSale: true, noEmail: 'only_verified', missing: ['email'], todo: [expect.stringContaining('has refused an address')] });
+    // Who has paid is written to all the same as soon as it goes, and that alone opens nothing.
+    refusal = undefined;
+    expect((await env.ok('orders.resend', { id })).emails.buyer.status).toBe('sent');
+    expect([got.at(-1), await button()]).toEqual([BUYER, false]);
+    await env.ok('notifications.set', { anyRecipient: true });
+    expect(await button()).toBe(true);
+
+    // It was said of this provider, and does not come back with it.
+    expect((await env.ok('notifications.set', GOOD)).anyRecipient).toBeNull();
+    expect(await button()).toBe(true);
+    expect((await env.ok('notifications.set', { ...CLOUDFLARE, secret: null })).selling).toContain('Nobody can buy your products now.');
+    expect(await button()).toBe(false);
+  });
+
+  it('nothing is sold without a version', async () => {
     await site({ paypal: false });
     asRealPayPal();
     await connect('live');
-    (env.platform.ports as any).email = { mailer: { send: async () => undefined } };
-    await env.ok('notifications.set', { provider: 'cloudflare', from: 'Shop <shop@example.com>', to: ['owner@example.com'] });
+    await env.ok('notifications.set', GOOD);
     expect((await env.run('products.set', { id: 'guide', onSale: true })).error).toMatchObject({ code: 'version_required', fix: expect.stringContaining('products.versions') });
     expect((await env.run('products.versions.release', { ...V1, notify: false })).error.code).toBe('version_not_found');
     await env.ok('products.versions.set', V1);
     expect((await env.run('products.versions.release', { ...V1, notify: false })).error.code).toBe('version_empty');
     await upload(Buffer.from('x'));
-    expect((await env.ok('products.set', { id: 'guide', onSale: true })).warnings).toEqual([expect.stringMatching(/Workers Free plan.*verified/)]);
+    expect((await env.ok('products.set', { id: 'guide', onSale: true })).onSale).toBe(true);
   });
 });

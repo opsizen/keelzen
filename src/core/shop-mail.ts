@@ -26,7 +26,7 @@ import type { Settings } from './schema.js';
 export type MailKind = 'buyer' | 'seller' | 'notice';
 interface MailRow { id: number; order_id: string; kind: MailKind; created_at: string; due_at: string | null; attempts: number; sent_at: string | null; error: string | null; version: string | null; address: string | null }
 /** Who may hear of a version: a paid order, with its address in small letters. */
-interface Buyer { id: string; address: string; mode: string; status: string; refund_at: string | null; updates_until: string | null; declined_at: string | null }
+interface Buyer { id: string; address: string; origin: string; mode: string; status: string; refund_at: string | null; updates_until: string | null; declined_at: string | null }
 /** `next`: how many get an email when the version is released now with notify:true. */
 export interface NoticeState { next: number; sent: number; waiting: number; failed: number }
 /** How the last email of a kind went. sent with an error: it went out, but not to everybody. */
@@ -77,7 +77,7 @@ export class ShopMails {
     site.db.run('UPDATE orders SET declined_at=? WHERE product=? AND lower(email)=lower(?)', declined ? site.iso() : null, o.product, o.email);
   }
 
-  buyersOf = (site: Site, product: string): Buyer[] => site.db.all<Buyer>("SELECT id, lower(email) AS address, mode, status, refund_at, updates_until, declined_at FROM orders WHERE product=? AND kind='new' AND paid_at IS NOT NULL ORDER BY updates_until DESC, number DESC", product);
+  buyersOf = (site: Site, product: string): Buyer[] => site.db.all<Buyer>("SELECT id, lower(email) AS address, origin, mode, status, refund_at, updates_until, declined_at FROM orders WHERE product=? AND kind='new' AND paid_at IS NOT NULL ORDER BY updates_until DESC, number DESC", product);
   private rowsOf = (site: Site, v: Pick<Version, 'product' | 'label'>): MailRow[] => site.db.all<MailRow>('SELECT * FROM shop_mails WHERE version=?', versionKey(v));
   /**
    * The orders whose buyers are written to about a version: paid, with updates that include it, not refunded, and nobody who has declined. One for each address, that with the longest updates. Who was
@@ -195,14 +195,20 @@ export class ShopMails {
     }
   }
 
+  /** A try with the practice PayPal is there to see how it goes, so its emails can be read in the log also before there is a mail service. */
+  private settingsFor(site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): Settings['notifications'] {
+    const set = site.settings().notifications;
+    return (set?.provider ?? 'none') === 'none' && this.platform.shop.practised(o) ? { ...set, provider: 'log' } : set;
+  }
+  /** Whether the email with the private link of this order goes to the server log and to nobody. */
+  onlyLogged = (site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): boolean => (isTest(o.mode) || this.platform.shop.practised(o)) && this.settingsFor(site, o)?.provider === 'log';
+
   /** The message and the way it goes, or why there is none. */
   private compose(site: Site, o: OrderRow, kind: MailKind, version: string | null): Partial<ReturnType<Platform['notifier']['mailerFor']>> & { from: string; message?: Omit<MailMessage, 'from'>; refused?: string } {
-    const { notifier, shop } = this.platform, settings = site.settings(), set = settings.notifications, off = (set?.provider ?? 'none') === 'none';
-    // The practice PayPal is there to see how it goes, so its emails can be read in the log also before there is a mail service.
-    const cfg = o.mode === 'practice' && off ? { ...set, provider: 'log' as const } : set;
+    const { notifier, shop } = this.platform, settings = site.settings(), cfg = this.settingsFor(site, o);
     const way = notifier.mailerFor(site, cfg, kind === 'notice' ? 'email about a new version to the buyer' : `email about an order to the ${kind}`), toBuyer = kind !== 'seller';
     // The private link of a real order is only for its buyer: not for a log or for what stands behind a webhook.
-    const wrong = toBuyer && !isTest(o.mode) ? shop.mailObstacle(site) : undefined;
+    const wrong = toBuyer && !isTest(o.mode) && !shop.practised(o) ? shop.mailNowhere(site) : undefined;
     if (wrong || !way.mailer) return { from: way.from, refused: wrong ? `${wrong.message} ${wrong.fix}` : way.reason === 'off' ? 'Email is off. An admin sets it up with notifications.set; then send it with orders.resend.' : way.reason };
     const to = toBuyer ? [o.email] : defaultRecipients(site);
     if (!to.length && cfg?.provider !== 'log') return { from: way.from, refused: 'Nobody is named who gets it: an admin does it with notifications.set {to}.' };

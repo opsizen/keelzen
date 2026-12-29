@@ -11,7 +11,7 @@ import { loadPublished } from '../core/publish.js';
 import { currencyOf, emailStr, idStr, localized, type Localized } from '../core/schema.js';
 import {
   CONNECT, ORDER_STATUSES, addOrder, checkCurrency, grantUpdates, hasAccount, hasOrders, isTest, noteWebhook, orderFromRow, orderOf, paidRenewals, paypalSettings, placesTaken, priceText, productOf, products, putProduct, removeOrder, savePayPal, updatesEnd, usualCurrency,
-  type Mode, type OrderRow, type Product,
+  type Mode, type NoMail, type OrderRow, type Product,
 } from '../core/shop.js';
 import { isOpen } from '../core/shop-link.js';
 import { holderOf } from '../core/shop-mail.js';
@@ -32,7 +32,7 @@ function productView(ctx: RunCtx, p: Product) {
   const { shop } = ctx.platform, L = ctx.site.settings().defaultLocale, text = (n: number) => priceText(n, p.currency, L), taken = p.launch ? placesTaken(ctx.site.db, p.id, shop.mode(ctx.site), ctx.platform.now()) : 0;
   const left = p.launch ? Math.max(0, p.launch.places - taken) : 0;
   return {
-    id: p.id, name: p.name, currency: p.currency, price: p.price, renewalPrice: p.renewalPrice ?? p.price, launch: p.launch && { ...p.launch, taken, left }, updateMonths: p.updateMonths, onSale: p.onSale,
+    id: p.id, name: p.name, currency: p.currency, price: p.price, renewalPrice: p.renewalPrice ?? p.price, renewalFixed: p.renewalPrice !== null, launch: p.launch && { ...p.launch, taken, left }, updateMonths: p.updateMonths, onSale: p.onSale,
     now: { price: left ? p.launch!.price : p.price, text: text(left ? p.launch!.price : p.price) }, createdAt: p.createdAt, updatedAt: p.updatedAt,
   };
 }
@@ -44,11 +44,9 @@ function mailTodo({ platform: { shop }, site }: RunCtx): Todo[] {
   const mode = shop.mode(site), wrong = mode === 'live' || mode === 'sandbox' ? shop.mailObstacle(site) : undefined;
   return wrong ? [['email', `${mode === 'live' ? 'Set up email: nobody can buy until then.' : 'Set up email before you go live.'} ${wrong.message} ${wrong.fix}`]] : [];
 }
-/** `warnings` of an answer, when there are any. */
-const mailWarned = ({ platform: { shop }, site }: RunCtx): { warnings?: string[] } => { const warnings = shop.mailWarnings(site); return warnings.length ? { warnings } : {}; };
 
 /** What is missing before visitors can buy it. */
-function todoOf(ctx: RunCtx, p: Product): { todo: string[]; missing: Todo[0][] } {
+function todoOf(ctx: RunCtx, p: Product): { todo: string[]; missing: Todo[0][]; noEmail: NoMail | null } {
   const { shop } = ctx.platform, mode = shop.mode(ctx.site), live = loadPublished(ctx.site);
   const all: Todo[] = [
     ...(mode ? [] : [['paypal', `Connect PayPal. ${CONNECT}`] satisfies Todo]),
@@ -61,8 +59,8 @@ function todoOf(ctx: RunCtx, p: Product): { todo: string[]; missing: Todo[0][] }
     ...((mode === 'live' && !shop.webhookUrl(ctx.site)) || (mode === 'sandbox' && !shop.testOrigin(ctx.site, ctx.origin)) ? [['domain', `Connect the domain, to which PayPal leads the buyer back; until then the checkout opens only on your own computer: ${sayCall('site.domains.add', { domain: 'example.com' })}.`] satisfies Todo] : []),
   ];
   // Before there is a PayPal no sentence asks for email, but whoever goes through the list wants to know that it comes.
-  const names = all.map(([name]) => name);
-  return { todo: all.map(([, text]) => text), missing: !mode && shop.mailObstacle(ctx.site) ? [...names, 'email'] : names };
+  const names = all.map(([name]) => name), noEmail = mode === 'practice' ? undefined : shop.mailObstacle(ctx.site)?.why;
+  return { todo: all.map(([, text]) => text), missing: !mode && noEmail ? [...names, 'email'] : names, noEmail: noEmail ?? null };
 }
 
 define({
@@ -74,18 +72,18 @@ define({
 
 define({
   name: 'products.get', title: 'Read a product', scope: 'read',
-  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it. missing: the same as names (paypal, version, email, sale, page, practice, sandbox, domain). inDraft: the pages that show it after the next publish.',
+  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it. missing: the same as names (paypal, version, email, sale, page, practice, sandbox, domain). noEmail: why buyers would not get the email with their download (off, log, webhook, setup, or only_verified: Cloudflare may write only to addresses that are verified in the account), else null; with live PayPal nobody can buy until that is repaired. renewalFixed: renewalPrice was set and stays when the price changes; false: it is the price, and follows it. inDraft: the pages that show it after the next publish.',
   input: o({ id: idStr }),
   example: { id: 'theme' },
   run(ctx, input) {
     const p = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
-    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], inDraft: productPages(ctx.site.loadDraft({ brief: true }), ctx.site.addresses(), p.id), ...todoOf(ctx, p), ...mailWarned(ctx) };
+    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], inDraft: productPages(ctx.site.loadDraft({ brief: true }), ctx.site.addresses(), p.id), ...todoOf(ctx, p) };
   },
 });
 
 define({
   name: 'products.set', title: 'Create or change a product', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. updateMonths (default 12): for so many months from the payment on a buyer also gets new versions. renewalPrice (default: the price, never the launch price): what a buyer pays on the page of the order for the same number of months more, while the product is on sale. onSale:true is refused while PayPal is not connected, while no version is released (products.versions.release), and with live PayPal while email does not reach buyers. Show it with ${slot('<id>')}, topic sell of site.guide.`,
+  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. updateMonths (default 12): for so many months from the payment on a buyer also gets new versions. renewalPrice: what a buyer pays on the page of the order for the same number of months more, while the product is on sale. An amount stays when the price changes, also one that is the same as the price now; null, as in a new product, follows the price, never the launch price. onSale:true is refused while PayPal is not connected, while no version is released (products.versions.release), and with live PayPal while email does not reach buyers. Show it with ${slot('<id>')}, topic sell of site.guide.`,
   input: o({
     id: idStr, name: localized.optional().describe('As buyers read it, also at PayPal. May be localized {"en":"Theme","de":"Vorlage"}.'),
     currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional().describe(`One that PayPal takes: ${CURRENCIES.join(', ')}`),
@@ -106,10 +104,10 @@ define({
     if (launch && launch.price >= price) return fail('invalid_price', `The launch price (${priceText(launch.price, currency, 'en')}) is not lower than the price (${priceText(price, currency, 'en')}).`, 'Send a lower launch.price, or launch:null.', 'launch.price');
     if (input.onSale && !platform.shop.mode(site)) return fail('paypal_not_connected', 'It cannot be put on sale while PayPal is not connected.', CONNECT, 'onSale');
     const noMail = input.onSale ? platform.shop.mailMissing(site) : undefined;
-    if (noMail) return fail('email_required', `It cannot be put on sale with live PayPal: ${noMail.message}`, noMail.fix, 'onSale');
+    if (noMail) return fail('email_required', `It cannot be put on sale with live PayPal: ${noMail.message}`, noMail.fix, 'onSale', { why: noMail.why });
     if (input.onSale && !hasReleased(site.db, input.id)) return fail('version_required', 'It cannot be put on sale before buyers get something for it: no version is released.', `Make the product without onSale, add a file with products.versions.upload or products.versions.fetch, then ${sayCall('products.versions.release', { product: input.id, version: '1.0.0', notify: false })}.`, 'onSale');
     const p = putProduct(site, { id: input.id, name, currency, price, renewalPrice: input.renewalPrice === undefined ? was?.renewalPrice ?? null : input.renewalPrice, launch, updateMonths: input.updateMonths ?? was?.updateMonths ?? 12, onSale: input.onSale ?? was?.onSale ?? false });
-    return { ...productView(ctx, p), slot: slot(p.id), ...todoOf(ctx, p), ...(p.onSale ? mailWarned(ctx) : {}) };
+    return { ...productView(ctx, p), slot: slot(p.id), ...todoOf(ctx, p) };
   },
 });
 
@@ -174,12 +172,12 @@ define({
     if (secret === undefined && ((clientId && clientId !== known) || !hasAccount(site, mode))) fail('secret_required', `PayPal is not connected for ${mode}: the secret is missing.`, 'Send clientId and secret of the same app.', 'secret');
     if (secret !== undefined && !(clientId ?? known)) fail('field_required', 'The client ID is missing.', 'Send clientId and secret of the same app.', 'clientId');
     const noMail = products(site).some((p) => p.onSale) ? shop.mailMissing(site, mode) : undefined;
-    if (noMail) fail('email_required', `PayPal cannot go live while a product is on sale: ${noMail.message}`, noMail.fix, 'mode');
+    if (noMail) fail('email_required', `PayPal cannot go live while a product is on sale: ${noMail.message}`, noMail.fix, 'mode', { why: noMail.why });
     const account = secret === undefined ? undefined : { clientId: (clientId ?? known)!, secret };
     await shop.client(site, mode, account).signIn();
     await ctx.save(() => savePayPal(site, mode, account));
     const { problem } = await tellAddress(ctx, mode);
-    return { ...paypalView(ctx), ...(problem ? { problem } : {}), ...(mode === 'live' ? mailWarned(ctx) : {}) };
+    return { ...paypalView(ctx), ...(problem ? { problem } : {}) };
   },
 });
 
@@ -220,7 +218,7 @@ const wholeOrder = (ctx: RunCtx, { id }: OrderRow) => {
   const row = ctx.site.db.get<LookRow>(`SELECT *, ${LOOK} AS look FROM orders WHERE id=?`, id)!, { mails } = ctx.platform, state = (kind: 'buyer' | 'seller') => mails.stateOf(ctx.site, row.id, kind);
   return {
     ...orderView(ctx, row), notices: !mails.declined(ctx.site, row), renewals: paidRenewals(ctx.site, row.id).map((r) => ({ id: r.id, number: r.number, status: r.status, paidAt: r.paid_at, total: totalOf(ctx, r) })),
-    emails: { buyer: state('buyer'), seller: state('seller') },
+    emails: { buyer: state('buyer'), seller: state('seller'), onlyLogged: mails.onlyLogged(ctx.site, row) },
   };
 };
 function mustOrder(ctx: RunCtx, id: string): OrderRow {
@@ -271,7 +269,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. The private link itself is never returned.',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
@@ -317,7 +315,7 @@ const note = z.string().max(2000).describe('Only for the seller, like the number
 
 define({
   name: 'orders.add', title: 'Add a buyer by hand', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update and refunded, but not deleted.`,
+  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update and refunded, but not deleted. While Keelzen runs with the practice PayPal and without a mail service, the email stands in the log of the server, as emails.onlyLogged of the answer says.`,
   input: o({
     product: idStr, email: emailStr, amount: paidAmount.optional(), currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional(), paidAt: moment.optional(), locale: z.string().max(35).optional(), note: note.optional(),
     send: z.boolean().describe('true: the buyer gets the email with the private link now.'),
@@ -342,7 +340,7 @@ define({
 
 define({
   name: 'orders.update', title: 'Correct an order', scope: 'publish', write: true, atomic: true,
-  description: 'Corrects the email address of a buyer, writes a note, or gives longer updates. email: the old private link ends at once and nothing is sent, so call orders.resend afterwards; the answer says so. updatesUntil: new versions are included up to then, a day up to its end (UTC); never less than what the buyer has paid for. A renewal that is paid later counts from there.',
+  description: 'Corrects the email address of a buyer, writes a note, or gives longer updates. email: the old private link ends at once and nothing is sent, so call orders.resend afterwards; the answer says so. updatesUntil: new versions are included up to then, a day up to its end (UTC); never less than what the buyer has paid for. A renewal that is paid later counts from there. An order of a test (practice or sandbox) also takes less: with a day that is over the updates end at this moment, to try what a buyer sees then. What is released already stays with the buyer, and what is released next needs a renewal.',
   input: o({ id: orderId, email: emailStr.optional(), note: note.optional(), updatesUntil: moment.optional() }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef', email: 'new.address@example.com' },
   run(ctx, { id, email, note: text, updatesUntil }) {
@@ -357,8 +355,10 @@ define({
     }
     if (updatesUntil !== undefined) {
       if (row.status !== 'paid' || row.refund_at) fail('order_not_paid', `The order is ${row.refund_at ? 'about to be refunded' : row.status}, so it gets no new versions.`, 'Only a paid order can have longer updates.', 'id');
-      const until = new Date(updatesUntil.includes('T') ? updatesUntil : `${updatesUntil}T23:59:59.999Z`).toISOString(), own = updatesEnd(site, row, true);
-      if (until < own) fail('updates_too_short', `The buyer has paid for new versions until ${own}.`, 'Send a later day.', 'updatesUntil');
+      const day = new Date(updatesUntil.includes('T') ? updatesUntil : `${updatesUntil}T23:59:59.999Z`).toISOString(), own = updatesEnd(site, row, true), now = site.iso(), test = isTest(row.mode);
+      // Not before now: the purchase of a test is minutes old, and the buyer would lose what it has brought.
+      const until = test && day < now ? now : day;
+      if (!test && until < own) fail('updates_too_short', `The buyer has paid for new versions until ${own}.`, 'Send a later day.', 'updatesUntil');
       grantUpdates(site, id, until);
     }
     return { ...wholeOrder(ctx, mustOrder(ctx, id)), ...(moved && isOpen(row) ? { next: `The old private link does not work any more, and nobody has the new one yet. Send it: ${sayCall('orders.resend', { id })}.` } : {}) };
