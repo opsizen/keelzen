@@ -81,19 +81,20 @@ function readTokens(t: Loose): Loose {
 
 /**
  * What the platform has got after 1.0.0: tags, slots by name, and what a field can say of every entry. An older release publishes no page with one that
- * it does not know. A field of the site with such a name (`types`) is meant before ours, and an older release prints it too.
+ * it does not know. A field of the site with such a name (`types`) is meant before ours, and an older release prints it too. The answer is the mark for storedHtml:
+ * 1.0.6 and 1.0.7 take each "kz-slot" for a slot again, also one that they do not know, so what came after them has a mark that they leave alone.
  */
-const later = (el: Loose, types: () => Map<string, ItemType>): boolean => {
+const later = (el: Loose, types: () => Map<string, ItemType>): string | undefined => {
   const name = el.attrs.find((a: Loose) => a.name === 'name')?.value;
   switch (el.tagName) {
-    case 'kz-video': return true;
-    case 'kz-slot': return ['toc', 'previous', 'next', 'search'].includes(name);
-    case 'kz-field': return ['minutes', 'updated', 'count'].includes(name) && ![...types().values()].some((t) => t.fields.some((f) => f.name === name));
-    default: return false;
+    case 'kz-video': return el.tagName;
+    case 'kz-slot': return name === 'product' ? `later:${el.tagName}` : ['toc', 'previous', 'next', 'search'].includes(name) ? el.tagName : undefined;
+    case 'kz-field': return ['minutes', 'updated', 'count'].includes(name) && ![...types().values()].some((t) => t.fields.some((f) => f.name === name)) ? el.tagName : undefined;
+    default: return undefined;
   }
 };
 const MAYBE_LATER = /<kz-(?:video|slot|field)\b/i;
-const TAG = 'data-kz-tag', STANDS_FOR = /^kz-(?:video|slot|field)$/;
+const TAG = 'data-kz-tag', STANDS_FOR = /^(?:later:)?(kz-(?:video|slot|field))$/;
 
 /** HTML with other names for some of its elements. `rename`: the new name, and the text that comes after it or the attribute that goes. */
 function renamed(html: string, rename: (el: Loose) => { name: string; more?: string; without?: string } | undefined): string {
@@ -116,11 +117,11 @@ function renamed(html: string, rename: (el: Loose) => { name: string; more?: str
 }
 /** A later one is stored as a <span> that says what it is. An older release shows only what is written between its tags. */
 export const storedHtml = (html: string, types: () => Map<string, ItemType>): string => (MAYBE_LATER.test(html)
-  ? renamed(html, (el) => (later(el, types) ? { name: 'span', more: ` ${TAG}="${el.tagName}"` } : undefined)) : html);
+  ? renamed(html, (el) => { const mark = later(el, types); return mark ? { name: 'span', more: ` ${TAG}="${mark}"` } : undefined; }) : html);
 const readHtml = (html: string): string => (html.includes(TAG)
   ? renamed(html, (el) => {
-    const name = el.tagName === 'span' && el.attrs.find((a: Loose) => a.name === TAG)?.value;
-    return STANDS_FOR.test(name) ? { name, without: TAG } : undefined;
+    const name = el.tagName === 'span' ? STANDS_FOR.exec(el.attrs.find((a: Loose) => a.name === TAG)?.value ?? '')?.[1] : undefined;
+    return name ? { name, without: TAG } : undefined;
   }) : html);
 
 const inFields = (fields: Entry['fields'], to: (html: string) => string): Entry['fields'] =>

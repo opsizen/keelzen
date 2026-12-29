@@ -18,6 +18,7 @@ import { withTextMoment } from '../core/words.js';
 import { validate, validateBeside, type Issue, type ValidateOpts, type ValidateReport } from '../render/validate.js';
 import { renderPath } from '../render/page.js';
 import { canonicalOrigin, withoutRemoved } from '../core/origin.js';
+import { products } from '../core/shop.js';
 import type { Site, SiteData, Step } from '../core/site.js';
 import { keyOf, useText } from '../core/used-on.js';
 
@@ -26,14 +27,14 @@ export function siteOrigin(ctx: RunCtx): string {
   return canonicalOrigin(ctx.platform, ctx.site.slug, ctx.site.settings()) ?? ctx.origin ?? 'http://localhost:8080';
 }
 
-const checkOpts = (ctx: RunCtx): ValidateOpts => ({ origin: siteOrigin(ctx), now: ctx.platform.now(), canTransform: ctx.platform.ports.images.canTransform, names: comingNames(ctx), domains: siteDomains(ctx) });
+const checkOpts = (ctx: RunCtx): ValidateOpts => ({ origin: siteOrigin(ctx), now: ctx.platform.now(), canTransform: ctx.platform.ports.images.canTransform, names: comingNames(ctx), domains: siteDomains(ctx), shop: ctx.platform.shop.view(ctx.site, undefined, true) });
 /** The draft as it counts: a main address that was taken off the site is none any more, so there is nothing to say of it. */
 const asItCounts = ({ platform, site }: RunCtx, draft: SiteData): SiteData => ({ ...draft, settings: withoutRemoved(platform, site.slug, draft.settings) });
 interface Check { of: string; at: number; report?: ValidateReport; done?: Promise<ValidateReport | undefined> }
 /** The last check of each site. On a large one it takes seconds, and the admin asks for it after each save and every minute, and then publishes. */
 const checks = new WeakMap<Site, Check>(), HOUR = 3_600_000;
-/** What a report holds for: the draft, the live version, because the redirects of moved pages count, and the names of the site, which are no part of the draft. */
-const stateOf = (ctx: RunCtx, revision = lastRevision(ctx.site.db), live = publishedId(ctx.site)) => `${revision}|${live}|${comingNames(ctx)}`;
+/** What a report holds for: the draft, the live version, because the redirects of moved pages count, and the names and the products of the site, which are no part of the draft. */
+const stateOf = (ctx: RunCtx, revision = lastRevision(ctx.site.db), live = publishedId(ctx.site)) => `${revision}|${live}|${comingNames(ctx)}|${products(ctx.site).map((p) => p.id)}`;
 const lastCheck = (ctx: RunCtx) => { const last = checks.get(ctx.site); return last?.of === stateOf(ctx) ? last : undefined; };
 /**
  * Checks the draft as it is now, unless that was done within the hour: an announcement can end. One runs at a time: whoever waits for one that a save has
@@ -95,7 +96,7 @@ define({
       const next = withTextMoment(changedEntry(ctx, now, input.entry), now, shown.types.get(now.type), shown.settings.timezone);
       shown.entries = shown.entries.map((e) => (e.id === next.id ? next : e));
     }
-    const res = renderPath(shown, input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true });
+    const res = renderPath(shown, input.path, { origin: siteOrigin(ctx), canTransform: ctx.platform.ports.images.canTransform, now: ctx.platform.now(), preview: true, shop: ctx.platform.shop.view(ctx.site, undefined, true) });
     if (res.type === 'redirect') return { status: res.status, location: res.location };
     if (res.type === 'file') return { status: res.status, contentType: res.contentType, body: res.body };
     const html = input.full ? res.html : (/<main id="main">([\s\S]*)<\/main>/.exec(res.html)?.[1] ?? '');

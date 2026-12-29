@@ -1,0 +1,462 @@
+// What a website sells: its products, the orders of its buyers, and when one is paid.
+//
+// An order becomes paid in one place, Shop.settle, and only because the server itself has read from PayPal that the money of this very order was taken. The buyer who comes
+// back, the call of PayPal (a webhook) and the timer all lead there: what they say is no more than the hint to ask. The rows are the queue, as with the leads (notifier.ts):
+// memory only holds which sites have something waiting, so a sale survives a restart, a closed window and a webhook that never comes.
+import { sayCall } from './calls.js';
+import { fail } from './errors.js';
+import { normHost } from './instance.js';
+import { isIPv4, isPrivateAddress } from './net.js';
+import { redact } from './notify.js';
+import { localHost, mappedDomains } from './origin.js';
+import { mainDomain } from './domain.js';
+import { CURRENCIES, PAYPAL_API, PayPal, amountOf, inUnits, issueOf, statusOf, takesCurrency, type LiveMode, type PayPalCapture, type PayPalOrder, type Tokens } from './paypal.js';
+import type { Platform } from './platform.js';
+import type { SiteDb } from './ports.js';
+import { currencyOf, type Localized } from './schema.js';
+import { hmacSha256Hex, safeEqual } from './sha256.js';
+import type { Site } from './site.js';
+import { takeRate } from './leads.js';
+import { randomHex } from './util.js';
+import { formatMoney } from '../i18n/index.js';
+
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+/** How long a launch place is kept for somebody who is at PayPal. */
+export const HOLD_MS = 30 * MINUTE;
+/**
+ * How long an open order is asked about. PayPal lets an order be captured for 3 hours, and for 72 at the most when the seller has that arranged
+ * (https://developer.paypal.com/api/rest/integration/orders-api/api-use-cases/standard). After that no money can be taken any more.
+ */
+export const OPEN_MS = 73 * HOUR;
+/** When an open order is asked about next, by how often it was already (ms); then again and again after the last one. */
+const OPEN_EVERY = [2, 3, 5, 10, 20, 30, 60, 120].map((m) => m * MINUTE);
+/** The same for a payment that PayPal holds back, for a check or until a bank has paid: that can take days. */
+const PENDING_EVERY = [10 * MINUTE, HOUR, 3 * HOUR, 12 * HOUR, 24 * HOUR];
+/** An order that PayPal never confirmed was sent nowhere, so nobody can pay it. */
+const LOST_MS = 5 * MINUTE;
+/** How PayPal is connected, for errors. */
+export const CONNECT = `An admin connects it with ${sayCall('paypal.set', { mode: 'sandbox', clientId: '…', secret: '…' })}: make an app at https://developer.paypal.com/dashboard/applications and copy both from there.`;
+/** The signed address with which a seller tries the checkout in sandbox mode. */
+export const TEST_MS = 24 * HOUR;
+
+/** Per visitor address (hashed), per site and per order. `checkout`: orders begun; `asks`: how often somebody outside can make the server ask PayPal. */
+export const SHOP_LIMITS = {
+  checkout: { max: 10, windowMs: 10 * MINUTE },
+  checkouts: { max: 300, windowMs: 10 * MINUTE },
+  asks: { max: 6, windowMs: MINUTE },
+  hints: { max: 60, windowMs: MINUTE },
+};
+
+export type Mode = 'practice' | LiveMode | 'manual';
+/**
+ * open: at PayPal, nothing taken yet. pending: PayPal holds the payment back. paid. refused: no money taken. launch_over: approved, but the last place at the launch price was gone, so
+ * nothing was taken. expired: never paid. refunded: the money went back. review: PayPal says something else than the order does; the seller looks at it, and it opens nothing.
+ */
+export const ORDER_STATUSES = ['open', 'pending', 'paid', 'refused', 'launch_over', 'expired', 'refunded', 'review'] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+export interface Product { id: string; name: Localized; currency: string; price: number; renewalPrice: number | null; launch: { price: number; places: number } | null; updateMonths: number; onSale: boolean; createdAt: string; updatedAt: string }
+interface ProductRow { id: string; name: string; currency: string; price: number; renewal_price: number | null; launch_price: number | null; launch_places: number | null; update_months: number; on_sale: number; created_at: string; updated_at: string }
+export interface Order {
+  id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; launch: boolean; mode: Mode; status: OrderStatus;
+  paypalOrder: string | null; paypalCapture: string | null; origin: string; createdAt: string; updatedAt: string; paidAt: string | null; nextCheckAt: string | null; lastError: string | null;
+}
+export interface OrderRow {
+  id: string; number: number; product: string; kind: string; renews: string | null; email: string; locale: string; amount: number; currency: string; launch: number; held_until: string | null; mode: string; status: string;
+  paypal_order: string | null; paypal_capture: string | null; origin: string; created_at: string; updated_at: string; capture_at: string | null; paid_at: string | null; checks: number; next_check_at: string | null; last_error: string | null;
+}
+const productFromRow = (r: ProductRow): Product => ({
+  id: r.id, name: JSON.parse(r.name) as Localized, currency: r.currency, price: r.price, renewalPrice: r.renewal_price, launch: r.launch_price !== null && r.launch_places !== null ? { price: r.launch_price, places: r.launch_places } : null,
+  updateMonths: r.update_months, onSale: !!r.on_sale, createdAt: r.created_at, updatedAt: r.updated_at,
+});
+export const orderFromRow = (r: OrderRow): Order => ({
+  id: r.id, number: r.number, product: r.product, kind: r.kind as Order['kind'], renews: r.renews, email: r.email, locale: r.locale, amount: r.amount, currency: r.currency, launch: !!r.launch, mode: r.mode as Mode, status: r.status as OrderStatus,
+  paypalOrder: r.paypal_order, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, nextCheckAt: r.next_check_at, lastError: r.last_error,
+});
+/** Whether no real money is behind an order of this mode. */
+export const isTest = (mode: string | undefined): boolean => mode === 'practice' || mode === 'sandbox';
+
+export const products = (site: Site): Product[] => site.db.all<ProductRow>('SELECT * FROM products ORDER BY created_at, id').map(productFromRow);
+export const productOf = (site: Site, id: string): Product | undefined => { const r = site.db.get<ProductRow>('SELECT * FROM products WHERE id=?', id); return r && productFromRow(r); };
+export function putProduct(site: Site, p: Omit<Product, 'createdAt' | 'updatedAt'>): Product {
+  const at = site.iso();
+  site.db.run(`INSERT INTO products(id, name, currency, price, renewal_price, launch_price, launch_places, update_months, on_sale, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name, currency=excluded.currency, price=excluded.price, renewal_price=excluded.renewal_price, launch_price=excluded.launch_price, launch_places=excluded.launch_places, update_months=excluded.update_months, on_sale=excluded.on_sale, updated_at=excluded.updated_at`,
+  p.id, JSON.stringify(p.name), p.currency, p.price, p.renewalPrice, p.launch?.price ?? null, p.launch?.places ?? null, p.updateMonths, p.onSale ? 1 : 0, at, at);
+  return productOf(site, p.id)!;
+}
+export const orderOf = (site: Site, id: string): OrderRow | undefined => site.db.get<OrderRow>('SELECT * FROM orders WHERE id=?', id);
+export const hasOrders = (site: Site, product: string): boolean => !!site.db.get('SELECT id FROM orders WHERE product=? LIMIT 1', product);
+
+/** The currency of a new product: that of the site when PayPal takes it. */
+export const usualCurrency = (site: Site): string | undefined => { const c = currencyOf(site.settings()); return takesCurrency(c) ? c : undefined; };
+/** Refuses a currency that PayPal does not take. */
+export function checkCurrency(currency: string | undefined, named: string): string {
+  if (currency && takesCurrency(currency)) return currency;
+  return fail('currency_not_supported', `PayPal does not take payments in ${named}.`, `Send one of the currencies that it takes as "currency", with the prices in it: ${CURRENCIES.join(', ')}. The other prices of the website can stay in ${named}.`, 'currency');
+}
+/** An amount as visitors read it. */
+export const priceText = (amount: number, currency: string, locale: string): string => formatMoney(inUnits(amount, currency), currency, locale);
+
+/**
+ * How many places at the launch price are taken: by who has paid, also when the money went back later, by who is about to (the money is asked for, or PayPal holds it back), and for a while by
+ * who is at PayPal. `but`: without this order.
+ */
+export const placesTaken = (db: SiteDb, product: string, mode: Mode | undefined, now: Date, but = ''): number => db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders WHERE product=? AND mode=? AND launch=1 AND id<>?
+  AND (status IN ('paid','pending','refunded') OR (status IN ('open','review') AND capture_at IS NOT NULL) OR (status='open' AND held_until>?))`, product, mode ?? '', but, now.toISOString())!.n;
+
+/** What a product costs now. `launch`: how many places are left at that price, while there are any. */
+export interface Offer { id: string; name: Localized; currency: string; price: number; now: number; launch?: { left: number }; onSale: boolean }
+/** What the pages show of the products: those of now, not of the publish. `buy`: whether whoever sees the page can buy, so it has the button. */
+export interface ShopView { offers: Record<string, Offer>; buy: boolean }
+
+export function offerOf(site: Site, p: Product, mode: Mode | undefined, now: Date): Offer {
+  const left = p.launch ? p.launch.places - placesTaken(site.db, p.id, mode, now) : 0;
+  return { id: p.id, name: p.name, currency: p.currency, price: p.price, now: left > 0 ? p.launch!.price : p.price, ...(left > 0 ? { launch: { left } } : {}), onSale: p.onSale };
+}
+/** For a copy without a server: nobody can buy there, and nobody would tell it that the launch price is over. */
+export const viewForCopy = (site: Site): ShopView => ({ buy: false, offers: Object.fromEntries(products(site).map((p) => [p.id, { id: p.id, name: p.name, currency: p.currency, price: p.price, now: p.price, onSale: p.onSale }])) });
+
+/** A name of one's own computer or network, which nobody else can open. A public IP address is none. */
+const ownHost = (host: string): boolean => (isIPv4(host) || host.startsWith('[') ? isPrivateAddress(host) : localHost(host));
+
+const SETTINGS = 'shop.paypal', TEST_KEY = 'shop.test', secretName = (mode: LiveMode) => `paypal-${mode}`;
+/** Site meta, JSON: which PayPal is used, the client ID of each, and the webhook address that each was told. The secrets are apart (table `secrets`). */
+interface PayPalSettings { mode?: LiveMode; clientId?: Partial<Record<LiveMode, string>>; webhook?: Partial<Record<LiveMode, string>> }
+export const paypalSettings = (site: Site): PayPalSettings => JSON.parse(site.meta(SETTINGS) ?? '{}') as PayPalSettings;
+export const hasAccount = (site: Site, mode: LiveMode): boolean => !!paypalSettings(site).clientId?.[mode] && site.secret(secretName(mode)) !== undefined;
+export function savePayPal(site: Site, mode: LiveMode, account: { clientId: string; secret: string } | null | undefined): void {
+  const { clientId, webhook, ...rest } = paypalSettings(site);
+  if (account !== undefined) site.setSecret(secretName(mode), account && account.secret);
+  // Another account has not been told the address.
+  const same = account === undefined || (!!account && clientId?.[mode] === account.clientId);
+  site.setMeta(SETTINGS, JSON.stringify({ ...rest, mode, clientId: { ...clientId, ...(account === undefined ? {} : { [mode]: account?.clientId }) }, webhook: { ...webhook, ...(same ? {} : { [mode]: undefined }) } } satisfies PayPalSettings));
+  if (site.secret(TEST_KEY) === undefined) site.setSecret(TEST_KEY, randomHex(32));
+}
+export const noteWebhook = (site: Site, mode: LiveMode, url: string): void => { const s = paypalSettings(site); site.setMeta(SETTINGS, JSON.stringify({ ...s, webhook: { ...s.webhook, [mode]: url } })); };
+
+/** What PayPal says of an order, as far as it counts for ours. */
+type Verdict = { is: 'waiting' | 'approved' | 'gone'; capture?: undefined; why?: undefined } | { is: Exclude<OrderStatus, 'open' | 'expired' | 'launch_over'>; capture?: string; why?: string };
+/** The answers to a capture that say that another call was faster: what came of it is read. */
+const FASTER = new Set(['ORDER_ALREADY_CAPTURED', 'ORDER_COMPLETION_IN_PROGRESS', 'PREVIOUS_REQUEST_IN_PROGRESS']);
+
+/**
+ * The money of an order was taken when its capture is COMPLETED (https://developer.paypal.com/api/payments/v2/definitions/capture_status/); the status of the order at PayPal does not say it, that one
+ * is COMPLETED after a declined payment too. Amount, currency and custom_id have to be those of our order, of the order at PayPal and of the capture itself.
+ */
+function judge(o: OrderRow, at: PayPalOrder): Verdict {
+  const unit = at.purchase_units?.[0], captures = unit?.payments?.captures ?? [], c: PayPalCapture | undefined = captures.find((x) => x.status === 'COMPLETED') ?? captures.at(-1);
+  const wrong = [unit, ...(c ? [c] : [])].flatMap((x) => [
+    ...(amountOf(x?.amount?.value, o.currency) === o.amount && x?.amount?.currency_code === o.currency ? [] : [`the amount is ${x?.amount?.value ?? '?'} ${x?.amount?.currency_code ?? ''}`.trim()]),
+    ...(x?.custom_id === o.id || (x === c && x?.custom_id === undefined) ? [] : ['the custom_id is that of something else']),
+  ])[0] ?? (at.id !== o.paypal_order ? 'it is another order' : at.purchase_units!.length > 1 ? 'it has more than one part' : undefined);
+  const capture = c?.id, review = (why: string): Verdict => ({ is: 'review', capture, why: `PayPal says something else than this order: ${why}.` });
+  if (!c) {
+    if (at.status === 'VOIDED') return { is: 'gone' };
+    return at.status !== 'APPROVED' ? { is: 'waiting' } : wrong ? review(wrong) : { is: 'approved' };
+  }
+  switch (c.status) {
+    case 'COMPLETED': case 'PARTIALLY_REFUNDED': return wrong ? review(wrong) : { is: 'paid', capture };
+    case 'PENDING': return { is: 'pending', capture, why: `PayPal holds the payment back${c.status_details?.reason ? ` (${c.status_details.reason})` : ''}.` };
+    case 'REFUNDED': return { is: 'refunded', capture };
+    case 'DECLINED': case 'FAILED': return { is: 'refused', capture, why: `PayPal did not take the payment (${[c.status, c.status_details?.reason].filter(Boolean).join(', ')}).` };
+    default: return review(`the payment is ${c.status}`);
+  }
+}
+
+/** Stores in one transaction; of a slow command it is ctx.save. */
+type Save = <T>(fn: () => T) => T | Promise<T>;
+
+export class Shop {
+  private readonly tokens: Tokens = new Map();
+  /** The earliest time at which each site has an order to ask about (ms). */
+  private readonly waiting = new Map<string, number>();
+  private readonly working = new Set<string>();
+  /** Orders that PayPal is being asked about: whoever comes meanwhile waits for the same answer. */
+  private readonly asking = new Map<string, Promise<void>>();
+
+  constructor(private readonly platform: Platform) {
+    platform.ports.runner.every('shop-check', 15_000, () => this.tick());
+  }
+
+  // ---- the account at PayPal ----
+
+  /** Which PayPal takes the payments of a site: the practice one where Keelzen was started with it, else that of the settings when its account is there. */
+  mode(site: Site): 'practice' | LiveMode | undefined {
+    if (this.platform.ports.practice) return 'practice';
+    const { mode } = paypalSettings(site);
+    return mode && hasAccount(site, mode) ? mode : undefined;
+  }
+
+  /** `account`: one that is not stored yet, to see whether PayPal takes it. */
+  client(site: Site, mode: Mode, account?: { clientId: string; secret: string }): PayPal {
+    const { practice, fetcher } = this.platform.ports, common = { mode, tokens: this.tokens, now: this.platform.now };
+    if (mode === 'practice') {
+      if (!practice) return fail('paypal_not_connected', 'This is an order of the practice PayPal, and Keelzen runs without it.', 'Start Keelzen with KEELZEN_PAYPAL_URL again.');
+      return new PayPal({ ...common, fetcher: practice, base: practice.origin, clientId: 'practice', secret: 'practice' });
+    }
+    if (mode === 'manual') return fail('paypal_not_connected', 'This order was not paid with PayPal.', 'There is nothing to ask PayPal about it.');
+    const { clientId, secret } = account ?? { clientId: paypalSettings(site).clientId?.[mode], secret: site.secret(secretName(mode)) };
+    if (!clientId || !secret) return fail('paypal_not_connected', `PayPal is not connected for ${mode}.`, CONNECT);
+    return new PayPal({ ...common, fetcher, base: PAYPAL_API[mode], clientId, secret });
+  }
+
+  /** The domains of a site that are really on the internet, the main one first. */
+  private domains(site: Site): string[] {
+    const real = mappedDomains(this.platform, site.slug).filter((d) => !localHost(d)), main = mainDomain(real, site.settings());
+    return main ? [main, ...real.filter((d) => d !== main)] : [];
+  }
+  /** The address that PayPal is told to call; undefined while the site has no domain. PayPal only calls https on the port 443. */
+  webhookUrl(site: Site): string | undefined {
+    const [domain] = this.domains(site);
+    return domain && `https://${domain}/_kz/shop/paypal`;
+  }
+  /** Where the address of a seller's test begins; undefined when the checkout opens nowhere yet. `asked`: the origin under which the seller is here, if any. */
+  testOrigin(site: Site, asked = 'http://localhost:8080'): string | undefined {
+    const [domain] = this.domains(site);
+    return domain ? `https://${domain}` : this.originFor(site, new URL(asked).host, asked);
+  }
+
+  /**
+   * Where a buyer comes back to: a domain that an admin has given to the site, or the address of the request on one's own computer. Never another name that somebody has sent as
+   * Host: PayPal would lead the buyer there.
+   */
+  originFor(site: Site, host: string | undefined, requested: string): string | undefined {
+    const h = normHost(host ?? ''), domains = this.domains(site);
+    if (h && ownHost(h)) return requested;
+    const at = domains.includes(h) ? h : domains[0];
+    return at && `https://${at}`;
+  }
+
+  /** The part of an address that opens the checkout in sandbox mode for a day. */
+  testTicket(site: Site): { value: string; until: Date } | undefined {
+    const key = site.secret(TEST_KEY), until = this.platform.now().getTime() + TEST_MS;
+    return key === undefined ? undefined : { value: `${until}.${hmacSha256Hex(key, `test|${site.slug}|${until}`)}`, until: new Date(until) };
+  }
+  private isTicket(site: Site, value: string | undefined): boolean {
+    const [, until, sign] = /^(\d{1,16})\.([a-f0-9]{64})$/.exec(value ?? '') ?? [], key = site.secret(TEST_KEY);
+    return !!until && key !== undefined && Number(until) > this.platform.now().getTime() && safeEqual(hmacSha256Hex(key, `test|${site.slug}|${until}`), sign!);
+  }
+
+  /**
+   * Whether whoever is at `host` may buy. In practice only under local names. In sandbox mode anybody with a test account would get the product for nothing, so there only the signed test
+   * address opens the checkout; without a domain the site is on one's own computer, and local names do too. With one a local name proves nothing: anybody can send it as Host.
+   */
+  open(site: Site, host: string | undefined, ticket?: string): boolean {
+    const mode = this.mode(site), h = normHost(host ?? '');
+    if (!mode || !this.originFor(site, host, 'here')) return false;
+    if (mode === 'live') return true;
+    return mode === 'practice' ? ownHost(h) : this.isTicket(site, ticket) || (ownHost(h) && !this.domains(site).length);
+  }
+
+  /** Where the form of the checkout may lead, as its Content-Security-Policy names it: browsers hold the redirect behind a form to form-action too. */
+  payHost = (site: Site): string => (this.mode(site) === 'practice' ? this.platform.ports.practice!.origin : 'https://*.paypal.com');
+
+  /** What the pages show at `host`. */
+  view(site: Site, host: string | undefined, preview = false): ShopView {
+    const mode = this.mode(site), now = this.platform.now(), all = products(site);
+    return { buy: all.length > 0 && (preview || this.open(site, host)), offers: Object.fromEntries(all.map((p) => [p.id, offerOf(site, p, mode, now)])) };
+  }
+
+  // ---- buying ----
+
+  /**
+   * Make an order and have PayPal wait for its buyer. `shown`: the price that the buyer has read; when it is another one by now, nothing is made and the offer of now comes back.
+   * The place at the launch price is taken in the same transaction that counts them.
+   */
+  async checkout(site: Site, o: { product: string; shown: { amount: number; currency: string }; email: string; locale: string; origin: string; name: string; ticket?: string }): Promise<{ changed: Offer } | { order: string; approve: string }> {
+    const { slug } = site, mode = this.mode(site), db = () => this.platform.site(slug).db, id = `ord_${randomHex(16)}`;
+    if (!mode) return fail('paypal_not_connected', 'PayPal is not connected.', CONNECT);
+    const client = this.client(site, mode), at = (ms = 0) => new Date(this.platform.now().getTime() + ms).toISOString();
+    const made = site.db.transaction((): Offer | undefined => {
+      const p = productOf(site, o.product);
+      if (!p?.onSale) return fail('product_not_on_sale', `"${o.product}" is not on sale.`, 'Put it on sale with products.set.', 'product');
+      const offer = offerOf(site, p, mode, this.platform.now());
+      if (offer.now !== o.shown.amount || offer.currency !== o.shown.currency) return offer;
+      site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, launch, held_until, mode, status, origin, created_at, updated_at, next_check_at)
+        VALUES(?,(SELECT COALESCE(MAX(number),0)+1 FROM orders),?,?,?,?,?,?,?,?,'open',?,?,?,?)`, id, p.id, o.email, o.locale, offer.now, offer.currency, offer.launch ? 1 : 0, offer.launch ? at(HOLD_MS) : null, mode, o.origin, at(), at(), at(LOST_MS));
+      return undefined;
+    });
+    if (made) return { changed: made };
+    try {
+      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
+      const { id: paypal, approve } = await client.createOrder({ id, amount: o.shown.amount, currency: o.shown.currency, name: o.name, brand: site.settings().name, returnUrl: back('return'), cancelUrl: back('cancel') });
+      db().run('UPDATE orders SET paypal_order=?, next_check_at=?, updated_at=? WHERE id=?', paypal, at(OPEN_EVERY[0]), at(), id);
+      this.scan(this.platform.site(slug));
+      return { order: id, approve };
+    } catch (e) {
+      db().run("UPDATE orders SET status='expired', held_until=NULL, next_check_at=NULL, last_error=?, updated_at=? WHERE id=?", this.words(site, e), at(), id);
+      throw e;
+    }
+  }
+
+  /** The buyer has turned back at PayPal: the place is free for the next one, unless the money is being taken already. */
+  cancel(site: Site, id: string): void {
+    site.db.run("UPDATE orders SET held_until=NULL, updated_at=? WHERE id=? AND status='open' AND capture_at IS NULL", site.iso(), id);
+  }
+
+  // ---- whether an order is paid ----
+
+  /** Ask PayPal about one order and store what it says. The one way to a paid order. */
+  settle(slug: string, id: string, save?: Save): Promise<void> {
+    const key = `${slug}/${id}`, running = this.asking.get(key);
+    if (running) return running;
+    const mine = this.ask(slug, id, save ?? ((fn) => this.platform.site(slug).db.transaction(fn))).finally(() => { this.asking.delete(key); });
+    this.asking.set(key, mine);
+    return mine;
+  }
+
+  private async ask(slug: string, id: string, save: Save): Promise<void> {
+    const o = orderOf(this.platform.site(slug), id);
+    if (!o) return;
+    if (!o.paypal_order) {
+      if (o.status === 'open' && this.age(o) >= LOST_MS) await save(() => this.become(slug, o, 'expired', { why: 'PayPal never confirmed this order, so nobody could pay it.' }));
+      return;
+    }
+    try {
+      const client = this.client(this.platform.site(slug), o.mode as Mode);
+      const read = async () => { try { return judge(o, await client.order(o.paypal_order!)); } catch (e) { if (statusOf(e) === 404) return { is: 'gone' } as const; throw e; } };
+      let said = await read();
+      if (said.is === 'approved' && ['open', 'expired'].includes(o.status)) {
+        if (!(await save(() => this.mayTake(slug, id)))) return;
+        let refused: string | undefined;
+        try {
+          await client.capture(o.paypal_order, `${id}-capture`);
+        } catch (e) {
+          const issue = issueOf(e) ?? '';
+          // With 422 PayPal says that it did not do it, whatever the reason: the card, the account, or an order that is too old. After any other error nobody knows.
+          if (!FASTER.has(issue)) {
+            if (statusOf(e) !== 422) throw e;
+            refused = `PayPal did not take the payment (${issue}).`;
+          }
+        }
+        said = await read();
+        if (refused && (said.is === 'approved' || said.is === 'waiting')) said = { is: 'refused', why: refused };
+      }
+      await save(() => this.record(slug, id, said));
+    } catch (e) {
+      const why = this.words(this.platform.site(slug), e);
+      await save(() => this.later(slug, id, why));
+      this.platform.log('warn', 'PayPal could not be asked about an order', { site: slug, order: id, error: why });
+      throw e;
+    }
+  }
+
+  /** An error in words that may be stored and logged. */
+  private words(site: Site, e: unknown): string {
+    return redact(String((e as Error)?.message ?? e), [site.secret(secretName('sandbox')), site.secret(secretName('live'))]).slice(0, 500);
+  }
+  private age = (o: OrderRow): number => this.platform.now().getTime() - Date.parse(o.created_at);
+
+  /**
+   * The last thing before the money is taken: is there still a place at the launch price, when the order is one of those? From here on the place belongs to it until PayPal has
+   * said what came of it. Without one nothing is taken, and the buyer is asked again with the normal price.
+   */
+  private mayTake(slug: string, id: string): boolean {
+    const site = this.platform.site(slug), o = orderOf(site, id), now = this.platform.now();
+    if (!o || !['open', 'expired'].includes(o.status)) return false;
+    if (o.launch && !(o.status === 'open' && o.capture_at) && !(o.held_until && o.held_until > now.toISOString())) {
+      const { launch } = productOf(site, o.product) ?? {};
+      if (!launch || placesTaken(site.db, o.product, o.mode as Mode, now, id) >= launch.places) {
+        this.become(slug, o, 'launch_over', { why: 'The last place at the launch price was gone when the buyer approved the payment. No money was taken.' });
+        return false;
+      }
+    }
+    site.db.run("UPDATE orders SET status='open', capture_at=COALESCE(capture_at, ?), updated_at=? WHERE id=? AND status=?", site.iso(), site.iso(), id, o.status);
+    return true;
+  }
+
+  private record(slug: string, id: string, said: Verdict): void {
+    const o = orderOf(this.platform.site(slug), id);
+    if (!o) return;
+    if (said.is === 'waiting' || said.is === 'approved') return this.later(slug, id, null);
+    if (said.is === 'gone') {
+      if (o.status !== 'open') return this.later(slug, id, null);
+      // Once the money was asked for, nobody can say any more that none was taken.
+      return o.capture_at ? this.become(slug, o, 'review', { why: 'PayPal was asked to take the money, and now it does not know this order any more.' }) : this.become(slug, o, 'expired', { why: 'PayPal has closed this order. It was not paid.' });
+    }
+    // A payment that was taken is not undone because PayPal holds or refuses something now: somebody has to look. Money that went back stays gone.
+    const is = o.status === 'refunded' ? 'refunded' : o.status === 'paid' && (said.is === 'pending' || said.is === 'refused') ? 'review' : said.is;
+    if (is === o.status) this.later(slug, id, is === 'pending' ? said.why ?? null : null);
+    else this.become(slug, o, is, said);
+  }
+
+  /** Whoever comes first makes the change: the condition is the status that it was judged by. */
+  private become(slug: string, o: OrderRow, status: OrderStatus, { capture, why }: { capture?: string; why?: string }): void {
+    const site = this.platform.site(slug), now = site.iso(), next = status === 'pending' ? new Date(this.platform.now().getTime() + PENDING_EVERY[0]!).toISOString() : null;
+    const done = site.db.run(`UPDATE orders SET status=?, paypal_capture=COALESCE(?, paypal_capture), capture_at=CASE WHEN ? IS NULL THEN capture_at ELSE COALESCE(capture_at, ?) END, held_until=NULL,
+      paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at, ?) ELSE paid_at END, checks=0, next_check_at=?, last_error=?, updated_at=? WHERE id=? AND status=?`,
+    status, capture ?? null, capture ?? null, now, status, now, next, why ?? null, now, o.id, o.status).changes;
+    if (done) this.platform.log(status === 'review' ? 'warn' : 'info', `order is ${status}`, { site: slug, order: o.id, number: o.number, mode: o.mode, ...(why ? { why } : {}) });
+  }
+
+  /** The status stays. `why`: PayPal could not be asked, or holds the payment back. Says when it is asked next; an order that is decided only after an error, a few times. */
+  private later(slug: string, id: string, why: string | null): void {
+    const site = this.platform.site(slug), o = orderOf(site, id), now = this.platform.now().getTime();
+    if (!o) return;
+    if (o.status === 'open' && this.age(o) >= OPEN_MS) {
+      // PayPal was asked for the money and nobody knows what came of it.
+      if (why && o.capture_at) return this.become(slug, o, 'review', { why: `PayPal was asked to take the money, and what came of it could not be read: ${why}` });
+      return this.become(slug, o, 'expired', { why: why ?? 'The buyer did not pay.' });
+    }
+    const undecided = o.status === 'open' || o.status === 'pending', every = o.status === 'pending' ? PENDING_EVERY : OPEN_EVERY, again = undecided || (why !== null && o.checks < OPEN_EVERY.length);
+    const at = now + every[Math.min(o.checks + 1, every.length - 1)]!, next = !again ? null : new Date(o.status === 'open' ? Math.min(at, Date.parse(o.created_at) + OPEN_MS) : at).toISOString();
+    site.db.run('UPDATE orders SET checks=?, next_check_at=?, last_error=? WHERE id=? AND status=?', again ? o.checks + 1 : 0, next, undecided ? why : o.last_error, id, o.status);
+  }
+
+  // ---- who asks ----
+
+  /** Whether PayPal may be asked about this order now, for somebody outside. */
+  private mayAsk = (site: Site, id: string): boolean => takeRate(site.db, [{ key: `shop-ask:${id}`, ...SHOP_LIMITS.asks }], this.platform.now().getTime());
+
+  /** The buyer is back, or looks again. What was decided stays as it is. */
+  async returned(site: Site, id: string): Promise<OrderRow | undefined> {
+    const { slug } = site, o = orderOf(site, id);
+    if (o && ['open', 'pending', 'expired'].includes(o.status) && this.mayAsk(site, id)) await this.settle(slug, id).catch(() => undefined);
+    return orderOf(this.platform.site(slug), id);
+  }
+
+  /**
+   * PayPal has called, or somebody who pretends to be PayPal: whatever it says, the ids of our own orders in it are asked about, and nothing else. The answer does not wait for that,
+   * and tells nothing.
+   */
+  hint(site: Site, text: string): void {
+    const ids = [...new Set(text.match(/\bord_[0-9a-f]{32}\b|\b[A-Z0-9]{13,24}\b/g) ?? [])].slice(0, 30), marks = ids.map(() => '?').join(',');
+    if (!ids.length) return;
+    const found = site.db.all<{ id: string }>(`SELECT id FROM orders WHERE id IN (${marks}) OR paypal_order IN (${marks}) OR paypal_capture IN (${marks}) LIMIT 3`, ...ids, ...ids, ...ids);
+    if (!found.length || !takeRate(site.db, [{ key: 'shop-hints', ...SHOP_LIMITS.hints }], this.platform.now().getTime())) return;
+    for (const { id } of found) if (this.mayAsk(site, id)) this.platform.ports.runner.defer(`paypal:${id}`, () => this.settle(site.slug, id).catch(() => undefined));
+  }
+
+  /** Ask about everything that is due, the sites side by side. Called by the timer; on Workers by the alarm of the object. */
+  async tick(): Promise<void> {
+    const now = this.platform.now();
+    for (const site of this.platform.openSites()) this.scan(site);
+    await Promise.all([...this.waiting].filter(([, at]) => at <= now.getTime()).map(([slug]) => this.askDue(slug, now.toISOString())));
+  }
+
+  private async askDue(slug: string, until: string): Promise<void> {
+    if (this.working.has(slug)) return;
+    this.working.add(slug);
+    try {
+      if (!this.platform.instance.hasSite(slug)) { this.waiting.delete(slug); return; }
+      // An order takes up to five requests, and a Worker may send only so many before it has to be called again.
+      const max = Math.floor((this.platform.ports.fetcher.perCall ?? 250) / 5);
+      for (const { id } of this.platform.site(slug).db.all<{ id: string }>('SELECT id FROM orders WHERE next_check_at<=? ORDER BY next_check_at LIMIT ?', until, max)) await this.settle(slug, id).catch(() => undefined);
+      this.scan(this.platform.site(slug));
+    } catch (e) {
+      this.platform.log('error', 'open orders not looked at, trying again soon', { site: slug, error: String((e as Error)?.message ?? e) });
+    } finally {
+      this.working.delete(slug);
+    }
+  }
+
+  /** The earliest time at which an order of the site is asked about. */
+  nextCheck = (site: Site): string | null => site.db.get<{ at: string | null }>('SELECT MIN(next_check_at) AS at FROM orders WHERE next_check_at IS NOT NULL')?.at ?? null;
+  /** Note that time, when the site opens and with every run of the timer. */
+  scan(site: Site): void {
+    const next = this.nextCheck(site);
+    if (next) this.waiting.set(site.slug, Date.parse(next) || 0);
+    else this.waiting.delete(site.slug);
+  }
+}

@@ -211,5 +211,6 @@ and `www.example.com` to `example.com`. The static copy does none of this: add a
   `/blog/new`, a deploy from there stops and names them (`capitals_only`): give one another address, or deploy from Linux.
 - Rolling back does not touch D1: leads stay.
 - A picture whose file is damaged has no smaller sizes. The copy shows its original, and the answer of the deploy names it as `picturesLeft`.
+- The copy cannot [sell](sell.md): a product shows its normal price without the button. To sell, let visitors open the running Keelzen.
 - The Docker runtime image does not include wrangler. Run deploys from a Node install (`npm install`), or add wrangler to
   the image.

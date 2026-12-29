@@ -1,0 +1,217 @@
+// Selling: products, the account at PayPal, and the orders. What a product costs is no part of the draft: the server charges it, so it counts at once and no undo touches it.
+import { z } from 'zod';
+import { define, o, type RunCtx, type SlowCtx } from './registry.js';
+import { sayCall } from '../core/calls.js';
+import { fail } from '../core/errors.js';
+import { CURRENCIES, type LiveMode } from '../core/paypal.js';
+import { loadPublished } from '../core/publish.js';
+import { currencyOf, idStr, localized, type Localized } from '../core/schema.js';
+import { CONNECT, ORDER_STATUSES, checkCurrency, hasAccount, hasOrders, isTest, noteWebhook, orderFromRow, orderOf, paypalSettings, placesTaken, priceText, productOf, products, putProduct, savePayPal, usualCurrency, type OrderRow, type Product } from '../core/shop.js';
+import { productPages } from '../core/used-on.js';
+import { urlTableOf } from '../render/page.js';
+
+// ---------- products ----------
+
+const amount = z.number().int().min(1).max(999_999_999);
+const PRICES = 'Amounts are whole numbers of the smallest unit: 4900 is 49.00 USD, and 4900 JPY is 4900 yen (HUF, JPY and TWD have no decimals).';
+const slot = (id: string) => `<kz-slot name="product" of="${id}"></kz-slot>`;
+
+function mustProduct(ctx: RunCtx, id: string): Product {
+  return productOf(ctx.site, id) ?? fail('product_not_found', `No product "${id}".`, 'List them with products.list, or make it with products.set.', 'id');
+}
+
+function productView(ctx: RunCtx, p: Product) {
+  const { shop } = ctx.platform, L = ctx.site.settings().defaultLocale, text = (n: number) => priceText(n, p.currency, L), taken = p.launch ? placesTaken(ctx.site.db, p.id, shop.mode(ctx.site), ctx.platform.now()) : 0;
+  const left = p.launch ? Math.max(0, p.launch.places - taken) : 0;
+  return {
+    id: p.id, name: p.name, currency: p.currency, price: p.price, renewalPrice: p.renewalPrice ?? p.price, launch: p.launch && { ...p.launch, taken, left }, updateMonths: p.updateMonths, onSale: p.onSale,
+    now: { price: left ? p.launch!.price : p.price, text: text(left ? p.launch!.price : p.price) }, createdAt: p.createdAt, updatedAt: p.updatedAt,
+  };
+}
+
+/** What is missing before visitors can buy it. */
+function todoOf(ctx: RunCtx, p: Product): string[] {
+  const { shop } = ctx.platform, mode = shop.mode(ctx.site), live = loadPublished(ctx.site);
+  return [
+    ...(mode ? [] : [`Connect PayPal. ${CONNECT}`]),
+    ...(p.onSale ? [] : [`Put it on sale: ${sayCall('products.set', { id: p.id, onSale: true })}.`]),
+    ...(live && productPages(live, urlTableOf(live), p.id).length ? [] : [`Put ${slot(p.id)} in a section, then publish: no published page shows it yet.`]),
+    ...(mode === 'practice' ? ['Keelzen runs with the practice PayPal, so buying works only on this computer and moves no money. To sell, start it without KEELZEN_PAYPAL_URL and connect PayPal.'] : []),
+    ...(mode === 'sandbox' ? [`PayPal is in sandbox mode, so visitors of a domain get no button. Buy it once at the test address of paypal.get, then an admin goes live: ${sayCall('paypal.set', { mode: 'live', clientId: '…', secret: '…' })}.`] : []),
+    ...((mode === 'live' && !shop.webhookUrl(ctx.site)) || (mode === 'sandbox' && !shop.testOrigin(ctx.site, ctx.origin)) ? [`Connect the domain, to which PayPal leads the buyer back; until then the checkout opens only on your own computer: ${sayCall('site.domains.add', { domain: 'example.com' })}.`] : []),
+  ];
+}
+
+define({
+  name: 'products.list', title: 'List products', scope: 'read',
+  description: `Every product with its prices, how many places at the launch price are taken, and whether it is on sale. ${PRICES}`,
+  input: o({}),
+  run: (ctx) => ({ products: products(ctx.site).map((p) => productView(ctx, p)) }),
+});
+
+define({
+  name: 'products.get', title: 'Read a product', scope: 'read',
+  description: 'One product, the tag that shows it on a page, the published pages that do, and todo: what is missing before visitors can buy it.',
+  input: o({ id: idStr }),
+  example: { id: 'theme' },
+  run(ctx, input) {
+    const p = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
+    return { ...productView(ctx, p), slot: slot(p.id), pages: live ? productPages(live, urlTableOf(live), p.id) : [], todo: todoOf(ctx, p) };
+  },
+});
+
+define({
+  name: 'products.set', title: 'Create or change a product', scope: 'publish', write: true, atomic: true, openWorld: true,
+  description: `Makes a product, or changes the fields that you send. It counts AT ONCE, without a publish: the next buyer pays this price, so show it to the owner first. undo, rollback and history.restore do not touch products. ${PRICES} The price is the total that the buyer pays. A new one needs name and price; currency defaults to that of the site when PayPal takes it. launch: a lower price for the first buyers, and how many of them; null ends it. renewalPrice (default: the price) and updateMonths (default 12) are for later versions of what is sold. onSale:true is refused while PayPal is not connected. Show it with ${slot('<id>')}, topic sell of site.guide.`,
+  input: o({
+    id: idStr, name: localized.optional().describe('As buyers read it, also at PayPal. May be localized {"en":"Theme","de":"Vorlage"}.'),
+    currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional().describe(`One that PayPal takes: ${CURRENCIES.join(', ')}`),
+    price: amount.optional(), renewalPrice: amount.nullable().optional(), launch: o({ price: amount, places: z.number().int().min(1).max(1_000_000) }).nullable().optional(),
+    updateMonths: z.number().int().min(1).max(120).optional(), onSale: z.boolean().optional(),
+  }),
+  example: { id: 'theme', name: 'Studio theme', currency: 'USD', price: 4900, launch: { price: 2900, places: 50 } },
+  run(ctx, input) {
+    const { site, platform } = ctx, was = productOf(site, input.id), currency = checkCurrency(input.currency ?? was?.currency ?? usualCurrency(site), input.currency ?? was?.currency ?? currencyOf(site.settings()));
+    const name: Localized | undefined = input.name ?? was?.name, price = input.price ?? was?.price;
+    if (!name || (typeof name === 'string' ? !name.trim() : !Object.values(name).some((x) => x.trim()))) return fail('field_required', 'The product has no name.', 'Send name, like "Studio theme".', 'name');
+    if (price === undefined) return fail('field_required', 'The product has no price.', `Send price. ${PRICES}`, 'price');
+    if (was && was.currency !== currency) {
+      const missing = [...(input.price === undefined ? ['price'] : []), ...(input.launch === undefined && was.launch ? ['launch'] : []), ...(input.renewalPrice === undefined && was.renewalPrice !== null ? ['renewalPrice'] : [])];
+      if (missing.length) return fail('field_required', `The amounts are in ${was.currency}, and nobody has said what they are in ${currency}.`, `Send ${missing.join(', ')} too.`, missing[0]);
+    }
+    const launch = input.launch === undefined ? was?.launch ?? null : input.launch;
+    if (launch && launch.price >= price) return fail('invalid_price', `The launch price (${priceText(launch.price, currency, 'en')}) is not lower than the price (${priceText(price, currency, 'en')}).`, 'Send a lower launch.price, or launch:null.', 'launch.price');
+    if (input.onSale && !platform.shop.mode(site)) return fail('paypal_not_connected', 'It cannot be put on sale while PayPal is not connected.', CONNECT, 'onSale');
+    const p = putProduct(site, { id: input.id, name, currency, price, renewalPrice: input.renewalPrice === undefined ? was?.renewalPrice ?? null : input.renewalPrice, launch, updateMonths: input.updateMonths ?? was?.updateMonths ?? 12, onSale: input.onSale ?? was?.onSale ?? false });
+    return { ...productView(ctx, p), slot: slot(p.id), todo: todoOf(ctx, p) };
+  },
+});
+
+define({
+  name: 'products.delete', title: 'Delete a product', scope: 'publish', write: true, atomic: true,
+  description: 'Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. pages: the published ones that still have its slot, which is empty now.',
+  input: o({ id: idStr }),
+  example: { id: 'theme' },
+  run(ctx, input) {
+    const { id } = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
+    if (hasOrders(ctx.site, id)) fail('product_in_use', `The product "${id}" has orders, which name it.`, `Take it off sale instead: ${sayCall('products.set', { id, onSale: false })}.`, 'id');
+    ctx.site.db.run('DELETE FROM products WHERE id=?', id);
+    return { deleted: id, pages: live ? productPages(live, urlTableOf(live), id) : [] };
+  },
+});
+
+// ---------- the account at PayPal ----------
+
+function paypalView(ctx: RunCtx) {
+  const { site, platform: { shop } } = ctx, s = paypalSettings(site), mode = shop.mode(site), url = shop.webhookUrl(site), account = (m: LiveMode) => ({ clientId: s.clientId?.[m] ?? null, secretSet: hasAccount(site, m) });
+  const at = mode === 'sandbox' ? shop.testTicket(site) : undefined, origin = shop.testOrigin(site, ctx.origin);
+  return {
+    connected: mode !== undefined, mode: mode ?? s.mode ?? null, sandbox: account('sandbox'), live: account('live'),
+    webhook: url && s.mode ? { url, registered: s.webhook?.[s.mode] === url } : null,
+    test: at ? { until: at.until.toISOString(), addresses: products(site).filter((p) => p.onSale && origin).slice(0, 50).map((p) => ({ product: p.id, url: `${origin}/_kz/shop/checkout?${new URLSearchParams({ product: p.id, test: at.value })}` })) } : null,
+  };
+}
+
+define({
+  name: 'paypal.get', title: 'Read how PayPal is connected', scope: 'admin',
+  description: 'Whether PayPal is connected, in which mode (sandbox: test accounts and no real money; live; practice: Keelzen was started with KEELZEN_PAYPAL_URL), and for each of both whether client ID and secret are there. The secret is never returned. webhook: the address that PayPal calls when something happens to a payment, and whether it knows it; without one Keelzen asks PayPal by itself, only later. In sandbox mode visitors of the domain cannot buy, because a test account would get the product for nothing; test has an address for each product on sale that opens the checkout for 24 hours: only for whoever tries it. It has none while the website is on the internet without a domain of its own (site.domains.add).',
+  input: o({}),
+  run: (ctx) => paypalView(ctx),
+});
+
+/** Have PayPal call the site, when it has a domain. A sale does not depend on it, so a failure is only told. */
+async function tellAddress(ctx: SlowCtx, mode: LiveMode): Promise<{ problem?: string }> {
+  const { shop } = ctx.platform, url = shop.webhookUrl(ctx.site);
+  if (!url) return { problem: `PayPal can only call a website with a domain. After ${sayCall('site.domains.add', { domain: 'example.com' })} call paypal.check. Until then Keelzen asks PayPal by itself, some minutes later.` };
+  try {
+    await shop.client(ctx.site, mode).registerWebhook(url);
+    await ctx.save(() => noteWebhook(ctx.site, mode, url));
+    return {};
+  } catch (e) {
+    return { problem: `PayPal did not take the address that it should call: ${(e as Error).message} Sales work all the same, because Keelzen asks PayPal by itself. Try again with paypal.check.` };
+  }
+}
+
+define({
+  name: 'paypal.set', title: 'Connect PayPal', scope: 'admin', write: true, slow: true, openWorld: true,
+  description: 'Chooses the mode and connects the account for it: client ID and secret of an app in the developer dashboard of PayPal (Apps & Credentials), where sandbox and live have their own. They are kept for each mode, so a call with only mode goes back to one that was connected before. PayPal is asked at once whether they are right, and nothing is stored when they are not. The secret is stored apart from settings: never returned, published, exported or journaled. Tells PayPal the address to call when the site has a domain. secret:null takes the account of this mode away, and nobody can buy until there is another. Takes effect at once.',
+  input: o({ mode: z.enum(['sandbox', 'live']), clientId: z.string().regex(/^[\w-]{10,200}$/, 'The client ID as PayPal shows it, without spaces.').optional(), secret: z.string().regex(/^[\w-]{10,200}$/, 'The secret as PayPal shows it, without spaces.').nullable().optional() }),
+  example: { mode: 'sandbox', clientId: 'AbCdEf0123456789', secret: 'EfGhIj0123456789' },
+  async run(given, { mode, clientId, secret }) {
+    const ctx = given as SlowCtx, { site, platform: { shop } } = ctx, known = paypalSettings(site).clientId?.[mode];
+    if (secret === null) {
+      await ctx.save(() => savePayPal(site, mode, null));
+      return paypalView(ctx);
+    }
+    if (secret === undefined && ((clientId && clientId !== known) || !hasAccount(site, mode))) fail('secret_required', `PayPal is not connected for ${mode}: the secret is missing.`, 'Send clientId and secret of the same app.', 'secret');
+    if (secret !== undefined && !(clientId ?? known)) fail('field_required', 'The client ID is missing.', 'Send clientId and secret of the same app.', 'clientId');
+    const account = secret === undefined ? undefined : { clientId: (clientId ?? known)!, secret };
+    await shop.client(site, mode, account).signIn();
+    await ctx.save(() => savePayPal(site, mode, account));
+    const { problem } = await tellAddress(ctx, mode);
+    return { ...paypalView(ctx), ...(problem ? { problem } : {}) };
+  },
+});
+
+define({
+  name: 'paypal.check', title: 'Check the connection to PayPal', scope: 'admin', write: true, slow: true, openWorld: true,
+  description: 'Signs in at PayPal with the stored client ID and secret, and tells PayPal the address to call when it does not know it yet, as after the domain was connected.',
+  input: o({}),
+  async run(given) {
+    const ctx = given as SlowCtx, { site, platform: { shop } } = ctx, mode = shop.mode(site);
+    if (!mode) return fail('paypal_not_connected', 'PayPal is not connected.', CONNECT);
+    await shop.client(site, mode).signIn();
+    const { problem } = mode === 'practice' ? {} as { problem?: string } : await tellAddress(ctx, mode);
+    return { ...paypalView(ctx), ...(problem ? { problem } : {}) };
+  },
+});
+
+// ---------- orders ----------
+
+const orderId = z.string().regex(/^ord_[0-9a-f]{32}$/, 'The id of an order, like "ord_0123456789abcdef0123456789abcdef".');
+const MODES = ['practice', 'sandbox', 'live', 'manual'] as const;
+
+/** `test`: no real money is behind it. */
+function orderView(ctx: RunCtx, row: OrderRow) {
+  const { paypalOrder, paypalCapture, ...x } = orderFromRow(row);
+  return { ...x, test: isTest(x.mode), total: priceText(x.amount, x.currency, ctx.site.settings().defaultLocale), paypal: { order: paypalOrder, capture: paypalCapture } };
+}
+function mustOrder(ctx: RunCtx, id: string): OrderRow {
+  return orderOf(ctx.site, id) ?? fail('order_not_found', `No order "${id}".`, 'List them with orders.list.', 'id');
+}
+
+define({
+  name: 'orders.list', title: 'List orders', scope: 'content',
+  description: 'Newest first. status: open (the buyer is at PayPal, nothing is paid), pending (PayPal holds the payment back), paid, refused, launch_over (approved, but the last place at the launch price was gone: no money was taken), expired, refunded, or review: PayPal says something else than the order, so look at it there; it counts as not paid. test:true: practice or sandbox, no real money. Filters: status, mode, product, q (part of the email, or the number). Page with offset/limit (next = offset of the next page or null).',
+  input: o({ status: z.enum(ORDER_STATUSES).optional(), mode: z.enum(MODES).optional(), product: idStr.optional(), q: z.string().min(1).max(100).optional(), limit: z.number().int().min(1).max(500).default(50), offset: z.number().int().min(0).default(0) }),
+  example: { status: 'paid', limit: 20 },
+  run(ctx, input) {
+    const where: string[] = [], params: (string | number)[] = [], q = input.q?.trim().toLowerCase();
+    for (const field of ['status', 'mode', 'product'] as const) if (input[field]) { where.push(`${field}=?`); params.push(input[field]); }
+    if (q) { where.push('(instr(lower(email), ?) > 0 OR number=?)'); params.push(q, /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : -1); }
+    const only = where.length ? `WHERE ${where.join(' AND ')}` : '', total = ctx.site.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${only}`, ...params)!.n;
+    const rows = ctx.site.db.all<OrderRow>(`SELECT * FROM orders ${only} ORDER BY number DESC LIMIT ? OFFSET ?`, ...params, input.limit, input.offset);
+    return { orders: rows.map((r) => orderView(ctx, r)), total, offset: input.offset, limit: input.limit, next: input.offset + rows.length < total ? input.offset + rows.length : null };
+  },
+});
+
+define({
+  name: 'orders.get', title: 'Read an order', scope: 'content',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError.',
+  input: o({ id: orderId }),
+  example: { id: 'ord_0123456789abcdef0123456789abcdef' },
+  run: (ctx, input) => orderView(ctx, mustOrder(ctx, input.id)),
+});
+
+define({
+  name: 'orders.check', title: 'Ask PayPal about an order now', scope: 'content', write: true, slow: true, openWorld: true,
+  description: 'Reads from PayPal how the payment stands and stores it, like Keelzen does by itself while an order is open or pending. An order that the buyer has approved is paid with it. The answer is the order as it is then.',
+  input: o({ id: orderId }),
+  example: { id: 'ord_0123456789abcdef0123456789abcdef' },
+  async run(given, input) {
+    const ctx = given as SlowCtx;
+    mustOrder(ctx, input.id);
+    await ctx.platform.shop.settle(ctx.site.slug, input.id, ctx.save);
+    return orderView(ctx, mustOrder(ctx, input.id));
+  },
+});

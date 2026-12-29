@@ -11,11 +11,13 @@ import { firstFiles } from '../core/site-fonts.js';
 import { tokensCss } from '../core/tokens.js';
 import { isRightToLeft, onPage as t, pick, textFor } from '../i18n/index.js';
 import { currencyOf, type Entry, type Localized, type Page } from '../core/schema.js';
+import type { ShopView } from '../core/shop.js';
 import type { SiteData } from '../core/site.js';
 import { askedAs, buildUrlTable, isNotFoundPage, localePrefix, normPath, pagedPath, parsePaged, readablePath, writtenPath, type Route, type UrlTable } from '../core/urls.js';
 import { articleMeta, articleOf, blogPostingLd, categoriesAbove, feedOf, feedTitle, feedXml, summaryOf } from './blog.js';
 import { announcementHtml, dockHtml, footerHtml, headerHtml } from './chrome.js';
 import { addressLine, breadcrumbHtml, componentHtml, expandHtml, type Crumb, type RenderCtx, type Warning } from './expand.js';
+import { productLd } from './product.js';
 import { sharePicture, shareTags, type SharePicture } from './share.js';
 import { SITE_JS_PATH } from './assets.js';
 import { motionHtml } from './motion.js';
@@ -34,13 +36,15 @@ export interface RenderOpts {
   preview?: boolean;
   /** ?sent=<form>: no-JS form posts before the #kz-sent-<form> redirect (old links keep working). */
   sent?: string;
+  /** What the products cost now, which no snapshot knows. Without it the slots for products stay empty. */
+  shop?: ShopView;
   /** false: without the styles in its head, for whoever reads what the page says. They are most of its letters. */
   styles?: boolean;
 }
 
 export type RenderResult =
-  /** `pages`: how many pages the lists on it have (1 without paging). `typed`: RenderCtx.typed. `own`: its own address, where it is shown at another one (UrlTable.backAt). */
-  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; typed?: RenderCtx['typed']; route: Route | null; pages: number; own?: string }
+  /** `pages`: how many pages the lists on it have (1 without paging). `typed`: RenderCtx.typed. `own`: its own address, where it is shown at another one (UrlTable.backAt). `sells`: it shows a product, so it changes with RenderOpts.shop. */
+  | { type: 'page'; status: 200 | 404 | 410; html: string; warnings: Warning[]; typed?: RenderCtx['typed']; route: Route | null; pages: number; own?: string; sells: boolean }
   /** A feed. */
   | { type: 'file'; status: 200; body: string; contentType: string }
   /** What stood behind the "?" of the request goes along, which whoever answers it adds. */
@@ -225,7 +229,7 @@ export function documentHtml(ctx: RenderCtx, o: { title: string; description: st
 const titleFrom = (template: string, title: string, site: string) => template.replace(/%site|%s/g, (m) => (m === '%site' ? site : title));
 
 function newCtx(d: SiteData, table: UrlTable, route: Route | null, locale: string, opts: RenderOpts, pagePath: string, page = 1): RenderCtx {
-  return { data: d, table, route, locale, page, canTransform: opts.canTransform, unsized: opts.unsized, crumbs: route ? crumbsFor(d, table, route) : [], imgSeen: 0, formSeen: 0, tabSeen: 0, faqs: [], warnings: [], pagePath, now: opts.now, sent: opts.sent };
+  return { data: d, table, route, locale, page, canTransform: opts.canTransform, unsized: opts.unsized, crumbs: route ? crumbsFor(d, table, route) : [], imgSeen: 0, formSeen: 0, tabSeen: 0, faqs: [], warnings: [], pagePath, now: opts.now, sent: opts.sent, shop: opts.shop };
 }
 
 /** What the search knows of a page or an entry (search-index.ts): all between header and footer but for the breadcrumb, and of a list its first page. */
@@ -287,6 +291,7 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
   if (ctx.crumbs.length >= 2) jsonld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: ctx.crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: opts.origin + table.href(c.path) })) });
   if (ctx.faqs.length) jsonld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: ctx.faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
   for (const v of ctx.videos ?? []) jsonld.push(videoLd(v, opts.origin));
+  for (const p of ctx.products?.values() ?? []) jsonld.push(productLd(ctx, p, url));
   if (article) {
     // Search engines read an SVG too, so an article keeps its own cover here.
     const image = absUrl(opts.origin, mediaSrc(d, seo.image ?? article.parts.cover ?? '')) ?? picture?.url;
@@ -301,7 +306,7 @@ export function renderRoute(d: SiteData, table: UrlTable, route: Route, opts: Re
     article: article && articleMeta(d, table, article.parts, opts.origin),
     feed: feed && { href: opts.origin + table.href(feed.path), title: feedTitle(d, feed) },
   });
-  return { type: 'page', status: 200, html, warnings: ctx.warnings, typed: ctx.typed, route, pages };
+  return { type: 'page', status: 200, html, warnings: ctx.warnings, typed: ctx.typed, route, pages, sells: !!ctx.products };
 }
 
 /** The page of the site that stands at wrong addresses in a language (settings.notFoundPage), if there is one. */
@@ -316,7 +321,7 @@ export function renderNotFound(d: SiteData, table: UrlTable, path: string, opts:
   const seg = normPath(path).split('/')[1] ?? '';
   const locale = s.locales.includes(seg) ? seg : s.defaultLocale;
   const ctx = newCtx(d, table, null, locale, opts, path);
-  const show = (title: string, main: string): RenderResult & { type: 'page' } => ({ type: 'page', status, html: documentHtml(ctx, { title, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin, styles: opts.styles }), warnings: ctx.warnings, typed: ctx.typed, route: null, pages: 1 });
+  const show = (title: string, main: string): RenderResult & { type: 'page' } => ({ type: 'page', status, html: documentHtml(ctx, { title, description: '', canonical: opts.origin + path, noindex: true, main, jsonld: [], origin: opts.origin, styles: opts.styles }), warnings: ctx.warnings, typed: ctx.typed, route: null, pages: 1, sells: !!ctx.products });
   const gone = status === 410, [own, standard] = gone ? [s.gone, 'gone'] : [s.notFound, 'not_found'], said = (text: Localized | undefined, or: string) => textFor(text, locale).trim() || t(locale, or);
   const title = said(own?.title, `${standard}.title`), text = said(own?.text, `${standard}.body`), page = notFoundPage(d, locale, opts.preview);
   if (page) return show(gone ? `${title} | ${s.name}` : page.seo.title ?? titleFrom(s.seo.titleTemplate, page.title, s.name), (gone ? `<div class="kz-announce"><strong>${escHtml(title)}</strong> ${escHtml(text)}</div>` : '') + sectionsHtml(ctx, page.sections));

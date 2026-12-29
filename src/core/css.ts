@@ -137,6 +137,7 @@ a.kz-card:hover{box-shadow:var(--kz-sh-m);transform:translateY(-2px)}
 .kz-faq details[open] summary::after{content:"–"}
 .kz-faq details>:not(summary){padding-bottom:1.1rem;color:var(--kz-fg-muted)}
 .kz-price{font:800 clamp(1.75rem,1.6rem + .7vw,2.125rem)/1.1 var(--kz-ff-heading);color:var(--kz-fg)}
+.kz-price s{font-size:.6em;font-weight:500;color:var(--kz-fg-muted)}
 .kz-price,.kz-amount,.kz-stat b,.kz-hours td,.nums{font-variant-numeric:lining-nums tabular-nums}
 .kz-price-list{list-style:none;padding:0;display:grid;gap:.85rem}
 .kz-price-row{display:flex;align-items:baseline;gap:.6rem}

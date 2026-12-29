@@ -57,12 +57,13 @@ Environment:
   KEELZEN_TRUST_PROXY     comma-separated proxy IPs allowed to set X-Forwarded-For ("*" = any)
   KEELZEN_ANALYTICS       none (default) | cloudflare — public pages allow the counter that Cloudflare Web Analytics adds
   KEELZEN_ALLOW_PRIVATE_FETCH  1: the import of a blog, media imports and webhooks may reach private addresses (default: refused)
+  KEELZEN_PAYPAL_URL      address that "npm run paypal:practice" prints: try selling on this computer without a PayPal account
   CLOUDFLARE_API_TOKEN    deploy cloudflare / leads pull (never stored by Keelzen)
   CLOUDFLARE_ACCOUNT_ID   Cloudflare account for deploy cloudflare / leads pull
 `;
 
 async function platformOnly() {
-  return createNodePlatform({ dataDir: dataDir(), images: imagesMode(), quiet: true, allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1' });
+  return createNodePlatform({ dataDir: dataDir(), images: imagesMode(), quiet: true, allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1', paypalUrl: env.KEELZEN_PAYPAL_URL });
 }
 
 const NO_SIZES = `Image sizes are off, because ${imagesMode() === 'none' ? 'KEELZEN_IMAGES is "none"' : 'the package sharp is not installed or does not run on this machine'}. Every picture is shown in the size it was uploaded in.`;
@@ -98,6 +99,7 @@ async function main(argv: string[]): Promise<number> {
       const { close, platform } = await startServer({
         port, host: v.host ?? env.HOST, dataDir: dataDir(), images: imagesMode(), defaultSite: env.KEELZEN_DEFAULT_SITE, setupKey: env.KEELZEN_SETUP_KEY,
         analytics: analyticsOf(env.KEELZEN_ANALYTICS, 'none'), trustProxy: env.KEELZEN_TRUST_PROXY?.split(',').map((s) => s.trim()).filter(Boolean), allowPrivateFetch: env.KEELZEN_ALLOW_PRIVATE_FETCH === '1',
+        paypalUrl: env.KEELZEN_PAYPAL_URL,
       }).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'EADDRINUSE') throw e;
         process.stderr.write(`Port ${port} is already in use. Choose another one, for example: npm start -- --port ${port + 1} (or set the environment variable PORT).\n`);
@@ -105,6 +107,7 @@ async function main(argv: string[]): Promise<number> {
       });
       console.log(JSON.stringify({ level: 'info', message: `Keelzen ${VERSION} listening`, port, data: dataDir() }));
       if (!platform.ports.images.canTransform) console.log(NO_SIZES);
+      if (platform.ports.practice) console.log(`Payments go to the practice PayPal at ${platform.ports.practice.origin}. No real money moves.`);
       const base = reachedAt(v.host ?? env.HOST, port);
       console.log(platform.setupOpen
         ? `\nKeelzen is ready. Create your site here (the address holds the setup key, so keep it to yourself):\n  ${base}/_kz/setup?key=${encodeURIComponent(platform.opts.setupKey!)}\n`

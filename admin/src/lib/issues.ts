@@ -15,7 +15,7 @@ type Say = string | ((d: IssueData, t: T, where: string, language: (locale: stri
 
 /** What a visitor would miss because of how the page is built; whoever built it reads the details. */
 const BUILT = ['component_missing', 'icon_unknown', 'type_unknown', 'slot_unknown', 'field_unknown', 'unknown_tag', 'unknown_class', 'element_undefined', 'field_outside_entry', 'list_where_invalid', 'list_per_page_invalid', 'bound_href_unsafe',
-  'slot_field_unknown', 'search_no_results', 'tabs_empty', 'tabs_too_many', 'tabs_page_only', 'tabs_section_id', 'form_option_dropped', 'motion_unknown', 'motion_twice', 'motion_pin', 'video_no_poster', 'video_no_name'];
+  'slot_field_unknown', 'search_no_results', 'tabs_empty', 'tabs_too_many', 'tabs_page_only', 'tabs_section_id', 'form_option_dropped', 'motion_unknown', 'motion_twice', 'motion_pin', 'video_no_poster', 'video_no_name', 'product_missing'];
 /** Code in a text that no website may have. */
 const CODE = ['script_tag', 'style_tag', 'inline_handler', 'inline_style', 'unsafe_url', 'iframe_srcdoc', 'unsafe_tag', 'meta_refresh', 'unsafe_output', 'invalid_section_root', 'no_root'];
 const all = (codes: string[], key: string) => Object.fromEntries(codes.map((c) => [c, key]));

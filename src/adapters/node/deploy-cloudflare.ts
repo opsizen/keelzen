@@ -175,7 +175,7 @@ export async function prepare(ctx: RunCtx, cfg: CfConfig, o: { outDir?: string; 
     h.update(p + '\0' + crypto.createHash('sha256').update(body).digest('hex') + '\n');
   }
   h.update('worker\0' + crypto.createHash('sha256').update(bundle).digest('hex'));
-  return { dir, configPath, config, cfg, bundleBytes, workerBytes: Buffer.byteLength(bundle), files: all.length, bytes, snapshot: res.snapshot, origin: res.origin, exportHash: h.digest('hex'), recipients, prerequisites: [...prerequisites(ctx.site.slug, cfg, recipients), ...(cfg.email.provider === 'none' || cfg.email.to.length ? [] : res.warnings)], redirectsLeft: res.redirectsLeft, picturesLeft: res.picturesLeft };
+  return { dir, configPath, config, cfg, bundleBytes, workerBytes: Buffer.byteLength(bundle), files: all.length, bytes, snapshot: res.snapshot, origin: res.origin, exportHash: h.digest('hex'), recipients, prerequisites: [...prerequisites(ctx.site.slug, cfg, recipients), ...(cfg.email.provider === 'none' || cfg.email.to.length ? res.shop : res.warnings)], redirectsLeft: res.redirectsLeft, picturesLeft: res.picturesLeft };
 }
 
 // ---------------------------------------------------------------- deployer

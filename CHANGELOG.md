@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).
+
 ## 1.0.7 «A fuller search, and a move without loose ends» — 2026-12-26
 
 - A search on your website finds every page that has the word, also one that stands in many of your texts, like “compost” in a blog about gardens, and the number of results is right. On a website with several hundred long articles it says when there may be more pages than it shows: [docs/blog.md](docs/blog.md#how-it-works). A whole question, like “how often should I water my tomatoes”, leads more often to the article about its subject, also in a small blog.

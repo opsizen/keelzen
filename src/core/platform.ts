@@ -9,6 +9,7 @@ import { Notifier } from './notifier.js';
 import { OAuth } from './oauth.js';
 import { People } from './people.js';
 import { MAX_API_BODY } from './media.js';
+import { Shop } from './shop.js';
 import { Sizes } from './variants.js';
 
 /** The version of package.json (scripts/gen-assets.mjs). */
@@ -35,10 +36,12 @@ export class Platform {
   readonly ports: Ports;
   readonly instance: Instance;
   readonly opts: PlatformOptions;
-  /** Rendered HTML cache across sites, tagged `site:<slug>` so a publish purges one site. */
-  readonly pageCache = new LruCache<{ body: string; status: number; type: string; headers?: Record<string, string> }>(2000, 64 * 1024 * 1024);
+  /** Rendered HTML cache across sites, tagged `site:<slug>` so a publish purges one site. `sells`: only a note that the page shows a product, so what it costs now is part of its key. */
+  readonly pageCache = new LruCache<{ body: string; status: number; type: string; headers?: Record<string, string>; sells?: boolean }>(2000, 64 * 1024 * 1024);
   /** Lead notification queue (Runner port + retries). */
   readonly notifier: Notifier;
+  /** Products, orders and what PayPal says of them. */
+  readonly shop: Shop;
   /** The smaller sizes of pictures. */
   readonly sizes: Sizes;
   /** Apps that people connect to /mcp by signing in. */
@@ -53,6 +56,7 @@ export class Platform {
     this.opts = opts;
     this.instance = new Instance(ports.instanceDb, this.now, ports.instanceTablePrefix);
     this.notifier = new Notifier(this);
+    this.shop = new Shop(this);
     this.sizes = new Sizes(this);
     this.oauth = new OAuth(this);
     this.people = new People(this);
@@ -87,6 +91,7 @@ export class Platform {
     const site = new Site(slug, this.ports.registry.open(slug), this.now);
     this.open.set(slug, { site, lastUsed: Date.now() });
     this.notifier.scan(site);
+    this.shop.scan(site);
     const max = this.opts.maxOpen ?? 200;
     if (this.open.size > max) {
       const oldest = [...this.open.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];

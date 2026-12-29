@@ -22,6 +22,8 @@ is never touched. You host it yourself, on a Node.js host, on Cloudflare Workers
 - **A blog** with categories, authors, paged lists, a search, an RSS feed and structured data, set up with one command: [docs/blog.md](docs/blog.md).
 - **A blog on WordPress moves in** with its articles, pictures and addresses, and a check says whether every old address leads somewhere:
   [docs/move-from-wordpress.md](docs/move-from-wordpress.md).
+- **Sell with PayPal**: a price and a button on a page, a launch price for the first buyers, and an order that is paid only when PayPal
+  confirms it to the server; try it on your computer without an account: [docs/sell.md](docs/sell.md).
 - **Video and motion** without a script of your own: silent loops, parts that come in, scenes that follow the scroll; calm by default,
   and never in the way of people who want less motion: [docs/motion.md](docs/motion.md).
 - **A character of its own** for each site: its typeface, and small scripts that only an admin can set, as data and not as a changed
@@ -98,6 +100,7 @@ Keelzen has no settings file. It reads environment variables, and works without 
 | `KEELZEN_IMAGES` | `sharp` | `none` switches off the smaller AVIF/WebP sizes of pictures. They are also off when the optional package `sharp` is not installed; the server says so at start. |
 | `KEELZEN_ANALYTICS` | `none` | `cloudflare` lets public pages load the counter that [Cloudflare Web Analytics](docs/workers.md#web-analytics) adds when your domain runs through Cloudflare. On Workers this is the default. |
 | `KEELZEN_ALLOW_PRIVATE_FETCH` | off | `1` lets the import of a blog, media imports and webhooks reach private network addresses, like those of an old website on your own computer. Leave it off on a public host. |
+| `KEELZEN_PAYPAL_URL` | the real PayPal | Address of the [practice PayPal](docs/sell.md#try-it-without-an-account) on this computer, to try selling without an account. Any other address stops the start. |
 | `CLOUDFLARE_API_TOKEN` | none | Only for [a static copy on Cloudflare](docs/deploy-cloudflare.md). Never stored. |
 | `CLOUDFLARE_ACCOUNT_ID` | none | Only for a static copy on Cloudflare. |
 
@@ -470,7 +473,8 @@ secrets) so a small Worker can accept `POST /_kz/lead` with the same parsing and
 [static copy on Cloudflare](docs/deploy-cloudflare.md) ships that Worker. A static host cannot follow every redirect: the command names those,
 and why, as `redirectsLeft` ([more](docs/deploy-cloudflare.md#redirects)). On Windows and macOS addresses like `/Blog/old` and `/blog/new`
 cannot both be in the copy: the command stops, names them, and leaves the former copy as it is. A picture whose file is damaged has no
-smaller sizes: the pages show its original, and the command names it as `picturesLeft`.
+smaller sizes: the pages show its original, and the command names it as `picturesLeft`. A static host cannot [sell](docs/sell.md): a product
+shows its normal price without the button, and `warnings` names it.
 
 ## Development
 

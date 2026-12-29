@@ -122,6 +122,13 @@ there again after the next upgrade. Only an app that tried to work in the meanti
 know only keys, so nobody signs in with email and password there. `--rollback` refuses as long as there is no such key. Passwords and the
 devices where people are signed in work again after the upgrade.
 
+A release before 1.0.8 cannot sell. Your products, orders and the connection to PayPal stay stored, but
+
+- the place of a product on a page stays empty, and the addresses of the checkout answer 404;
+- nobody asks PayPal about an order that is still open. When a buyer approved the payment just before you went back, no money is taken as long as the
+  older release runs. After the next upgrade Keelzen asks about it. PayPal closes such an order after some hours, or three days at the most, and the buyer then has to buy again. To be
+  sure, take your products off sale with `products.set {"id":"…","onSale":false}` and wait until `orders.list {"status":"open"}` is empty.
+
 In between, 1.0.6 and the releases before it
 
 - say at an address that is gone for good what they say at every wrong one, without your own words for it;

@@ -13,10 +13,12 @@ import { postalAddress } from '../core/address.js';
 import { PHONE } from '../core/video.js';
 import { formHtml } from './form.js';
 import { carryMotion } from './motion.js';
+import { productHtml } from './product.js';
 import { searchHtml } from './search.js';
 import { videoHtml, type VideoRecord } from './video.js';
 import { opensLarge, pictureLink, sizeToOpen } from './zoom.js';
 import type { ComponentRec, SiteData } from '../core/site.js';
+import type { Offer, ShopView } from '../core/shop.js';
 import type { IssueData } from './validate.js';
 import { pagedPath, type Route, type Shared, type UrlTable } from '../core/urls.js';
 import { entryDay } from '../core/dates.js';
@@ -93,6 +95,10 @@ export interface RenderCtx {
   /** The words of a page for the search: without how long it takes to read, and without the entries that have a page of their own and are found there. */
   forSearch?: boolean;
   now: Date;
+  /** What the products cost now, for <kz-slot name="product">. */
+  shop?: ShopView;
+  /** Set while rendering, when the page has such a slot: the products that can be bought on it, for the structured data. */
+  products?: Map<string, Offer>;
   /** Form submission state from the query string (?sent=<form>, links from before the #kz-sent-<form> redirect). */
   sent?: string;
   /** Form names already rendered on this page (the first one gets the #kz-form-<name> anchor). */
@@ -624,6 +630,7 @@ export const SLOT_DOCS: { name: string; desc: string; attrs: Record<string, stri
   { name: 'next', topic: 'blog', desc: 'the same for the next newer one.', attrs: {} },
   { name: 'list', topic: 'blog', desc: 'with `of="article" related`: the articles that share most categories and tags with this one, then the nearest in date (without a date the newest); previous and next above it only where few others fit.', attrs: { limit: 'default 3', heading: 'a heading: your text, or without one "Related articles" in the language of the page', as: '"chips": only their titles, also without `related`' } },
   { name: 'search', topic: 'search', desc: 'a field in which visitors search this website, with the results under it.', attrs: { results: 'address of a page with this slot: only the field, which leads there in the language of the reader', label: 'text of the field, like "Find a guide"' } },
+  { name: 'product', topic: 'sell', desc: 'a product of products.list: its price of now, while there are places the launch price with the normal one beside it and how many are left, and the button that leads to the checkout.', attrs: { of: 'product id (required)', show: '"price" or "button": only that part' } },
   { name: 'breadcrumb', desc: 'Breadcrumb of the current page.', attrs: {} },
   { name: 'contact', desc: 'Address, phone, email list from site.business.', attrs: {} },
   { name: 'hours', desc: 'Table of business.hours, day names and clock in the page language.', attrs: { group: 'one row for equal days: "Mon – Fri"' } },
@@ -641,6 +648,7 @@ function slotHtml(ctx: RenderCtx, el: Node, depth: number): string {
     case 'toc': return tocSlot(ctx, el);
     case 'previous': case 'next': return besideHtml(ctx, el, name, depth);
     case 'search': return searchHtml(ctx, el);
+    case 'product': return productHtml(ctx, el);
     case 'breadcrumb': return breadcrumbHtml(ctx);
     case 'contact': return contactHtml(ctx);
     case 'hours': return hoursHtml(ctx, getAttr(el, 'group') !== undefined);

@@ -53,10 +53,10 @@ export interface Env {
   close: () => void;
 }
 
-/** A fresh instance in a temp dir with one site "demo" (en default). `privateFetch`: it may ask the servers of this computer. */
-export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]; now?: () => Date; site?: boolean; privateFetch?: boolean; resolve?: (h: string) => Promise<{ address: string; family: number }[]> } = {}): Promise<Env> {
+/** A fresh instance in a temp dir with one site "demo" (en default). `privateFetch`: it may ask the servers of this computer. `paypal`: the address of a practice PayPal. */
+export async function makeEnv(o: { images?: 'sharp' | 'none'; locales?: string[]; now?: () => Date; site?: boolean; privateFetch?: boolean; paypal?: string; resolve?: (h: string) => Promise<{ address: string; family: number }[]> } = {}): Promise<Env> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keelzen-test-'));
-  const { platform, runner } = await createNodePlatform({ dataDir: dir, images: o.images ?? 'none', quiet: true, now: o.now, resolve: o.resolve, allowPrivateFetch: o.privateFetch });
+  const { platform, runner } = await createNodePlatform({ dataDir: dir, images: o.images ?? 'none', quiet: true, now: o.now, resolve: o.resolve, allowPrivateFetch: o.privateFetch, paypalUrl: o.paypal });
   if (o.site !== false) createSite(platform, 'test', { slug: 'demo', name: 'Demo Salon', locales: o.locales ?? ['en'], domains: ['demo.test'] });
   const app = createApp(platform, { clientIp: (c) => c.req.header('x-test-ip') ?? '203.0.113.9' });
   const run = (cmd: string, input: unknown = {}, actor: Actor = ADMIN) => execute({ platform, actor, siteSlug: 'demo', origin: 'https://demo.test' }, cmd, input);

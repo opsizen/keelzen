@@ -21,11 +21,12 @@ import type { Size } from '../core/variants.js';
 import { rangeOf } from './range.js';
 import { hashPassword, passwordProblem } from '../core/password.js';
 import { sha256Bytes, sha256Hex } from '../core/sha256.js';
-import { base64Encode, escAttr, escHtml, htmlPattern, tryDecode } from '../core/util.js';
+import { base64Encode, escAttr, escHtml, htmlPattern, stableJson, tryDecode } from '../core/util.js';
 import { handleMcp, inputJsonSchema } from '../mcp/server.js';
 import { mountOAuth, type Helpers } from './oauth.js';
 import { mountPeople, passwordError } from './people.js';
 import { mountSearch } from './search.js';
+import { mountShop } from './shop.js';
 import { PREVIEW_SANDBOX, mountSiteFiles } from './site-files.js';
 import { TOPICS, skillMd, topicMd } from '../mcp/skill.js';
 import { EXAMPLES } from '../core/starter.js';
@@ -36,6 +37,7 @@ import { LEGACY_SITE_JS_PATH, PLATFORM_JS } from '../render/assets.js';
 import { canonicalOrigin, primaryRedirect } from '../core/origin.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
 import type { MediaItem } from '../core/schema.js';
+import type { ShopView } from '../core/shop.js';
 import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
 import { acceptedLanguages, pageLocale, platformPage, unpublishedPage } from './platform-page.js';
@@ -329,7 +331,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const headers = { 'content-security-policy': previewCsp(requestOrigin(c)), ...SECURITY_HEADERS, ...PREVIEW_HEADERS };
     const shown = previewData(site, previewAs(c));
     if (!shown) return c.html(unpublishedPage(site.settings().defaultLocale), 503, headers);
-    const res = renderPath(shown, path, { origin: domainOrigin(slug, c, shown.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true });
+    const res = renderPath(shown, path, { origin: domainOrigin(slug, c, shown.settings), canTransform: platform.ports.images.canTransform, now: platform.now(), preview: true, shop: platform.shop.view(site, undefined, true) });
     if (res.type === 'redirect') return previewRedirect(c, previewUrl(c, slug, res.location), res.status);
     if (res.type === 'file') return c.body(res.body, res.status, { ...headers, 'content-type': res.contentType });
     // ?frame=2: the second frame of the page by itself. No script can run beside it, so that page needs no sandbox, and the other website works as on the published page.
@@ -438,6 +440,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
   };
   mountSiteFiles(app, platform, { from: mediaSite, seesDraft, headers: SECURITY_HEADERS, immutable: IMMUTABLE });
   mountSearch(app, platform, { siteOf, previewAs, headers: SECURITY_HEADERS, immutable: IMMUTABLE });
+  mountShop(app, platform, helpers);
   // An address without a file can be that of an old one, with a redirect: files go first, like pages do. The answer is kept by no cache
   // either (noMedia). Not for ?site=: the target is an address of the site of the host.
   app.get('/media/*', async (c, next) => {
@@ -548,16 +551,23 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const origin = domainOrigin(slug, c, live.settings);
     // The footer names the current year.
     const key = `${slug}:${live.snapshotId}:${live.scriptsFrom ?? ''}:${platform.now().getUTCFullYear()}:${origin}:${asked}`;
-    const cached = sent ? undefined : platform.pageCache.get(key);
+    // The price of a product, its places and whether this visitor may buy it change without a publish. So a page that shows one is kept under its key together with them, and under the
+    // key alone is only the note that it does. They are read at each request, because a place comes free again when its time is over, without anybody writing something.
+    let shop: ShopView | undefined;
+    const withShop = () => `${key}:${sha256Hex(stableJson(shop ??= platform.shop.view(platform.site(slug), c.req.header('host'))))}`;
+    const kept = sent ? undefined : platform.pageCache.get(key), cached = kept?.sells ? platform.pageCache.get(withShop()) : kept;
     let out = cached;
     if (!out) {
-      const res = renderPath(live, asked, { origin, canTransform: platform.ports.images.canTransform, now: platform.now(), sent });
+      shop ??= platform.shop.view(platform.site(slug), c.req.header('host'));
+      const res = renderPath(live, asked, { origin, canTransform: platform.ports.images.canTransform, now: platform.now(), sent, shop });
       if (res.type === 'redirect') out = { status: res.status, body: '', type: 'redirect', headers: { location: res.location } };
       else {
         const [body, type] = res.type === 'file' ? [res.body, res.contentType] : [res.html, 'text/html; charset=utf-8'];
         out = { status: res.status, body, type, headers: { etag: `"${live.snapshotId}-${sha256Hex(body).slice(0, 16)}"` } };
       }
-      if (!sent) platform.pageCache.set(key, out, ['site:' + slug], out.body.length + 200);
+      const sells = res.type === 'page' && res.sells;
+      if (sells && !sent) platform.pageCache.set(key, { status: 0, body: '', type: 'note', sells }, ['site:' + slug], 200);
+      if (!sent) platform.pageCache.set(sells ? withShop() : key, out, ['site:' + slug], out.body.length + 200);
     }
     // Another name of the site sends people to its main one, in the same step to where the address leads there; the addresses of the server answer under each.
     const main = (serverUse(c.req.path) ? undefined : primaryRedirect(platform, slug, live.settings, c.req.header('host'))) ?? '';

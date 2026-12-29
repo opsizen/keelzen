@@ -5,7 +5,7 @@ import type { SiteDb } from './ports.js';
 import { sha256Hex } from './sha256.js';
 import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 9;
+export const SITE_SCHEMA_VERSION = 10;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -310,6 +310,56 @@ ALTER TABLE item_types ADD COLUMN ord INTEGER;
 `;
 
 /**
+ * v10 (additive): what the website sells (shop.ts). Products are no part of the draft: the server charges their price, so it counts at once, and no undo,
+ * rollback or restore touches them. Amounts are whole numbers of the smallest unit of the currency. `renewal_price` NULL: the price.
+ * `held_until`: how long an order keeps its launch place without being paid. `capture_at`: since when PayPal is asked to take the money; from then on the
+ * place is kept until the outcome is known. `next_check_at`: when PayPal is asked again, NULL: not by itself. No order is ever deleted, so `number` counts up.
+ */
+const SITE_V10 = `
+CREATE TABLE IF NOT EXISTS products(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  price INTEGER NOT NULL,
+  renewal_price INTEGER,
+  launch_price INTEGER,
+  launch_places INTEGER,
+  update_months INTEGER NOT NULL DEFAULT 12,
+  on_sale INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS orders(
+  id TEXT PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  product TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'new',
+  renews TEXT,
+  email TEXT NOT NULL,
+  locale TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  launch INTEGER NOT NULL DEFAULT 0,
+  held_until TEXT,
+  mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  paypal_order TEXT UNIQUE,
+  paypal_capture TEXT,
+  origin TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  capture_at TEXT,
+  paid_at TEXT,
+  checks INTEGER NOT NULL DEFAULT 0,
+  next_check_at TEXT,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS orders_next ON orders(next_check_at) WHERE next_check_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS orders_product ON orders(product, mode, launch);
+CREATE INDEX IF NOT EXISTS orders_capture ON orders(paypal_capture) WHERE paypal_capture IS NOT NULL;
+`;
+
+/**
  * People who sign in with email and password, and where they are signed in (people.ts). Passwords are stored as slow hashes (password.ts),
  * invitations and sessions as sha256 hashes. An invitation is part of its person: a new one takes the place of the one before.
  */
@@ -355,7 +405,7 @@ interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
 /** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
 const FIRST = { release: '1.0.0', site: 6, instance: 1 };
 
-const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }];
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }];
 const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }, { up: instancePeople(p) }, { up: instancePeopleOfSite(p) }];
 
 /** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */

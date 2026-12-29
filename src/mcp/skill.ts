@@ -246,7 +246,7 @@ For anything else (an older change, a live site that must be right at once, the 
   \`data-tab="Label"\`; "All" is open first.
 - \`<kz-money value="35"></kz-money>\` — a price in the site currency and page locale.
 ${slotLines()}
-- A search of this website for visitors, topic \`search\`. On the page of an article: its contents, the articles beside it and related ones, topic \`blog\`.
+- Selling, topic \`sell\`. A search for visitors, topic \`search\`. On the page of an article: its contents, the articles beside it and related ones, topic \`blog\`.
 
 ## 6. Classes (\`classes_list\` for all)
 

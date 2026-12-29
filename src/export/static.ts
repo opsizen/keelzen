@@ -21,6 +21,7 @@ import { PLATFORM_JS } from '../render/assets.js';
 import { searchPath } from '../render/search.js';
 import { searchIndex } from '../render/search-index.js';
 import { canonicalOrigin } from '../core/origin.js';
+import { viewForCopy } from '../core/shop.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
 import { exportForm, formRecipientRemarks } from '../core/form-data.js';
 import type { ResolvedForm } from '../core/forms.js';
@@ -45,7 +46,11 @@ export function formsManifest(site: Site, d: SiteData): FormsManifest {
 export type Writer = (path: string, body: string | Uint8Array) => Promise<void>;
 /** The pictures of which no smaller size can be made, mostly because the file is damaged: the pages show the original. */
 export type PicturesLeft = { path: string; why: string }[];
-export interface ExportResult { files: { path: string; bytes: number }[]; routes: number; snapshot: number; origin: string; warnings: string[]; redirectsLeft: RedirectsLeft; picturesLeft: PicturesLeft }
+/** `shop`: those of the warnings that are about products, which have nothing to do with the emails of a copy. */
+export interface ExportResult { files: { path: string; bytes: number }[]; routes: number; snapshot: number; origin: string; warnings: string[]; shop: string[]; redirectsLeft: RedirectsLeft; picturesLeft: PicturesLeft }
+
+/** `pages`: the addresses of those that show a product. */
+const noShop = (pages: string[]): string => `Nobody can buy in a static copy, because it has no server that could ask PayPal: ${pages.slice(0, 5).join(', ')}${pages.length > 5 ? ' …' : ''} show${pages.length === 1 ? 's' : ''} the normal price without the button. Sell from a running Keelzen, under a domain of its own if the copy is to stay.`;
 
 export interface ExportOptions {
   origin?: string;
@@ -86,7 +91,7 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
       picturesLeft.push({ path: m.path, why: `No smaller size of it could be made, so the pages show the original. ${String((e as Error)?.message ?? e).trim()}` });
     }
   }
-  const how = { origin, canTransform, unsized, now };
+  const how = { origin, canTransform, unsized, now, shop: viewForCopy(site) }, sells = new Set<string>();
 
   /** A page, and the index for a search on it. */
   const setPage = async (file: string, html: string, locale: string) => {
@@ -96,6 +101,7 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
   };
   for (const route of table.routes()) {
     const res = renderRoute(d, table, route, how);
+    if (res.sells) sells.add(table.href(route.path));
     await setPage(fileForPath(table.href(route.path)), res.html, route.locale);
     for (let n = 2; n <= res.pages; n++) files.set(fileForPath(table.href(pagedPath(route.path, n))), renderRoute(d, table, route, how, n).html);
   }
@@ -164,11 +170,12 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
   const redirects = redirectsFile([...table.redirects.values()], table, files);
   files.set('_redirects', redirects.text);
 
+  const shop = sells.size ? [noShop([...sells])] : [];
   const out: ExportResult['files'] = [], all = [...files.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
   opts.before?.(all.map(([path]) => path));
   for (const [path, body] of all) {
     await write(path, body);
     out.push({ path, bytes: typeof body === 'string' ? new TextEncoder().encode(body).length : body.length });
   }
-  return { files: out, routes: table.byPath.size, snapshot: d.snapshotId!, origin, warnings: formRecipientRemarks(site, [...d.forms.keys()]).map((x) => x.text), redirectsLeft: redirects.left, picturesLeft };
+  return { files: out, routes: table.byPath.size, snapshot: d.snapshotId!, origin, warnings: [...formRecipientRemarks(site, [...d.forms.keys()]).map((x) => x.text), ...shop], shop, redirectsLeft: redirects.left, picturesLeft };
 }

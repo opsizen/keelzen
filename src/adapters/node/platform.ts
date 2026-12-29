@@ -4,6 +4,7 @@
 //   <data>/sites/<slug>/media/…      originals;  <data>/sites/<slug>/variants/… image variants
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PracticeFetcher, practiceOrigin } from '../../core/paypal.js';
 import { Platform, type PlatformOptions } from '../../core/platform.js';
 import type { Ports } from '../../core/ports.js';
 import { shown } from '../../core/util.js';
@@ -26,12 +27,15 @@ export interface NodePlatformOptions extends PlatformOptions {
   dataDir: string;
   images?: 'sharp' | 'none';
   allowPrivateFetch?: boolean;
+  /** KEELZEN_PAYPAL_URL: the practice PayPal on this computer, in place of the real one. Anything but a loopback address stops the start. */
+  paypalUrl?: string;
   resolve?: (host: string) => Promise<Resolved[]>;
   now?: () => Date;
   quiet?: boolean;
 }
 
 export async function createNodePlatform(o: NodePlatformOptions): Promise<{ platform: Platform; runner: NodeRunner }> {
+  const practice = practiceOrigin(o.paypalUrl);
   quietSqliteWarning();
   prepareDataDir(o.dataDir);
   const runner = new NodeRunner();
@@ -43,6 +47,7 @@ export async function createNodePlatform(o: NodePlatformOptions): Promise<{ plat
     images: await loadImages(o.images ?? 'sharp'),
     runner,
     fetcher: new NodeFetcher({ allowPrivate: o.allowPrivateFetch, resolve: o.resolve }),
+    practice: practice === undefined ? undefined : new PracticeFetcher(practice),
     assets: new DiskAssets(path.join(appRoot, 'assets', 'fonts'), path.join(appRoot, 'admin', 'dist')),
     brotli: unpackBrotli, jsFault,
     now: o.now,

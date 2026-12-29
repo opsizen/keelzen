@@ -1,10 +1,12 @@
 // The Durable Object that holds a whole Keelzen installation: instance, site, leads and media in one SQLite database.
 //
 // Lead notification retries: the notifier's memory is lost when the object sleeps, but the lead rows keep notify_next_at. The
-// object's alarm is set to the earliest one; when it fires the notifier reads the rows and the due retries run.
+// object's alarm is set to the earliest one; when it fires the notifier reads the rows and the due retries run. The orders that
+// wait for PayPal (core/shop.ts) go by the same alarm, with next_check_at.
 import { createApp } from '../../http/app.js';
 import '../../commands/index.js';
 import { analyticsOf } from '../../core/csp.js';
+import { PracticeFetcher, practiceOrigin } from '../../core/paypal.js';
 import { Platform } from '../../core/platform.js';
 import type { Ports } from '../../core/ports.js';
 import { PassthroughImages } from '../passthrough-images.js';
@@ -39,7 +41,7 @@ export class KeelzenObject {
     const log: Ports['log'] = (level, message, data) => console[level === 'info' ? 'log' : level](JSON.stringify({ level, message, ...data, at: new Date().toISOString() }));
     this.db = new ObjectSqlite(state.storage);
     this.runner = new ObjectRunner((p) => state.waitUntil(p), (m) => log('error', m), () => this.setRetryAlarm());
-    const blob = new SqliteBlob(this.db, `${INSTANCE_PREFIX}blobs`);
+    const blob = new SqliteBlob(this.db, `${INSTANCE_PREFIX}blobs`), practice = practiceOrigin(env.KEELZEN_PAYPAL_URL);
     this.platform = new Platform({
       registry: new ObjectRegistry(this.db, blob),
       instanceDb: this.db,
@@ -49,6 +51,7 @@ export class KeelzenObject {
       maxApiBody: MAX_BODY,
       runner: this.runner,
       fetcher: new WorkersFetcher(),
+      practice: practice === undefined ? undefined : new PracticeFetcher(practice),
       assets: new BindingAssets(env.ASSETS),
       email: hostMail(env.EMAIL),
       brotli: unpackBrotli,
@@ -59,22 +62,24 @@ export class KeelzenObject {
 
   async fetch(req: Request): Promise<Response> {
     const res = await this.app.fetch(req);
-    // Commands can move or clear retries (leads.renotify, leads.delete).
-    if (req.method === 'POST') await this.setRetryAlarm();
+    // Commands can move or clear retries (leads.renotify, leads.delete), and so does a buyer who comes back from PayPal, which is a GET.
+    if (req.method === 'POST' || new URL(req.url).pathname.startsWith('/_kz/shop/')) await this.setRetryAlarm();
     return res;
   }
 
+  /** The object has one alarm for everything that waits, so all of the queues run; each takes only what is due. */
   async alarm(): Promise<void> {
     this.alarmAt = null;
-    for (const { slug } of this.platform.instance.sites()) this.platform.notifier.scan(this.platform.site(slug));
-    await this.runner.runOnce('notify-retry');
+    for (const { slug } of this.platform.instance.sites()) { const site = this.platform.site(slug); this.platform.notifier.scan(site); this.platform.shop.scan(site); }
+    for (const queue of ['notify-retry', 'shop-check']) await this.runner.runOnce(queue);
     await this.setRetryAlarm();
   }
 
-  /** Point the alarm at the earliest retry, or remove it when nothing waits. */
+  /** Point the alarm at the earliest time of all queues, the leads and the open orders, or remove it when nothing waits. */
   private async setRetryAlarm(): Promise<void> {
-    const site = this.platform.instance.sites()[0];
-    const next = site && this.platform.site(site.slug).db.get<{ at: string | null }>('SELECT MIN(notify_next_at) AS at FROM leads WHERE notify_next_at IS NOT NULL')?.at;
+    const [first] = this.platform.instance.sites(), site = first && this.platform.site(first.slug);
+    const lead = site?.db.get<{ at: string | null }>('SELECT MIN(notify_next_at) AS at FROM leads WHERE notify_next_at IS NOT NULL')?.at;
+    const [next] = [lead, site && this.platform.shop.nextCheck(site)].filter((x) => !!x).sort();
     if (!next) {
       if (this.alarmAt !== null) await this.state.storage.deleteAlarm();
       this.alarmAt = null;

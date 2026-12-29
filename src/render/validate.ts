@@ -14,6 +14,7 @@ import { textWidth, tryDecode } from '../core/util.js';
 import { sampleTexts } from '../core/starter.js';
 import { pick } from '../i18n/index.js';
 import type { Redirect } from '../core/schema.js';
+import type { ShopView } from '../core/shop.js';
 import type { SiteData } from '../core/site.js';
 import { fontInfo } from '../core/fonts.js';
 import { hiddenRoutes, isNotFoundPage, localePrefix, moveCall, normPath, readablePath, routesOf, separateFix, serverUse, type AddressHolder, type Route, type UrlTable } from '../core/urls.js';
@@ -44,7 +45,7 @@ export interface Issue { code: string; message: string; fix: string; where: stri
 type Found = Issue & { section?: string };
 export interface ValidateReport { ok: boolean; errors: Issue[]; warnings: Issue[]; checked: { routes: number; sections: number } }
 
-const ERROR_WARNINGS = new Set(['section_missing', 'component_missing', 'form_missing', 'icon_unknown', 'type_unknown', 'image_missing', 'video_missing', 'slot_unknown', 'field_unknown']);
+const ERROR_WARNINGS = new Set(['section_missing', 'component_missing', 'form_missing', 'icon_unknown', 'type_unknown', 'image_missing', 'video_missing', 'slot_unknown', 'field_unknown', 'product_missing']);
 const FIX: Record<string, string> = {
   section_missing: 'Create the section (sections.create) or remove its id from the page (pages.update).',
   component_missing: 'Create the component (components.set) or remove the <kz-component> tag.',
@@ -61,6 +62,7 @@ const FIX: Record<string, string> = {
   motion_pin: 'Write <div data-kz-pin><div class="…"> … </div></div>, with the steps as <li data-kz-step> in one list.',
   slot_unknown: 'Use a slot listed in the agent guide (site.guide).',
   field_unknown: 'Add the field to the item type (types.set) or fix the name.',
+  product_missing: 'Make the product (products.set) or fix the "of" attribute.',
 };
 
 const SHARE_FORMAT = 'PNG, JPEG, WebP or GIF, best 1200×630 pixels, no SVG';
@@ -161,8 +163,8 @@ async function readingOf(html: string): Promise<Reading> {
   return r;
 }
 
-/** `names`: with which a link leads to the website itself; the target of a redirect can have been written so before the website had them. `domains`: under which it stands. */
-export interface ValidateOpts { origin: string; now: Date; canTransform: boolean; names?: string[]; domains?: string[] }
+/** `names`: with which a link leads to the website itself; the target of a redirect can have been written so before the website had them. `domains`: under which it stands. `shop`: its products. */
+export interface ValidateOpts { origin: string; now: Date; canTransform: boolean; names?: string[]; domains?: string[]; shop?: ShopView }
 export function validate(draft: SiteData, opts: ValidateOpts): ValidateReport {
   const pages = checking(draft, opts);
   let at = pages.next();

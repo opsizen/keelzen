@@ -12,3 +12,4 @@ export { people } from './people.js';
 export { priceList } from './price-list.js';
 export { restore } from './restore.js';
 export { search } from './search.js';
+export { sell } from './sell.js';

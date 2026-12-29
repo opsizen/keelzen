@@ -26,6 +26,7 @@
     "build:admin": "node scripts/build-admin.mjs",
     "start:workers": "node scripts/start-workers.mjs",
     "deploy:workers": "node scripts/deploy-workers.mjs",
+    "paypal:practice": "node scripts/paypal-practice.mjs",
     "smoke": "node scripts/smoke.mjs",
     "pretest:admin": "node scripts/build-admin.mjs --packages",
     "test:admin": "npm --prefix admin test",

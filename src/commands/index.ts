@@ -14,6 +14,7 @@ import './import.js';
 import './import-check.js';
 import './publish.js';
 import './deploy.js';
+import './shop.js';
 import '../mcp/skill.js';
 
 export { describe, execute, listCommands, getCommand, toolName, type Ctx } from './registry.js';

@@ -57,4 +57,6 @@ export interface WorkerEnv {
   KEELZEN_SETUP_KEY?: string;
   /** cloudflare (default): public pages allow the Cloudflare Web Analytics beacon; none: they do not. */
   KEELZEN_ANALYTICS?: string;
+  /** Address of the practice PayPal on this computer (npm run start:workers hands it on); only for the simulator. */
+  KEELZEN_PAYPAL_URL?: string;
 }

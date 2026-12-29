@@ -52,6 +52,14 @@ export function hasSearch(d: SiteData): boolean {
   return [...d.sections.values()].some(has) || [...d.components.values()].some((c) => has(c.html)) || d.entries.some((e) => d.types.get(e.type)?.fields.some((f) => f.type === 'richtext' && has(e.fields[f.name])));
 }
 
+/** The addresses of the pages that show a product, with its slot in a section or in a component of one. */
+export function productPages(d: SiteData, table: UrlTable, id: string): string[] {
+  const shows = (section: string) => { const html = d.sections.get(section); return !!html && tagsIn(d, html).some((x) => x.tag === 'slot' && x.name === 'product' && x.of('of') === id); };
+  return ([['page', d.pages], ['entry', d.entries]] as const).flatMap(([kind, list]) => list.flatMap((x) => (x.sections.some(shows) || (kind === 'entry' && 'type' in x && shownBy(d, x.type, id)) ? [table.pathOf(kind, x.id) ?? []].flat() : [])));
+}
+/** Whether the template of an item type has the slot of a product. */
+const shownBy = (d: SiteData, type: string, id: string): boolean => tagsIn(d, d.components.get(d.types.get(type)?.template ?? '')?.html ?? '').some((x) => x.tag === 'slot' && x.name === 'product' && x.of('of') === id);
+
 /** For each item type the pages whose sections show its entries, drafts included: first those that list them, then those where a form offers them. `table`: with the addresses of drafts too. */
 export function typesOnPages(d: SiteData, table: UrlTable): Map<string, ShownOn[]> {
   const inSection = new Map([...d.sections].map(([id, html]) => [id, typesIn(d, html)]));

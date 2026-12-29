@@ -202,6 +202,55 @@ describe('first run on Node', () => {
     ]);
   });
 
+  it('does not start with a KEELZEN_PAYPAL_URL that is not on this computer, and names the practice PayPal when it is', async () => {
+    for (const url of ['https://api-m.sandbox.paypal.com', 'http://192.0.2.7:4010']) {
+      const data = tempDir(), { child, out, err } = await serve(data, await freePort(), { KEELZEN_PAYPAL_URL: url });
+      expect([child.exitCode, out]).toEqual([1, '']);
+      expect(err).toContain(`KEELZEN_PAYPAL_URL is "${url}", but it only takes the address of the practice PayPal on this computer.`);
+      expect(err).not.toContain('    at ');
+      expect(fs.readdirSync(data)).toEqual([]);
+    }
+    const port = await freePort(), on = await serve(tempDir(), port, { KEELZEN_PAYPAL_URL: 'http://127.0.0.1:4010' });
+    expect(on.out).toContain(`http://localhost:${port}`);
+    expect(on.out).toContain('Payments go to the practice PayPal at http://127.0.0.1:4010.');
+    const { status, stderr } = await run(process.execPath, ['scripts/start-workers.mjs'], root, { ...process.env, KEELZEN_PAYPAL_URL: 'https://api-m.paypal.com' });
+    expect([status, stderr]).toEqual([1, expect.stringContaining('KEELZEN_PAYPAL_URL only takes the address of the practice PayPal')]);
+  });
+
+  it('docs/sell.md leads from an empty folder to a paid practice order', async () => {
+    const practice = spawn(process.execPath, ['scripts/paypal-practice.mjs', '--port', String(await freePort())], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
+    const ended = new Promise<string>((r) => { practice.once('close', () => r('ended')); });
+    cleaners.push(async () => { practice.kill(); await ended; });
+    const said = await Promise.race([ended, new Promise<string>((r) => { let out = ''; practice.stdout.on('data', (d) => { out += d; if (/npm start\s*$/.test(out)) r(out); }); })]);
+    const paypal = { url: /KEELZEN_PAYPAL_URL=(http:\/\/127\.0\.0\.1:\d+) npm start/.exec(said)![1]! };
+    const data = tempDir(), port = await freePort(), base = `http://localhost:${port}`, file = path.join(tempDir(), 'buy.json');
+    const steps = read('docs/sell.md').replaceAll('\r\n', '\n').split('## Try it without an account\n')[1]!.split('\n## ')[0]!;
+    const env = { ...process.env, KEELZEN_DATA: data, KEELZEN_IMAGES: 'none', KEELZEN_PAYPAL_URL: paypal.url };
+    fs.writeFileSync(file, /```json\n([\s\S]*?)```/.exec(steps)![1]!);
+    const cli = async (line: string) => {
+      const words = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).map((w) => (w === '@buy.json' ? `@${file}` : w));
+      const r = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', ...words], root, env);
+      expect(r.status, line + r.out).toBe(0);
+      return r.stdout;
+    };
+    await cli('init --site my-site --name "My Site" --locales en');
+    await serve(data, port, { KEELZEN_PAYPAL_URL: paypal.url });
+    const typed = [...steps.matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((m) => [...m[1]!.matchAll(/^npm run keelzen -- (.+)$/gm)].map((x) => x[1]!));
+    expect(typed.map((x) => x.split(' ')[1])).toEqual(['products.set', 'sections.create', 'publish', 'orders.list']);
+    for (const line of typed.slice(0, 3)) await cli(line);
+
+    const page = async (url: string, form?: Record<string, string>) => (await fetch(url, form && { method: 'POST', body: new URLSearchParams(form) })).text();
+    const link = /href="(\/_kz\/shop\/checkout[^"]*)"[^>]*>Buy now</.exec(await page(base))![1]!.replaceAll('&amp;', '&'), checkout = await page(base + link);
+    expect(checkout).toContain('Pay with PayPal');
+    const hidden = Object.fromEntries([...checkout.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+    const payment = await page(`${base}/_kz/shop/checkout`, { ...hidden, email: 'buyer@example.com' });
+    const buttons = [...steps.matchAll(/^\| ((?:Pay|Cancel)[^|]*) \|/gm)].map((m) => m[1]!);
+    expect([...payment.matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(buttons);
+    expect(await page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(payment)![1]!, how: 'pay' })).toContain('Paid. Thank you!');
+    const orders = await cli(typed[3]!);
+    for (const part of ['"status": "paid"', '"test": true', 'buyer@example.com']) expect(orders).toContain(part);
+  });
+
   it('does not share a port that another program has on IPv4 only', async () => {
     const other = net.createServer();
     await new Promise<void>((r) => other.listen(0, '0.0.0.0', r));
@@ -311,7 +360,7 @@ describe('one version number', () => {
 describe('the README works in a source checkout', () => {
   const blocks = (text: string) => [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map((m) => m[1]!).join('\n');
 
-  it.each(['README.md', 'docs/deploy-cloudflare.md', 'docs/docker.md', 'docs/small-hosts.md', 'docs/upgrade.md', 'docs/workers.md'])('%s: every npm script exists and no command needs keelzen on the path', (file) => {
+  it.each(['README.md', 'docs/deploy-cloudflare.md', 'docs/docker.md', 'docs/sell.md', 'docs/small-hosts.md', 'docs/upgrade.md', 'docs/workers.md'])('%s: every npm script exists and no command needs keelzen on the path', (file) => {
     const code = blocks(read(file));
     for (const [, name] of code.matchAll(/npm run ([\w:]+)/g)) expect(Object.keys(pkg.scripts)).toContain(name);
     expect(code).not.toMatch(/^\s*keelzen /m);

@@ -53,7 +53,8 @@ it shows: it is shown once. Then:
 
 Stop it with Ctrl+C. The data stays in `.data/workers` and is there again at the next start; delete that folder to begin anew.
 The variable `PORT` picks another port. With `npm run start:workers -- --email` you can also try the
-[emails about requests](#email-for-every-request): each one is written to the terminal, and nothing is sent. This local installation is for trying: its content does not move to Cloudflare.
+[emails about requests](#email-for-every-request): each one is written to the terminal, and nothing is sent. With the variable
+`KEELZEN_PAYPAL_URL` you try [selling](sell.md#try-it-without-an-account) against a practice PayPal on your computer. This local installation is for trying: its content does not move to Cloudflare.
 
 ## Go live
 
@@ -345,7 +346,7 @@ address printed at start; the one of the local simulator is also in `.dev.vars`.
   binding to `dist/workers/wrangler.json` and uses it.
 - The flag `nodejs_compat` is on for one thing: unpacking the font files that you upload.
 - A lead notification that fails or is cut off is tried again by an alarm of the Durable Object, set to the time of the earliest
-  waiting one. It also runs when the object was no longer in memory.
+  waiting one. It also runs when the object was no longer in memory. Orders that [wait for PayPal](sell.md#orders) are asked about by the same alarm.
 - `npm run build` prints the compressed size of the Worker and fails above 3 MB.
 
 ## What is different from Docker and Node

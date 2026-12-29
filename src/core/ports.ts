@@ -159,6 +159,8 @@ export interface Ports {
   runner: Runner;
   fetcher: Fetcher;
   assets: Assets;
+  /** The practice PayPal on this computer (KEELZEN_PAYPAL_URL): payments go there, and to no real PayPal. Leads to that one address only. */
+  practice?: Fetcher & { readonly origin: string };
   /** Unpacks the tables of a WOFF2 file to at most `max` bytes; throws when the data is damaged or longer. */
   brotli?: (body: Uint8Array, max: number) => Promise<Uint8Array>;
   /** What keeps a browser from reading this code as a script; undefined when nothing does. Left out where the host cannot tell (Workers). */

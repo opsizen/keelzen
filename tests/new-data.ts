@@ -535,4 +535,24 @@ export const NEW: NewThing[] = [
     },
     older: async (on) => { await on.cmd('entries.update', { id: 'article-along-the-river', fields: { summary: 'By the older release.' } }); },
   },
+  {
+    since: '1.0.8', what: 'a product with a launch price, and its place on a page',
+    make: async (on) => {
+      await on.cmd('products.set', { id: 'checklist', name: 'Check list', currency: 'EUR', price: 1900, launch: { price: 900, places: 50 } });
+      await newPage(on, 'checklist', 'Check list', '<kz-slot name="product" of="checklist"></kz-slot><p>As a PDF.</p>');
+    },
+    read: async (on) => {
+      const shown = await main(on, '/checklist'), product = await on.cmd('products.get', { id: 'checklist' });
+      expect(shown).toMatch(/€9<\/span> <s>€19<\/s>.*As a PDF\./s);
+      expect(product).toMatchObject({ price: 1900, launch: { price: 900, places: 50, left: 50 }, onSale: false });
+      return [shown, product, (await on.cmd('orders.list')).total];
+    },
+    older: async (on) => {
+      const shown = await drafted(on, '/checklist');
+      expect(shown).toContain('As a PDF.');
+      expect(shown).not.toContain('€19');
+      await page(on, '/_kz/shop/checkout?product=checklist', 404);
+      await on.cmd('sections.patch', { id: 'checklist-text', ops: [{ op: 'setText', path: '0.0', text: 'The check list' }] });
+    },
+  },
 ];

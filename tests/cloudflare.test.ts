@@ -300,7 +300,7 @@ describe('keelzen deploy cloudflare (node)', () => {
     await t.ok('deploy.cloudflare.set', { email: { from: 'booking@demo.test', to: ['owner@example.net'] } });
     const r = await t.ok('deploy.cloudflare.publish', { dryRun: true, domains: ['demo.test'], outDir: out, skipWranglerCheck: true });
     expect(r).toMatchObject({ dryRun: true, worker: 'kz-demo', domains: ['demo.test'], origin: 'https://demo.test', recipients: ['owner@example.net'], unchanged: false });
-    expect(r.bundleBytes).toBeLessThan((25 + 12 * uiLocales().length) * 1024); // the code, and the texts of each language
+    expect(r.bundleBytes).toBeLessThan((25 + 13 * uiLocales().length) * 1024); // the code, and the texts of each language
     expect(r.bundleBytes).toBeLessThan(MAX_BUNDLE_BYTES);
     const jsonc = fs.readFileSync(path.join(out, 'wrangler.jsonc'), 'utf8');
     const cfg = JSON.parse(jsonc.replace(/^\/\/.*\n/, ''));
