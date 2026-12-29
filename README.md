@@ -116,7 +116,7 @@ $env:PORT = 3000; npm start
 ```
 
 Write your port wherever an address in this README and the other documents has 8080. The links that a command prints have the port of the
-last start by themselves.
+last start by themselves, also the link of an older order that you [send again](docs/sell.md#email).
 
 To set them for good:
 

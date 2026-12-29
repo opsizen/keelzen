@@ -37,6 +37,11 @@ export interface SiteRegistry {
   exists(slug: string): boolean;
   /** Open (creating when missing) the database of a site. */
   open(slug: string): SiteDb;
+  /**
+   * For a site that is closed here: another one after another process has written to its database, and "" while there is no database. Soon after a write it may be another one each time, but a site that nobody writes to keeps it.
+   * Left out where no other process reaches the data (Workers).
+   */
+  stamp?(slug: string): string;
   /** Remove every stored byte of a site (database and media). */
   destroy(slug: string): Promise<void>;
 }

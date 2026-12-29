@@ -1,7 +1,7 @@
 // The portable platform: ports + instance + lazily opened sites. One instance serves many sites by host name.
 import type { Ports } from './ports.js';
 import type { Analytics } from './csp.js';
-import { Instance, normHost } from './instance.js';
+import { FIRST_ORIGIN, Instance, normHost } from './instance.js';
 import { Site } from './site.js';
 import { fail } from './errors.js';
 import { LruCache } from './cache.js';
@@ -52,6 +52,10 @@ export class Platform {
   /** People who sign in with email and password. */
   readonly people: People;
   private readonly open = new Map<string, Open>();
+  /** SiteRegistry.stamp of each site that was closed here, from that moment. */
+  private readonly left = new Map<string, string>();
+  /** This process is the server (Notifier.resume): what waits in any site is its work, also in one that it has never opened. A command in the shell keeps to the sites that it uses. */
+  serving = false;
   private readonly locks = new Map<string, Promise<unknown>>();
 
   constructor(ports: Ports, opts: PlatformOptions = {}) {
@@ -80,7 +84,7 @@ export class Platform {
 
   /** The address of this installation on its own computer, for a link where no request and no domain names one. */
   get localOrigin(): string {
-    return this.instance.served()?.origin ?? 'http://localhost:8080';
+    return this.instance.served()?.origin ?? FIRST_ORIGIN;
   }
 
   now = (): Date => (this.ports.now ? this.ports.now() : new Date());
@@ -99,15 +103,21 @@ export class Platform {
     if (!this.instance.hasSite(slug)) fail('site_not_found', `Site "${slug}" does not exist.`, 'List sites with site.list, or create one with site.create.', 'site');
     const site = new Site(slug, this.ports.registry.open(slug), this.now);
     this.open.set(slug, { site, lastUsed: Date.now() });
-    this.notifier.scan(site);
-    this.shop.scan(site);
-    this.mails.scan(site);
+    this.left.delete(slug);
+    this.scan(site);
     const max = this.opts.maxOpen ?? 200;
     if (this.open.size > max) {
       const oldest = [...this.open.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
       if (oldest && oldest[0] !== slug) this.close(oldest[0]);
     }
     return site;
+  }
+
+  /** Note what waits in a site, in each of the queues. */
+  private scan(site: Site): void {
+    this.notifier.scan(site);
+    this.shop.scan(site);
+    this.mails.scan(site);
   }
 
   /** Whether this is still the website of its name: that can be deleted, and another one made. It stays open meanwhile, as with site(). */
@@ -120,6 +130,27 @@ export class Platform {
     return [...this.open.values()].map((o) => o.site);
   }
 
+  /**
+   * The sites in which the timer of a queue looks for what waits: the open ones, and those that another process, like a command in the shell, has written to since they were closed here,
+   * which are opened for it. What is known of any other closed site still holds.
+   */
+  sitesToScan(): Site[] {
+    const { registry } = this.ports;
+    if (registry.stamp) for (const { slug } of this.instance.sites()) {
+      if (this.open.has(slug) || !(this.serving || this.left.has(slug))) continue;
+      const stamp = registry.stamp(slug);
+      if (!stamp || stamp === this.left.get(slug)) continue;
+      try {
+        this.site(slug);
+      } catch (e) {
+        // Tried again when somebody has written to it.
+        this.left.set(slug, stamp);
+        this.log('error', 'site does not open', { site: slug, error: String((e as Error)?.message ?? e) });
+      }
+    }
+    return this.openSites();
+  }
+
   /** Create the storage of a new site (instance row is added by the caller in the same command). */
   createSiteDb(slug: string): Site {
     const site = new Site(slug, this.ports.registry.open(slug), this.now);
@@ -130,6 +161,14 @@ export class Platform {
   close(slug: string): void {
     const o = this.open.get(slug);
     if (!o) return;
+    try {
+      // First the stamp, then the queues: what another process wrote before is in them, and what it writes from here on changes the stamp.
+      const stamp = this.ports.registry.stamp?.(slug);
+      if (stamp !== undefined) {
+        this.scan(o.site);
+        this.left.set(slug, stamp);
+      }
+    } catch { /* already closed */ }
     this.open.delete(slug);
     try { o.site.close(); } catch { /* already closed */ }
   }

@@ -75,7 +75,8 @@ $env:KEELZEN_PAYPAL_URL = "http://127.0.0.1:4010"; npm start
 It says "Payments go to the practice PayPal". Set the site up now if it is new, and keep it running too.
 
 When another program has port 8080, add a free one, `npm start -- --port 3000` (in PowerShell `npm start "--" --port 3000`), and write 3000 for 8080 wherever an address below has it. The links
-that Keelzen itself prints and sends name the right port.
+that Keelzen itself prints and sends name the right port. When you change the port later, a link that was sent before still has the old one: send it again with
+[`orders.resend`](#email), and it has the new one.
 
 To try it in the simulator of [Workers](workers.md#try-it-on-your-computer), use `npm run start:workers` in place of `npm start`. The address is then
 `http://localhost:8787/`, and `npm run keelzen` does not reach that site: let your agent run the commands of the next steps, or send each one to
@@ -361,7 +362,7 @@ dashboard of Cloudflare. Then open **Forms**, **Change**, and tick **My Cloudfla
 **admin**. Send a test to an address that is not verified there. When Cloudflare refuses such an address later, for example because the plan has ended, the sale closes by itself, and you tick it
 again once that is repaired.
 
-The link leads to the domain of the website. `orders.get` shows under `emails` whether each one went out, and why not. A buyer who lost it, or whose email
+The link leads to the domain of the website. For a try on your own computer it leads there, and when you have started Keelzen on another port since the purchase, it has the port of now. `orders.get` shows under `emails` whether each one went out, and why not. A buyer who lost it, or whose email
 was wrong at the service, gets it again:
 
 ```sh
@@ -376,6 +377,9 @@ With `newLink:=true` the buyer gets another link and the one before ends at once
 the private link. Nobody gets it whose updates have ended, whose order was refunded, or who does not want it. Whoever bought twice with one address gets one email.
 `products.versions.list` says before, as `next` under `emails`, how many it will be; afterwards it has `sent`, `waiting` and `failed`. To release a version twice, or to withdraw it and
 release it again, writes to nobody twice. Who did not get it because the service refused is tried again then.
+
+The running server sends these emails, also when you release the version in the shell: it begins within a minute, whether anybody visits the website or not. When it is not running, they
+wait for its next start.
 
 At the end of the email a link leads to a page with a button, and one click there stops these emails for this product. The receipt and the link still come.
 

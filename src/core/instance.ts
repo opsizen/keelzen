@@ -40,6 +40,11 @@ const MAIN = 'domain.main:';
 const SERVED = 'served';
 /** Where the server on this data listened when it was last started, and whether it ran with the practice PayPal. A command in the shell is a process of its own, and no request tells it either. */
 export interface Served { origin: string; practice: boolean }
+/** `ports`: every port on which the server has listened on this data, the one of now too. */
+interface StoredServed extends Served { ports?: string[] }
+/** Where the server listens when nobody names a port: an address that is made before its first start begins so. */
+export const FIRST_ORIGIN = 'http://localhost:8080';
+const portOf = ({ port, protocol }: URL): string => port || (protocol === 'https:' ? '443' : '80');
 
 export class Instance {
   readonly db: SiteDb;
@@ -55,11 +60,23 @@ export class Instance {
   private iso() {
     return this.now().toISOString();
   }
-  served(): Served | undefined {
+  served(): StoredServed | undefined {
     const r = this.db.get<{ value: string }>(`SELECT value FROM ${this.p}meta WHERE key=?`, SERVED);
-    return r && JSON.parse(r.value) as Served;
+    return r && JSON.parse(r.value) as StoredServed;
   }
-  noteServed(at: Served): void {
+  /**
+   * A stored address of one's own computer as it opens now: a port on which the server has listened becomes the one of its last start. Any other port is that of something in front of
+   * the server, like a proxy or Docker, and stays, and so does the name.
+   */
+  opensNow(origin: string): string {
+    const at = this.served(), u = new URL(origin);
+    if (u.protocol !== 'http:' || !at?.ports?.includes(portOf(u))) return origin;
+    u.port = portOf(new URL(at.origin));
+    return u.origin;
+  }
+  noteServed({ origin, practice }: Served): void {
+    const was = this.served(), ports = [...was?.ports ?? [], ...[was?.origin ?? FIRST_ORIGIN, origin].map((x) => portOf(new URL(x)))];
+    const at: StoredServed = { origin, practice, ports: [...new Set(ports)] };
     this.db.run(`INSERT INTO ${this.p}meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, SERVED, JSON.stringify(at));
   }
 

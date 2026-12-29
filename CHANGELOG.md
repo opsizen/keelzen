@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- You release a version from the shell with `notify:=true`, and your buyers get the email within a minute, also when nobody has opened the website for hours. Before, it could wait until the next visitor. What another command leaves to the server, like a refund that PayPal has yet to confirm, goes on by itself in the same way: [docs/sell.md](docs/sell.md#a-new-version).
+- You start Keelzen on another port and send the link of an older order again with `orders.resend`: it names the port of now, and opens the receipt and the download as it stands there. So do the links in emails about new versions. Before, they led to the old port: [docs/sell.md](docs/sell.md#email).
+
 ## 1.0.8 — 2026-12-29
 
 - Sell something on your website with PayPal: a page shows the price and a button, the buyer pays at PayPal, and the order is in your list, paid only when PayPal has confirmed the money to your server. A launch price can hold for the first buyers. Try all of it on your computer without an account: [docs/sell.md](docs/sell.md).

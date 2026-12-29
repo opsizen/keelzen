@@ -133,7 +133,8 @@ export class ShopMails {
   /** Send everything that is due, the sites side by side. Called by the timer; on Workers by the alarm of the object. */
   async tick(): Promise<void> {
     const now = this.platform.now();
-    for (const site of this.platform.openSites()) this.scan(site);
+    // Also those where a command in the shell, another process, has left something while they were closed here.
+    for (const site of this.platform.sitesToScan()) this.scan(site);
     await Promise.all([...this.waiting].filter(([, at]) => at <= now.getTime()).map(([slug]) => this.sendDue(slug, now.toISOString())));
   }
 

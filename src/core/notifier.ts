@@ -184,7 +184,7 @@ export class Notifier {
   async tick(): Promise<void> {
     const now = this.platform.now();
     // Read again each time: a command of the CLI, another process, can leave a retry behind too.
-    for (const site of this.platform.openSites()) this.scan(site);
+    for (const site of this.platform.sitesToScan()) this.scan(site);
     const due = [...this.waiting].filter(([, at]) => at <= now.getTime()).map(([slug]) => slug);
     await Promise.all(due.map((slug) => this.sendDue(slug, now.toISOString())));
   }
@@ -219,8 +219,9 @@ export class Notifier {
     } catch { /* older schema during migration: nothing to scan */ }
   }
 
-  /** Open every site once after a start, so that waiting leads go out without a visitor who opens it. */
+  /** Open every site once after a start of the server, so that waiting leads go out without a visitor who opens it. */
   resume(): void {
+    this.platform.serving = true;
     for (const { slug } of this.platform.instance.sites()) {
       try { this.platform.site(slug); } catch (e) { this.platform.log('error', 'site does not open', { site: slug, error: String((e as Error)?.message ?? e) }); }
     }

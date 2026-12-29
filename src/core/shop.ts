@@ -333,11 +333,11 @@ export class Shop {
 
   /**
    * Where the private link of an order begins, for an email: a domain that an admin has given to the site, the one of the purchase when it still is one. On one's own computer the address where
-   * the order was made, with its port.
+   * the order was made, with the port of now when Keelzen was started on another one since.
    */
   linkOrigin(site: Site, o: Pick<OrderRow, 'origin' | 'mode'>): string | undefined {
     const host = normHost(new URL(o.origin).host), domains = this.domains(site);
-    if (ownHost(host) && (o.mode === 'practice' || !domains.length)) return o.origin;
+    if (ownHost(host) && (o.mode === 'practice' || !domains.length)) return this.platform.instance.opensNow(o.origin);
     const at = domains.includes(host) ? host : domains[0];
     return at && `https://${at}`;
   }
@@ -634,7 +634,7 @@ export class Shop {
   /** Ask about every order that is due, and free the storage of files that nobody can get any more, the sites side by side. Called by the timer; on Workers by the alarm of the object. */
   async tick(): Promise<void> {
     const now = this.platform.now();
-    for (const site of this.platform.openSites()) this.scan(site);
+    for (const site of this.platform.sitesToScan()) this.scan(site);
     await Promise.all([...this.waiting].filter(([, at]) => at <= now.getTime()).map(([slug]) => this.askDue(slug, now.toISOString())));
   }
 
