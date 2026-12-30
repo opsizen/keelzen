@@ -1,10 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- You add a buyer by hand while you still prepare your website, and nobody gets a link that does not open or a contact that you have not published: before the first publish Keelzen sends no email to a buyer, and **Orders** says so. Publish, then **Send the link again**: the email names your published contact, and the link opens the receipt and the download: [docs/sell.md](docs/sell.md#buyers-by-hand).
-- You delete a page with a command or through an assistant, and the answer says what is without it now: `uses` of `pages.delete` names your privacy page or terms at the checkout (`legal.privacy`, `legal.terms`), a menu or a link on another page. `revisions.revert` says the same when it takes a page away. Before, only the admin and a guarded `batch` did: [docs/sell.md](docs/sell.md#what-buyers-can-read-about-you).
-
 ## 1.0.9 — 2026-12-30
 
 - Your buyers see that they are still with you when they pay: the checkout and every page of an order have your logo, your colours and your typeface, also when your design is dark. They come from **Design** and **Settings** as you published them, and the upgrade needs no other step: [docs/sell.md](docs/sell.md#the-look-of-these-pages).
@@ -15,6 +10,8 @@
 For agents and developers:
 
 - `site.update` takes `legal`, `{"privacy":"<page id>","terms":"<page id>"}`, `validate` warns with `legal_page` when such a page is not published, and `products.get` has `buyerInfo` with `null` for what is missing.
+- You add a buyer by hand while you still prepare your website, and nobody gets a link that does not open or a contact that you have not published: before the first publish Keelzen sends no email to a buyer, and **Orders** says so. Publish, then **Send the link again**: the email names your published contact, and the link opens the receipt and the download: [docs/sell.md](docs/sell.md#buyers-by-hand).
+- You delete a page with a command or through an assistant, and the answer says what is without it now: `uses` of `pages.delete` names your privacy page or terms at the checkout (`legal.privacy`, `legal.terms`), a menu or a link on another page. `revisions.revert` says the same when it takes a page away. Before, only the admin and a guarded `batch` did: [docs/sell.md](docs/sell.md#what-buyers-can-read-about-you).
 
 ## 1.0.8 — 2026-12-29
 
