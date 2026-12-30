@@ -242,7 +242,7 @@ const revisionView = (ctx: RunCtx) => {
 
 define({
   name: 'revisions.revert', title: 'Take back a revision', scope: 'content', write: true,
-  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry has the address of the record now (address_taken): give that one another slug first. with: more revisions to take back in the same go, all or none, like those of the sections of a page. A page and its sections hold together: a page that comes back brings the sections that are gone, for itself alone and under a free id when another section has theirs by now (copyOf names theirs), a section that goes away leaves the pages that list it, and one whose deletion is taken back has its place there again; along names what changed that way. Other records of the same command are named in the answer (sameCommand) and stay as they are. The live site changes at the next publish.',
+  description: 'Puts the one record of a revision (revisions.list) back to what it was before it, as a new revision, whoever made the change and however long ago. Needs the scope of the original change. Refused when the record was changed again later: the error names the newer revisions, and force:true goes ahead and loses them. Also refused when another page or entry has the address of the record now (address_taken): give that one another slug first. with: more revisions to take back in the same go, all or none, like those of the sections of a page. A page and its sections hold together: a page that comes back brings the sections that are gone, for itself alone and under a free id when another section has theirs by now (copyOf names theirs), a section that goes away leaves the pages that list it, and one whose deletion is taken back has its place there again; along names what changed that way. uses, when there are any, names what else changed with it, as in revisions.get, like the setting legal.privacy when its page went away: tell the owner. Other records of the same command are named in the answer (sameCommand) and stay as they are. The live site changes at the next publish.',
   input: o({
     id: z.number().int().positive(), force: z.boolean().default(false),
     with: z.array(z.number().int().positive()).max(5000).optional().describe('More revisions to take back together with it'),
@@ -250,7 +250,7 @@ define({
   }),
   example: { id: 42 },
   async run(ctx, input) {
-    const rows = [input.id, ...(input.with ?? [])].map((id) => revision(ctx.site, id));
+    const rows = [input.id, ...(input.with ?? [])].map((id) => revision(ctx.site, id)), uses = usesLost(ctx.site, ctx.actor, rows.map((r) => r.id));
     const done = revertRevisions(ctx.site, ctx.actor, rows.map((r) => r.id), input.force, input.keepSections);
     const r = rows[0]!;
     if (!done.length) {
@@ -262,7 +262,7 @@ define({
     const asked = rows.flatMap((x) => done.find(is(x)) ?? []), [first = done[0]!, ...others] = new Set(asked);
     const along = done.filter((x) => x !== first && !asked.includes(x));
     const also = sameStep(ctx.site, r).filter((x) => x.id !== r.id && !done.some(is(x))).map(revisionView(ctx));
-    return { reverted: input.id, ...first, ...(others.length ? { with: others } : {}), ...(along.length ? { along } : {}), ...(also.length ? { sameCommand: also } : {}), ...(await afterReverting(ctx)) };
+    return { reverted: input.id, ...first, ...(others.length ? { with: others } : {}), ...(along.length ? { along } : {}), ...(uses.length ? { uses } : {}), ...(also.length ? { sameCommand: also } : {}), ...(await afterReverting(ctx)) };
   },
 });
 

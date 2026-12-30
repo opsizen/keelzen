@@ -390,7 +390,8 @@ What is missing is left out, without an empty line.
 
 **The pages are yours.** Keelzen writes no terms and guesses nothing from an address like `/privacy`: only the pages that you choose are linked. Both have to be pages of this website, not a file and not an
 address elsewhere. The one that stands at wrong addresses cannot be chosen, because it has no address. When a chosen page is a draft or was deleted, buyers find no link, and the check before a publish says so;
-you can publish all the same.
+you can publish all the same. Whoever deletes a chosen page is told at once: the admin asks first, and the answer of `pages.delete` names the setting under `uses`, `legal.privacy` or `legal.terms`.
+To replace a page, choose the new one with `site.update` before you delete the old one.
 
 **No box to tick.** The checkout does not ask buyers to accept anything, and does not say that they do by paying: Keelzen does not know what the law asks of you. Ask somebody who knows the law of your country
 which pages you need and what has to stand there.

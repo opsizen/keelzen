@@ -12,6 +12,7 @@ import { localHost, mappedDomains, withoutRemoved } from '../core/origin.js';
 import { sha256Hex } from '../core/sha256.js';
 import { addressFor, freeName, mergePatch } from '../core/util.js';
 import { buildUrlTable, formerPath, inLoop, isBack, isNotFoundPage, localePrefix, normPath, redirectStart, safePath, serverAnswers, serverUse } from '../core/urls.js';
+import { usesLost } from '../core/undo.js';
 import { showsSearch } from '../core/used-on.js';
 import { EXAMPLES } from '../core/starter.js';
 import { importedFrom } from '../import/memory.js';
@@ -160,15 +161,15 @@ define({
 
 define({
   name: 'pages.delete', title: 'Delete a page', scope: 'content', write: true, atomic: true,
-  description: 'Removes the page from the draft; sections used by no other page or entry are deleted too (keepSections:true keeps them). Its subpages move to the top level; refused when one would get an address in use there. Goes live at publish; undo can bring it back.',
+  description: 'Removes the page from the draft; sections used by no other page or entry are deleted too (keepSections:true keeps them). Its subpages move to the top level; refused when one would get an address in use there. uses, when there are any, names what still points to the page and is without it now: a menu, a link on another page, or a setting like legal.privacy, whose link buyers lose at the next publish. Tell the owner. To know before: goes in ifUnchanged of batch. Goes live at publish; undo can bring it back.',
   input: o({ id: idStr, keepSections: z.boolean().default(false) }),
   run(ctx, input) {
-    const p = mustPage(ctx, input.id);
+    const p = mustPage(ctx, input.id), uses = usesLost(ctx.site, ctx.actor, [], [], [`page:${p.id}`]);
     ctx.site.deletePage(ctx.actor.name, p.id);
     const removed: string[] = [];
     const usersOf = ctx.site.sectionUsers();
     if (!input.keepSections) for (const s of p.sections) if (!usersOf(s).length) { ctx.site.deleteSection(ctx.actor.name, s); removed.push(s); }
-    return { deleted: p.id, sectionsDeleted: removed };
+    return { deleted: p.id, sectionsDeleted: removed, ...(uses.length ? { uses } : {}) };
   },
 });
 

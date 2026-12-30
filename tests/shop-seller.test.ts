@@ -138,6 +138,33 @@ describe('the pages with privacy and terms', () => {
     expect(legalOf(await page(checkout()))).toEqual([]);
     expect((await set({ legal: { privacy: null } })).settings.legal).toEqual({ terms: 'terms' });
   });
+
+  it('are named by the answer of whatever command takes one away, without a guard', async () => {
+    await shop({ locales: ['en', 'de'] });
+    await env.ok('pages.translate', { id: 'terms', locale: 'de', slug: 'agb', title: 'AGB' });
+    await set({ legal: { privacy: 'privacy', terms: 'terms' } });
+    await env.ok('publish', {});
+    const lost = (setting: string, id: string, title: string) => [{ entity: 'settings', id: setting, gone: { entity: 'page', id, title } }];
+    const privacy = lost('legal.privacy', 'privacy', 'Your data & you');
+
+    expect(await env.ok('pages.delete', { id: 'privacy' })).toEqual({ deleted: 'privacy', sectionsDeleted: [], uses: privacy });
+    await env.ok('undo', {});
+    // In a batch that nobody guards too, and for a translation.
+    const { results } = await env.ok('batch', { ops: ['privacy', 'terms-de', 'terms'].map((id) => ({ cmd: 'pages.delete', input: { id } })) });
+    expect(results.map((r: any) => r.data.uses)).toEqual([privacy, lost('legal.terms', 'terms-de', 'AGB'), lost('legal.terms', 'terms', 'Terms of sale of this website')]);
+    await env.ok('undo', { steps: 3 });
+
+    // Taking back that a page was made deletes it as well.
+    const made = (await env.ok('revisions.list', { entity: 'page', id: 'privacy' })).revisions.at(-1);
+    expect(made.change).toBe('create');
+    expect((await env.ok('revisions.revert', { id: made.id, force: true })).uses).toEqual(privacy);
+    await env.ok('undo', {});
+
+    // Once another page is chosen, nothing is lost with the old one, and nothing is said.
+    await env.ok('pages.create', { id: 'privacy-new', slug: 'privacy-new', title: 'Privacy' });
+    await set({ legal: { privacy: 'privacy-new' } });
+    expect(await env.ok('pages.delete', { id: 'privacy' })).toEqual({ deleted: 'privacy', sectionsDeleted: [] });
+  });
 });
 
 describe('whom a buyer asks', () => {
