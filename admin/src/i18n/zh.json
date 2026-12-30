@@ -1887,6 +1887,7 @@
  "order.resend": "重新发送链接",
  "order.sentAgain": "带链接的邮件已发出",
  "order.notSent": "邮件未能发出",
+ "order.notLive": "您的网站尚未发布，因此链接无法打开。请先发布网站，再发送链接。",
  "order.sendsLater": "邮件马上发出",
  "order.inLog": "没有邮件服务发送：带私人链接的邮件在服务器日志中，即运行 Keelzen 的窗口里",
  "order.newLink": "生成新链接",

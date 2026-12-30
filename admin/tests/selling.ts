@@ -14,8 +14,8 @@ const ask = (url: string, { method = 'GET', headers = {}, body }: { method?: str
 });
 
 export interface Shop { env: Env; paypal: any; buy: (email?: string) => Promise<string>; close: () => Promise<void> }
-/** `ready`: the product is on sale, its price is on the home page, and that is published. */
-export async function shop({ ready = true, locales }: { ready?: boolean; locales?: string[] } = {}): Promise<Shop> {
+/** `ready`: the product is on sale, and its price is on the home page. `published`: the website is, with all of that. */
+export async function shop({ ready = true, published = true, locales }: { ready?: boolean; published?: boolean; locales?: string[] } = {}): Promise<Shop> {
   const paypal = await (await practice!()).startPractice(), env = await start({ paypal: paypal.url, locales });
   (env.platform as any).ports.practice.safeFetch = ask;
   await env.ok('products.set', { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900 });
@@ -24,7 +24,7 @@ export async function shop({ ready = true, locales }: { ready?: boolean; locales
     await env.ok('products.set', { id: 'guide', onSale: true });
     await env.ok('sections.create', { page: 'home', html: `<section class="kz-section"><div class="kz-container">${(await env.ok('products.get', { id: 'guide' })).slot}</div></section>` });
   }
-  await env.ok('publish', {});
+  if (published) await env.ok('publish', {});
   /** Pays with the practice PayPal and comes back to the website; the answer is the id of the order. */
   const buy = async (email = BUYER) => {
     // The Request of happy-dom takes no host, as in a browser; it is set afterwards.

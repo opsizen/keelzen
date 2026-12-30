@@ -1946,6 +1946,7 @@
  "order.resend": "Enviar el enlace otra vez",
  "order.sentAgain": "El correo con el enlace ha salido",
  "order.notSent": "El correo no salió",
+ "order.notLive": "Tu sitio web todavía no está publicado, así que el enlace no se abriría. Publícalo primero y envía después el enlace.",
  "order.sendsLater": "El correo saldrá en un momento",
  "order.inLog": "Ningún servicio de correo lo envía: el correo con el enlace privado está en el registro del servidor, en la ventana donde funciona Keelzen",
  "order.newLink": "Crear un enlace nuevo",

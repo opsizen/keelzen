@@ -98,6 +98,9 @@ function useMailed() {
   };
 }
 
+/** Whether the private link of an order opens: not before the first publish, and until then the server sends it to nobody. */
+const useLinkOpens = () => useSite().info?.published != null;
+
 type Asked = 'email' | 'until' | 'refund';
 function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => string; onGone: () => void }) {
   const { t, lang } = useI18n();
@@ -108,6 +111,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const toast = useToast();
   const sayMailed = useMailed();
   const confirm = useConfirm();
+  const opens = useLinkOpens();
   const load = useKept(() => site.call<OrderMore>('orders.get', { id }), [id]);
   const [asked, setAsked] = useState<Asked>();
   const [busy, setBusy] = useState('');
@@ -127,7 +131,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const renew = async () => { if (await confirm(t('order.newLinkAsk', { email: x.email }), { ok: t('order.newLink') })) await work('link', () => site.call('orders.resend', { id, newLink: true }), mailed); };
   const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t('order.s.' + now.status) }), 'info'));
   const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id }), t('order.deleted'))) onGone(); };
-  const may = { send: has && s.can('orders.resend'), change: s.can('orders.update'), refund: paid && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
+  const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: s.can('orders.update'), refund: paid && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
   const say = (mail: Mail | null) => (!mail ? t('order.mail.none') : mail.status === 'sent' ? t('order.mail.sent', { when: fmt.date(mail.sentAt) }) : mail.status === 'waiting' ? t('order.mail.waiting') : t('order.mail.failed'));
   const why = !x.look ? undefined : x.status === 'review' ? 'order.look.review' : buyer?.status === 'failed' ? 'order.look.mail' : 'order.look.renewal';
   return (
@@ -149,6 +153,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
       {x.refund?.status === 'under_way' && <p className="note warn"><Icon name="history" /><span>{t('order.refundWaits')}</span></p>}
       <div className="grid g3 order-w"><div><small>{t('order.product')}</small><b>{nameOf(x.product)}</b></div><div><small>{t('order.amount')}</small><b>{total}</b></div><div><small>{t('common.status')}</small><OrderTags of={x} /></div></div>
       <p className="hint">{t('order.means.' + x.status)}</p>
+      {sends && !opens && <p className="note warn"><Icon name="warn" /><span>{t('order.notLive')}</span></p>}
       <div className="row wrap">
         {may.send && <Btn kind="pri" icon="send" busy={busy === 'send'} disabled={!!busy} onClick={() => void resend()}>{t('order.resend')}</Btn>}
         {may.check && <Btn icon="turn" busy={busy === 'check'} disabled={!!busy} onClick={() => void check()}>{t('order.check')}</Btn>}
@@ -264,6 +269,7 @@ function AddBuyer({ products, onClose, onDone }: { products: Product[]; onClose:
   const priceOf = (p: Product) => ({ amount: typedAmount(lang, p.price, p.currency), currency: firstCurrency(p.currency) });
   const [start] = useState({ product: products[0]!.id, email: '', ...priceOf(products[0]!), paidAt: now, locale: defaultLocale, note: '', send: true });
   const [f, setF] = useState(start);
+  const opens = useLinkOpens(), send = f.send && opens;
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
   const sayMailed = useMailed();
   const { errs, busy, create } = useCreate(['product', 'email', 'amount', 'currency', 'paidAt', 'locale', 'note']);
@@ -271,14 +277,14 @@ function AddBuyer({ products, onClose, onDone }: { products: Product[]; onClose:
     const made = await create(() => {
       const amount = amountIn(f.amount, f.currency);
       if (amount === undefined) throw new Said(t('shop.badAmount'), 'amount');
-      return site.call<OrderMore>('orders.add', { product: f.product, email: f.email.trim(), amount, currency: f.currency, ...(f.paidAt && f.paidAt !== now ? { paidAt: f.paidAt } : {}), locale: f.locale, note: f.note, send: f.send });
-    }, f.send ? '' : t('order.added'));
+      return site.call<OrderMore>('orders.add', { product: f.product, email: f.email.trim(), amount, currency: f.currency, ...(f.paidAt && f.paidAt !== now ? { paidAt: f.paidAt } : {}), locale: f.locale, note: f.note, send });
+    }, send ? '' : t('order.added'));
     if (!made) return;
-    if (f.send) sayMailed(made, 'order.added');
+    if (send) sayMailed(made, 'order.added');
     onDone(made.id);
   };
   return (
-    <FormModal dirty={JSON.stringify(f) !== JSON.stringify(start)} title={t('order.add')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form={form} busy={busy}>{t(f.send ? 'order.addSend' : 'common.add')}</Btn>}>
+    <FormModal dirty={JSON.stringify(f) !== JSON.stringify(start)} title={t('order.add')} onClose={onClose} errs={errs} footer={<Btn kind="pri" type="submit" form={form} busy={busy}>{t(send ? 'order.addSend' : 'common.add')}</Btn>}>
       <form id={form} className="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p>{t('order.addText')}</p>
         {products.length > 1 && <Field label={t('order.product')} error={errs.product}><select className="inp" value={f.product} onChange={(e) => set({ product: e.target.value, ...priceOf(products.find((p) => p.id === e.target.value)!) })}>{products.map((p) => <option key={p.id} value={p.id}>{loc(p.name, site.locale)}</option>)}</select></Field>}
@@ -290,7 +296,7 @@ function AddBuyer({ products, onClose, onDone }: { products: Product[]; onClose:
         <Field label={t('order.paidAt')} hint={t('order.paidAtHint')} error={errs.paidAt}><DateInput max={now} value={f.paidAt} onChange={(e) => set({ paidAt: e.target.value })} /></Field>
         {locales.length > 1 && <Field label={t('common.language')} error={errs.locale}><select className="inp" value={f.locale} onChange={(e) => set({ locale: e.target.value })}>{locales.map((l) => <option key={l} value={l}>{upper(langName(l, lang), lang)}</option>)}</select></Field>}
         <Field label={t('leads.notes')} error={errs.note}><input className="inp" maxLength={2000} placeholder={t('order.notePh')} value={f.note} onChange={(e) => set({ note: e.target.value })} /></Field>
-        <label className="check"><input type="checkbox" checked={f.send} onChange={(e) => set({ send: e.target.checked })} />{t('order.sendNow')}</label>
+        <label className="check"><input type="checkbox" checked={send} disabled={!opens} onChange={(e) => set({ send: e.target.checked })} /><span>{t('order.sendNow')}{!opens && <span className="hint block">{t('order.notLive')}</span>}</span></label>
       </form>
     </FormModal>
   );

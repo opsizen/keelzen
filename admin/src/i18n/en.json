@@ -1946,6 +1946,7 @@
  "order.resend": "Send the link again",
  "order.sentAgain": "The email with the link is out",
  "order.notSent": "The email did not go out",
+ "order.notLive": "Your website is not published yet, so the link would not open. Publish it first, then send the link.",
  "order.sendsLater": "The email goes out in a moment",
  "order.inLog": "No email service sends it: the email with the private link is in the server log, in the window where Keelzen runs",
  "order.newLink": "Make a new link",

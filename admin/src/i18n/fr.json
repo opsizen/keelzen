@@ -1946,6 +1946,7 @@
  "order.resend": "Renvoyer le lien",
  "order.sentAgain": "L’e-mail avec le lien est parti",
  "order.notSent": "L’e-mail n’est pas parti",
+ "order.notLive": "Votre site n’est pas encore publié, le lien ne s’ouvrirait donc pas. Publiez-le d’abord, puis envoyez le lien.",
  "order.sendsLater": "L’e-mail part dans un instant",
  "order.inLog": "Aucun service d’e-mail ne l’envoie : l’e-mail avec le lien privé est dans le journal du serveur, dans la fenêtre où tourne Keelzen",
  "order.newLink": "Créer un nouveau lien",

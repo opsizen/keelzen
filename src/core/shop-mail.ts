@@ -216,9 +216,12 @@ export class ShopMails {
     if (wrong || !way.mailer) return { from: way.from, refused: wrong ? `${wrong.message} ${wrong.fix}` : way.reason === 'off' ? 'Email is off. An admin sets it up with notifications.set; then send it with orders.resend.' : way.reason };
     const to = toBuyer ? [o.email] : defaultRecipients(site);
     if (!to.length && cfg?.provider !== 'log') return { from: way.from, refused: 'Nobody is named who gets it: an admin does it with notifications.set {to}.' };
+    // Before the first publish the page behind the link does not open, and what the draft says about the seller is for no buyer.
+    const published = loadPublished(site)?.settings;
+    if (toBuyer && !published) return { from: way.from, refused: `The website is not published yet, so the private link in the email would not open. Publish it, then ${kind === 'notice' ? 'release the version again with notify:true' : 'send the email with orders.resend'}.` };
     const origin = toBuyer ? shop.linkOrigin(site, o) : undefined;
     if (toBuyer && !origin) return { from: way.from, refused: 'The website has no address for the link in it: an admin connects its domain with site.domains.add. Then send it with orders.resend.' };
-    const live = loadPublished(site)?.settings ?? settings, L = toBuyer ? o.locale : settings.defaultLocale, contact = contactOf(live), holder = holderOf(site, o);
+    const live = published ?? settings, L = toBuyer ? o.locale : settings.defaultLocale, contact = contactOf(live), holder = holderOf(site, o);
     const facts = { site: live.name, seller: sellerLine(live), product: productName(site, o, L, live as Languages), locale: L, order: o }, mine = { ...facts, link: origin + orderPath(site, holder), contact, until: holder.updates_until };
     const [product, label] = version?.split('/') ?? [], v = version ? versionOf(site, product!, label!)! : undefined;
     const message = v ? noticeMessage({ ...mine, version: v.label, notes: pick(v.notes, L, live as Languages) }) : toBuyer ? buyerMessage(mine) : sellerMessage(facts), replyTo = !toBuyer ? o.email : contact?.kind === 'email' ? contact.text : undefined;

@@ -1929,6 +1929,7 @@
  "order.resend": "Gửi lại liên kết",
  "order.sentAgain": "Đã gửi email kèm liên kết",
  "order.notSent": "Email không gửi được",
+ "order.notLive": "Website của bạn chưa được đăng nên liên kết sẽ không mở được. Hãy đăng website trước, rồi gửi liên kết.",
  "order.sendsLater": "Email sẽ được gửi ngay",
  "order.inLog": "Không có dịch vụ email nào gửi: email kèm liên kết riêng nằm trong nhật ký máy chủ, ở cửa sổ đang chạy Keelzen",
  "order.newLink": "Tạo liên kết mới",

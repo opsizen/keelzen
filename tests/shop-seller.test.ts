@@ -13,7 +13,7 @@ afterEach(async () => { vi.restoreAllMocks(); env?.close(); await paypal?.stop()
 
 const set = (patch: object) => env.ok('site.update', { patch });
 /** A website that sells the guide and has two pages, of which nobody has chosen one yet. */
-async function shop(o: { locales?: string[]; site?: string; product?: string; settings?: object } = {}) {
+async function shop(o: { locales?: string[]; site?: string; product?: string; settings?: object; published?: boolean } = {}) {
   clock = { now: new Date('2027-01-31T09:00:00Z') };
   paypal = await startPractice();
   env = await makeEnv({ now: () => clock.now, paypal: paypal.url, locales: o.locales });
@@ -25,7 +25,7 @@ async function shop(o: { locales?: string[]; site?: string; product?: string; se
   await released(env.ok, 'guide');
   await env.ok('products.set', { id: 'guide', onSale: true });
   await env.ok('sections.create', { page: 'home', id: 'buy', html: '<section class="kz-section"><div class="kz-container"><kz-slot name="product" of="guide"></kz-slot></div></section>' });
-  await env.ok('publish', {});
+  if (o.published !== false) await env.ok('publish', {});
 }
 
 let ip = 0;
@@ -184,6 +184,49 @@ describe('whom a buyer asks', () => {
     for (const body of [call.text, call.html]) { expect(body).toContain('Do you have a question? Call +1 555 0100.'); expect(body).not.toContain('Reply to this email'); }
     for (const body of [none.text, none.html]) expect(body).not.toContain('Do you have a question?');
     expect([call, none].map((m) => 'reply_to' in m)).toEqual([false, false]);
+  });
+});
+
+describe('before the first publish', () => {
+  const BUYER = 'bank@example.com', add = () => env.ok('orders.add', { product: 'guide', email: BUYER, send: true });
+  const unsent = { status: 'failed', attempts: 1, sentAt: null, nextTryAt: null, error: expect.stringMatching(/not published yet.*orders\.resend/) };
+
+  it('no email with the link goes to a buyer, whichever command sends it, and afterwards it has the published contact and opens the receipt and the download', async () => {
+    await shop({ published: false, settings: { business: { email: 'draft@example.com' } } });
+    const mail = await service(), { id, emails, look } = await add();
+    expect([emails.buyer, look]).toEqual([unsent, true]);
+    expect((await env.ok('orders.resend', { id })).emails.buyer).toEqual(unsent);
+    expect((await env.ok('orders.resend', { id, newLink: true })).emails.buyer).toEqual(unsent);
+    // One that waited in the queue, and one about a new version, go the same way.
+    env.platform.site('demo').db.run("UPDATE shop_mails SET due_at=? WHERE id=(SELECT MAX(id) FROM shop_mails)", '2020-01-01T00:00:00.000Z');
+    await newVersion('1.1.0');
+    const notices = async () => (await env.ok('products.versions.list', { product: 'guide' })).versions.find((v: any) => v.version === '1.1.0').emails;
+    await expect.poll(async () => { await env.platform.mails.tick(); clock.now = new Date(clock.now.getTime() + 15_000); return notices(); }).toEqual({ next: 1, sent: 0, waiting: 0, failed: 1 });
+    expect((await env.ok('orders.get', { id })).emails.buyer).toEqual({ ...unsent, attempts: 2 });
+    expect(env.platform.site('demo').db.get<{ error: string }>("SELECT error FROM shop_mails WHERE kind='notice'")!.error).toContain('release the version again with notify:true');
+    expect(mail.got).toEqual([]);
+
+    await set({ business: { email: 'hello@example.com' } });
+    await env.ok('publish', {});
+    await set({ business: { email: 'later@example.com' } });
+    expect((await env.ok('orders.resend', { id })).emails.buyer).toMatchObject({ status: 'sent', error: null });
+    const [sent] = mail.to(BUYER);
+    expect(sent.reply_to).toBe('hello@example.com');
+    for (const body of [sent.text, sent.html]) { expect(body).toContain('write to hello@example.com'); expect(body).not.toMatch(/draft@|later@/); }
+    const order = await env.get(/\/_kz\/shop\/o\/[^\s"]+/.exec(sent.text)![0]), html = await order.text();
+    expect([order.status, html.includes('Receipt')]).toEqual([200, true]);
+    expect((await env.get(/href="(\/_kz\/shop\/o\/[^"]+\/guide\.txt)"/.exec(html)![1]!)).status).toBe(200);
+    await env.ok('products.versions.release', { product: 'guide', version: '1.1.0', notify: true });
+    expect((await arrived(mail, BUYER, 2))[1].subject).toContain('1.1.0');
+  });
+
+  it('a try with the practice PayPal writes no link into the log either', async () => {
+    await shop({ published: false });
+    const { id, emails } = await add(), logged = () => vi.mocked(env.platform.log).mock.calls.filter(([, , about]) => JSON.stringify(about ?? {}).includes('/_kz/shop/o/')).length;
+    expect([emails.buyer, emails.onlyLogged, logged()]).toEqual([unsent, true, 0]);
+    await env.ok('publish', {});
+    expect((await env.ok('orders.resend', { id })).emails.buyer.status).toBe('sent');
+    expect(logged()).toBe(1);
   });
 });
 

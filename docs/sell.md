@@ -511,6 +511,9 @@ Somebody paid by bank transfer, or gets the product as a gift:
 sends the private link now; with `false` you do it later with `orders.resend`. Without `amount` it is the price of the product, without `paidAt` it is
 now, and `locale` is the language of the buyer. It takes no place at the launch price.
 
+You can add buyers before the first publish of your website, but the private link opens only after it. Until then Keelzen sends them no email, also none about a new version: with `"send":true` the order is there, and
+`emails.buyer` is `failed` and says why. In the admin **Send the download link by email** cannot be ticked yet. Publish, then use `orders.resend`, or **Send the link again** in the order.
+
 It counts as a real sale, also in the sandbox. Only while Keelzen runs with [the practice PayPal](#try-it-without-an-account) on your own computer it is a test, with `"mode": "practice"`, and
 stays one: add buyers who have really paid after you have started Keelzen without it.
 
@@ -528,7 +531,7 @@ stays one: add buyers who have really paid after you have started Keelzen withou
 - **"PayPal does not accept the client ID and secret."** Both must be of the same app, and of the mode that you named: a live app does not work
   in the sandbox.
 - **"It cannot be put on sale".** The message says what is missing: PayPal, a released version, or email that reaches buyers.
-- **The buyer got no email.** `orders.get` says why under `emails`. Repair it, then `orders.resend`. The page after the payment had the download too.
+- **The buyer got no email.** `orders.get` says why under `emails`, for example that the website [is not published yet](#buyers-by-hand). Repair it, then `orders.resend`. The page after the payment had the download too.
 - **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works.
 - **"PayPal did not send the money back"**, or another reason after `orders.refund`: nothing was moved. Do what the message says, or make the refund in your PayPal account.
 - **An order stays `open` although the buyer has paid.** Call `orders.check`. `lastError` says when PayPal could not be asked.

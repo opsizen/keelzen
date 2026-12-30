@@ -1946,6 +1946,7 @@
  "order.resend": "Send lenken på nytt",
  "order.sentAgain": "E-posten med lenken er sendt",
  "order.notSent": "E-posten ble ikke sendt",
+ "order.notLive": "Nettstedet ditt er ikke publisert ennå, så lenken ville ikke åpnet seg. Publiser det først, og send deretter lenken.",
  "order.sendsLater": "E-posten sendes om et øyeblikk",
  "order.inLog": "Ingen e-posttjeneste sender den: E-posten med den private lenken står i serverloggen, i vinduet der Keelzen kjører",
  "order.newLink": "Lag en ny lenke",

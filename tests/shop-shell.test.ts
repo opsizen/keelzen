@@ -52,6 +52,7 @@ describe('a release in the shell', () => {
     platform.notifier.fetchImpl = (async (_: string, init: any) => { got.push(JSON.parse(init.body)); return Response.json({ id: '1' }); }) as any;
     createSite(platform, 'test', { slug: 'demo', name: 'Demo Salon' });
     await product(ok);
+    await ok('publish');
     await ok('notifications.set', RESEND);
     await ok('orders.add', { product: 'guide', email: 'buyer@example.com', send: false });
     await ok('products.versions.upload', { product: 'guide', version: '2.0.0', file: 'guide.txt', index: 0, data: 'dHdv', done: true });

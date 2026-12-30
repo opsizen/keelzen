@@ -1946,6 +1946,7 @@
  "order.resend": "Link noch einmal senden",
  "order.sentAgain": "Die E-Mail mit dem Link ist unterwegs",
  "order.notSent": "Die E-Mail ging nicht hinaus",
+ "order.notLive": "Ihre Website ist noch nicht veröffentlicht, deshalb ließe sich der Link nicht öffnen. Veröffentlichen Sie sie zuerst und senden Sie dann den Link.",
  "order.sendsLater": "Die E-Mail geht gleich hinaus",
  "order.inLog": "Kein E-Mail-Dienst sendet sie: Die E-Mail mit dem privaten Link steht im Server-Log, in dem Fenster, in dem Keelzen läuft",
  "order.newLink": "Neuen Link erstellen",

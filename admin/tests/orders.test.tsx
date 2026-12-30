@@ -238,6 +238,41 @@ describe('a buyer added by hand', () => {
     await waitFor(() => expect(document.querySelector('.toast.bad')?.textContent).toContain('The email did not go out'));
     expect((await one()).textContent).toContain('new@example.com');
   });
+
+  it('gets no link before the first publish, the screen says why, and after it the link can be sent', async () => {
+    const WHY = 'Your website is not published yet, so the link would not open. Publish it first, then send the link.';
+    await demo.close();
+    demo = await shop({ published: false });
+    const { sent } = await see();
+    await press('Add a buyer');
+    const box = within(await dialog()), tick = box.getByLabelText(/^Send the download link by email/) as HTMLInputElement;
+    expect([tick.checked, tick.disabled]).toEqual([false, true]);
+    box.getByText(WHY);
+    expect(box.queryByRole('button', { name: 'Add and send the link' })).toBeNull();
+    write(box.getByLabelText(/^Email of the buyer/), 'wrong@example.com');
+    await press('Add');
+    const order = within(await one());
+    order.getByText(WHY);
+    expect(sent('orders.add')).toEqual([expect.objectContaining({ email: 'wrong@example.com', send: false })]);
+    expect(order.queryByRole('button', { name: 'Send the link again' })).toBeNull();
+    // Nor does another address, or a new link, send anything.
+    fireEvent.click(await screen.findByText('More', { selector: '.vh' }));
+    const correct = await screen.findByRole('button', { name: 'Correct the email address' });
+    expect(screen.queryByRole('button', { name: 'Make a new link' })).toBeNull();
+    fireEvent.click(correct);
+    expect(within(await dialog()).queryByLabelText('Send the download link there now')).toBeNull();
+    write(within(await dialog()).getByLabelText(/^Email/), 'new@example.com');
+    await press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent('orders.resend')).toEqual([]);
+
+    await demo.env.ok('publish', {});
+    fireEvent.focus(window);
+    await press('Send the link again');
+    await waitFor(() => expect(sent('orders.resend')).toHaveLength(1));
+    expect(screen.queryByText(WHY)).toBeNull();
+    await waitFor(async () => expect((await one()).textContent).toMatch(/Email to the buyerSent /));
+  });
 });
 
 describe('who may do what', () => {
