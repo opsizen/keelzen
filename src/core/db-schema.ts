@@ -3,9 +3,10 @@
 // SITE_SCHEMA_VERSION; never edit a released step, and say `breaks` when older releases cannot use the database after it.
 import type { SiteDb } from './ports.js';
 import { sha256Hex } from './sha256.js';
+import { putOrdersRight } from './shop-orders.js';
 import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 12;
+export const SITE_SCHEMA_VERSION = 13;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -313,7 +314,7 @@ ALTER TABLE item_types ADD COLUMN ord INTEGER;
  * v10 (additive): what the website sells (shop.ts). Products are no part of the draft: the server charges their price, so it counts at once, and no undo,
  * rollback or restore touches them. Amounts are whole numbers of the smallest unit of the currency. `renewal_price` NULL: the price.
  * `held_until`: how long an order keeps its launch place without being paid. `capture_at`: since when PayPal is asked to take the money; from then on the
- * place is kept until the outcome is known. `next_check_at`: when PayPal is asked again, NULL: not by itself. Only orders of tests are ever deleted, and `number` counts up all the same.
+ * place is kept until the outcome is known. `next_check_at`: when PayPal is asked again, NULL: not by itself. Of the orders only those of tests are ever deleted, and `number` counts up all the same; what is no order yet: v13.
  * `updates_until`: versions released up to then belong to the order. It is counted (updatesEnd in shop.ts) from `paid_at`, `months`, the paid renewals, `granted` (JSON: until when the seller has
  * given updates, and which renewals were counted by then) and `refunded_at`. `link`: the number in the private link of the buyer; a higher one ends the link before. A renewal has that of the order
  * that it `renews` at the time, and no `updates_until`: it extends that order.
@@ -455,6 +456,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS orders_form ON orders(form) WHERE form IS NOT 
 const SITE_V12 = 'ALTER TABLE orders ADD COLUMN no_refunds INTEGER NOT NULL DEFAULT 0;';
 
 /**
+ * v13 (additive): `order_at`: when a row became an order, with its number. NULL: an unfinished purchase, whose `number` is a negative filler, because the column cannot be empty and older
+ * releases read it (shop-orders.ts). Such a row is deleted when nobody has paid in time.
+ */
+const siteV13 = (db: SiteDb): void => {
+  db.exec(`ALTER TABLE orders ADD COLUMN order_at TEXT;
+CREATE INDEX IF NOT EXISTS orders_unfinished ON orders(created_at) WHERE order_at IS NULL;`);
+  putOrdersRight(db);
+};
+
+/**
  * People who sign in with email and password, and where they are signed in (people.ts). Passwords are stored as slow hashes (password.ts),
  * invitations and sessions as sha256 hashes. An invitation is part of its person: a new one takes the place of the one before.
  */
@@ -500,7 +511,7 @@ interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
 /** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
 const FIRST = { release: '1.0.0', site: 6, instance: 1 };
 
-const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }, { up: SITE_V11 }, { up: SITE_V12 }];
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }, { up: SITE_V11 }, { up: SITE_V12 }, { up: siteV13 }];
 const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }, { up: instancePeople(p) }, { up: instancePeopleOfSite(p) }];
 
 /** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */

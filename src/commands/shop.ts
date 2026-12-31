@@ -13,7 +13,7 @@ import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.j
 import { loadPublished } from '../core/publish.js';
 import { currencyOf, emailStr, idStr, localized, type Localized } from '../core/schema.js';
 import {
-  CONNECT, ORDER_STATUSES, addOrder, checkCurrency, checkRefunds, givesRefunds, grantUpdates, hasAccount, hasOrders, isRefundable, isTest, lastErrorOf, noteWebhook, orderFromRow, orderOf, paidRenewals, paypalSettings, placesTaken, priceText, productOf, products, putProduct, removeOrder,
+  CONNECT, ORDER_STATUSES, UNFINISHED_FIX, addOrder, checkCurrency, checkRefunds, givesRefunds, grantUpdates, hasAccount, isAsked, isRefundable, isTest, lastErrorOf, namedBy, noteWebhook, orderFromRow, orderOf, paidRenewals, paypalSettings, placesTaken, priceText, productOf, products, putProduct, removeOrder,
   savePayPal, switchRefunds, updatesEnd, usualCurrency,
   type Mode, type NoMail, type OrderRow, type Product,
 } from '../core/shop.js';
@@ -124,12 +124,14 @@ define({
 
 define({
   name: 'products.delete', title: 'Delete a product', scope: 'publish', write: true, atomic: true,
-  description: 'Deletes its versions and files too, and the discount codes that count only for it. Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. pages: the published ones that still have its slot, which is empty now.',
+  description: 'Deletes its versions and files too, and the discount codes that count only for it. Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. Refused too while an unfinished purchase names it, because the buyer can still pay: that goes by itself, or with orders.delete. pages: the published ones that still have its slot, which is empty now.',
   input: o({ id: idStr }),
   example: { id: 'theme' },
   run(ctx, input) {
     const { id } = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
-    if (hasOrders(ctx.site, id)) fail('product_in_use', `The product "${id}" has orders, which name it.`, `Take it off sale instead: ${sayCall('products.set', { id, onSale: false })}.`, 'id');
+    const by = namedBy(ctx.site, 'product', id), offSale = sayCall('products.set', { id, onSale: false });
+    if (by === 'order') fail('product_in_use', `The product "${id}" has orders, which name it.`, `Take it off sale instead: ${offSale}.`, 'id');
+    if (by) fail('product_in_use', `An unfinished purchase names the product "${id}", and it can still be paid.`, `Take it off sale first, so that nobody begins another one: ${offSale}. ${UNFINISHED_FIX}`, 'id');
     ctx.site.db.run('DELETE FROM products WHERE id=?', id);
     removeVersionsOf(ctx.site, id);
     removeDiscountsOf(ctx.site, id);
@@ -228,7 +230,7 @@ define({
   },
 });
 
-// ---------- orders ----------
+// ---------- orders, and purchases that nobody has finished (shop-orders.ts) ----------
 
 const orderId = z.string().regex(/^ord_[0-9a-f]{32}$/, 'The id of an order, like "ord_0123456789abcdef0123456789abcdef".');
 const MODES = ['practice', 'sandbox', 'live', 'manual'] as const;
@@ -258,7 +260,7 @@ const wholeOrder = (ctx: RunCtx, { id }: OrderRow) => {
   };
 };
 function mustOrder(ctx: RunCtx, id: string): OrderRow {
-  return orderOf(ctx.site, id) ?? fail('order_not_found', `No order "${id}".`, 'List them with orders.list.', 'id');
+  return orderOf(ctx.site, id) ?? fail('order_not_found', `No order "${id}".`, `List them with orders.list. An unfinished purchase, which ${sayCall('orders.list', { unfinished: true })} lists, goes away by itself.`, 'id');
 }
 
 const orderFilters = {
@@ -266,33 +268,39 @@ const orderFilters = {
   code: z.string().min(1).max(60).optional().describe('Only those with this discount code. Needs the scope publish.'), q: z.string().min(1).max(100).optional().describe('Part of the email, or the number.'),
 };
 interface OrderFilters { status?: string; look?: boolean; mode?: string; product?: string; code?: string; q?: string }
-function orderQuery(ctx: RunCtx, { look, code, q: text, ...is }: OrderFilters): { only: string; params: (string | number)[] } {
-  const where: string[] = [], params: (string | number)[] = [], q = text?.trim().toLowerCase();
+/** The one place that keeps orders and unfinished purchases apart, for lists and counts. */
+function orderQuery(ctx: RunCtx, { look, code, q: text, ...is }: OrderFilters, unfinished = false): { only: string; params: (string | number)[] } {
+  const where: string[] = [`order_at IS ${unfinished ? '' : 'NOT '}NULL`], params: (string | number)[] = [], q = text?.trim().toLowerCase();
   // Whether a code has orders says that it is one.
   if (code !== undefined && !readsCodes(ctx)) fail('forbidden', 'Finding orders by their discount code needs scope "publish", like reading codes.', `Leave code out. ${widerScope(ctx.actor, 'publish')}`, 'code');
   for (const field of ['status', 'mode', 'product'] as const) if (is[field]) { where.push(`${field}=?`); params.push(is[field]); }
   if (code !== undefined) { where.push('code=?'); params.push(codeOf(code) ?? ''); }
   if (look !== undefined) where.push(look ? LOOK : `NOT ${LOOK}`);
-  if (q) { where.push('(instr(lower(email), ?) > 0 OR number=?)'); params.push(q, /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : -1); }
-  return { only: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+  // No row has the number 0.
+  if (q) { where.push('(instr(lower(email), ?) > 0 OR number=?)'); params.push(q, /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : 0); }
+  return { only: `WHERE ${where.join(' AND ')}`, params };
 }
+/** The statuses that only an unfinished purchase has: whoever asks for one means these. */
+const ONLY_UNFINISHED: readonly string[] = ['open', 'launch_over', 'expired'] satisfies (typeof ORDER_STATUSES)[number][];
 
 define({
   name: 'orders.list', title: 'List orders', scope: 'content',
-  description: 'Newest first. status: open (the buyer is at PayPal, nothing is paid), pending (PayPal holds the payment back), paid, refused, launch_over (approved, but the last place at the launch price was gone, or the discount code counted no more, as codeGone says: no money was taken), expired, refunded, or review: PayPal says something else than the order, so look at it there; it counts as not paid. test:true: practice or sandbox, no real money. look:true: somebody has to look at it, because it is in review, because the email with the link did not reach the buyer and is not tried again, or because a renewal was paid for an order that was refunded. code and discount: the discount code and how much less it made the price, which was priceBefore; without the scope publish code is null, also when discount is above 0, paypal.order is null too, and the filter code is refused. Filters: status, look, mode, product, code, q (part of the email, or the number). counts: how many there are in all, to look at and of each status, under the other filters. Page with offset/limit (next = offset of the next page or null).',
-  input: o({ ...orderFilters, limit: z.number().int().min(1).max(500).default(50), offset: z.number().int().min(0).default(0) }),
+  description: 'Only orders: what was paid, or needs the seller. Newest first. status: paid, pending (PayPal holds the payment back), refunded, refused (PayPal held the payment back and then did not take it), or review: PayPal says something else than the order, so look at it there; it counts as not paid. unfinished:true lists the unfinished purchases instead, the newest first: somebody went to PayPal and has not paid. They have number null, and removedAt says when they go away by themselves, with the email address, about three days after they were begun; paid until then, one becomes an order and gets the next number. removedAt is null for an order, and while PayPal was asked for the money and has not answered. Their status: open (at PayPal, nothing is paid), refused (PayPal did not take the payment), launch_over (approved, but the last place at the launch price was gone, or the discount code counted no more, as codeGone says: no money was taken) or expired (a renewal whose order was refunded before). open, launch_over and expired list them without unfinished:true. test:true: practice or sandbox, no real money. look:true: somebody has to look at it, because it is in review, because the email with the link did not reach the buyer and is not tried again, or because a renewal was paid for an order that was refunded. code and discount: the discount code and how much less it made the price, which was priceBefore; without the scope publish code is null, also when discount is above 0, paypal.order is null too, and the filter code is refused. Filters: status, look, mode, product, code, q (part of the email, or the number). counts: how many orders there are in all, to look at and of each status, under the other filters, and how many unfinished purchases. Page with offset/limit (next = offset of the next page or null).',
+  input: o({ ...orderFilters, unfinished: z.boolean().optional().describe('true: the unfinished purchases instead of the orders.'), limit: z.number().int().min(1).max(500).default(50), offset: z.number().int().min(0).default(0) }),
   example: { status: 'paid', limit: 20 },
   run(ctx, input) {
-    const { db } = ctx.site, { only, params } = orderQuery(ctx, input), among = orderQuery(ctx, { mode: input.mode, product: input.product, code: input.code, q: input.q });
-    const total = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${only}`, ...params)!.n, rows = db.all<LookRow>(`SELECT *, ${LOOK} AS look FROM orders ${only} ORDER BY number DESC LIMIT ? OFFSET ?`, ...params, input.limit, input.offset);
+    const { db } = ctx.site, unfinished = input.unfinished || ONLY_UNFINISHED.includes(input.status ?? ''), { only, params } = orderQuery(ctx, input, unfinished);
+    const others = { mode: input.mode, product: input.product, code: input.code, q: input.q }, among = orderQuery(ctx, others), beside = orderQuery(ctx, others, true);
+    // The fillers in `number` go down, so of two that were begun in the same moment the lower one is the newer.
+    const total = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${only}`, ...params)!.n, rows = db.all<LookRow>(`SELECT *, ${LOOK} AS look FROM orders ${only} ORDER BY ${unfinished ? 'created_at DESC, number' : 'number DESC'} LIMIT ? OFFSET ?`, ...params, input.limit, input.offset);
     const each = db.all<{ status: string; n: number; look: number }>(`SELECT status, COUNT(*) AS n, SUM(${LOOK}) AS look FROM orders ${among.only} GROUP BY status`, ...among.params), sum = (of: 'n' | 'look') => each.reduce((n, r) => n + r[of], 0);
-    return { orders: rows.map((r) => orderView(ctx, r)), counts: { all: sum('n'), look: sum('look'), ...Object.fromEntries(each.map((r) => [r.status, r.n])) }, total, offset: input.offset, limit: input.limit, next: input.offset + rows.length < total ? input.offset + rows.length : null };
+    return { orders: rows.map((r) => orderView(ctx, r)), counts: { all: sum('n'), look: sum('look'), unfinished: db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${beside.only}`, ...beside.params)!.n, ...Object.fromEntries(each.map((r) => [r.status, r.n])) }, total, offset: input.offset, limit: input.limit, next: input.offset + rows.length < total ? input.offset + rows.length : null };
   },
 });
 
 define({
   name: 'orders.export', title: 'Export orders as CSV', scope: 'content',
-  description: 'CSV (RFC 4180, header row) of the orders that match the filters of orders.list, oldest first, for the accounting. amount, refunded, discount and price_before have their decimals, like 49.00. amount is what was paid, price_before less discount. code and paypal_order are empty without the scope publish. test yes: no real money is behind it.',
+  description: 'CSV (RFC 4180, header row) of the orders that match the filters of orders.list, oldest first, for the accounting. Never an unfinished purchase: with the status open, launch_over or expired it has no row. amount, refunded, discount and price_before have their decimals, like 49.00. amount is what was paid, price_before less discount. code and paypal_order are empty without the scope publish. test yes: no real money is behind it.',
   input: o({ ...orderFilters, limit: z.number().int().min(1).max(10_000).default(5000) }),
   example: { status: 'paid' },
   run(ctx, input) {
@@ -308,7 +316,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal (paypal.capture is the payment; paypal.order opens the page where the buyer pays, so it is null without the scope publish), times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null, which it always is without the scope publish; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a discount was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). refundable: whether orders.refund takes it now; false for one that is not paid, is being refunded already or cost nothing with a code, and for a real one while refunds are switched off (shop.get). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
+  description: 'One order, or an unfinished purchase (orders.list), which has number null and in removedAt when it goes away by itself: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal (paypal.capture is the payment; paypal.order opens the page where the buyer pays, so it is null without the scope publish), times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null, which it always is without the scope publish; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a discount was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). refundable: whether orders.refund takes it now; false for one that is not paid, is being refunded already or cost nothing with a code, and for a real one while refunds are switched off (shop.get). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
@@ -316,14 +324,15 @@ define({
 
 define({
   name: 'orders.check', title: 'Ask PayPal about an order now', scope: 'content', write: true, slow: true, openWorld: true,
-  description: 'Reads from PayPal how the payment stands and stores it, like Keelzen does by itself while an order is open or pending. An order that the buyer has approved is paid with it, and a refund that somebody made at PayPal, or that is under way, is stored. The answer is the order as it is then.',
+  description: 'Reads from PayPal how the payment stands and stores it, like Keelzen does by itself while a purchase is unfinished or an order is pending. An unfinished purchase that the buyer has approved is paid with it and becomes an order, and a refund that somebody made at PayPal, or that is under way, is stored. The answer is the order as it is then. gone:true with id and message instead: PayPal has closed the unfinished purchase, or nobody paid it in time, so it was deleted, and no money was taken.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   async run(given, input) {
     const ctx = given as SlowCtx;
     mustOrder(ctx, input.id);
     await ctx.platform.shop.settle(ctx.site.slug, input.id, ctx.save);
-    return wholeOrder(ctx, mustOrder(ctx, input.id));
+    const row = orderOf(ctx.site, input.id);
+    return row ? wholeOrder(ctx, row) : { id: input.id, gone: true, message: 'This purchase was not finished: nothing was paid, no money was taken, and nobody can pay it any more. It is deleted.' };
   },
 });
 
@@ -413,6 +422,7 @@ define({
   example: { id: 'ord_0123456789abcdef0123456789abcdef', amount: 4900, currency: 'USD' },
   async run(given, { id, amount: sent, currency }) {
     const ctx = given as SlowCtx, { shop } = ctx.platform, { slug } = ctx.site, row = mustOrder(ctx, id), total = totalOf(ctx, row);
+    if (!row.order_at) return fail('order_not_paid', `This is an unfinished purchase (${row.status}): nothing was paid, so there is nothing to refund.`, 'Only a paid order can be refunded. orders.check asks PayPal whether the buyer has paid meanwhile.', 'id');
     if (isFree(row)) return fail('nothing_paid', `Nothing was paid for order ${row.number}: its discount code left nothing to pay. So there is nothing to refund.`, isTest(row.mode) ? 'It is a test: orders.delete takes it away.' : 'The buyer keeps the download.', 'id');
     if (sent !== row.amount || currency !== row.currency) fail('amount_mismatch', `Nothing was refunded: order ${row.number} is about ${total} (${row.amount} ${row.currency}), and you have sent ${sent} ${currency}.`, 'Read the order with orders.get and make sure that it is the one that the owner means.', sent !== row.amount ? 'amount' : 'currency');
     const renewals = paidRenewals(ctx.site, id).filter((r) => r.status === 'paid').map((r) => r.number);
@@ -439,14 +449,29 @@ define({
 });
 
 define({
-  name: 'orders.delete', title: 'Delete an order of a test', scope: 'publish', write: true, atomic: true,
-  description: 'Deletes an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: correct it with orders.update, or refund it with orders.refund, which works only while refunds are on (shop.get).',
+  name: 'orders.delete', title: 'Delete an unfinished purchase, or an order of a test', scope: 'publish', write: true, slow: true, openWorld: true,
+  description: 'Deletes an unfinished purchase (orders.list {"unfinished":true}), also a real one, with the email address in it; without this it goes away by itself at removedAt. For a real one PayPal is asked first: when the buyer has approved it meanwhile, it is paid and becomes an order, and nothing is deleted; when PayPal cannot be asked, or was asked for the money and has not said what came of it, nothing is deleted either. A buyer who is still at PayPal cannot pay it any more then. Deletes also an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: correct it with orders.update, or refund it with orders.refund, which works only while refunds are on (shop.get). It waits for PayPal, so call it by itself: a batch refuses it.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
-  run(ctx, { id }) {
-    const row = mustOrder(ctx, id);
-    if (!isTest(row.mode)) fail('order_is_real', `Order ${row.number} is no test, so it stays.`, givesRefunds(ctx.site) ? 'Send the money back with orders.refund, or correct the order with orders.update.' : 'Correct the order with orders.update. Refunds are switched off (shop.get), so orders.refund does not take it either.', 'id');
-    removeOrder(ctx.site, row);
-    return { deleted: id, number: row.number };
+  async run(given, { id }) {
+    const ctx = given as SlowCtx, { shop } = ctx.platform, { slug } = ctx.site, was = mustOrder(ctx, id);
+    const isReal = (o: OrderRow, before = '') => fail('order_is_real', `${before}Order ${o.number} is no test, so it stays.`, givesRefunds(ctx.site) ? 'Send the money back with orders.refund, or correct the order with orders.update.' : 'Correct the order with orders.update. Refunds are switched off (shop.get), so orders.refund does not take it either.', 'id');
+    const deleted = (o: OrderRow) => ({ deleted: id, number: o.order_at ? o.number : null });
+    if (isTest(was.mode)) return ctx.save(() => { const row = mustOrder(ctx, id); removeOrder(ctx.site, row); return deleted(row); });
+    if (was.order_at) return isReal(was);
+    try {
+      await shop.settle(slug, id, ctx.save);
+    } catch (e) {
+      const row = orderOf(ctx.site, id);
+      if (row && !row.order_at && !isAsked(row)) return fail('paypal_not_asked', `Nothing was deleted: PayPal could not be asked whether the buyer has paid meanwhile. ${(e as Error).message}`, 'Try again later. When PayPal is not connected any more, an admin connects the same account again with paypal.set. Without this command the purchase goes away by itself once PayPal has answered.', 'id');
+    }
+    return ctx.save(() => {
+      const row = orderOf(ctx.site, id);
+      // PayPal had closed it, or it was old enough: the answer has deleted it.
+      if (!row) return deleted(was);
+      if (row.order_at) return isReal(row, row.status === 'paid' ? 'The buyer has paid meanwhile, so the purchase is an order now. ' : 'The purchase is an order now. ');
+      if (!isAsked(row) && shop.drop(slug, row)) return deleted(row);
+      return fail('payment_unknown', 'Nothing was deleted: PayPal was asked for the money of this purchase, and what came of it is not known yet.', `Ask again in a few minutes with ${sayCall('orders.check', { id })}. When the money was taken it becomes an order. When it was not, delete it then, or leave it: it goes away by itself.`, 'id');
+    });
   },
 });

@@ -29,6 +29,8 @@ async function start(o: { real?: boolean; product?: object; locales?: string[] }
 const later = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); };
 const tick = () => env.platform.shop.tick();
 const order = async (id?: string) => (id ? env.ok('orders.get', { id }) : (await env.ok('orders.list')).orders[0]);
+/** The purchases that nobody has paid yet, the newest first: they are no orders. */
+const unfinished = async () => (await env.ok('orders.list', { unfinished: true })).orders;
 const count = (call: string) => paypal.calls.filter((c: string) => c.endsWith(call)).length;
 const captures = () => [...paypal.orders.values()].flatMap((o: any) => o.purchase_units[0].payments?.captures ?? []);
 
@@ -90,16 +92,16 @@ describe('buying', () => {
     expect([sent.status, new URL(at).origin]).toEqual([303, paypal.url]);
     expect(sent.headers.get('content-security-policy')).toContain(paypal.url);
     const theirs = paypal.orders.get(new URL(at).searchParams.get('token'));
-    const { id } = await order();
+    const [{ id }] = await unfinished();
     expect(theirs).toMatchObject({ intent: 'CAPTURE', purchase_units: [{ custom_id: id, invoice_id: id, amount: { value: '49.00', currency_code: 'USD' } }] });
-    expect(await order()).toMatchObject({ number: 1, status: 'open', mode: 'practice', test: true, email: BUYER, amount: 4900, total: '$49', locale: 'en', origin: 'http://demo.test' });
+    expect(await order(id)).toMatchObject({ number: null, removedAt: new Date(clock.now.getTime() + 73 * HOUR).toISOString(), status: 'open', mode: 'practice', test: true, email: BUYER, amount: 4900, total: '$49', locale: 'en', origin: 'http://demo.test' });
 
     expect(await (await fetch(at)).text()).toContain('49.00 USD');
     const paid = await fetch(`${paypal.url}/checkoutnow`, { method: 'POST', body: new URLSearchParams({ token: theirs.id, how: 'pay' }), redirect: 'manual' });
     const home = paid.headers.get('location')!, thanks = await back(home);
     for (const part of ['Paid. Thank you!', 'We have received $49 for Repair guide.', '<dt>Order number</dt><dd>1</dd>']) expect(thanks.html).toContain(part);
     expect([thanks.headers.get('cache-control'), thanks.headers.get('x-robots-tag')]).toEqual(['no-store', 'noindex, nofollow']);
-    expect(await order()).toMatchObject({ status: 'paid', paidAt: clock.now.toISOString(), nextCheckAt: null, lastError: null, paypal: { order: theirs.id, capture: captures()[0].id } });
+    expect(await order()).toMatchObject({ id, number: 1, removedAt: null, status: 'paid', paidAt: clock.now.toISOString(), nextCheckAt: null, lastError: null, paypal: { order: theirs.id, capture: captures()[0].id } });
 
     for (let i = 0; i < 3; i++) expect((await back(home)).html).toContain('Paid. Thank you!');
     expect([count('/capture'), captures().length]).toEqual([1, 1]);
@@ -129,7 +131,7 @@ describe('buying', () => {
     expect((await back(paypal.choose(cancelled, 'cancel'))).html).toMatch(/You cancelled the payment[\s\S]*No money was taken[\s\S]*Try again/);
     const refused = await back(paypal.choose(await toPayPal(), 'refused'));
     expect(refused.html).toMatch(/The payment did not go through[\s\S]*no money was taken[\s\S]*href="\/_kz\/shop\/checkout\?product=guide&amp;lang=en"/);
-    expect(await order()).toMatchObject({ status: 'refused', lastError: expect.stringContaining('INSTRUMENT_DECLINED') });
+    expect((await unfinished()).find((x: any) => x.status === 'refused')).toMatchObject({ number: null, lastError: expect.stringContaining('INSTRUMENT_DECLINED') });
 
     const form = await checkout('/_kz/shop/checkout?product=guide&lang=de');
     expect(form.html).toContain('<html lang="de"');
@@ -147,7 +149,7 @@ describe('buying', () => {
     expect(r.status).toBe(409);
     expect(again).toContain('The price has changed. It is now $59.');
     expect(again).toContain(`value="${BUYER}"`);
-    expect((await env.ok('orders.list')).total).toBe(0);
+    expect(await env.ok('orders.list')).toMatchObject({ total: 0, counts: { all: 0, unfinished: 0 } });
     expect((await send({ ...fieldsOf(again), email: BUYER })).status).toBe(303);
     expect((await send({ ...fieldsOf(again), email: 'no address' })).status).toBe(400);
 
@@ -167,7 +169,8 @@ describe('buying', () => {
     await paypal.stop();
     const r = await send(fields);
     expect([r.status, (await r.text()).includes('No money was taken.')]).toEqual([502, true]);
-    expect(await order()).toMatchObject({ number: 11, status: 'expired', nextCheckAt: null });
+    // Sent to nobody, so nothing of it stays.
+    expect(await env.ok('orders.list')).toMatchObject({ total: 0, counts: { all: 0, unfinished: 10 } });
   });
 });
 
@@ -232,12 +235,13 @@ describe('an order is not paid', () => {
     expect(count('/capture')).toBe(1);
   });
 
-  it('when nobody ever approved it: it is asked about for three days and then closed', async () => {
+  it('when nobody ever approved it: it is asked about for three days and then deleted', async () => {
     await start();
-    const id = ours(await toPayPal());
-    for (let i = 0; i < 60 && (await order(id)).status === 'open'; i++) { later(2 * HOUR); await tick(); }
-    expect(await order(id)).toMatchObject({ status: 'expired', nextCheckAt: null, paidAt: null });
-    expect(clock.now.getTime() - Date.parse((await order(id)).createdAt)).toBeGreaterThan(72 * HOUR);
+    const begun = clock.now.getTime(), id = ours(await toPayPal()), there = async () => (await env.run('orders.get', { id })).ok;
+    for (let i = 0; i < 60 && await there(); i++) { expect(await order(id)).toMatchObject({ status: 'open', paidAt: null, nextCheckAt: expect.any(String) }); later(2 * HOUR); await tick(); }
+    expect((await env.run('orders.get', { id })).error.code).toBe('order_not_found');
+    expect(clock.now.getTime() - begun).toBeGreaterThan(72 * HOUR);
+    expect(clock.now.getTime() - begun).toBeLessThan(76 * HOUR);
   });
 });
 
@@ -291,7 +295,7 @@ describe('an order is paid once', () => {
     // It reads as approved, and the capture is refused for a reason that is not about the card.
     paypal.tamper = (o: any) => ({ ...o, status: 'APPROVED' });
     expect((await back(`${theirs.back}&token=${theirs.id}`)).html).toMatch(/The payment did not go through[\s\S]*no money was taken[\s\S]*Try again/);
-    expect(await order(id)).toMatchObject({ status: 'refused', paidAt: null, nextCheckAt: null, lastError: 'PayPal did not take the payment (ORDER_NOT_APPROVED).' });
+    expect(await order(id)).toMatchObject({ status: 'refused', number: null, paidAt: null, nextCheckAt: new Date(clock.now.getTime() + 73 * HOUR).toISOString(), lastError: 'PayPal did not take the payment (ORDER_NOT_APPROVED).' });
   });
 
   it('after PayPal could not be asked, without anybody doing something', async () => {
@@ -484,12 +488,12 @@ describe('the account at PayPal', () => {
     await withEmail();
     await ask('products.set', { id: 'guide', onSale: true });
     await send({ ...fieldsOf((await checkout(undefined, 'www.example.com')).html), email: BUYER }, 'www.example.com');
-    const { id } = await order();
+    const [{ id }] = await unfinished();
     paypal.tamper = () => { throw new Error('out of order'); };
     await ask('orders.check', { id });
     await ask('orders.check', { id: BUYER });
     paypal.tamper = undefined;
-    await ask('orders.list', { q: BUYER });
+    await ask('orders.list', { q: BUYER, unfinished: true });
     await ask('batch', { commands: [{ cmd: 'orders.list', input: { q: BUYER } }, { cmd: 'products.set', input: { id: 'guide', price: 5000 } }] });
     const { commands } = await (await env.app.request('/api/commands', { headers: { host: 'demo.test', authorization: `Bearer ${env.token(['admin'], null)}` } })).json() as any;
     for (const c of commands) if (!c.write && !c.input.required?.length) await ask(c.name);
@@ -538,8 +542,11 @@ describe('products', () => {
 
     await env.ok('products.set', { id: 'spare', name: 'Spare', price: 100 });
     expect(await env.ok('products.delete', { id: 'spare' })).toEqual({ deleted: 'spare', pages: [] });
-    await toPayPal();
-    expect((await env.run('products.delete', { id: 'guide' })).error.code).toBe('product_in_use');
+    // An unfinished purchase can still be paid. Then there is an order, which names the product for good.
+    const theirs = await toPayPal();
+    expect((await env.run('products.delete', { id: 'guide' })).error).toMatchObject({ code: 'product_in_use', message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
+    await back(paypal.choose(theirs, 'pay'));
+    expect((await env.run('products.delete', { id: 'guide' })).error).toMatchObject({ code: 'product_in_use', message: expect.stringContaining('has orders') });
   });
 
   it('have a slot that is stored with a mark of its own, which 1.0.6 and 1.0.7 do not take for a slot that they lack', async () => {

@@ -35,8 +35,8 @@ Never invent terms. \`site_update\` with \`legal\`: \`{"privacy":"<page id>","te
 order, after a publish. \`buyerInfo\` in \`products_get\` has null for what is missing.
 
 **Files** belong to a version: one to five, up to 500 MB each. They have no public address.
-- \`products_versions_upload\` as above, in parts of at most 4 MB; each answer names the \`next\` one. A large file on the owner's computer goes up in the admin,
-  under Products. One on the internet: \`products_versions_fetch\` with \`url\`, again while \`done\` is false.
+- \`products_versions_upload\` as above, in parts of at most 4 MB; each answer names the \`next\` one. A large file of the owner goes up in the admin.
+  One on the internet: \`products_versions_fetch\` with \`url\`, again while \`done\` is false.
 - A released version keeps its files: a change is a new version. New buyers get all released ones, earlier buyers those until their \`updateMonths\` end.
   \`products_versions_withdraw\` takes one back.
 - **Ask the owner before a notice.** \`notify: true\` writes to every buyer who has a right to the version: say how many first, \`emails.next\` in
@@ -53,10 +53,11 @@ order, after a publish. \`buyerInfo\` in \`products_get\` has null for what is m
    \`anyRecipient: true\` when the owner has the Workers Paid plan. Then \`paypal_set\` with \`mode\`: \`"live"\` and the live app. It needs the domain (\`site_domains_add\`).
 
 **Orders.** \`paid\`: Keelzen itself read at PayPal that this amount was taken. A screenshot is no proof. The others open no file:
-- \`open\`: at PayPal, not paid. \`pending\`: PayPal holds the money back; wait.
-- \`refused\`, \`expired\`, \`launch_over\` (the last place or the code was gone): no money was taken.
+- \`pending\`: PayPal holds the money back; wait.
 - \`review\`: PayPal says something else, as in \`lastError\`; the owner looks there.
-- \`refunded\`: the money went back. The buyer keeps what was released before.
+- \`refunded\`: the money went back. The buyer keeps what was released.
+
+**Unfinished purchases** are no orders: \`orders_list\` with \`unfinished: true\`. Paid late, one becomes an order, else it goes after three days.
 
 After the months the buyer's page offers a renewal at \`renewalPrice\` (\`null\`: the price); the link stays. To try one, give a
 test order an \`updatesUntil\` that is over.
@@ -64,8 +65,8 @@ test order an \`updatesUntil\` that is over.
 **Ask the owner before a refund**, with number, buyer and total: \`orders_refund\` sends the whole amount back for good.
 If the owner wants none, \`shop_set\` with \`refunds: false\` tells buyers at once that all sales are final, and real orders are refused with
 \`refunds_off\`. \`refundable\` in \`orders_get\` says what works.
-\`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for a buyer who paid in another way, when the owner says that the money
-is there. \`orders_update\` corrects an address or gives longer updates; \`orders_delete\` takes only tests.
+\`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for who paid in another way, when the owner says that the money
+is there. \`orders_update\` corrects an address or gives longer updates; \`orders_delete\` takes tests and unfinished purchases.
 
 \`orders_check\` asks PayPal now. \`orders_get\` says whether the emails went out; \`orders_resend\` sends the link again, \`newLink: true\` another one. \`orders_export\`: a CSV for the accounting. The link is as good as the file, so no command returns it. The email of a buyer is private: never pass it on.
 

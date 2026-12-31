@@ -133,6 +133,12 @@ A release before 1.0.8 cannot sell. Your products, orders and the connection to 
   older release runs. After the next upgrade Keelzen asks about it. PayPal closes such an order after some hours, or three days at the most, and the buyer then has to buy again. To be
   sure, take your products off sale with `products.set {"id":"…","onSale":false}` and wait until `orders.list {"status":"open"}` is empty.
 
+The releases 1.0.8 to 1.0.10 know no [unfinished purchases](sell.md#unfinished-purchases). They list what nobody has paid among the orders, with a minus number like -3. In between
+
+- a purchase that is begun there gets a number at once, also when nobody pays it. After the next upgrade that number is free again, and the purchase goes away by itself like all others;
+- a purchase that you began before and that is paid there keeps its minus number until the next upgrade, on the receipt and in the emails too. Then it gets the next proper number;
+- the number of a paid order never changes, whichever release gave it.
+
 The releases 1.0.8 and 1.0.9 know no discount codes. Your codes stay stored, and count again after the next upgrade. In between
 
 - the checkout has no line for a code, and a link with a code opens it at the normal price;

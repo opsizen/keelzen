@@ -11,6 +11,7 @@ import { People } from './people.js';
 import { MAX_API_BODY } from './media.js';
 import { Shop } from './shop.js';
 import { ShopMails } from './shop-mail.js';
+import { putOrdersRight } from './shop-orders.js';
 import { Sizes } from './variants.js';
 
 /** The version of package.json (scripts/gen-assets.mjs). */
@@ -104,6 +105,8 @@ export class Platform {
     const site = new Site(slug, this.ports.registry.open(slug), this.now);
     this.open.set(slug, { site, lastUsed: Date.now() });
     this.left.delete(slug);
+    // After a way back and up again: what an older release has sold or left unpaid meanwhile.
+    putOrdersRight(site.db);
     this.scan(site);
     const max = this.opts.maxOpen ?? 200;
     if (this.open.size > max) {

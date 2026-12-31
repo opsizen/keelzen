@@ -126,5 +126,8 @@
   "shop.renew.free": "Gia hạn miễn phí",
   "shop.mail.free": "Cảm ơn bạn đã đặt hàng. Đây là liên kết riêng của bạn đến tệp tải xuống của {product} và biên nhận:",
   "shop.mail.sold.free": "{email} đã đặt {product} bằng mã giảm giá. Không phải thanh toán khoản nào.",
-  "shop.final": "Mọi giao dịch mua hàng là cuối cùng. Không hoàn tiền."
+  "shop.final": "Mọi giao dịch mua hàng là cuối cùng. Không hoàn tiền.",
+  "shop.ended": "Lần mua này đã kết thúc",
+  "shop.ended.text": "Giao dịch chưa được hoàn tất và chưa có khoản tiền nào bị trừ. Bạn có thể bắt đầu lại từ trang chủ.",
+  "shop.ended.home": "Về trang chủ"
 }

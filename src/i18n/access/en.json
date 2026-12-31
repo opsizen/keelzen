@@ -126,5 +126,8 @@
   "shop.renew.free": "Renew for free",
   "shop.mail.free": "Thank you for your order. This is your private link to the download of {product} and the receipt:",
   "shop.mail.sold.free": "{email} has ordered {product} with a discount code. There was nothing to pay.",
-  "shop.final": "All sales are final. No refunds."
+  "shop.final": "All sales are final. No refunds.",
+  "shop.ended": "This purchase has ended",
+  "shop.ended.text": "It was not finished, and no money was taken. You can begin again from the home page.",
+  "shop.ended.home": "Go to the home page"
 }

@@ -1,4 +1,4 @@
-// Selling in the real Workers runtime (local simulator) against the practice PayPal: from the page to the paid order and its file, and by the alarm when the buyer never comes back.
+// Selling in the real Workers runtime (local simulator) against the practice PayPal: from the page to the paid order and its file, and by the alarm when the buyer never comes back, paid or not.
 import crypto from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { released } from './helpers.js';
@@ -86,6 +86,25 @@ describe('selling on Workers', () => {
     const again = await start(); // nobody calls it: only the stored alarm can start the object
     await until('the alarm has asked PayPal', () => paypal.calls.some((c: string) => c.endsWith('/capture')));
     await until('the order is paid', async () => (await ok(again, 'orders.get', { id })).status === 'paid');
+  });
+
+  it('clears an unfinished purchase by the alarm, after PayPal was asked once more, and keeps the order that was paid', async () => {
+    const { paypal, s, start, stop, ok } = await shop();
+    const theirs = await toPayPal(s, paypal), id = theirs.purchase_units[0].custom_id, paid = await toPayPal(s, paypal);
+    expect(await (await fetch(paypal.choose(paid, 'pay'))).text()).toContain('Paid. Thank you!');
+    const list = async (on: Sim, input = {}) => { const { orders, counts } = await ok(on, 'orders.list', input); return [orders.map((o: any) => [o.id, o.number, typeof o.removedAt]), counts.all, counts.unfinished]; };
+    const sold = [paid.purchase_units[0].custom_id, 1, 'object'];
+    expect(await list(s)).toEqual([[sold], 1, 1]);
+    expect(await list(s, { unfinished: true })).toEqual([[[id, null, 'string']], 1, 1]);
+    await fetch(`${s.url}/__test/retry-in?ms=6000&begun=74`, { method: 'POST' });
+    await stop();
+    const asked = () => paypal.calls.filter((c: string) => c === `GET /v2/checkout/orders/${theirs.id}`).length, before = asked();
+    const again = await start(); // nobody calls it: only the stored alarm can start the object
+    await until('the alarm has asked PayPal', () => asked() > before);
+    await until('the purchase is gone', async () => (await ok(again, 'orders.list')).counts.unfinished === 0);
+    expect(await list(again)).toEqual([[sold], 1, 0]);
+    const { pathname, search } = new URL(theirs.back); // the simulator has another port now
+    expect(await (await fetch(again.url + pathname + search)).text()).toMatch(/This purchase has ended[\s\S]*no money was taken/);
   });
 
   it('gives the buyer a file of more than 20 MB, the same bytes whole and in a range, and to nobody else', async () => {

@@ -235,7 +235,7 @@ describe('first run on Node', () => {
     expect([status, stderr]).toEqual([1, expect.stringContaining('KEELZEN_PAYPAL_URL only takes the address of the practice PayPal')]);
   });
 
-  it('docs/sell.md leads from an empty folder to a paid practice order, past the end of its new versions to a renewal, to a buyer added by hand, and to discount codes', async () => {
+  it('docs/sell.md leads from an empty folder to a paid practice order, past unfinished purchases and the end of its new versions to a renewal, to a buyer added by hand, and to discount codes', async () => {
     const practice = spawn(process.execPath, ['scripts/paypal-practice.mjs', '--port', String(await freePort())], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
     const ended = new Promise<string>((r) => { practice.once('close', () => r('ended')); });
     cleaners.push(async () => { practice.kill(); await ended; });
@@ -256,7 +256,7 @@ describe('first run on Node', () => {
     const sh = blocks('sh'), powershell = blocks('powershell');
     expect(powershell).toEqual(sh.map((x) => x.replace(/^export (\w+)=(.*)$/gm, '$env:$1 = "$2"').replaceAll(' -- ', ' "--" ')));
     expect([...sh.join('').matchAll(/^npm run (?:keelzen -- cmd )?(\S+)/gm)].map((m) => m[1])).toEqual(['products.set', 'product:upload', 'products.versions.release', 'products.set', 'sections.create', 'publish',
-      'pages.create', 'pages.create', 'site.update', 'publish', 'orders.list', 'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add', 'discounts.create', 'discounts.create']);
+      'pages.create', 'pages.create', 'site.update', 'publish', 'orders.list', 'orders.delete', 'orders.list', 'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add', 'discounts.create', 'discounts.create']);
     /** Types these blocks into one terminal of this computer, as they are but for the addresses, the key and the id. Ends at the first command that fails. */
     const copied = async (lines: string[], more: NodeJS.ProcessEnv = {}) => {
       const text = lines.join('').replaceAll('http://127.0.0.1:4010', paypal.url).replaceAll('http://localhost:8080', base).replaceAll('kz_...', token!);
@@ -289,22 +289,32 @@ describe('first run on Node', () => {
     const thanks = await pays(payment);
     expect(thanks).toContain('Paid. Thank you!');
     expect(await page(files(thanks)[0]!.at)).toBe('twenty checks');
-    const { stdout: orders } = await copied([mine[listed]!], set);
-    for (const part of ['"status": "paid"', '"test": true', 'buyer@example.com']) expect(orders).toContain(part);
+
+    // Three that nobody pays at once: one turns back, one closes the tab, and one is paid late, after the first was deleted.
+    const dataOf = (answer: string) => JSON.parse(/^\{[\s\S]*^\}/m.exec(answer)![0]).data;
+    const begun: string[] = [...steps.matchAll(/^- with `([^`]+)`/gm)].map((m) => m[1]!), asked3: string[] = [];
+    expect(begun).toEqual(['cancel@example.com', 'closed@example.com', 'late@example.com']);
+    for (const email of begun) asked3.push(await page(`${base}/_kz/shop/checkout`, { ...hidden, email }));
+    expect(await page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(asked3[0]!)![1]!, how: 'cancel' })).toContain('You cancelled the payment');
+    const [unfinished, away, all] = mine.slice(listed), left = dataOf((await copied([unfinished!], set)).stdout);
+    expect(left.orders.map((x: any) => [x.email, x.number, typeof x.removedAt])).toEqual([...begun].reverse().map((email) => [email, null, 'string']));
+    expect((await copied([away!.replace('ord_...', left.orders.find((x: any) => x.email === begun[0]).id)], set)).stdout).toContain('"deleted"');
+    expect(await pays(asked3[2]!)).toContain('Paid. Thank you!');
+    const { orders, counts } = dataOf((await copied([all!], set)).stdout);
+    expect([orders.map((x: any) => [x.number, x.email, x.status, x.test]), counts.unfinished]).toEqual([[[2, 'late@example.com', 'paid', true], [1, 'buyer@example.com', 'paid', true]], 1]);
 
     // The new versions end, the next one is locked, and a renewal opens it through the same link.
     const home = files(thanks)[0]!.at.replace('/1.0/checklist.pdf', '');
-    const [next, end, byHand, codes] = mine.slice(listed + 1);
+    const [next, end, byHand, codes] = mine.slice(listed + 3);
     await copied([next!], set);
     expect(versions(await page(home))).toEqual(['1.0', '1.1']);
-    await copied([end!.replace('ord_...', /"id": "(ord_\w+)"/.exec(orders)![1]!)], set);
+    await copied([end!.replace('ord_...', orders[1].id)], set);
     const locked = await page(home), [, since] = locked.split('Released since then'), [, renew] = />(Renew for \$\d+)</.exec(locked)!;
     expect([versions(locked), since!.includes('Version 1.2'), steps.includes(`**${renew}**`)]).toEqual([['1.0', '1.1'], true, true]);
     await pays(await page(`${home}/renew`, { price: /name="price" value="([^"]+)"/.exec(locked)![1]! }));
     expect(versions(await page(home))).toEqual(['1.0', '1.1', '1.2']);
 
     // The buyer added by hand: the email stands above the answer, with a link that works as it is printed. Also from a new terminal, which knows nothing of the practice PayPal.
-    const dataOf = (answer: string) => JSON.parse(/^\{[\s\S]*^\}/m.exec(answer)![0]).data;
     let tried = '';
     for (const terminal of [set, { KEELZEN_TOKEN: token }]) {
       const { stdout: answer, stderr: mail } = await copied([byHand!], terminal), made = dataOf(answer);
@@ -341,7 +351,7 @@ describe('first run on Node', () => {
     expect([no.status === 0, no.out.includes('refunds_off')]).toEqual([false, true]);
     expect(await cmd('shop.set', 'refunds:=true')).toEqual({ refunds: true });
     const lines: string[] = (await cmd('orders.export')).csv.trim().split('\r\n').slice(1);
-    expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['half@example.com', 'yes'], ['team@example.com', 'yes'], ['real@example.com', 'no']]);
+    expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['late@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['half@example.com', 'yes'], ['team@example.com', 'yes'], ['real@example.com', 'no']]);
     expect(await cmd('orders.delete', `id=${tried}`)).toMatchObject({ deleted: tried });
   });
 

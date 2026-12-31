@@ -122,7 +122,13 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const mailed = (now: OrderMore) => sayMailed(now, 'order.sentAgain');
   const resend = () => work('send', () => site.call('orders.resend', { id }), mailed);
   const renew = async () => { if (await confirm(t('order.newLinkAsk', { email: x.email }), { ok: t('order.newLink') })) await work('link', () => site.call('orders.resend', { id, newLink: true }), mailed); };
-  const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t(stateKey(now)) }), 'info'));
+  const check = async () => {
+    setBusy('check');
+    const now = await run(() => site.call<OrderMore | { gone: true }>('orders.check', { id }), '');
+    setBusy('');
+    // An unfinished purchase that nobody can pay any more: the answer of PayPal has deleted it.
+    if (now && 'gone' in now) { toast(t('order.checked', { state: t('order.s.expired') }), 'info'); onGone(); } else if (now) { load.set(now); toast(t('order.checked', { state: t(stateKey(now)) }), 'info'); }
+  };
   const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id }), t('order.deleted'))) onGone(); };
   const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: s.can('orders.update'), refund: x.refundable && s.can('orders.refund'), check: !free && !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
   const say = (mail: Mail | null) => (!mail ? t('order.mail.none') : mail.status === 'sent' ? t('order.mail.sent', { when: fmt.date(mail.sentAt) }) : mail.status === 'waiting' ? t('order.mail.waiting') : t('order.mail.failed'));
@@ -130,7 +136,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   return (
     <article className="box stack order">
       <a className="back" href={siteHref(site.slug, 'orders')}><Icon name="back" size={17} />{t('nav.orders')}</a>
-      <header className="row order-h"><Face name={x.email} size={48} /><div className="grow"><h2>{t('order.nr', { nr: String(x.number) })}</h2><p className="sub wrap-any">{x.email}</p></div>
+      <header className="row order-h"><Face name={x.email} size={48} /><div className="grow"><h2>{x.number === null ? nameOf(x.product) : t('order.nr', { nr: String(x.number) })}</h2><p className="sub wrap-any">{x.email}</p></div>
         {(may.send || may.change || may.del) && <Drop className="icon-btn" label={<><Icon name="dots" /><span className="vh">{t('req.more')}</span></>}>{(close) => {
           const entry = (key: string, icon: string, act: () => void, bad = false) => <button type="button" className={'drop-i' + (bad ? ' bad' : '')} onClick={() => { close(); act(); }}><Icon name={icon} size={17} />{t(key)}</button>;
           return <>

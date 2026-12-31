@@ -126,5 +126,8 @@
   "shop.renew.free": "Renouveler gratuitement",
   "shop.mail.free": "Merci pour votre commande. Voici votre lien privé vers le téléchargement de {product} et le reçu :",
   "shop.mail.sold.free": "{email} a commandé {product} avec un code de réduction. Il n’y avait rien à payer.",
-  "shop.final": "Toutes les ventes sont définitives. Aucun remboursement."
+  "shop.final": "Toutes les ventes sont définitives. Aucun remboursement.",
+  "shop.ended": "Cet achat est terminé",
+  "shop.ended.text": "Il n’a pas été finalisé et aucun argent n’a été débité. Vous pouvez recommencer depuis la page d’accueil.",
+  "shop.ended.home": "Aller à la page d’accueil"
 }

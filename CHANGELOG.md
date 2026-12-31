@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Your list of orders has only real orders, with numbers that follow each other without a gap: a purchase becomes an order when it is paid or needs you. Whoever goes to PayPal and does not pay leaves an unfinished purchase, which stands apart, can still be paid for three days, and is then deleted with the email address in it, once PayPal has said that nothing was paid. You see them with `orders.list {"unfinished":true}` and delete one with `orders.delete`. Paid orders keep their numbers with the upgrade, and old unpaid ones leave the list: [docs/sell.md](docs/sell.md#unfinished-purchases).
+
 ## 1.0.10 — 2026-12-31
 
 - You give discount codes, for a part of the price or for all of it: a buyer types one at the checkout or opens your link, sees the price before, the discount and what is to be paid, and with 100 percent gets the download without PayPal. You say how often a code counts, until when, for which product and whether for renewals, and the receipt, both emails and the list for your accounting name it: [docs/sell.md](docs/sell.md#discount-codes).

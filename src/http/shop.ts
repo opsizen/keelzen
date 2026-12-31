@@ -18,6 +18,8 @@ import type { Site, SiteData } from '../core/site.js';
 import { escAttr, escHtml, randomHex } from '../core/util.js';
 import { t } from '../i18n/access.js';
 import { formatDate, pick } from '../i18n/index.js';
+import { homeHref } from '../render/chrome.js';
+import { urlTableOf } from '../render/page.js';
 import { notesHtml } from '../render/product.js';
 import type { Helpers } from './oauth.js';
 import { pageLocale, unpublishedPage } from './platform-page.js';
@@ -85,6 +87,10 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
   const show = (c: Context, { live, lang }: Here, status: number, o: { title: string; body: string; test?: boolean; payHost?: string; hasLegal?: boolean }) =>
     c.html(shopPage(o.title, `${o.test ? `<p class="note">${escHtml(t(lang, 'shop.test'))}</p>` : ''}<h1>${escHtml(o.title)}</h1>\n${o.body}`, lang, live, o), status as 200, headers(o.payHost));
   const closed = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.closed'), body: `<p>${escHtml(t(at.lang, 'shop.closed.text'))}</p>` });
+  /** The purchase is deleted, which happens only when no money was taken. Said only to the browser of its buyer: anybody else gets the same answer as for an id that never was. */
+  const ended = (c: Context, at: Here, id: string) => (!isReturn(at.site, id, c.req.query('proof')) ? closed(c, at) : show(c, at, 200, {
+    title: t(at.lang, 'shop.ended'), body: `<p>${escHtml(t(at.lang, 'shop.ended.text'))}</p><p><a class="button" href="${escAttr(homeHref(at.live.settings, urlTableOf(at.live), at.lang))}">${escHtml(t(at.lang, 'shop.ended.home'))}</a></p>`,
+  }));
 
   /** The product of the checkout with its price of now, where this visitor may buy it. */
   const onOffer = (c: Context, { site, ticket }: Here, id: string): Offer | undefined => {
@@ -182,24 +188,24 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     return path ? goTo(c, path) : noLink(c, at);
   };
 
-  /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. `proof`: see returnProof. Without it whoever asks has only the id of the order, like everybody who may read orders, and does not get to know its discount code. */
+  /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. `proof`: see returnProof. Without it whoever asks has only the id of the order, like everybody who may read orders, and does not get to know its discount code. Only an order has a number, an unfinished purchase none. */
   const result = (c: Context, at: Here, o: OrderRow, key: string, proof = '') => {
     const { site, live, lang } = at, product = productOf(site, o.product), name = productName(site, o, lang, live.settings), now = product && offerOf(site, product, shop.mode(site), platform.now());
     // What it costs now: without the code when that was the reason, or when this is not the browser of the buyer, else with it while it counts.
     const code = o.code && !o.code_gone && isReturn(site, o.id, proof) ? o.code : undefined, gone = key === 'launch_over' && o.code_gone, cost = product && now && (o.renews ? product.renewalPrice ?? product.price : now.now);
     const next = now && cost !== undefined ? quoteOf(cost, now.currency, code ? findCode(site, code, { product: o.product, currency: now.currency, renewal: !!o.renews, mode: shop.mode(site), now: platform.now() }).discount : undefined) : undefined;
-    const vars = { product: name, number: o.number, price: key === 'launch_over' && next ? priceText(next.due, next.currency, lang) : priceText(o.amount, o.currency, lang) }, words = gone ? 'code.gone' : key === 'paid' && isFree(o) ? 'free' : key;
+    const vars = { product: name, ...(o.order_at ? { number: o.number } : {}), price: key === 'launch_over' && next ? priceText(next.due, next.currency, lang) : priceText(o.amount, o.currency, lang) }, words = gone ? 'code.gone' : key === 'paid' && isFree(o) ? 'free' : key;
     const again = ['open', 'cancelled', 'refused', 'launch_over', 'expired'].includes(key), wait = key === 'pending' || key === 'unknown';
     const home = o.renews ? homeOf(site, o, proof) : undefined;
     // Who wanted to renew does not want to buy the product once more.
     const link = o.renews && !wait ? (home ? `<p><a class="button" href="${escAttr(code ? `${home}?${new URLSearchParams({ code })}` : home)}">${escHtml(t(lang, 'shop.files'))}</a></p>` : '') : again && now?.onSale ? `<p><a class="button" href="${escAttr(checkoutUrl(at, o.product, code))}">${escHtml(t(lang, 'shop.again'))}</a></p>`
-      : wait ? `<p><a class="button" href="${escAttr(`/_kz/shop/return?${new URLSearchParams({ order: o.id, ...(proof ? { proof } : {}), ...(at.ticket ? { test: at.ticket } : {}) })}`)}">${escHtml(t(lang, 'shop.check'))}</a></p>` : '';
-    return show(c, at, 200, { title: t(lang, `shop.${words}`), test: isTest(o.mode), body: `${gone ? `<p>${escHtml(noCode(lang, gone))}</p>` : ''}<p>${escHtml(t(lang, `shop.${words}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${link}\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` });
+      : wait ? `<p><a class="button" href="${escAttr(`/_kz/shop/return?${new URLSearchParams({ order: o.id, ...(proof ? { proof } : {}), lang, ...(at.ticket ? { test: at.ticket } : {}) })}`)}">${escHtml(t(lang, 'shop.check'))}</a></p>` : '';
+    return show(c, at, 200, { title: t(lang, `shop.${words}`), test: isTest(o.mode), body: `${gone ? `<p>${escHtml(noCode(lang, gone))}</p>` : ''}<p>${escHtml(t(lang, `shop.${words}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${link}${o.order_at ? `\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` : ''}` });
   };
-  /** The order of a page that PayPal leads back to, in the language in which it was made. */
+  /** The order of a page that PayPal leads back to, in the language in which it was made; the address has that too, for when the purchase is gone. */
   const ofOrder = (c: Context): { at: Here; id: string } | Response => {
-    const slug = h.siteOf(c), id = c.req.query('order') ?? '', o = slug ? platform.site(slug).db.get<{ locale: string }>('SELECT locale FROM orders WHERE id=?', id) : undefined, at = here(c, o?.locale, c.req.query('test'));
-    return at instanceof Response ? at : o ? { at, id } : closed(c, at);
+    const slug = h.siteOf(c), id = c.req.query('order') ?? '', o = slug ? platform.site(slug).db.get<{ locale: string }>('SELECT locale FROM orders WHERE id=?', id) : undefined, at = here(c, o?.locale ?? c.req.query('lang'), c.req.query('test'));
+    return at instanceof Response ? at : o ? { at, id } : ended(c, at, id);
   };
   const goTo = (c: Context, where: string, payHost = '') => {
     for (const [name, value] of Object.entries(headers(payHost))) c.header(name, value);
@@ -212,7 +218,8 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     const r = ofOrder(c);
     if (r instanceof Response) return r;
     const o = await shop.returned(r.at.site, r.id), proof = c.req.query('proof'), site = platform.site(r.at.site.slug);
-    if (!o) return closed(c, r.at);
+    // Another process, or this very answer of PayPal, has deleted it.
+    if (!o) return ended(c, r.at, r.id);
     const home = o.paid_at && ['paid', 'refunded'].includes(o.status) ? homeOf(site, o, proof) : undefined;
     if (home) return goTo(c, home);
     return result(c, r.at, o, pageOf(o), proof);
@@ -222,7 +229,9 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     if (r instanceof Response) return r;
     const { site } = r.at;
     shop.cancel(site, r.id);
-    const o = site.db.get<OrderRow>('SELECT * FROM orders WHERE id=?', r.id)!, page = pageOf(o);
+    const o = orderOf(site, r.id);
+    if (!o) return ended(c, r.at, r.id);
+    const page = pageOf(o);
     return result(c, r.at, o, page === 'open' ? 'cancelled' : page, c.req.query('proof'));
   });
 

@@ -59,13 +59,13 @@ describe('the orders to look at', () => {
     db().run('INSERT INTO shop_mails(order_id, kind, attempts, error, created_at) VALUES(?,?,?,?,?)', unsent.id, 'buyer', 6, 'The mailbox does not exist.', new Date().toISOString());
     db().run("UPDATE orders SET status='review' WHERE id=?", odd.id);
     const all = await list();
-    expect(all.counts).toEqual({ all: 3, look: 2, paid: 2, review: 1 });
+    expect(all.counts).toEqual({ all: 3, look: 2, unfinished: 0, paid: 2, review: 1 });
     expect(all.orders.map((x: any) => [x.id, x.look])).toEqual([[odd.id, true], [unsent.id, true], [fine.id, false]]);
     expect((await list({ look: true })).orders.map((x: any) => x.id)).toEqual([odd.id, unsent.id]);
     expect((await list({ look: false })).orders.map((x: any) => x.id)).toEqual([fine.id]);
     // The numbers beside the filters stay when one of them is chosen, and follow a search.
     expect((await list({ status: 'review' })).counts).toEqual(all.counts);
-    expect((await list({ q: 'b@' })).counts).toEqual({ all: 1, look: 1, paid: 1 });
+    expect((await list({ q: 'b@' })).counts).toEqual({ all: 1, look: 1, unfinished: 0, paid: 1 });
     expect((await env.ok('orders.get', { id: unsent.id })).look).toBe(true);
   });
 });

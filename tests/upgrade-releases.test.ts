@@ -116,7 +116,7 @@ async function newDataThereAndBack(run: (which: 'old' | 'new', paypal?: string) 
   let patch = {}; // of the settings, all that was sent
   const at = async (which: 'old' | 'new', o: { token: string; kept: On['kept'] }): Promise<On> => {
     const url = await run(which), send = commands(url, o.token);
-    return { ...o, url, workers, selling: selling((paypal) => run('new', paypal)), cmd: (name, input: any) => { if (name === 'site.update') patch = mergePatch(patch, input.patch); return send(name, input); } };
+    return { ...o, url, workers, selling: selling((paypal) => run(which, paypal)), cmd: (name, input: any) => { if (name === 'site.update') patch = mergePatch(patch, input.patch); return send(name, input); } };
   };
   const settings = async () => (await on.cmd('site.get')).settings;
   const first = await run('new');

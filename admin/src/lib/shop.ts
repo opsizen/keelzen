@@ -49,7 +49,8 @@ export type Status = (typeof STATUSES)[number];
 export interface Mail { status: 'sent' | 'waiting' | 'failed'; sentAt: string | null; nextTryAt: string | null; error: string | null }
 /** In a list; `look`: somebody has to look at it. */
 export interface Order {
-  id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
+  /** `number` null: an unfinished purchase. No list here has one; it opens only by its address. */
+  id: string; number: number | null; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
   updatesUntil: string | null; downloads: { count: number; last: string | null }; lastError: string | null; note: string; refund: { status: 'under_way' | 'refunded' | 'partial'; amount?: number; at?: string } | null; look: boolean; test: boolean; paypal: { order: string | null; capture: string | null };
   /** The discount code (null also for whoever has no right to publish, like paypal.order), how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
   code: string | null; discount: number; priceBefore: number; codeGone: CodeTrouble | null;

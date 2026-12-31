@@ -8,7 +8,7 @@ import { fail } from '../core/errors.js';
 import { validDate } from '../core/forms.js';
 import { normHost } from '../core/instance.js';
 import { idStr } from '../core/schema.js';
-import { checkCurrency, isTest, priceText, productOf, products, type OrderRow, type Product } from '../core/shop.js';
+import { UNFINISHED_FIX, checkCurrency, isTest, namedBy, priceText, productOf, products, type OrderRow, type Product } from '../core/shop.js';
 
 const known = z.string().min(1).max(60).describe('The code. Small and capital letters are the same.');
 const terms = {
@@ -65,12 +65,12 @@ define({
 
 define({
   name: 'discounts.get', title: 'Read a discount code', scope: 'publish',
-  description: `One code with its links and the newest 100 orders that name it, also those that were not paid; orders.list with code has all of them. ${STATES} In sandbox mode visitors of a domain cannot buy, so the links open nothing there; hint says how to try the code.`,
+  description: `One code with its links and the newest 100 orders that name it; orders.list with code has all of them, and with unfinished:true the purchases with it that nobody has paid. ${STATES} In sandbox mode visitors of a domain cannot buy, so the links open nothing there; hint says how to try the code.`,
   input: o({ code: known }),
   example: { code: 'SPRING-20' },
   run(ctx, { code }) {
     const { site, platform: { shop } } = ctx, d = mustDiscount(ctx, code), L = site.settings().defaultLocale, shut = shop.mode(site) === 'sandbox' && !shop.open(site, normHost(new URL(originHere(ctx)).host));
-    const orders = site.db.all<OrderRow>('SELECT * FROM orders WHERE code=? ORDER BY number DESC LIMIT 100', d.code)
+    const orders = site.db.all<OrderRow>('SELECT * FROM orders WHERE code=? AND order_at IS NOT NULL ORDER BY number DESC LIMIT 100', d.code)
       .map((r) => ({ id: r.id, number: r.number, product: r.product, kind: r.kind, email: r.email, status: r.status, test: isTest(r.mode), discount: r.discount, total: priceText(r.amount, r.currency, L), createdAt: r.created_at }));
     return { ...view(ctx, d), orders, ...(shut ? { hint: 'PayPal is in sandbox mode, so these links open no checkout yet. To try the code, add "&code=" and the code to a test address of paypal.get, or type it at the checkout that such an address opens.' } : {}) };
   },
@@ -109,12 +109,14 @@ define({
 
 define({
   name: 'discounts.delete', title: 'Delete a discount code', scope: 'publish', write: true, atomic: true,
-  description: 'Counts at once and has no undo. Refused once an order names the code, also one that was not paid: switch it off with discounts.update {"code":"…","on":false} then. When a product is deleted, the codes that count only for it go with it.',
+  description: 'Counts at once and has no undo. Refused once an order names the code: switch it off with discounts.update {"code":"…","on":false} then. Refused too while an unfinished purchase names it, because the buyer can still pay: that goes by itself, or with orders.delete. When a product is deleted, the codes that count only for it go with it.',
   input: o({ code: known }),
   example: { code: 'SPRING-20' },
   run(ctx, { code }) {
     const d = mustDiscount(ctx, code);
-    if (ctx.site.db.get('SELECT id FROM orders WHERE code=? LIMIT 1', d.code)) fail('code_in_use', 'There are orders that name this discount code.', `Switch it off instead: ${sayCall('discounts.update', { code: '…', on: false })}.`, 'code');
+    const by = namedBy(ctx.site, 'code', d.code), off = sayCall('discounts.update', { code: '…', on: false });
+    if (by === 'order') fail('code_in_use', 'There are orders that name this discount code.', `Switch it off instead: ${off}.`, 'code');
+    if (by) fail('code_in_use', 'An unfinished purchase names this discount code, and it can still be paid.', `Switch the code off first, so that nobody begins another one with it: ${off}. ${UNFINISHED_FIX}`, 'code');
     removeDiscount(ctx.site, d.code);
     return { deleted: true, product: d.product && (productOf(ctx.site, d.product)?.id ?? null) };
   },

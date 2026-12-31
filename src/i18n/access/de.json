@@ -126,5 +126,8 @@
   "shop.renew.free": "Kostenlos verlängern",
   "shop.mail.free": "Vielen Dank für Ihre Bestellung. Das ist Ihr privater Link zum Download von {product} und zum Beleg:",
   "shop.mail.sold.free": "{email} hat {product} mit einem Rabattcode bestellt. Es war nichts zu bezahlen.",
-  "shop.final": "Alle Verkäufe sind endgültig. Keine Erstattung."
+  "shop.final": "Alle Verkäufe sind endgültig. Keine Erstattung.",
+  "shop.ended": "Dieser Kauf ist beendet",
+  "shop.ended.text": "Er wurde nicht abgeschlossen, und es wurde kein Geld abgebucht. Auf der Startseite können Sie neu beginnen.",
+  "shop.ended.home": "Zur Startseite"
 }

@@ -627,7 +627,7 @@ describe('what an assistant reads about the tools', () => {
     const rest = names((a) => a.destructiveHint);
     for (const n of ['batch', 'sections_update', 'sections_patch', 'pages_update', 'site_update', 'theme_setCss', 'media_upload', 'leads_update', 'leads_delete', 'publish', 'rollback', 'undo', 'auth_tokens_revoke', 'auth_apps_revoke', 'redirects_delete', 'notifications_test']) expect(rest).toContain(n);
     expect(names((a) => a.readOnlyHint && a.destructiveHint)).toEqual([]);
-    expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'discounts_create', 'discounts_update', 'fonts_upload', 'import_check', 'import_wordpress', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'orders_add', 'orders_check', 'orders_refund', 'orders_resend', 'paypal_check', 'paypal_set', 'people_invite', 'products_set', 'products_versions_fetch', 'products_versions_release', 'products_versions_withdraw', 'publish', 'rollback', 'shop_set']);
+    expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'discounts_create', 'discounts_update', 'fonts_upload', 'import_check', 'import_wordpress', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'orders_add', 'orders_check', 'orders_delete', 'orders_refund', 'orders_resend', 'paypal_check', 'paypal_set', 'people_invite', 'products_set', 'products_versions_fetch', 'products_versions_release', 'products_versions_withdraw', 'publish', 'rollback', 'shop_set']);
   });
 
   it('offers every key what it may call: of the whole installation only its own websites and who it is', async () => {

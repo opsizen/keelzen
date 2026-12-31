@@ -22,10 +22,10 @@ export interface On {
   workers: boolean;
   /** What a thing has to know again later, like a key. */
   kept: Record<string, any>;
-  /** Runs the version of today with a practice PayPal while `work` buys something there, at the same address. */
+  /** Runs the same release with a practice PayPal while `work` buys something there, at the same address. */
   selling: (work: (paypal: any) => Promise<void>) => Promise<void>;
 }
-/** On.selling. `run` starts the version of today again on the same data, with the address of a practice PayPal or without one. */
+/** On.selling. `run` starts the release again on the same data, with the address of a practice PayPal or without one. */
 export const selling = (run: (paypal?: string) => Promise<unknown>): On['selling'] => async (work) => {
   const paypal = await startPractice();
   try { await run(paypal.url); await work(paypal); } finally { await run(); await paypal.stop(); }
@@ -106,12 +106,23 @@ async function asApp(on: On, token: string, name = 'site_get', input: object = {
 
 /** What stands at a checkout and with a receipt while there are no refunds. */
 const FINAL = 'All sales are final. No refunds.';
-/** Somebody buys the product `poster` with the practice PayPal: the order and its private page. */
-async function buyPoster(on: On, paypal: any, email: string, code?: string): Promise<{ id: string; home: string }> {
+/** Where an answer of the shop leads. */
+async function goOn(on: On, url: string, init: RequestInit = {}): Promise<URL> {
+  const r = await fetch(url, { ...init, redirect: 'manual' });
+  expect(r.status, await r.clone().text()).toBe(303);
+  return new URL(r.headers.get('location')!, on.url);
+}
+const ofOurs = (theirs: any): string => theirs.purchase_units[0].custom_id;
+/** Somebody wants to buy the product `poster` and gets as far as the practice PayPal; the answer is the order there. */
+async function atPayPal(on: On, paypal: any, email: string, code?: string): Promise<any> {
   const form = await page(on, `/_kz/shop/checkout?product=poster&lang=en${code ? `&code=${code}` : ''}`), fields = Object.fromEntries([...form.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-  const go = async (url: string, init: RequestInit = {}) => { const r = await fetch(url, { ...init, redirect: 'manual' }); expect(r.status, await r.clone().text()).toBe(303); return new URL(r.headers.get('location')!, on.url); };
-  const there = await go(`${on.url}/_kz/shop/checkout`, { method: 'POST', body: new URLSearchParams({ ...fields, ...(code ? { code } : {}), email }) }), theirs = paypal.orders.get(there.searchParams.get('token'));
-  return { id: theirs.purchase_units[0].custom_id, home: (await go(paypal.choose(theirs, 'pay'))).pathname };
+  const there = await goOn(on, `${on.url}/_kz/shop/checkout`, { method: 'POST', body: new URLSearchParams({ ...fields, ...(code ? { code } : {}), email }) });
+  return paypal.orders.get(there.searchParams.get('token'));
+}
+/** The same, and pays: the order and its private page. */
+async function buyPoster(on: On, paypal: any, email: string, code?: string): Promise<{ id: string; home: string }> {
+  const theirs = await atPayPal(on, paypal, email, code);
+  return { id: ofOurs(theirs), home: (await goOn(on, paypal.choose(theirs, 'pay'))).pathname };
 }
 
 export const NEW: NewThing[] = [
@@ -614,8 +625,8 @@ export const NEW: NewThing[] = [
       const [paid, back] = [await on.cmd('orders.get', { id: on.kept.orders[0] }), await on.cmd('orders.get', { id: on.kept.orders[1] })];
       expect(paid).toMatchObject({ mode: 'manual', status: 'paid', note: 'Bank transfer', updatesUntil: '2099-12-31T23:59:59.999Z', refund: null });
       expect(back).toMatchObject({ status: 'refunded', refund: { status: 'refunded', amount: 2900 } });
-      // Older releases say nothing of discount codes, nor of whether an order can be refunded.
-      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, refundable: _r, ...order }: any) => order);
+      // Older releases say nothing of discount codes, nor of whether an order can be refunded, nor when one goes away.
+      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, refundable: _r, removedAt: _a, ...order }: any) => order);
     },
   },
   {
@@ -648,7 +659,7 @@ export const NEW: NewThing[] = [
       });
     },
     read: async (on) => {
-      const { discounts } = await on.cmd('discounts.list'), { emails: _, ...order } = await on.cmd('orders.get', { id: on.kept.poster.id }), receipt = await main(on, on.kept.poster.home);
+      const { discounts } = await on.cmd('discounts.list'), { emails: _, removedAt: _a, ...order } = await on.cmd('orders.get', { id: on.kept.poster.id }), receipt = await main(on, on.kept.poster.home);
       expect(discounts).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'HALF-OFF', percent: 50, uses: 3, state: 'usable' }), expect.objectContaining({ code: 'SPARE', amount: 500, renewals: true, state: 'off' })]));
       expect(order).toMatchObject({ status: 'paid', amount: 950, code: 'HALF-OFF', discount: 950, priceBefore: 1900 });
       expect(receipt).toMatch(/€19[\s\S]*HALF-OFF[\s\S]*€9\.50/);
@@ -667,7 +678,7 @@ export const NEW: NewThing[] = [
       await on.selling(async (paypal) => { on.kept.final = await buyPoster(on, paypal, 'final@example.com'); });
     },
     read: async (on) => {
-      const shop = await on.cmd('shop.get'), { emails: _, ...order } = await on.cmd('orders.get', { id: on.kept.final.id }), receipt = await main(on, on.kept.final.home);
+      const shop = await on.cmd('shop.get'), { emails: _, removedAt: _a, ...order } = await on.cmd('orders.get', { id: on.kept.final.id }), receipt = await main(on, on.kept.final.home);
       expect(shop).toEqual({ refunds: false });
       expect(order).toMatchObject({ status: 'paid', amount: 1900 });
       expect(receipt).toContain(FINAL);
@@ -677,6 +688,35 @@ export const NEW: NewThing[] = [
     older: async (on) => {
       const r = await fetch(on.url + on.kept.final.home), html = await r.text();
       expect([r.status, html.includes('€19'), html.includes(FINAL)]).toEqual(r.status === 404 ? [404, false, false] : [200, true, false]);
+    },
+  },
+  {
+    since: '1.0.11', what: 'two unfinished purchases, one of which is paid late',
+    make: (on) => on.selling(async (paypal) => {
+      const [stays, late] = [await atPayPal(on, paypal, 'left@example.com'), await atPayPal(on, paypal, 'late@example.com')];
+      on.kept.unfinished = { stays: ofOurs(stays), late: ofOurs(late), theirs: structuredClone(late) };
+    }),
+    read: async (on) => {
+      const { stays, late, paid } = on.kept.unfinished, { orders, counts } = await on.cmd('orders.list'), left = await on.cmd('orders.list', { unfinished: true }), one = left.orders.find((o: any) => o.id === stays);
+      expect(one).toMatchObject({ status: 'open', number: null, email: 'left@example.com', removedAt: expect.any(String) });
+      expect(orders.map((o: any) => o.id)).not.toContain(stays);
+      // Every order has a number of its own, above 0; the one that an older release has sold has the highest.
+      const numbers = orders.map((o: any) => o.number);
+      expect([Math.min(...numbers) > 0, new Set(numbers).size, counts.all]).toEqual([true, orders.length, orders.length]);
+      if (paid) expect(orders[0]).toMatchObject({ id: late, status: 'paid', email: 'late@example.com' });
+      else expect(left.orders.map((o: any) => o.id)).toContain(late);
+      return [one.id, one.createdAt, one.amount, one.removedAt];
+    },
+    older: async (on) => {
+      if ((await fetch(on.url + on.kept.poster.home)).status === 404) return; // it does not sell
+      const { late, theirs } = on.kept.unfinished;
+      await on.selling(async (paypal) => {
+        paypal.orders.set(theirs.id, theirs);
+        expect(await (await fetch(paypal.choose(theirs, 'pay'))).text()).toContain('Paid. Thank you!');
+      });
+      const order = await on.cmd('orders.get', { id: late });
+      expect([order.status, order.number < 0]).toEqual(['paid', true]);
+      on.kept.unfinished.paid = true;
     },
   },
 ];

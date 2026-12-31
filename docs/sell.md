@@ -1,8 +1,8 @@
 # Sell with PayPal
 
 A page of your website shows a product with its price and a button. The visitor enters an email address, pays at PayPal and comes back to a page
-that says it is paid, with a receipt and the download. The same private link goes to the buyer by email. The order is in your list of orders, and an email
-tells you about it. What you sell is files: a theme, a guide, a program.
+that says it is paid, with a receipt and the download. The same private link goes to the buyer by email. Once it is paid, the order is in your list of orders with the next number, and an email
+tells you about it. Whoever goes to PayPal and does not pay leaves [an unfinished purchase](#unfinished-purchases), which goes away by itself. What you sell is files: a theme, a guide, a program.
 
 A visitor buys one product at a time, once. The price that you set is the total: Keelzen adds no tax and no shipping, and has no cart and no
 stock.
@@ -168,7 +168,36 @@ What stands on these pages is [yours to write](#what-buyers-can-read-about-you).
 The email to the buyer and the one to you stand in the terminal of the server, because this site has no mail service yet. The link in the first one
 opens the same page again.
 
-**8. Look at the order:**
+**8. Leave purchases unfinished.** Begin three more and pay none of them, each with another address, so that you can tell them apart:
+
+- with `cancel@example.com` select **Cancel and go back** at the practice PayPal;
+- with `closed@example.com` close the tab when the practice PayPal asks;
+- with `late@example.com` leave the practice PayPal open in its tab.
+
+None of them is an order. This lists them:
+
+```sh
+npm run keelzen -- cmd orders.list unfinished:=true --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd orders.list unfinished:=true --site my-site
+```
+
+All three have `"number": null`, and `removedAt` says when they go away by themselves, with the email address: after about three days, when nobody can pay them any more. You need not wait for that.
+Delete one now, with the `id` of the first one, `cancel@example.com`, in place of `ord_...`:
+
+```sh
+npm run keelzen -- cmd orders.delete id=ord_... --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd orders.delete id=ord_... --site my-site
+```
+
+Now go to the tab that is still open and select **Pay**. "Paid. Thank you!": who pays late gets the download like everybody else, and only now this purchase becomes an order, with the next number.
+
+**9. Look at the orders:**
 
 ```sh
 npm run keelzen -- cmd orders.list --site my-site
@@ -178,10 +207,10 @@ npm run keelzen -- cmd orders.list --site my-site
 npm run keelzen "--" cmd orders.list --site my-site
 ```
 
-It has `"status": "paid"`, and `"test": true` because no real money is behind it. Close the browser after **Pay** instead of coming back, and
-the order is paid a few minutes later all the same: Keelzen asks PayPal by itself.
+There are two, with the numbers 1 and 2, and `counts` says that one purchase is still `unfinished`. Each order has `"status": "paid"`, and `"test": true` because no real money is behind it. Close the
+browser after **Pay** instead of coming back, and the purchase becomes a paid order a few minutes later all the same: Keelzen asks PayPal by itself.
 
-**9. Let the new versions end, and renew.** A buyer gets [new versions for twelve months](#after-twelve-months). Release one, and the page of your order, behind the link
+**10. Let the new versions end, and renew.** A buyer gets [new versions for twelve months](#after-twelve-months). Release one, and the page of your first order, behind the link
 in the email, has 1.0 and 1.1 to download:
 
 ```sh
@@ -194,7 +223,7 @@ npm run product:upload "--" checklist.pdf --to http://localhost:8080 --product c
 npm run keelzen "--" cmd products.versions.release product=checklist version=1.1 notify:=false --site my-site
 ```
 
-You need not wait twelve months for the end. An order of a test takes a day that is over, like yesterday, and its new versions end at this moment. Put the `id` from the list in place of `ord_...`, or
+You need not wait twelve months for the end. An order of a test takes a day that is over, like yesterday, and its new versions end at this moment. Put the `id` of the order with the number 1 from the list in place of `ord_...`, or
 choose yesterday in the admin, under **Orders**, **Change the end of the updates**. Then release the next version:
 
 ```sh
@@ -212,7 +241,7 @@ npm run keelzen "--" cmd products.versions.release product=checklist version=1.2
 Load the page of the order again. 1.0 and 1.1 are still there to download, and 1.2 stands under "Released since then", without a download. Select **Renew for $19** and pay:
 the same link has 1.2 too.
 
-**10. Add a buyer by hand**, as for somebody who [paid by bank transfer](#buyers-by-hand):
+**11. Add a buyer by hand**, as for somebody who [paid by bank transfer](#buyers-by-hand):
 
 ```sh
 npm run keelzen -- cmd orders.add product=checklist email=bank@example.com send:=true --site my-site
@@ -228,7 +257,7 @@ While there is no mail service, the command prints the email to this buyer above
 This buyer is a test like the first one, because Keelzen runs with the practice PayPal: the order has `"test": true` and stays a test when you sell with real money later. It says `yes` under
 `test` in [the export](#orders), hears of no new version then, and you can delete it. A buyer whom you add while Keelzen runs without the practice PayPal is a real sale.
 
-**11. Give discount codes.** The first one takes half of the price off and counts once, the second one takes all of it off and counts twenty times:
+**12. Give discount codes.** The first one takes half of the price off and counts once, the second one takes all of it off and counts twenty times:
 
 ```sh
 npm run keelzen -- cmd discounts.create code=HALF percent:=50 product=checklist --site my-site
@@ -247,7 +276,7 @@ Now open the one of `TEAM`. Nothing is to be paid, so the button is **Get the do
 the checkout from the page, type `TEAM` under **Discount code** and select **Apply**: it shows the new price, and only **Get the download** makes the order.
 
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
-PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away.
+PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away, as it does with an unfinished purchase.
 
 The checkout with the practice PayPal opens only under names of your own computer or network, like `localhost`. The variable takes no address of another
 computer; Keelzen then says so and does not start. Neither the admin nor an agent can set it.
@@ -320,7 +349,7 @@ minutes later. Refunds that you make at PayPal are heard of only through it, or 
 - **Launch price:** a lower price for the first buyers. The page shows it beside the normal one, with the number of places left. A place is kept
   for 30 minutes while somebody pays. Who takes longer still gets it when one is free; if not, nothing is charged, and the buyer reads the
   normal price. There are never more sales at this price than places. A refund does not give a place back; raise `places` for that.
-- **Take it off sale** with `onSale:=false`. A product that has orders cannot be deleted.
+- **Take it off sale** with `onSale:=false`. A product that has orders cannot be deleted, and neither can one that [an unfinished purchase](#unfinished-purchases) names, as long as that is there.
 - `updateMonths` (12 when you do not say it): for so many months after the payment a buyer also gets new versions. A change counts for later buyers.
 - `renewalPrice`: what [a renewal](#after-twelve-months) costs. An amount stays when the price changes, also one that was the same as the price. Without it, or with `null`, a renewal always
   costs as much as the product. In the admin an empty field means that. The launch price never counts for one.
@@ -352,16 +381,16 @@ Open **Products** and choose the product. The card **Discount codes** has the co
    every product, and how many orders can have it: one, when you change nothing. A last day, **Also for renewals** and a note for yourself are up to you. At 100 percent the form says that buyers get the product for
    nothing and without PayPal. Select **Create**.
 2. **Pass it on.** The code and its private link stand there to copy. The link opens the checkout with the code. Later **Copy the link** stands beside each code, as long as the product is on sale.
-3. **See who used it.** Each code says how often it was used, of how many, its last day, and whether it is usable, off, over or used up. **Who used it** lists the orders with it, also those that were not paid, and
+3. **See who used it.** Each code says how often it was used, of how many, its last day, and whether it is usable, off, over or used up. **Who used it** lists the orders with it, and
    each leads to the order.
 4. **Switch it off** with the switch beside it. The checkout refuses it from that moment on; only who is at PayPal with it already keeps the price for 30 minutes. The same switch brings it back.
 
-Behind the three dots you change a code or delete it. The code itself stays as it is. Once an order names it, it cannot be deleted, and the admin offers to switch it off.
+Behind the three dots you change a code or delete it. The code itself stays as it is. Once an order or [an unfinished purchase](#unfinished-purchases) names it, it cannot be deleted, and the admin offers to switch it off.
 
 While PayPal is in its sandbox on a website with a domain, the link does not open for visitors. To try the code, an admin opens the test address in the card **PayPal** and types the code there.
 
 In **Orders** an order with a code shows the price before, the discount and the code beside the amount; [without the right **publish**](#who-reads-a-code) it does not name the code. One that cost nothing says **Free with a code** under **Payment**: there is nothing to refund and nothing to ask PayPal. When
-the code was used up, over or switched off before the buyer paid, the order says so, and no money was taken.
+the code was used up, over or switched off before the buyer paid, no money was taken, and it stays [an unfinished purchase](#unfinished-purchases).
 
 ### Codes with commands
 
@@ -402,7 +431,7 @@ above the price leaves 0, never less.
 new versions as any other. It takes no place at the launch price. Whoever has such a code gets your product for nothing, so say how often it counts.
 
 **How often it was used** is counted from the orders. A use is kept for 30 minutes while somebody is at PayPal, and is free again at once when they cancel. During that time they keep the price, also when you switch the code off. Who
-pays later still gets it when a use is free; if not, nothing is charged, the order becomes `launch_over`, and the buyer reads what the product costs now. A refund gives no use back: raise `uses` for that.
+pays later still gets it when a use is free; if not, nothing is charged, the unfinished purchase becomes `launch_over`, and the buyer reads what the product costs now. A refund gives no use back: raise `uses` for that.
 Tests are counted apart from real orders, and when you delete an order of a test, its use is free again.
 
 ```sh
@@ -431,7 +460,7 @@ npm run keelzen "--" cmd discounts.update code=THANKS-5 on:=false --site my-site
 npm run keelzen "--" cmd discounts.delete code=THANKS-5 --site my-site
 ```
 
-A change counts for later buyers; orders keep what they have paid. The code itself cannot change. Once an order names a code it cannot be deleted, only switched off. When you delete a product, the codes that count
+A change counts for later buyers; orders keep what they have paid. The code itself cannot change. Once an order names a code it cannot be deleted, only switched off, and neither can it while [an unfinished purchase](#unfinished-purchases) does. When you delete a product, the codes that count
 only for it go too.
 
 The journal has no code, only how long it is, and in an email that goes to the log of the server `…` stands in its place.
@@ -599,14 +628,13 @@ At the end of the email a link leads to a page with a button, and one click ther
 `orders.list` has the newest first; a key with the right **content** can read them, like the requests of your forms. Only `paid` means that you
 have the money: Keelzen has read at PayPal that the payment was completed, with the amount and the currency of this order.
 
+Only what was paid or needs you is an order. It gets its number at that moment, one after the other without a gap, and keeps it.
+
 | Status | What it means | What you do |
 |---|---|---|
-| `open` | the buyer is at PayPal, or has left | nothing; Keelzen asks PayPal for three days |
-| `pending` | PayPal holds the payment back | wait, and send nothing yet; `lastError` has PayPal's reason |
 | `paid` | the money is there, and the buyer has the download | nothing |
-| `refused` | PayPal did not take the payment | nothing |
-| `launch_over` | the last place at the launch price was gone, or the discount code counted no more, as `codeGone` says; nothing was charged | nothing |
-| `expired` | it was never paid | nothing |
+| `pending` | PayPal holds the payment back | wait, and send nothing yet; `lastError` has PayPal's reason |
+| `refused` | PayPal held the payment back first and then did not take it | nothing |
 | `refunded` | the money went [back to the buyer](#refunds) | nothing |
 | `review` | PayPal says something else than the order, like another amount | look at the payment in your PayPal account; `lastError` says what is different |
 
@@ -616,6 +644,35 @@ Reading the code and the id of the order at PayPal, and the filter `code`, [take
 
 `orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox,
 and buyers that you added by hand while Keelzen ran with the practice PayPal.
+
+### Unfinished purchases
+
+Whoever goes to PayPal and does not pay leaves an unfinished purchase. It is no order: it has no number, stands neither in the list nor in the export, and `counts.unfinished` of `orders.list` only says how
+many there are. This lists them, the newest first:
+
+```sh
+npm run keelzen -- cmd orders.list unfinished:=true --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd orders.list unfinished:=true --site my-site
+```
+
+| Status | What it means |
+|---|---|
+| `open` | the buyer is at PayPal, or has left |
+| `refused` | PayPal did not take the payment |
+| `launch_over` | the last place at the launch price was gone, or the discount code counted no more, as `codeGone` says; nothing was charged |
+| `expired` | the order that it should renew was refunded before the buyer paid |
+
+- **You need not do anything.** PayPal lets a buyer pay for up to three days. When somebody pays late, it becomes an order with the next number, and the buyer gets the download and the email. When nobody
+  has, Keelzen asks PayPal one last time after 73 hours and then deletes the purchase, with the email address in it. `removedAt` says when. When PayPal closes it earlier, it goes earlier.
+- **It never goes before PayPal has answered.** While PayPal cannot be asked, it stays, and Keelzen asks again. When PayPal was asked for the money and nobody can say what came of it, it becomes an order in `review`.
+  Only a test whose PayPal is not connected any more goes without a question, because no money can be behind it.
+- **Delete one yourself** with `orders.delete id=ord_...`, also a real one. For a real one Keelzen asks PayPal first. When the buyer has paid meanwhile, nothing is deleted: it is a paid order then, and the answer
+  names its number. When PayPal does not answer, nothing is deleted either: try again later.
+- **A buyer who comes back to a purchase that is gone** reads that it has ended and that no money was taken, with a link to your home page.
+- **It holds a product or a discount code back** from being deleted, because it can still be paid.
 
 ## Refunds
 
@@ -710,7 +767,8 @@ stays one: add buyers who have really paid after you have started Keelzen withou
   A day counts up to its end in UTC, and as over as soon as it is over in the time zone of your website, or, in the admin, where you are.
   With another address the old private link ends; send the new one with `orders.resend`.
 - `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came. While [refunds are switched off](#all-sales-are-final) it is refused.
-- `orders.delete` takes tests away, those of the practice PayPal, also added by hand, and of the sandbox, and no others.
+- `orders.delete` takes tests away, those of the practice PayPal, also added by hand, and of the sandbox. Of real ones it takes only [an unfinished purchase](#unfinished-purchases), never an order. It waits for PayPal, so an agent calls it by
+  itself and not in a `batch`.
 
 ## When something is wrong
 
@@ -724,6 +782,7 @@ stays one: add buyers who have really paid after you have started Keelzen withou
 - **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works.
 - **"PayPal did not send the money back"**, or another reason after `orders.refund`: nothing was moved. Do what the message says, or make the refund in your PayPal account.
 - **`orders.refund` answers `refunds_off`**, or a real order has no button **Refund**: refunds are [switched off](#all-sales-are-final). Switch them on first, or send the money back in your PayPal account.
-- **An order stays `open` although the buyer has paid.** Call `orders.check`. `lastError` says when PayPal could not be asked.
+- **A buyer has paid, and there is no order.** Find the purchase with `orders.list unfinished:=true` and call `orders.check` with its `id`: when PayPal has the payment, it becomes an order. `lastError` says when PayPal could not be asked.
+- **`orders.check` answers `"gone": true`.** The purchase was not finished and nobody can pay it any more, so it was deleted. No money was taken.
 - **The buyer reads that Keelzen waits for PayPal.** The payment was asked for and the answer has not come. Keelzen goes on asking; the buyer must not
   pay again.

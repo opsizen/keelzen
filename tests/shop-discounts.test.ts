@@ -32,6 +32,8 @@ const later = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); 
 const create = (code: string, more: object) => env.ok('discounts.create', { code, product: 'guide', ...more });
 const discount = (code: string) => env.ok('discounts.get', { code });
 const orders = async (): Promise<any[]> => (await env.ok('orders.list')).orders;
+/** With the purchases that nobody has paid: everything that a form can have made. */
+const all = async (): Promise<any[]> => [...await orders(), ...(await env.ok('orders.list', { unfinished: true })).orders];
 
 /** What a form sends as it is, with the code in its line. */
 const fieldsOf = (html: string): Record<string, string> => Object.fromEntries([...html.matchAll(/<input (?:type="hidden" name="(\w+)"|name="(code)"[^>]*?) value="([^"]*)"/g)].map((m) => [m[1] ?? m[2]!, m[3]!]));
@@ -98,7 +100,7 @@ describe('a code for a part of the price', () => {
     const applied = await post(CHECKOUT, { ...applyOf(html), code: ' spring-20 ', email: 'half an addr' });
     expect([applied.status, errorIn(applied.html), fieldsOf(applied.html)]).toMatchObject([200, undefined, { code: 'SPRING-20', price: '3920 USD' }]);
     expect(applied.html).toContain('value="half an addr"');
-    expect(await orders()).toEqual([]);
+    expect(await all()).toEqual([]);
     expect(errorIn((await post(CHECKOUT, { ...fieldsOf(applied.html), email: 'half an addr' })).html)).toContain('email');
     // Without the code it is the normal price again, and that is no news either.
     const without = await post(CHECKOUT, { ...fieldsOf(applied.html), code: '', email: BUYER });
@@ -116,7 +118,7 @@ describe('a code for a part of the price', () => {
     }
     await env.ok('products.set', { id: 'guide', price: 5900 });
     expect(errorIn((await post(CHECKOUT, { ...fields, email: BUYER })).html)).toContain('The price has changed. It is now $29.50.');
-    expect(await orders()).toEqual([]);
+    expect(await all()).toEqual([]);
 
     const theirs = await toPayPal('HALF');
     paypal.tamper = (o: any) => { o.purchase_units[0].amount.value = '59.00'; return o; };
@@ -167,19 +169,19 @@ describe('a code for a part of the price', () => {
     const { home } = await back(paypal.choose(await toPayPal('SECRET-7'), 'pay'));
     const open = await toPayPal('SECRET-7'), cancelled = await toPayPal('SECRET-7'), refused = await toPayPal('SECRET-7'), expired = await toPayPal('SECRET-7');
     const renewal = theirsOf((await post(`${home}/renew`, fieldsOf((await get(`${home}?code=SECRET-7`)).html))).to);
-    paypal.orders.delete(expired.id);
-    await env.ok('orders.check', { id: ours(expired) });
+    // As a renewal has it whose order was refunded, or a purchase of an older release.
+    env.platform.site('demo').db.run("UPDATE orders SET status='expired' WHERE id=?", ours(expired));
 
     const ways: [any, string][] = [[late, paypal.choose(late, 'pay')], [cancelled, paypal.choose(cancelled, 'cancel')], [refused, paypal.choose(refused, 'refused')], [renewal, paypal.choose(renewal, 'cancel')], [open, open.back], [expired, expired.back]];
     for (const [theirs, href] of ways) expect((await back(href)).html, href).toMatch(/href="[^"]*[?;]code=SECRET-7"/);
-    const became = Object.fromEntries((await orders()).map((o) => [o.id, o.status]));
+    const became = Object.fromEntries((await all()).map((o) => [o.id, o.status]));
     expect([late, cancelled, refused, renewal, open, expired].map((o) => became[ours(o)])).toEqual(['launch_over', 'open', 'refused', 'open', 'open', 'expired']);
 
     const proofOf = (o: any) => new URL(o.back).searchParams.get('proof')!;
     for (const scope of ['content', 'design'] as const) {
-      const me = { ...ADMIN, scopes: [scope] }, list = await env.ok('orders.list', {}, me), seen: unknown[] = [list, await env.ok('orders.export', {}, me), await env.ok('orders.check', { id: ours(open) }, me)];
-      expect(list.orders).toHaveLength(7);
-      for (const { id } of list.orders) {
+      const me = { ...ADMIN, scopes: [scope] }, lists = [await env.ok('orders.list', {}, me), await env.ok('orders.list', { unfinished: true }, me)], listed: any[] = lists.flatMap((l) => l.orders), seen: unknown[] = [lists, await env.ok('orders.export', {}, me), await env.ok('orders.check', { id: ours(open) }, me)];
+      expect(lists.map((l) => l.orders.length)).toEqual([1, 6]);
+      for (const { id } of listed) {
         seen.push(await env.ok('orders.get', { id }, me));
         for (const page of ['return', 'cancel']) for (const proof of ['', '&proof=', `&proof=${'0'.repeat(64)}`, `&proof=${proofOf(id === ours(open) ? refused : open)}`]) {
           const r = await get(`/_kz/shop/${page}?order=${id}${proof}`);
@@ -187,8 +189,8 @@ describe('a code for a part of the price', () => {
         }
       }
       // Whoever has the id of the order at PayPal can open its page there and cancel, and comes back like the buyer.
-      for (const { id } of [...paypal.orders.values(), expired]) expect(JSON.stringify(seen), scope).not.toContain(id);
-      expect(list.orders.filter((o: any) => o.paypal.capture)).toHaveLength(1);
+      for (const { id } of paypal.orders.values()) expect(JSON.stringify(seen), scope).not.toContain(id);
+      expect(listed.filter((o) => o.paypal.capture)).toHaveLength(1);
     }
     expect((await get(`/_kz/shop/cancel?order=${ours(open)}`)).html).toContain(`href="${CHECKOUT}?product=guide&amp;lang=en"`);
     expect((await env.ok('orders.get', { id: ours(open) }, { ...ADMIN, scopes: ['publish'] })).paypal.order).toBe(open.id);
@@ -252,9 +254,9 @@ describe('a code for all of the price', () => {
     await create('TEAM', { percent: 100 });
     const typed = await post(CHECKOUT, { ...fieldsOf((await open()).html), code: 'team', email: BUYER });
     expect([typed.status, fieldsOf(typed.html)]).toMatchObject([200, { price: '0 USD', form: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
-    expect(await orders()).toEqual([]);
+    expect(await all()).toEqual([]);
     expect((await post(CHECKOUT, { ...fieldsOf(typed.html), form: 'x', email: BUYER })).status).toBe(200);
-    expect(await orders()).toEqual([]);
+    expect(await all()).toEqual([]);
     expect((await post(CHECKOUT, { ...fieldsOf(typed.html), email: BUYER })).status).toBe(303);
   });
 
@@ -280,7 +282,7 @@ describe('the button Apply', () => {
       expect((await post(CHECKOUT, { ...applyOf(applied.html), email: BUYER })).status, code).toBe(200);
       expect(await discount(code), code).toMatchObject({ used: 0, held: 0, left: 3 });
     }
-    expect([await orders(), mails, paypal.calls.length]).toEqual([[], [], calls]);
+    expect([await all(), mails, paypal.calls.length]).toEqual([[], [], calls]);
 
     // A price that has changed meanwhile is said, and an empty line is the normal price.
     const { html } = await open('HALF');
@@ -288,7 +290,7 @@ describe('the button Apply', () => {
     expect(errorIn((await post(CHECKOUT, { ...applyOf(html), email: BUYER })).html)).toContain('The price has changed. It is now $29.50.');
     const empty = await post(CHECKOUT, { ...applyOf((await open()).html), email: BUYER });
     expect([empty.status, errorIn(empty.html), fieldsOf(empty.html).price]).toEqual([200, undefined, '5900 USD']);
-    expect(await orders()).toEqual([]);
+    expect(await all()).toEqual([]);
 
     const applied = await post(CHECKOUT, { ...applyOf((await open('TEAM')).html), email: BUYER });
     expect((await post(CHECKOUT, { ...fieldsOf(applied.html), email: BUYER })).to).toMatch(/^\/_kz\/shop\/o\//);
@@ -302,13 +304,13 @@ describe('the button Apply', () => {
     await create('AGAIN', { amount: 500, uses: 3, renewals: true });
     const { home } = await back(paypal.choose(await toPayPal(), 'pay'));
     await until('both emails of the purchase', () => mails.length === 2);
-    const before = await orders(), calls = paypal.calls.length;
+    const before = await all(), calls = paypal.calls.length;
     for (const [code, price] of [['LOYAL', '0 USD'], ['AGAIN', '1500 USD']] as const) {
       const applied = await post(`${home}/renew`, applyOf((await get(`${home}?code=${code}`)).html));
       expect([applied.status, errorIn(applied.html), fieldsOf(applied.html)], code).toMatchObject([200, undefined, { code, price }]);
       expect(await discount(code), code).toMatchObject({ used: 0, held: 0, left: 3 });
     }
-    expect([await orders(), mails.length, paypal.calls.length]).toEqual([before, 2, calls]);
+    expect([await all(), mails.length, paypal.calls.length]).toEqual([before, 2, calls]);
 
     const applied = await post(`${home}/renew`, applyOf((await get(`${home}?code=LOYAL`)).html));
     expect((await post(`${home}/renew`, fieldsOf(applied.html))).to).toBe(home);
@@ -327,15 +329,15 @@ describe('the button Apply', () => {
         expect(await sends(() => page.click('button.second'))).toBe(200);
         expect(await page.inputValue('input[name=email]')).toBe(BUYER);
         expect(await sends(() => page.press('input[name=code]', 'Enter'))).toBe(200);
-        expect(await orders()).toEqual([]);
+        expect(await all()).toEqual([]);
         expect(await sends(() => page.click('form > button[type=submit]'))).toBe(303);
         await page.waitForURL(`${site.url}/_kz/shop/o/*`);
 
         await page.goto(`${page.url()}?code=TEAM`);
         expect(await sends(() => page.click('button.second'))).toBe(200);
-        expect(await orders()).toHaveLength(1);
+        expect(await all()).toHaveLength(1);
         expect(await sends(() => page.click('form > button[type=submit]'))).toBe(303);
-        expect(await orders()).toHaveLength(2);
+        expect(await all()).toHaveLength(2);
       });
     } finally { await browser.close(); await site.stop(); }
   });
@@ -522,8 +524,13 @@ describe('the commands', () => {
     ]).toEqual(['code_taken', 'invalid_input', 'invalid_input', 'percent_or_amount', 'percent_or_amount', 'invalid_input', 'field_required', 'currency_not_supported', 'currency_mismatch', 'currency_mismatch', 'product_not_found', 'invalid_input', 'nothing_to_change', 'discount_not_found']);
     expect(await discount('ten-off')).toMatchObject({ amount: 1000 });
 
+    // While somebody can still pay with it, it stays, also when the use is free again.
+    const theirs = await toPayPal('TEN-OFF');
+    await get(`/_kz/shop/cancel?order=${ours(theirs)}`);
+    expect(await discount('TEN-OFF')).toMatchObject({ held: 0, orders: [] });
+    expect((await env.run('discounts.delete', { code: 'TEN-OFF' })).error).toMatchObject({ code: 'code_in_use', message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
     // Later buyers get the change; who has paid keeps the amount.
-    await back(paypal.choose(await toPayPal('TEN-OFF'), 'pay'));
+    await back(paypal.choose(theirs, 'pay'));
     expect(await env.ok('discounts.update', { code: 'TEN-OFF', percent: 20, until: '2027-12-31', note: 'Fair' })).toMatchObject({ percent: 20, amount: null, currency: null, until: '2027-12-31', uses: 3, used: 1 });
     expect([(await orders())[0].amount, fieldsOf((await open('TEN-OFF')).html).price]).toEqual([3900, '3920 USD']);
     expect(await refused('discounts.delete', { code: 'TEN-OFF' })).toBe('code_in_use');

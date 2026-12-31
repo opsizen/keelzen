@@ -126,5 +126,8 @@
   "shop.renew.free": "Renovar gratis",
   "shop.mail.free": "Gracias por su pedido. Este es su enlace privado a la descarga de {product} y al recibo:",
   "shop.mail.sold.free": "{email} ha pedido {product} con un código de descuento. No había nada que pagar.",
-  "shop.final": "Todas las ventas son definitivas. No se hacen reembolsos."
+  "shop.final": "Todas las ventas son definitivas. No se hacen reembolsos.",
+  "shop.ended": "Esta compra ha terminado",
+  "shop.ended.text": "No se completó y no se ha cobrado nada. Puede empezar de nuevo desde la página de inicio.",
+  "shop.ended.home": "Ir a la página de inicio"
 }
