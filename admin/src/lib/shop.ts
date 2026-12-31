@@ -51,7 +51,7 @@ export interface Mail { status: 'sent' | 'waiting' | 'failed'; sentAt: string | 
 export interface Order {
   id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
   updatesUntil: string | null; downloads: { count: number; last: string | null }; lastError: string | null; note: string; refund: { status: 'under_way' | 'refunded' | 'partial'; amount?: number; at?: string } | null; look: boolean; test: boolean; paypal: { order: string | null; capture: string | null };
-  /** The discount code, how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
+  /** The discount code (null also for whoever has no right to publish), how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
   code: string | null; discount: number; priceBefore: number; codeGone: CodeTrouble | null;
 }
 export interface OrderPage { orders: Order[]; total: number; next: number | null; counts: Record<string, number> }

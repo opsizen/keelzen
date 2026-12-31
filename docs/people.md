@@ -35,7 +35,7 @@ server there is `npm run keelzen -- cmd people.invite '{"name":"Ann Miller","ema
 
 | Role | May |
 |---|---|
-| **Content** | change texts, pictures, prices in lists, opening hours and forms, and read the messages of visitors and [the orders](sell.md#orders); somebody else publishes |
+| **Content** | change texts, pictures, prices in lists, opening hours and forms, and read the messages of visitors and [the orders](sell.md#orders), without [their discount codes](sell.md#who-reads-a-code); somebody else publishes |
 | **Design** | also change the design and the settings |
 | **Publish** | also publish, and [sell](sell.md#in-the-admin): products and their prices, discount codes, versions, refunds and whether there are any, buyers. Right for the owner of a website |
 | **Admin** | everything on every website, also people, keys, domains and the connection to PayPal |

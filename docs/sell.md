@@ -49,7 +49,7 @@ The card **Discount codes** stands below the versions: there you [make a code, p
 The card **What buyers can read** shows the contact and the pages with privacy and terms that [buyers find now](#what-buyers-can-read-about-you), and leads to where you set them.
 
 **Orders** finds an order by email or number and shows each state; **Look at it** has those that need you, and the home screen names them too. An open order shows the payment, the end of the
-updates, the emails and the downloads, and with a discount code the price before, the discount and the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
+updates, the emails and the downloads, and with a discount code the price before, the discount and, [with the right **Publish**](#who-reads-a-code), the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
 [refund](#refunds). Whether you give refunds at all is a switch under **Settings**, **Sell a download**: [it counts at once](#all-sales-are-final). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
 
 Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
@@ -335,6 +335,12 @@ A [static copy](deploy-cloudflare.md) has no server that could sell: it shows th
 A code makes a purchase cheaper, or free. The buyer types it at the checkout, or opens a link that brings it along. Everything about codes takes the right **publish**, also to read them, because whoever knows a
 code can use it. Like prices they count at once, without a publish, and no undo touches them.
 
+### Who reads a code
+
+Whoever has the right **content** or **design** reads the orders, but not their codes: the admin says "with a discount code" and does not name it, `code` is `null` in `orders.list`, `orders.get` and `orders.check` and
+empty in `orders.export`, and the filter `code` is refused with `forbidden`. What was paid, the price before and the discount are there for everybody who may read orders. With the right **publish** the code is there too.
+The email to you about a sale names the code, so it is for people who may know it: an admin says with `notifications.set` who gets it.
+
 ### Codes in the admin
 
 Open **Products** and choose the product. The card **Discount codes** has the codes that count for it, also those for every product. Whoever does not have the right **publish** does not see the card.
@@ -351,7 +357,7 @@ Behind the three dots you change a code or delete it. The code itself stays as i
 
 While PayPal is in its sandbox on a website with a domain, the link does not open for visitors. To try the code, an admin opens the test address in the card **PayPal** and types the code there.
 
-In **Orders** an order with a code shows the price before, the discount and the code beside the amount. One that cost nothing says **Free with a code** under **Payment**: there is nothing to refund and nothing to ask PayPal. When
+In **Orders** an order with a code shows the price before, the discount and the code beside the amount; [without the right **publish**](#who-reads-a-code) it does not name the code. One that cost nothing says **Free with a code** under **Payment**: there is nothing to refund and nothing to ask PayPal. When
 the code was used up, over or switched off before the buyer paid, the order says so, and no money was taken.
 
 ### Codes with commands
@@ -602,6 +608,7 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 
 `orders.list look:=true` has only those that need you: in `review`, with an email that did not reach the buyer, or a renewal of a refunded order. `orders.export` gives them as CSV, with the
 same filters. An order with [a discount code](#discount-codes) names it as `code`, with the `discount` and the price before it; `amount` is what was paid.
+Reading the code, and the filter `code`, [take the right **publish**](#who-reads-a-code).
 
 `orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox,
 and buyers that you added by hand while Keelzen ran with the practice PayPal.

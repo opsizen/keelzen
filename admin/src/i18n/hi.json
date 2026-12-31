@@ -1968,6 +1968,7 @@
  "order.mode.live": "PayPal",
  "order.mode.manual": "हाथ से जोड़ा गया, PayPal से पेमेंट नहीं",
  "order.withCode": "{before}, कोड {code} से {discount} कम",
+ "order.withSomeCode": "{before}, डिस्काउंट कोड से {discount} कम",
  "order.mode.free": "कोड से मुफ़्त",
  "order.means.free": "कुछ देना नहीं था, और खरीदार के पास डाउनलोड है।",
  "order.priceGone": "लॉन्च कीमत या कोड खत्म",

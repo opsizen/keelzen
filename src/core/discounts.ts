@@ -99,5 +99,5 @@ export function quoteOf(before: number, currency: string, d?: Discount): Quote {
   const discount = !d ? 0 : d.percent === null ? Math.min(d.amount!, before) : d.percent === 100 ? before : Math.min(Math.round((before * d.percent) / 100), before - 1);
   return { before, discount, due: before - discount, currency, code: d?.code ?? null };
 }
-/** An order that a code made free: nobody has paid, and PayPal knows nothing of it. A gift that the seller added by hand is none. */
-export const isFree = (o: { amount: number; code: string | null }): boolean => o.amount === 0 && o.code !== null;
+/** An order that a code made free: nobody has paid, and PayPal knows nothing of it. A gift that the seller added by hand is none. Told by the discount, which also those may read who do not get to know the code. */
+export const isFree = (o: { amount: number; discount: number }): boolean => o.amount === 0 && o.discount > 0;

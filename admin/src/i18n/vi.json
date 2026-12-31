@@ -1949,6 +1949,7 @@
  "order.mode.live": "PayPal",
  "order.mode.manual": "Thêm thủ công, không trả qua PayPal",
  "order.withCode": "{before}, giảm {discount} với mã {code}",
+ "order.withSomeCode": "{before}, giảm {discount} với một mã giảm giá",
  "order.mode.free": "Miễn phí nhờ mã",
  "order.means.free": "Không phải trả gì và người mua đã có tệp tải.",
  "order.priceGone": "Hết giá ra mắt hoặc mã",

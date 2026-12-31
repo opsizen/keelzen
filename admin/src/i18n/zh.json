@@ -1908,6 +1908,7 @@
  "order.mode.live": "PayPal",
  "order.mode.manual": "手动添加，非 PayPal 付款",
  "order.withCode": "{before}，使用优惠码 {code} 减 {discount}",
+ "order.withSomeCode": "{before}，使用优惠码减 {discount}",
  "order.mode.free": "使用优惠码免费",
  "order.means.free": "无需付款，买家可以下载。",
  "order.priceGone": "首发价或优惠码失效",

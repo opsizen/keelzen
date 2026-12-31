@@ -1966,6 +1966,7 @@
  "order.mode.live": "PayPal",
  "order.mode.manual": "Ajoutée à la main, sans PayPal",
  "order.withCode": "{before}, moins {discount} avec le code {code}",
+ "order.withSomeCode": "{before}, moins {discount} avec un code de réduction",
  "order.mode.free": "Gratuite avec un code",
  "order.means.free": "Il n’y avait rien à payer, et l’acheteur a son téléchargement.",
  "order.priceGone": "Prix de lancement ou code épuisé",

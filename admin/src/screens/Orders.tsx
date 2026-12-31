@@ -144,7 +144,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
       {x.test && <TestMark mode={x.mode} />}
       {why && <div className="note bad" role="alert"><Icon name="warn" /><div className="grow"><b>{t(why)}</b>{(why === 'order.look.mail' ? buyer?.error : x.lastError) && <Support text={(why === 'order.look.mail' ? buyer?.error : x.lastError)!} />}</div></div>}
       {x.refund?.status === 'under_way' && <p className="note warn"><Icon name="history" /><span>{t('order.refundWaits')}</span></p>}
-      <div className="grid g3 order-w"><div><small>{t('order.product')}</small><b>{nameOf(x.product)}</b></div><div><small>{t('order.amount')}</small><b>{total}</b>{x.code !== null && <span className="hint block wrap-any">{t('order.withCode', { before: moneyIn(lang, x.priceBefore, x.currency), discount: moneyIn(lang, x.discount, x.currency), code: x.code })}</span>}</div><div><small>{t('common.status')}</small><OrderTags of={x} /></div></div>
+      <div className="grid g3 order-w"><div><small>{t('order.product')}</small><b>{nameOf(x.product)}</b></div><div><small>{t('order.amount')}</small><b>{total}</b>{(x.code !== null || x.discount > 0) && <span className="hint block wrap-any">{t(x.code === null ? 'order.withSomeCode' : 'order.withCode', { before: moneyIn(lang, x.priceBefore, x.currency), discount: moneyIn(lang, x.discount, x.currency), code: x.code ?? '' })}</span>}</div><div><small>{t('common.status')}</small><OrderTags of={x} /></div></div>
       <p className="hint">{t(meansKey(x))}</p>
       {sends && !opens && <p className="note warn"><Icon name="warn" /><span>{t('order.notLive')}</span></p>}
       <div className="row wrap">

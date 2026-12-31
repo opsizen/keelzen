@@ -1908,6 +1908,7 @@
  "order.mode.live": "PayPal",
  "order.mode.manual": "手動で追加（PayPal 以外の支払い）",
  "order.withCode": "{before} からコード {code} で {discount} 引き",
+ "order.withSomeCode": "{before} から割引コードで {discount} 引き",
  "order.mode.free": "コードで無料",
  "order.means.free": "支払いは不要で、購入者はダウンロードできます。",
  "order.priceGone": "記念価格・コード切れ",

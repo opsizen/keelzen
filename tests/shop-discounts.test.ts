@@ -442,6 +442,43 @@ describe('the commands', () => {
     for (const [where, what] of Object.entries(seen)) for (const word of [code, 'Kim Example']) expect(JSON.stringify(what).toUpperCase().includes(word.toUpperCase()), `${word} in ${where}`).toBe(false);
   });
 
+  it('about orders give the code, and find orders by it, only with the right publish; the amounts are there for everybody who reads orders', async () => {
+    await start();
+    await create('SECRET-7', { percent: 50, uses: 9 });
+    await create('SECRET-8', { percent: 100, uses: 9 });
+    const theirs = await toPayPal('SECRET-7'), half = ours(theirs);
+    await back(paypal.choose(theirs, 'pay'));
+    expect((await post(CHECKOUT, { ...fieldsOf((await open('SECRET-8')).html), email: BUYER })).status).toBe(303);
+    const free = (await orders()).find((x) => x.amount === 0).id, by = (scope: Scope) => ({ ...ADMIN, scopes: [scope] });
+    const batch = (input: object) => ({ ops: [{ cmd: 'orders.list', input }] });
+
+    for (const scope of ['content', 'design'] as const) {
+      const me = by(scope), list = await env.ok('orders.list', {}, me), file = await env.ok('orders.export', {}, me);
+      const seen: Record<string, unknown> = { 'orders.list': list, 'orders.export': file, batch: await env.ok('batch', batch({}), me) };
+      for (const id of [half, free]) for (const cmd of ['orders.get', 'orders.check']) seen[`${cmd} ${id}`] = await env.ok(cmd, { id }, me);
+      for (const [where, what] of Object.entries(seen)) expect(JSON.stringify(what), `${scope}: ${where}`).not.toMatch(/secret-/i);
+      expect(list.orders).toMatchObject([{ id: free, code: null, amount: 0, discount: 4900, priceBefore: 4900, total: '$0' }, { id: half, code: null, amount: 2450, discount: 2450, priceBefore: 4900, total: '$24.50' }]);
+      const [header, first] = file.csv.trim().split('\r\n').map((x: string) => x.split(','));
+      expect([header.slice(-3), first.slice(-3)]).toEqual([['code', 'discount', 'price_before'], ['', '24.50', '49.00']]);
+
+      // A code that is there gets the same answer as one that is not.
+      for (const cmd of ['orders.list', 'orders.export']) {
+        const [real, none] = [await env.run(cmd, { code: 'SECRET-7' }, me), await env.run(cmd, { code: 'NOTHING' }, me)];
+        expect(real.error, `${scope}: ${cmd}`).toMatchObject({ code: 'forbidden', field: 'code' });
+        expect(real).toEqual(none);
+      }
+      const [r] = (await env.ok('batch', batch({ code: 'SECRET-7' }), me)).results;
+      expect([r.ok, r.error?.code]).toEqual([false, 'forbidden']);
+      // The search is for the email and the number.
+      expect((await env.ok('orders.list', { q: 'SECRET-7' }, me)).total).toBe(0);
+    }
+
+    const publish = by('publish');
+    expect((await env.ok('orders.list', { code: 'secret-7' }, publish)).orders).toMatchObject([{ id: half, code: 'SECRET-7' }]);
+    expect((await env.ok('orders.export', { code: 'SECRET-8' }, publish)).csv).toContain(',SECRET-8,49.00,49.00');
+    for (const cmd of ['orders.get', 'orders.check']) expect((await env.ok(cmd, { id: half }, publish)).code, cmd).toBe('SECRET-7');
+  });
+
   it('say in sandbox mode how to try a code: its link opens nothing under a domain, the test address with the code does', async () => {
     clock = { now: new Date('2027-03-01T09:00:00Z') };
     env = await makeEnv({ now: () => clock.now });

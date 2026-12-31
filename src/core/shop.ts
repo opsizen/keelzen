@@ -85,11 +85,12 @@ const productFromRow = (r: ProductRow): Product => ({
   id: r.id, name: JSON.parse(r.name) as Localized, currency: r.currency, price: r.price, renewalPrice: r.renewal_price, launch: r.launch_price !== null && r.launch_places !== null ? { price: r.launch_price, places: r.launch_places } : null,
   updateMonths: r.update_months, onSale: !!r.on_sale, createdAt: r.created_at, updatedAt: r.updated_at,
 });
-export const orderFromRow = (r: OrderRow): Order => ({
+/** An order as the commands give it out. `readsCodes`: whether whoever asks may read discount codes, because whoever knows one can use it; without that `code` is null and the discount stays. */
+export const orderFromRow = (r: OrderRow, readsCodes: boolean): Order => ({
   id: r.id, number: r.number, product: r.product, kind: r.kind as Order['kind'], renews: r.renews, email: r.email, locale: r.locale, amount: r.amount, currency: r.currency, launch: !!r.launch, mode: r.mode as Mode, status: r.status as OrderStatus,
   paypalOrder: r.paypal_order, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, updatesUntil: r.updates_until, downloads: { count: r.downloads, last: r.downloaded_at }, nextCheckAt: r.next_check_at, lastError: r.last_error,
   note: r.note, refund: r.status === 'refunded' ? { status: 'refunded', at: r.refunded_at, amount: r.refunded_amount || r.amount } : r.refund_at ? { status: 'under_way', since: r.refund_at } : r.refunded_amount ? { status: 'partial', amount: r.refunded_amount } : null,
-  code: r.code, discount: r.discount, priceBefore: r.amount + r.discount, codeGone: r.code_gone,
+  code: readsCodes ? r.code : null, discount: r.discount, priceBefore: r.amount + r.discount, codeGone: r.code_gone,
 });
 /** Whether no real money is behind an order of this mode. */
 export const isTest = (mode: string | undefined): boolean => mode === 'practice' || mode === 'sandbox';

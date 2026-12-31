@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You let your team look after orders without giving your discount codes away: only who has the right **Publish** reads the code of an order, in **Orders**, in the export and through MCP, and finds orders by it. **Content** and **Design** still see what was paid, the price before and the discount: [docs/sell.md](docs/sell.md#who-reads-a-code).
+
 ## 1.0.10 — 2026-12-31
 
 - You give discount codes, for a part of the price or for all of it: a buyer types one at the checkout or opens your link, sees the price before, the discount and what is to be paid, and with 100 percent gets the download without PayPal. You say how often a code counts, until when, for which product and whether for renewals, and the receipt, both emails and the list for your accounting name it: [docs/sell.md](docs/sell.md#discount-codes).

@@ -1966,6 +1966,7 @@
  "order.mode.live": "PayPal",
  "order.mode.manual": "Lagt til for hånd, ikke betalt med PayPal",
  "order.withCode": "{before}, minus {discount} med koden {code}",
+ "order.withSomeCode": "{before}, minus {discount} med en rabattkode",
  "order.mode.free": "Gratis med en kode",
  "order.means.free": "Det var ingenting å betale, og kjøperen har nedlastingen.",
  "order.priceGone": "Lanseringspris eller kode borte",

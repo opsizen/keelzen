@@ -262,9 +262,28 @@ describe('who sees codes', () => {
     expect(sent('discounts.list')).toEqual([]);
   });
 
-  it('the right Publish makes them', async () => {
+  it('the right Publish makes them, and reads the one of an order', async () => {
     await see(person('Pia', ['publish']));
     within(await card()).getByRole('button', { name: 'New code' });
+    cleanup();
+    await make({ code: 'HALF', percent: 50 });
+    await seeOrder(await demo.buy(BUYER, 'HALF'), person('Pia', ['publish']));
+    expect((await one()).textContent).toContain('$49.00, less $24.50 with the code HALF');
+  });
+
+  it.each(['content', 'design'] as const)('the right %s reads what an order has cost and that it had a code, but not which', async (scope) => {
+    await make({ code: 'SECRET-1', percent: 50 });
+    await make({ code: 'SECRET-2', percent: 100 });
+    const half = await demo.buy(BUYER, 'SECRET-1'), free = await demo.buy(BUYER, 'SECRET-2');
+    await seeOrder(half, person('Cleo', [scope]));
+    for (const x of ['$24.50', '$49.00, less $24.50 with a discount code']) expect((await one()).textContent).toContain(x);
+    expect(document.body.textContent).not.toContain('SECRET-');
+    cleanup();
+    await seeOrder(free, person('Cleo', [scope]));
+    // Still told from one that was added by hand, and nobody asks PayPal about it.
+    for (const x of ['$49.00, less $49.00 with a discount code', 'Free with a code']) expect((await one()).textContent).toContain(x);
+    for (const x of ['Added by hand', 'Ask PayPal again']) expect((await one()).textContent).not.toContain(x);
+    expect(document.body.textContent).not.toContain('SECRET-');
   });
 });
 
