@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.11 — 2027-01-01
 
 - You open **Orders** in the admin and see sales only, in the list, its counts and the export. One line under the search, like “3 unfinished purchases”, leads to those who went to PayPal and did not pay, each with the email address, the amount and when it goes away by itself. There you ask PayPal again, and with the right **Publish** you delete one; when Keelzen cannot delete it, or a discount code or a product that it holds back, you read why in your language: [docs/sell.md](docs/sell.md#in-the-admin).
 - Many clicks, by a person or a machine, do not fill the list of unfinished purchases or hold up your real orders: a form that a buyer sends twice is one purchase and leads to the same page of PayPal, and a corrected email address takes the place of the wrong one. PayPal is asked about your orders first and less often about what nobody pays, and above 500 unfinished purchases the oldest go early. No buyer is refused for it, and only the browser of the buyer frees a place at the launch price or the use of a code by cancelling: [docs/sell.md](docs/sell.md#unfinished-purchases).
