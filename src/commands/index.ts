@@ -15,6 +15,7 @@ import './import-check.js';
 import './publish.js';
 import './deploy.js';
 import './shop.js';
+import './discounts.js';
 import './shop-versions.js';
 import '../mcp/skill.js';
 

@@ -56,6 +56,10 @@ small{color:${p.muted[0]};font-size:var(--kz-fs-s);font-weight:var(--kz-fw-body)
 input{width:100%;padding:.6rem .8rem;border:1px solid ${fieldBorder(tokens)};border-radius:var(--kz-r-input);${look(p.page)};font:inherit;font-weight:var(--kz-fw-body)}
 button,.button{display:inline-flex;align-items:center;justify-content:center;max-width:100%;min-height:3rem;padding:.4rem 1.375rem;border:2px solid transparent;border-radius:var(--kz-r-btn);${look(p.button)};font:700 .97rem/1.15 var(--kz-ff-body);text-align:center;text-decoration:none;cursor:pointer}
 button:hover,.button:hover{${look(p.hover)}}
+.code{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:1rem 0}
+.code label{flex:1 1 12rem;margin:0}
+.second{border-color:${fieldBorder(tokens)};${look(p.box)}}
+.second:hover{border-color:currentColor;${look(p.box)}}
 :focus-visible{outline:3px solid var(--kz-primary-text);outline-offset:2px}
 .err,.note,dl{border-radius:min(var(--kz-r-input),.875rem)}
 .err,.note{margin:1rem 0 0;padding:.6rem .8rem}

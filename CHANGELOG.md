@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You give discount codes, for a part of the price or for all of it: a buyer types one at the checkout or opens your link, sees the price before, the discount and what is to be paid, and with 100 percent gets the download without PayPal. You say how often a code counts, until when, for which product and whether for renewals, and the receipt, both emails and the list for your accounting name it: [docs/sell.md](docs/sell.md#discount-codes).
+
 ## 1.0.9 — 2026-12-30
 
 - Your buyers see that they are still with you when they pay: the checkout and every page of an order have your logo, your colours and your typeface, also when your design is dark. They come from **Design** and **Settings** as you published them, and the upgrade needs no other step: [docs/sell.md](docs/sell.md#the-look-of-these-pages).

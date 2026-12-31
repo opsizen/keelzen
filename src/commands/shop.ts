@@ -5,6 +5,7 @@ import { sayCall } from '../core/calls.js';
 import { csvOf } from '../core/csv.js';
 import { CURRENCIES, amountValue, takesCurrency } from '../core/currency.js';
 import { today } from '../core/dates.js';
+import { codeOf, isFree, removeDiscountsOf } from '../core/discounts.js';
 import { fail } from '../core/errors.js';
 import type { LiveMode } from '../core/paypal.js';
 import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.js';
@@ -121,7 +122,7 @@ define({
 
 define({
   name: 'products.delete', title: 'Delete a product', scope: 'publish', write: true, atomic: true,
-  description: 'Deletes its versions and files too. Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. pages: the published ones that still have its slot, which is empty now.',
+  description: 'Deletes its versions and files too, and the discount codes that count only for it. Counts at once and has no undo. Refused once the product has orders: take it off sale with products.set {"id":"…","onSale":false} then. pages: the published ones that still have its slot, which is empty now.',
   input: o({ id: idStr }),
   example: { id: 'theme' },
   run(ctx, input) {
@@ -129,6 +130,7 @@ define({
     if (hasOrders(ctx.site, id)) fail('product_in_use', `The product "${id}" has orders, which name it.`, `Take it off sale instead: ${sayCall('products.set', { id, onSale: false })}.`, 'id');
     ctx.site.db.run('DELETE FROM products WHERE id=?', id);
     removeVersionsOf(ctx.site, id);
+    removeDiscountsOf(ctx.site, id);
     ctx.platform.ports.runner.defer('shop-files', () => dropExpired(ctx.platform, ctx.site.slug));
     return { deleted: id, pages: live ? productPages(live, urlTableOf(live), id) : [] };
   },
@@ -235,12 +237,13 @@ function mustOrder(ctx: RunCtx, id: string): OrderRow {
 
 const orderFilters = {
   status: z.enum(ORDER_STATUSES).optional(), look: z.boolean().optional().describe('true: only those that somebody has to look at.'), mode: z.enum(MODES).optional(), product: idStr.optional(),
-  q: z.string().min(1).max(100).optional().describe('Part of the email, or the number.'),
+  code: z.string().min(1).max(60).optional().describe('Only those with this discount code.'), q: z.string().min(1).max(100).optional().describe('Part of the email, or the number.'),
 };
-interface OrderFilters { status?: string; look?: boolean; mode?: string; product?: string; q?: string }
-function orderQuery({ look, q: text, ...is }: OrderFilters): { only: string; params: (string | number)[] } {
+interface OrderFilters { status?: string; look?: boolean; mode?: string; product?: string; code?: string; q?: string }
+function orderQuery({ look, code, q: text, ...is }: OrderFilters): { only: string; params: (string | number)[] } {
   const where: string[] = [], params: (string | number)[] = [], q = text?.trim().toLowerCase();
   for (const field of ['status', 'mode', 'product'] as const) if (is[field]) { where.push(`${field}=?`); params.push(is[field]); }
+  if (code !== undefined) { where.push('code=?'); params.push(codeOf(code) ?? ''); }
   if (look !== undefined) where.push(look ? LOOK : `NOT ${LOOK}`);
   if (q) { where.push('(instr(lower(email), ?) > 0 OR number=?)'); params.push(q, /^#?\d{1,9}$/.test(q) ? Number(q.replace('#', '')) : -1); }
   return { only: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
@@ -248,11 +251,11 @@ function orderQuery({ look, q: text, ...is }: OrderFilters): { only: string; par
 
 define({
   name: 'orders.list', title: 'List orders', scope: 'content',
-  description: 'Newest first. status: open (the buyer is at PayPal, nothing is paid), pending (PayPal holds the payment back), paid, refused, launch_over (approved, but the last place at the launch price was gone: no money was taken), expired, refunded, or review: PayPal says something else than the order, so look at it there; it counts as not paid. test:true: practice or sandbox, no real money. look:true: somebody has to look at it, because it is in review, because the email with the link did not reach the buyer and is not tried again, or because a renewal was paid for an order that was refunded. Filters: status, look, mode, product, q (part of the email, or the number). counts: how many there are in all, to look at and of each status, under the other filters. Page with offset/limit (next = offset of the next page or null).',
+  description: 'Newest first. status: open (the buyer is at PayPal, nothing is paid), pending (PayPal holds the payment back), paid, refused, launch_over (approved, but the last place at the launch price was gone, or the discount code counted no more, as codeGone says: no money was taken), expired, refunded, or review: PayPal says something else than the order, so look at it there; it counts as not paid. test:true: practice or sandbox, no real money. look:true: somebody has to look at it, because it is in review, because the email with the link did not reach the buyer and is not tried again, or because a renewal was paid for an order that was refunded. code and discount: the discount code and how much less it made the price, which was priceBefore. Filters: status, look, mode, product, code, q (part of the email, or the number). counts: how many there are in all, to look at and of each status, under the other filters. Page with offset/limit (next = offset of the next page or null).',
   input: o({ ...orderFilters, limit: z.number().int().min(1).max(500).default(50), offset: z.number().int().min(0).default(0) }),
   example: { status: 'paid', limit: 20 },
   run(ctx, input) {
-    const { db } = ctx.site, { only, params } = orderQuery(input), among = orderQuery({ mode: input.mode, product: input.product, q: input.q });
+    const { db } = ctx.site, { only, params } = orderQuery(input), among = orderQuery({ mode: input.mode, product: input.product, code: input.code, q: input.q });
     const total = db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM orders ${only}`, ...params)!.n, rows = db.all<LookRow>(`SELECT *, ${LOOK} AS look FROM orders ${only} ORDER BY number DESC LIMIT ? OFFSET ?`, ...params, input.limit, input.offset);
     const each = db.all<{ status: string; n: number; look: number }>(`SELECT status, COUNT(*) AS n, SUM(${LOOK}) AS look FROM orders ${among.only} GROUP BY status`, ...among.params), sum = (of: 'n' | 'look') => each.reduce((n, r) => n + r[of], 0);
     return { orders: rows.map((r) => orderView(ctx, r)), counts: { all: sum('n'), look: sum('look'), ...Object.fromEntries(each.map((r) => [r.status, r.n])) }, total, offset: input.offset, limit: input.limit, next: input.offset + rows.length < total ? input.offset + rows.length : null };
@@ -261,15 +264,15 @@ define({
 
 define({
   name: 'orders.export', title: 'Export orders as CSV', scope: 'content',
-  description: 'CSV (RFC 4180, header row) of the orders that match the filters of orders.list, oldest first, for the accounting. amount and refunded have their decimals, like 49.00. test yes: no real money is behind it.',
+  description: 'CSV (RFC 4180, header row) of the orders that match the filters of orders.list, oldest first, for the accounting. amount, refunded, discount and price_before have their decimals, like 49.00. amount is what was paid, price_before less discount. test yes: no real money is behind it.',
   input: o({ ...orderFilters, limit: z.number().int().min(1).max(10_000).default(5000) }),
   example: { status: 'paid' },
   run(ctx, input) {
     const { only, params } = orderQuery(input), all = ctx.site.db.all<OrderRow>(`SELECT * FROM orders ${only} ORDER BY number LIMIT ?`, ...params, input.limit).map(orderFromRow);
-    const header = ['number', 'created_at', 'paid_at', 'status', 'test', 'product', 'kind', 'email', 'locale', 'amount', 'currency', 'refunded', 'refunded_at', 'updates_until', 'downloads', 'mode', 'paypal_order', 'paypal_capture', 'note', 'id'];
+    const header = ['number', 'created_at', 'paid_at', 'status', 'test', 'product', 'kind', 'email', 'locale', 'amount', 'currency', 'refunded', 'refunded_at', 'updates_until', 'downloads', 'mode', 'paypal_order', 'paypal_capture', 'note', 'id', 'code', 'discount', 'price_before'];
     const lines = all.map((x) => {
       const back = x.refund && 'amount' in x.refund ? amountValue(x.refund.amount, x.currency) : '', at = x.refund?.status === 'refunded' ? x.refund.at : '';
-      return [x.number, x.createdAt, x.paidAt, x.status, isTest(x.mode) ? 'yes' : 'no', x.product, x.kind, x.email, x.locale, amountValue(x.amount, x.currency), x.currency, back, at, x.updatesUntil, x.downloads.count, x.mode, x.paypalOrder, x.paypalCapture, x.note, x.id].map((v) => String(v ?? ''));
+      return [x.number, x.createdAt, x.paidAt, x.status, isTest(x.mode) ? 'yes' : 'no', x.product, x.kind, x.email, x.locale, amountValue(x.amount, x.currency), x.currency, back, at, x.updatesUntil, x.downloads.count, x.mode, x.paypalOrder, x.paypalCapture, x.note, x.id, x.code, amountValue(x.discount, x.currency), amountValue(x.priceBefore, x.currency)].map((v) => String(v ?? ''));
     });
     return { csv: csvOf(header, lines), rows: all.length, columns: header, filename: `${ctx.site.slug}-orders-${ctx.site.iso().slice(0, 10)}.csv` };
   },
@@ -277,7 +280,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a code was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
@@ -315,7 +318,7 @@ define({
 });
 
 /** Where a private link of this website begins, for an order that no buyer has made here. */
-const originHere = (ctx: RunCtx): string => ctx.platform.shop.testOrigin(ctx.site, ctx.origin) ?? ctx.origin ?? ctx.platform.localOrigin;
+export const originHere = (ctx: RunCtx): string => ctx.platform.shop.testOrigin(ctx.site, ctx.origin) ?? ctx.origin ?? ctx.platform.localOrigin;
 /** A moment that somebody names: a day, or a day and a time with its zone. */
 const moment = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/, 'A day like "2027-01-31", or a moment like "2027-01-31T09:00:00Z".').refine((x) => !Number.isNaN(Date.parse(x)), 'There is no such day or time.');
 const paidAmount = z.number().int().min(0).max(999_999_999);
@@ -377,11 +380,12 @@ define({
 
 define({
   name: 'orders.refund', title: 'Refund an order', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order that was added by hand it only notes the refund: the money has to be returned outside Keelzen.',
+  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order that was added by hand it only notes the refund: the money has to be returned outside Keelzen. An order that a discount code made free is refused: nobody has paid.',
   input: o({ id: orderId, amount: paidAmount.describe('The amount of the order in the smallest unit.'), currency: z.string().max(10).describe('The currency of the order.') }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef', amount: 4900, currency: 'USD' },
   async run(given, { id, amount: sent, currency }) {
     const ctx = given as SlowCtx, { shop } = ctx.platform, { slug } = ctx.site, row = mustOrder(ctx, id), total = totalOf(ctx, row);
+    if (isFree(row)) return fail('nothing_paid', `Nothing was paid for order ${row.number}: its discount code left nothing to pay. So there is nothing to refund.`, isTest(row.mode) ? 'It is a test: orders.delete takes it away.' : 'The buyer keeps the download.', 'id');
     if (sent !== row.amount || currency !== row.currency) fail('amount_mismatch', `Nothing was refunded: order ${row.number} is about ${total} (${row.amount} ${row.currency}), and you have sent ${sent} ${currency}.`, 'Read the order with orders.get and make sure that it is the one that the owner means.', sent !== row.amount ? 'amount' : 'currency');
     const renewals = paidRenewals(ctx.site, id).filter((r) => r.status === 'paid').map((r) => r.number);
     const answer = (next?: string) => ({ ...wholeOrder(ctx, mustOrder(ctx, id)), ...(next ? { next } : {}) });

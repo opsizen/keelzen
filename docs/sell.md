@@ -12,15 +12,16 @@ stock.
 3. [Connect PayPal and try its sandbox](#connect-paypal-and-try-its-sandbox)
 4. [Go live](#go-live)
 5. [Products and prices](#products-and-prices)
-6. [Versions and files](#versions-and-files)
-7. [What the buyer gets](#what-the-buyer-gets)
-8. [What buyers can read about you](#what-buyers-can-read-about-you)
-9. [After twelve months](#after-twelve-months)
-10. [Email](#email)
-11. [Orders](#orders)
-12. [Refunds](#refunds)
-13. [Buyers by hand](#buyers-by-hand)
-14. [When something is wrong](#when-something-is-wrong)
+6. [Discount codes](#discount-codes)
+7. [Versions and files](#versions-and-files)
+8. [What the buyer gets](#what-the-buyer-gets)
+9. [What buyers can read about you](#what-buyers-can-read-about-you)
+10. [After twelve months](#after-twelve-months)
+11. [Email](#email)
+12. [Orders](#orders)
+13. [Refunds](#refunds)
+14. [Buyers by hand](#buyers-by-hand)
+15. [When something is wrong](#when-something-is-wrong)
 
 You do all of this [in the admin](#in-the-admin), on a computer or a phone. Your agent does the same with commands (`products_set`, topic `sell` of
 the site guide), and so do you in the shell, as shown below. In Windows PowerShell put the two hyphens in quotes, `npm run keelzen "--" cmd ...`.
@@ -225,6 +226,24 @@ While there is no mail service, the command prints the email to this buyer above
 This buyer is a test like the first one, because Keelzen runs with the practice PayPal: the order has `"test": true` and stays a test when you sell with real money later. It says `yes` under
 `test` in [the export](#orders), hears of no new version then, and you can delete it. A buyer whom you add while Keelzen runs without the practice PayPal is a real sale.
 
+**11. Give discount codes.** The first one takes half of the price off and counts once, the second one takes all of it off and counts twenty times:
+
+```sh
+npm run keelzen -- cmd discounts.create code=HALF percent:=50 product=checklist --site my-site
+npm run keelzen -- cmd discounts.create code=TEAM percent:=100 uses:=20 product=checklist --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd discounts.create code=HALF percent:=50 product=checklist --site my-site
+npm run keelzen "--" cmd discounts.create code=TEAM percent:=100 uses:=20 product=checklist --site my-site
+```
+
+Each answer has an address under `links`. Open the one of `HALF`: the checkout shows the price before, $19, the discount, and $9.50 to pay. Enter an address, select **Pay with PayPal** and pay:
+the practice PayPal asks for 9.50 USD, and the receipt names the code. Open the same address once more. It says "This discount code is used up.", and the price is $19 again.
+
+Now open the one of `TEAM`. Nothing is to be paid, so the button is **Get the download**: it leads straight to the receipt and the download, and the practice PayPal hears nothing of it. You can also open
+the checkout from the page, type `TEAM` under **Discount code** and select **Apply**.
+
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
 PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away.
 
@@ -257,6 +276,9 @@ The sandbox is PayPal's own copy for tests, with invented accounts. You need a P
 **On a website with a domain visitors get no button in sandbox mode**, only the price. Anybody can have a test account at PayPal and would get your
 product for nothing. For your own test `paypal.get` has an address in `test` for each product on sale. It opens the checkout for 24 hours; give it
 only to people who test for you. Without a domain, on your own computer, the button is there.
+
+The link of [a discount code](#discount-codes) does not open the checkout there either, and `discounts.get` says so. To try a code, add `&code=` and the code to the test address, or type the code at the checkout that
+the test address opens.
 
 PayPal leads the buyer back only to an address that you have given to the website. On the internet, also under an address of `workers.dev`, the
 checkout therefore opens only after `site.domains.add` with the name that stands in the address bar.
@@ -304,6 +326,81 @@ On a page, `<kz-slot name="product" of="checklist"></kz-slot>` shows price and b
 `show="button"` it is only that part. `show="versions"` lists the released versions with their dates and notes, for everybody to read and without a download.
 
 A [static copy](deploy-cloudflare.md) has no server that could sell: it shows the normal price without a button, and the export says so.
+
+## Discount codes
+
+A code makes a purchase cheaper, or free. The buyer types it at the checkout, or opens a link that brings it along. Everything about codes takes the right **publish**, also to read them, because whoever knows a
+code can use it. Like prices they count at once, without a publish, and no undo touches them.
+
+```sh
+npm run keelzen -- cmd discounts.create percent:=20 product=checklist uses:=50 until=2027-12-31 "note=Newsletter" --site my-site
+npm run keelzen -- cmd discounts.create code=THANKS-5 amount:=500 currency=USD renewals:=true --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd discounts.create percent:=20 product=checklist uses:=50 until=2027-12-31 "note=Newsletter" --site my-site
+npm run keelzen "--" cmd discounts.create code=THANKS-5 amount:=500 currency=USD renewals:=true --site my-site
+```
+
+The first one gets a code of ten characters that nobody can guess. A code of your own has 3 to 40 letters, digits and hyphens, and buyers may type it in small letters. One that is there already is never
+overwritten.
+
+| Field | What it says |
+|---|---|
+| `percent` or `amount` | one of the two: so many percent less, or so much less in the smallest unit of `currency`. An amount counts only for products in that currency |
+| `product` | the only product that it counts for; without it every product |
+| `uses` | how many orders can have it in all; 1 when you do not say it |
+| `until` | the last day on which it counts, by the clock of your website; without it there is no end |
+| `renewals` | `true`: it counts for [a renewal](#after-twelve-months) too; without it only for a new purchase |
+| `note` | only for you, like whom it is for |
+| `on` | `false` switches it off |
+
+**The link.** The answer has one under `links` for each product on sale that the code counts for. Give it to whom you mean, for example in a newsletter. A code on a public page is a price for everybody.
+
+**What the buyer sees.** While a code counts for a product, its checkout has the line **Discount code**, and otherwise nothing shows that there are codes. With a code the page has the price before, the discount and what is to
+be paid, and so have the receipt and both emails. A code that does not exist, has ended or is used up gets a sentence that says so, and the buyer can go on at the normal price. After ten wrong codes in
+ten minutes no code of this visitor is looked up for a while, so that nobody finds one by guessing; to buy without a code goes on.
+
+**What it counts on** is the price of the moment: the launch price while there are places, else the normal one, and for a renewal the price of the renewal. Below 100 percent at least the smallest unit stays to be paid, and an amount
+above the price leaves 0, never less.
+
+**100 percent.** PayPal [takes no payment of 0](https://developer.paypal.com/api/rest/reference/orders/v2/errors/), so it is not asked. The buyer enters an email address, selects **Get the download** and has the same page, emails and months of
+new versions as any other. It takes no place at the launch price. Whoever has such a code gets your product for nothing, so say how often it counts.
+
+**How often it was used** is counted from the orders. A use is kept for 30 minutes while somebody is at PayPal, and is free again at once when they cancel. During that time they keep the price, also when you switch the code off. Who
+pays later still gets it when a use is free; if not, nothing is charged, the order becomes `launch_over`, and the buyer reads what the product costs now. A refund gives no use back: raise `uses` for that.
+Tests are counted apart from real orders, and when you delete an order of a test, its use is free again.
+
+```sh
+npm run keelzen -- cmd discounts.list --site my-site
+npm run keelzen -- cmd discounts.get code=THANKS-5 --site my-site
+npm run keelzen -- cmd orders.list code=THANKS-5 --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd discounts.list --site my-site
+npm run keelzen "--" cmd discounts.get code=THANKS-5 --site my-site
+npm run keelzen "--" cmd orders.list code=THANKS-5 --site my-site
+```
+
+`state` is `usable`, `off`, `expired` or `used_up`. `used` says how many orders were paid with it, `held` how many buyers are at PayPal with it now, and `left` what remains. `discounts.get` also has the newest orders with the code.
+
+```sh
+npm run keelzen -- cmd discounts.update code=THANKS-5 uses:=100 --site my-site
+npm run keelzen -- cmd discounts.update code=THANKS-5 on:=false --site my-site
+npm run keelzen -- cmd discounts.delete code=THANKS-5 --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd discounts.update code=THANKS-5 uses:=100 --site my-site
+npm run keelzen "--" cmd discounts.update code=THANKS-5 on:=false --site my-site
+npm run keelzen "--" cmd discounts.delete code=THANKS-5 --site my-site
+```
+
+A change counts for later buyers; orders keep what they have paid. The code itself cannot change. Once an order names a code it cannot be deleted, only switched off. When you delete a product, the codes that count
+only for it go too.
+
+The journal has no code, only how long it is, and in an email that goes to the log of the server `…` stands in its place.
 
 ## Versions and files
 
@@ -473,13 +570,13 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 | `pending` | PayPal holds the payment back | wait, and send nothing yet; `lastError` has PayPal's reason |
 | `paid` | the money is there, and the buyer has the download | nothing |
 | `refused` | PayPal did not take the payment | nothing |
-| `launch_over` | the last place at the launch price was gone, so nothing was charged | nothing |
+| `launch_over` | the last place at the launch price was gone, or the discount code counted no more, as `codeGone` says; nothing was charged | nothing |
 | `expired` | it was never paid | nothing |
 | `refunded` | the money went [back to the buyer](#refunds) | nothing |
 | `review` | PayPal says something else than the order, like another amount | look at the payment in your PayPal account; `lastError` says what is different |
 
 `orders.list look:=true` has only those that need you: in `review`, with an email that did not reach the buyer, or a renewal of a refunded order. `orders.export` gives them as CSV, with the
-same filters.
+same filters. An order with [a discount code](#discount-codes) names it as `code`, with the `discount` and the price before it; `amount` is what was paid.
 
 `orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox,
 and buyers that you added by hand while Keelzen ran with the practice PayPal.
@@ -498,6 +595,7 @@ order, nothing happens. To send a part back use your PayPal account; the order s
 - When PayPal does not answer, `refund` says `under_way`. Keelzen asks again by itself, and the money goes back once, however often you repeat the command.
 - A refund that you make in your PayPal account does the same, and so does a payment that PayPal took back after a complaint. Keelzen hears of it from PayPal,
   or with `orders.check`.
+- **An order that a discount code made free** cannot be refunded: nobody has paid. The buyer keeps the download.
 - **A renewal** is refunded by its own number: its months go, and the rest of the order stays. A refund of the first order does not send its renewals back; the answer names them.
 
 ## Buyers by hand

@@ -10,7 +10,7 @@ import { VERSION } from '../src/core/platform.js';
 import { mergePatch } from '../src/core/util.js';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { freePort } from './helpers.js';
-import { book, knows, NEW, OWNER, page, type On } from './new-data.js';
+import { book, knows, NEW, OWNER, page, selling, type On } from './new-data.js';
 import { commands, fill, release, releases, revisions, root, SETTINGS, state, visit } from './releases.js';
 import { script, setUp, SETUP_KEY, simDir } from './workers-sim.js';
 
@@ -112,11 +112,11 @@ async function allOf(on: On): Promise<void> {
 }
 
 /** The way of a site that uses all that is new: made and filled by the version of today, run by the older release `tag`, and back again. */
-async function newDataThereAndBack(run: (which: 'old' | 'new') => Promise<string>, workers: boolean, tag: string) {
+async function newDataThereAndBack(run: (which: 'old' | 'new', paypal?: string) => Promise<string>, workers: boolean, tag: string) {
   let patch = {}; // of the settings, all that was sent
   const at = async (which: 'old' | 'new', o: { token: string; kept: On['kept'] }): Promise<On> => {
     const url = await run(which), send = commands(url, o.token);
-    return { ...o, url, workers, cmd: (name, input: any) => { if (name === 'site.update') patch = mergePatch(patch, input.patch); return send(name, input); } };
+    return { ...o, url, workers, selling: selling((paypal) => run('new', paypal)), cmd: (name, input: any) => { if (name === 'site.update') patch = mergePatch(patch, input.patch); return send(name, input); } };
   };
   const settings = async () => (await on.cmd('site.get')).settings;
   const first = await run('new');
@@ -192,16 +192,20 @@ const RUN = {
     cleaners.push(d.clean, old.clean, cloud.stop);
     const w = await cloud.worker('my-site', await old.worker(), path.join(d.dir, 'assets'), [{ type: 'images', name: 'IMAGES' }, { type: 'send_email', name: 'EMAIL' }]);
     const code = { old: w.versions[0]!.code, new: await (await script('build-platform-worker.mjs')).bundlePlatformWorker() };
-    return async (which: 'old' | 'new') => { w.versions[0]!.code = code[which]; await cloud.show('my-site', w.versions[0]!.id); return w.url; };
+    return async (which: 'old' | 'new', paypal?: string) => {
+      w.versions[0]!.code = code[which];
+      await cloud.restart('my-site', paypal ? { KEELZEN_PAYPAL_URL: paypal } : {});
+      return w.url;
+    };
   },
   async Node(tag: string) {
     const [old, d, port] = [await release(tag), simDir(), await freePort()]; // one address, which the access of an app is bound to
     let stop = async () => {};
     cleaners.push(d.clean, old.clean, () => stop());
-    return async (which: 'old' | 'new') => {
+    return async (which: 'old' | 'new', paypal?: string) => {
       await stop();
       const child = spawn(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'src/entry/cli.ts', 'serve', '--port', String(port)], {
-        cwd: which === 'old' ? old.dir : root, env: { ...process.env, KEELZEN_DATA: path.join(d.dir, 'node'), KEELZEN_SETUP_KEY: SETUP_KEY }, stdio: ['ignore', 'ignore', 'inherit'],
+        cwd: which === 'old' ? old.dir : root, env: { ...process.env, KEELZEN_DATA: path.join(d.dir, 'node'), KEELZEN_SETUP_KEY: SETUP_KEY, ...(paypal ? { KEELZEN_PAYPAL_URL: paypal } : {}) }, stdio: ['ignore', 'ignore', 'inherit'],
       });
       const ended = new Promise((done) => child.once('exit', done));
       stop = async () => { child.kill(); await ended; };

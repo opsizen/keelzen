@@ -32,11 +32,16 @@ async function shop(more: { outbound?: (req: Request) => Response | Promise<Resp
 }
 /** From the page to PayPal, as a browser does it; the answer is the order there. */
 async function toPayPal({ url }: Sim, paypal: any) {
-  const link = /href="(\/_kz\/shop\/checkout[^"]*)"/.exec(await (await fetch(url)).text())![1]!.replaceAll('&amp;', '&');
-  const form = await (await fetch(url + link)).text(), fields = Object.fromEntries([...form.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-  const r = await fetch(`${url}/_kz/shop/checkout`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ ...fields, email: 'jo.buyer@example.com' }) });
-  expect(r.status, await r.clone().text()).toBe(303);
+  const r = await send(url);
   return paypal.orders.get(new URL(r.headers.get('location')!).searchParams.get('token'));
+}
+/** The answer to the form of the checkout, that of the page or one with a discount code. */
+async function send(url: string, code?: string) {
+  const link = /href="(\/_kz\/shop\/checkout[^"]*)"/.exec(await (await fetch(url)).text())![1]!.replaceAll('&amp;', '&');
+  const form = await (await fetch(url + link + (code ? `&code=${code}` : ''))).text(), fields = Object.fromEntries([...form.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+  const r = await fetch(`${url}/_kz/shop/checkout`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ ...fields, ...(code ? { code } : {}), email: 'jo.buyer@example.com' }) });
+  expect(r.status, await r.clone().text()).toBe(303);
+  return r;
 }
 
 describe('selling on Workers', () => {
@@ -53,6 +58,19 @@ describe('selling on Workers', () => {
     expect(paypal.calls.filter((c: string) => c.endsWith('/capture'))).toHaveLength(1);
     const now = await (await fetch(s.url)).text();
     expect([now.includes('$49'), now.includes('$29')]).toEqual([true, false]);
+  });
+
+  it('sells once with a discount code at the lower price, and once with 100 percent without PayPal', async () => {
+    const { paypal, s, ok } = await shop();
+    await ok(s, 'discounts.create', { code: 'HALF', percent: 50, product: 'guide' });
+    await ok(s, 'discounts.create', { code: 'TEAM', percent: 100, product: 'guide', uses: 2 });
+    const there = await send(s.url, 'HALF'), theirs = paypal.orders.get(new URL(there.headers.get('location')!).searchParams.get('token'));
+    expect(theirs.purchase_units[0].amount).toEqual({ value: '14.50', currency_code: 'USD' });
+    expect(await (await fetch(paypal.choose(theirs, 'pay'))).text()).toMatch(/Paid\. Thank you![\s\S]*Discount with the code HALF/);
+    const calls = paypal.calls.length, free = await send(s.url, 'TEAM'), home = await (await fetch(new URL(free.headers.get('location')!, s.url))).text();
+    expect([home.includes('Done. Thank you!'), home.includes('/1.0.0/guide.txt"'), paypal.calls.length]).toEqual([true, true, calls]);
+    expect((await ok(s, 'orders.list')).orders).toMatchObject([{ status: 'paid', amount: 0, code: 'TEAM', discount: 4900, launch: false }, { status: 'paid', amount: 1450, code: 'HALF', discount: 1450, priceBefore: 2900 }]);
+    expect((await ok(s, 'discounts.list')).discounts.map((d: any) => [d.code, d.used, d.left, d.state]).sort()).toEqual([['HALF', 1, 0, 'used_up'], ['TEAM', 1, 1, 'usable']]);
   });
 
   it('asks PayPal from the alarm when the buyer never comes back, also when the object is no longer in memory', async () => {

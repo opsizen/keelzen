@@ -91,8 +91,11 @@ export async function withoutPractice<T>({ platform }: Env, work: () => Promise<
   try { return await work(); } finally { ports.practice = practice; }
 }
 
-/** Takes the columns of schema v9 out of a database, for tests that open one of an older version. */
-export const UNDO_V9 = `ALTER TABLE revisions DROP COLUMN step_app; ALTER TABLE later_revisions DROP COLUMN step_app; ALTER TABLE snapshots DROP COLUMN revision;
+/** Takes the additions of schema v11 out of a database, for tests that open one of an older version. */
+const UNDO_V11 = `DROP TABLE discounts; DROP INDEX orders_code; DROP INDEX orders_form; ALTER TABLE orders DROP COLUMN code; ALTER TABLE orders DROP COLUMN discount; ALTER TABLE orders DROP COLUMN code_gone;
+  ALTER TABLE orders DROP COLUMN form;`;
+/** The same for the columns of schema v9, and v11 with them. */
+export const UNDO_V9 = `${UNDO_V11} ALTER TABLE revisions DROP COLUMN step_app; ALTER TABLE later_revisions DROP COLUMN step_app; ALTER TABLE snapshots DROP COLUMN revision;
   ALTER TABLE item_types DROP COLUMN ord;`;
 /** The same for the additions of schema v4, and v9 with them. */
 export const UNDO_V4 = `${UNDO_V9} DROP INDEX revisions_step; DROP INDEX revisions_undoes; ALTER TABLE revisions DROP COLUMN step; ALTER TABLE revisions DROP COLUMN step_actor;

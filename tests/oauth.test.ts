@@ -615,7 +615,7 @@ describe('what an assistant reads about the tools', () => {
     const names = (pick: (a: { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean }) => boolean) => toolList({ platform: env!.platform, actor: ADMIN }).filter((t) => pick(t.annotations)).map((t) => t.name).sort();
     // A new tool must be put in its list here by hand. Reads:
     expect(names((a) => a.readOnlyHint)).toEqual([
-      'auth_apps_list', 'auth_tokens_list', 'auth_whoami', 'classes_list', 'components_get', 'components_list', 'deploy_cloudflare_get', 'deploy_cloudflare_preflight', 'entries_get', 'entries_list', 'fonts_list', 'forms_get', 'forms_list', 'history_list', 'icons_list', 'import_check', 'journal_list',
+      'auth_apps_list', 'auth_tokens_list', 'auth_whoami', 'classes_list', 'components_get', 'components_list', 'deploy_cloudflare_get', 'deploy_cloudflare_preflight', 'discounts_get', 'discounts_list', 'entries_get', 'entries_list', 'fonts_list', 'forms_get', 'forms_list', 'history_list', 'icons_list', 'import_check', 'journal_list',
       'leads_export', 'leads_get', 'leads_list', 'media_list', 'menus_list', 'notifications_get', 'orders_export', 'orders_get', 'orders_list', 'pages_get', 'pages_list', 'paypal_get', 'people_list', 'preview_render', 'products_get', 'products_list', 'products_versions_list', 'publish_pending', 'redirects_list', 'revisions_get', 'revisions_list', 'scripts_get', 'scripts_list', 'sections_get',
       'sections_list', 'site_get', 'site_guide', 'site_list', 'theme_getCss', 'tokens_get', 'tokens_presets', 'types_list', 'validate',
     ]);
@@ -627,7 +627,7 @@ describe('what an assistant reads about the tools', () => {
     const rest = names((a) => a.destructiveHint);
     for (const n of ['batch', 'sections_update', 'sections_patch', 'pages_update', 'site_update', 'theme_setCss', 'media_upload', 'leads_update', 'leads_delete', 'publish', 'rollback', 'undo', 'auth_tokens_revoke', 'auth_apps_revoke', 'redirects_delete', 'notifications_test']) expect(rest).toContain(n);
     expect(names((a) => a.readOnlyHint && a.destructiveHint)).toEqual([]);
-    expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'fonts_upload', 'import_check', 'import_wordpress', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'orders_add', 'orders_check', 'orders_refund', 'orders_resend', 'paypal_check', 'paypal_set', 'people_invite', 'products_set', 'products_versions_fetch', 'products_versions_release', 'products_versions_withdraw', 'publish', 'rollback']);
+    expect(names((a) => a.openWorldHint)).toEqual(['batch', 'deploy_cloudflare_preflight', 'deploy_cloudflare_publish', 'deploy_cloudflare_rollback', 'discounts_create', 'discounts_update', 'fonts_upload', 'import_check', 'import_wordpress', 'leads_pull', 'leads_renotify', 'media_upload', 'notifications_test', 'orders_add', 'orders_check', 'orders_refund', 'orders_resend', 'paypal_check', 'paypal_set', 'people_invite', 'products_set', 'products_versions_fetch', 'products_versions_release', 'products_versions_withdraw', 'publish', 'rollback']);
   });
 
   it('offers every key what it may call: of the whole installation only its own websites and who it is', async () => {

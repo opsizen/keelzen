@@ -4,6 +4,7 @@
 //
 // A notice about a new version can be for thousands. Mail services take so many a second and a day, and a Worker sends only so much in one run: so each run of the timer sends a small group, receipts and
 // links first, and when the day is used up the notices wait for the next one.
+import { isFree, type Quote } from './discounts.js';
 import { KzError } from './errors.js';
 import { defaultRecipients } from './form-data.js';
 import { loadPublished } from './publish.js';
@@ -222,7 +223,9 @@ export class ShopMails {
     const origin = toBuyer ? shop.linkOrigin(site, o) : undefined;
     if (toBuyer && !origin) return { from: way.from, refused: 'The website has no address for the link in it: an admin connects its domain with site.domains.add. Then send it with orders.resend.' };
     const live = published ?? settings, L = toBuyer ? o.locale : settings.defaultLocale, contact = contactOf(live), holder = holderOf(site, o);
-    const facts = { site: live.name, seller: sellerLine(live), product: productName(site, o, L, live as Languages), locale: L, order: o }, mine = { ...facts, link: origin + orderPath(site, holder), contact, until: holder.updates_until };
+    // The log of the server is read by others than the seller, and whoever has a code can use it: there it is not named.
+    const order = o.code !== null && cfg?.provider === 'log' ? { ...o, code: '…' } : o;
+    const facts = { site: live.name, seller: sellerLine(live), product: productName(site, o, L, live as Languages), locale: L, order }, mine = { ...facts, link: origin + orderPath(site, holder), contact, until: holder.updates_until };
     const [product, label] = version?.split('/') ?? [], v = version ? versionOf(site, product!, label!)! : undefined;
     const message = v ? noticeMessage({ ...mine, version: v.label, notes: pick(v.notes, L, live as Languages) }) : toBuyer ? buyerMessage(mine) : sellerMessage(facts), replyTo = !toBuyer ? o.email : contact?.kind === 'email' ? contact.text : undefined;
     return { ...way, message: { to, ...(replyTo ? { replyTo } : {}), ...message } };
@@ -260,15 +263,19 @@ function mail(L: string, subject: string, before: string[], button: { href: stri
 const test = (L: string, o: OrderRow): string[] => (isTest(o.mode) ? [t(L, 'shop.test')] : []);
 /** Whom a buyer asks: the address that the answer to this email goes to as well, or a number to call. */
 const question = ({ locale: L, contact: c }: Pick<ToBuyer, 'locale' | 'contact'>): string[] => (!c ? [] : [c.kind === 'email' ? t(L, 'shop.mail.answer', { email: c.text }) : t(L, 'shop.mail.call', { phone: c.text })]);
+/** The price before a discount code and what the code takes off it, as the checkout and the receipt name them. */
+export const discountRows = (L: string, { before, discount, currency, code }: Pick<Quote, 'before' | 'discount' | 'currency' | 'code'>): [string, string][] =>
+  (code === null ? [] : [[t(L, 'shop.receipt.before'), priceText(before, currency, L)], [t(L, 'shop.receipt.discount', { code }), priceText(0 - discount, currency, L)]]);
 /** What stands on the receipt, on the page and in both emails. */
 export const receiptRows = ({ product, locale: L, order: o }: Pick<Facts, 'product' | 'locale' | 'order'>): [string, string][] => [
-  [t(L, 'shop.receipt.number'), String(o.number)], [t(L, 'shop.receipt.date'), formatDate(o.paid_at ?? o.created_at, L)], [t(L, 'shop.receipt.product'), product], [t(L, 'shop.receipt.amount'), priceText(o.amount, o.currency, L)],
+  [t(L, 'shop.receipt.number'), String(o.number)], [t(L, 'shop.receipt.date'), formatDate(o.paid_at ?? o.created_at, L)], [t(L, 'shop.receipt.product'), product],
+  ...discountRows(L, { before: o.amount + o.discount, discount: o.discount, currency: o.currency, code: o.code }), [t(L, o.code === null ? 'shop.receipt.amount' : 'shop.receipt.paid'), priceText(o.amount, o.currency, L)],
   ...(o.refunded_at ? [[t(L, 'shop.receipt.refunded'), formatDate(o.refunded_at, L)] as [string, string]] : []),
 ];
 
 /** The link comes first: the provider "log" writes only the beginning of a message. */
 function buyerMessage(q: ToBuyer): Message {
-  const { locale: L, order: o } = q, until = q.until && formatDate(q.until, L), text = o.kind === 'renewal' && until ? t(L, 'shop.mail.renewed', { date: until }) : t(L, 'shop.mail.text', { product: q.product });
+  const { locale: L, order: o } = q, until = q.until && formatDate(q.until, L), text = o.kind === 'renewal' && until ? t(L, 'shop.mail.renewed', { date: until }) : t(L, isFree(o) ? 'shop.mail.free' : 'shop.mail.text', { product: q.product });
   return mail(L, withSiteName(o.kind === 'renewal' ? q.product : t(L, 'shop.mail.subject', { product: q.product }), q.site), [...test(L, o), text], { href: q.link, text: t(L, 'shop.mail.open') }, [t(L, 'shop.mail.private')],
     [...receiptRows(q), [t(L, 'shop.receipt.seller'), q.seller], ...(until ? [[t(L, 'shop.receipt.updates'), until] as [string, string]] : [])], question(q));
 }
@@ -281,5 +288,5 @@ function noticeMessage(q: ToBuyer & { version: string; notes: string }): Message
 /** Without the private link, which is only for the buyer. */
 function sellerMessage(q: Facts): Message {
   const { locale: L, order: o } = q;
-  return mail(L, t(L, 'shop.mail.sold', { product: q.product, number: o.number }), [...test(L, o), t(L, 'shop.mail.sold.text', { product: q.product, email: o.email })], undefined, [], receiptRows(q), []);
+  return mail(L, t(L, 'shop.mail.sold', { product: q.product, number: o.number }), [...test(L, o), t(L, isFree(o) ? 'shop.mail.sold.free' : 'shop.mail.sold.text', { product: q.product, email: o.email })], undefined, [], receiptRows(q), []);
 }

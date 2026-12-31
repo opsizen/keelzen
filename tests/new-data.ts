@@ -10,6 +10,8 @@ import { approve, CALLBACK, pkce, type Send } from './oauth-client.js';
 import { Browser, PASSWORD, sendTo } from './people-client.js';
 import { commands, PNG, root } from './releases.js';
 
+const { startPractice } = await import(new URL('../scripts/paypal-practice.mjs', import.meta.url).href);
+
 /** A running installation with the site of `fill`. */
 export interface On {
   url: string;
@@ -20,7 +22,14 @@ export interface On {
   workers: boolean;
   /** What a thing has to know again later, like a key. */
   kept: Record<string, any>;
+  /** Runs the version of today with a practice PayPal while `work` buys something there, at the same address. */
+  selling: (work: (paypal: any) => Promise<void>) => Promise<void>;
 }
+/** On.selling. `run` starts the version of today again on the same data, with the address of a practice PayPal or without one. */
+export const selling = (run: (paypal?: string) => Promise<unknown>): On['selling'] => async (work) => {
+  const paypal = await startPractice();
+  try { await run(paypal.url); await work(paypal); } finally { await run(); await paypal.stop(); }
+};
 interface NewThing {
   since: string;
   what: string;
@@ -595,7 +604,8 @@ export const NEW: NewThing[] = [
       const [paid, back] = [await on.cmd('orders.get', { id: on.kept.orders[0] }), await on.cmd('orders.get', { id: on.kept.orders[1] })];
       expect(paid).toMatchObject({ mode: 'manual', status: 'paid', note: 'Bank transfer', updatesUntil: '2099-12-31T23:59:59.999Z', refund: null });
       expect(back).toMatchObject({ status: 'refunded', refund: { status: 'refunded', amount: 2900 } });
-      return [paid, back];
+      // Older releases say nothing of discount codes.
+      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, ...order }: any) => order);
     },
   },
   {
@@ -612,5 +622,35 @@ export const NEW: NewThing[] = [
       return [legal, links];
     },
     older: async (on) => { expect(await drafted(on, '/terms-of-sale')).toContain('What we promise.'); },
+  },
+  {
+    since: '1.0.10', what: 'discount codes, and an order that was paid with one',
+    make: async (on) => {
+      const at = { product: 'poster', version: '1.0.0' };
+      await on.cmd('products.set', { id: 'poster', name: 'Poster', currency: 'EUR', price: 1900 });
+      await on.cmd('products.versions.upload', { ...at, file: 'poster.zip', index: 0, data: 'VGhlIHBvc3Rlci4=', done: true });
+      await on.cmd('products.versions.release', { ...at, notify: false });
+      await on.cmd('discounts.create', { code: 'HALF-OFF', percent: 50, product: 'poster', uses: 3, until: '2099-12-31', note: 'For readers' });
+      await on.cmd('discounts.create', { code: 'SPARE', amount: 500, currency: 'EUR', renewals: true, on: false });
+      await on.selling(async (paypal) => {
+        await on.cmd('products.set', { id: 'poster', onSale: true });
+        const form = await page(on, '/_kz/shop/checkout?product=poster&lang=en&code=half-off'), fields = Object.fromEntries([...form.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+        const go = async (url: string, init: RequestInit = {}) => { const r = await fetch(url, { ...init, redirect: 'manual' }); expect(r.status, await r.clone().text()).toBe(303); return new URL(r.headers.get('location')!, on.url); };
+        const there = await go(`${on.url}/_kz/shop/checkout`, { method: 'POST', body: new URLSearchParams({ ...fields, code: 'half-off', email: 'reader@example.com' }) }), theirs = paypal.orders.get(there.searchParams.get('token'));
+        on.kept.poster = { id: theirs.purchase_units[0].custom_id, home: (await go(paypal.choose(theirs, 'pay'))).pathname };
+      });
+    },
+    read: async (on) => {
+      const { discounts } = await on.cmd('discounts.list'), { emails: _, ...order } = await on.cmd('orders.get', { id: on.kept.poster.id }), receipt = await main(on, on.kept.poster.home);
+      expect(discounts).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'HALF-OFF', percent: 50, uses: 3, state: 'usable' }), expect.objectContaining({ code: 'SPARE', amount: 500, renewals: true, state: 'off' })]));
+      expect(order).toMatchObject({ status: 'paid', amount: 950, code: 'HALF-OFF', discount: 950, priceBefore: 1900 });
+      expect(receipt).toMatch(/€19[\s\S]*HALF-OFF[\s\S]*€9\.50/);
+      return [discounts, order, receipt];
+    },
+    older: async (on) => {
+      // The releases that sell show the receipt with the amount that was paid; those before them have no such page.
+      const r = await fetch(on.url + on.kept.poster.home), html = await r.text();
+      expect([r.status, html.includes('€9.50'), html.includes('HALF-OFF')]).toEqual(r.status === 404 ? [404, false, false] : [200, true, false]);
+    },
   },
 ];

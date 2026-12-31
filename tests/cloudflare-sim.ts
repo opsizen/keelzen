@@ -19,16 +19,20 @@ export async function cloudflareSim(dir: string) {
   const requests: string[] = [];
   const live = (w: Worker) => w.versions.find((v) => v.id === w.deployments.at(-1))!;
 
-  /** Give a version all visitors: the runtime starts again with its program, on the database that is there. */
+  /** Give a version all visitors. */
   async function show(w: Worker, id: string) {
-    await w.mf?.dispose();
     w.deployments.push(id);
+    await restart(w);
+  }
+  /** The runtime starts again with the program of the version that is live, on the database that is there. `vars`: settings that no version has. */
+  async function restart(w: Worker, vars: Record<string, string> = {}) {
+    await w.mf?.dispose();
     const v = live(w);
     const has = (type: string) => v.bindings.some((b) => b.type === type);
     w.mf = new Miniflare(convertV4MiniflareOptions({
       name: w.name, cf: false, port: Number(new URL(w.url).port), host: '127.0.0.1', compatibilityDate: '2026-06-01', compatibilityFlags: ['nodejs_compat'], resourcePersistencePath: path.join(dir, w.name, 'data'),
       modules: [{ type: 'ESModule', path: 'worker.js', contents: v.code }],
-      bindings: { ...Object.fromEntries(v.bindings.filter((b) => ['plain_text', 'secret_text'].includes(b.type)).map((b) => [b.name, b.text])) },
+      bindings: { ...Object.fromEntries(v.bindings.filter((b) => ['plain_text', 'secret_text'].includes(b.type)).map((b) => [b.name, b.text])), ...vars },
       ...(has('images') ? { images: { binding: 'IMAGES' } } : {}),
       ...(has('send_email') ? { email: { send_email: [{ name: 'EMAIL' }] } } : {}),
       durableObjects: { KEELZEN: { className: 'KeelzenObject', useSQLite: true } },
@@ -103,7 +107,7 @@ export async function cloudflareSim(dir: string) {
 
   return {
     requests,
-    show: (name: string, id: string) => show(workers.get(name)!, id),
+    restart: (name: string, vars?: Record<string, string>) => restart(workers.get(name)!, vars),
     /** The environment for wrangler, without a Cloudflare account of this computer and without what npm keeps of its options. */
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLOUDFLARE_|KEELZEN_|npm_config_)/i.test(k))), WRANGLER_SEND_METRICS: 'false',
       CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/client/v4`, CLOUDFLARE_API_TOKEN: 'not-a-token', CLOUDFLARE_ACCOUNT_ID: ACCOUNT } as Record<string, string>,

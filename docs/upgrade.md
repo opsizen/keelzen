@@ -133,6 +133,12 @@ A release before 1.0.8 cannot sell. Your products, orders and the connection to 
   older release runs. After the next upgrade Keelzen asks about it. PayPal closes such an order after some hours, or three days at the most, and the buyer then has to buy again. To be
   sure, take your products off sale with `products.set {"id":"…","onSale":false}` and wait until `orders.list {"status":"open"}` is empty.
 
+The releases 1.0.8 and 1.0.9 know no discount codes. Your codes stay stored, and count again after the next upgrade. In between
+
+- the checkout has no line for a code, and a link with a code opens it at the normal price;
+- orders with a code, and their receipts, stay with the amount that was paid, but do not name the code or the discount. The downloads of an order that a code made free go on working;
+- a buyer who was at PayPal with a code when you went back pays the lower price, also when the code has been used up since. An order whose code counted no more says that the last place at the launch price was gone.
+
 In between, 1.0.6 and the releases before it
 
 - say at an address that is gone for good what they say at every wrong one, without your own words for it;

@@ -235,7 +235,7 @@ describe('first run on Node', () => {
     expect([status, stderr]).toEqual([1, expect.stringContaining('KEELZEN_PAYPAL_URL only takes the address of the practice PayPal')]);
   });
 
-  it('docs/sell.md leads from an empty folder to a paid practice order, past the end of its new versions to a renewal, and to a buyer added by hand', async () => {
+  it('docs/sell.md leads from an empty folder to a paid practice order, past the end of its new versions to a renewal, to a buyer added by hand, and to discount codes', async () => {
     const practice = spawn(process.execPath, ['scripts/paypal-practice.mjs', '--port', String(await freePort())], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
     const ended = new Promise<string>((r) => { practice.once('close', () => r('ended')); });
     cleaners.push(async () => { practice.kill(); await ended; });
@@ -256,7 +256,7 @@ describe('first run on Node', () => {
     const sh = blocks('sh'), powershell = blocks('powershell');
     expect(powershell).toEqual(sh.map((x) => x.replace(/^export (\w+)=(.*)$/gm, '$env:$1 = "$2"').replaceAll(' -- ', ' "--" ')));
     expect([...sh.join('').matchAll(/^npm run (?:keelzen -- cmd )?(\S+)/gm)].map((m) => m[1])).toEqual(['products.set', 'product:upload', 'products.versions.release', 'products.set', 'sections.create', 'publish',
-      'pages.create', 'pages.create', 'site.update', 'publish', 'orders.list', 'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add']);
+      'pages.create', 'pages.create', 'site.update', 'publish', 'orders.list', 'product:upload', 'products.versions.release', 'orders.update', 'product:upload', 'products.versions.release', 'orders.add', 'discounts.create', 'discounts.create']);
     /** Types these blocks into one terminal of this computer, as they are but for the addresses, the key and the id. Ends at the first command that fails. */
     const copied = async (lines: string[], more: NodeJS.ProcessEnv = {}) => {
       const text = lines.join('').replaceAll('http://127.0.0.1:4010', paypal.url).replaceAll('http://localhost:8080', base).replaceAll('kz_...', token!);
@@ -294,7 +294,7 @@ describe('first run on Node', () => {
 
     // The new versions end, the next one is locked, and a renewal opens it through the same link.
     const home = files(thanks)[0]!.at.replace('/1.0/checklist.pdf', '');
-    const [next, end, byHand] = mine.slice(listed + 1);
+    const [next, end, byHand, codes] = mine.slice(listed + 1);
     await copied([next!], set);
     expect(versions(await page(home))).toEqual(['1.0', '1.1']);
     await copied([end!.replace('ord_...', /"id": "(ord_\w+)"/.exec(orders)![1]!)], set);
@@ -314,6 +314,19 @@ describe('first run on Node', () => {
       expect([theirs.includes('Receipt'), await page(files(theirs)[0]!.at)]).toEqual([true, 'twenty checks']);
       tried = made.id;
     }
+
+    // Both codes, each through the link of its answer: half of the price once, and then not any more; and all of it, without PayPal.
+    const { stdout: given } = await copied([codes!], set), [half, team] = [...given.matchAll(/"url": "([^"]+)"/g)].map((m) => m[1]!);
+    const fields = (html: string) => Object.fromEntries([...html.matchAll(/<input (?:type="hidden" name="(\w+)"|name="(code)"[^>]*?) value="([^"]*)"/g)].map((m) => [m[1] ?? m[2]!, m[3]!]));
+    const cheaper = await page(half!);
+    for (const part of ['$19', '$9.50', 'Discount code']) expect(cheaper).toContain(part);
+    const asked = await page(`${base}/_kz/shop/checkout`, { ...fields(cheaper), email: 'half@example.com' });
+    expect(asked).toContain('9.50 USD');
+    expect(await pays(asked)).toMatch(/Paid\. Thank you![\s\S]*Discount with the code HALF/);
+    const over = await page(half!);
+    expect([over.includes('This discount code is used up.'), fields(over).price]).toEqual([true, '1900 USD']);
+    const free = await page(team!), got = await page(`${base}/_kz/shop/checkout`, { ...fields(free), email: 'team@example.com' });
+    expect([free.includes('>Get the download</button>'), got.includes('Discount with the code TEAM'), await page(files(got)[0]!.at)]).toEqual([true, true, 'twenty checks']);
     expect(await git('status', '--porcelain')).toBe('');
 
     // Later the shop runs without the practice PayPal. What was tried is a test all the same, and who is added now, also from the terminal of before, is a real sale.
@@ -322,7 +335,7 @@ describe('first run on Node', () => {
     const cmd = async (...args: string[]) => { const r = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'cmd', ...args, '--site', 'my-site'], dir, { ...env, ...set }); expect(r.status, r.out).toBe(0); return dataOf(r.stdout); };
     expect(await cmd('orders.add', 'product=checklist', 'email=real@example.com', 'send:=false')).toMatchObject({ mode: 'manual', test: false });
     const lines: string[] = (await cmd('orders.export')).csv.trim().split('\r\n').slice(1);
-    expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['real@example.com', 'no']]);
+    expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['half@example.com', 'yes'], ['team@example.com', 'yes'], ['real@example.com', 'no']]);
     expect(await cmd('orders.delete', `id=${tried}`)).toMatchObject({ deleted: tried });
   });
 

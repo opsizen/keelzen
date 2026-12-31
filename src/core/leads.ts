@@ -27,6 +27,8 @@ export function takeRate(db: SiteDb, keys: { key: string; max: number; windowMs:
   if (Math.random() < 0.02) db.run(`DELETE FROM ${table} WHERE until <= ?`, now);
   return counts.every((n, i) => n <= keys[i]!.max);
 }
+/** Whether the next takeRate would be over one of the limits. It counts nothing: for tries of which only some count. */
+export const rateSpent = (db: SiteDb, keys: { key: string; max: number }[], now: number): boolean => keys.some((k) => (db.get<{ n: number }>('SELECT n FROM rate_limits WHERE key=? AND until>?', k.key, now)?.n ?? 0) >= k.max);
 
 export const LEAD_STATUSES = ['new', 'contacted', 'booked', 'done', 'spam'] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];

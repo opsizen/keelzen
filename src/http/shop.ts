@@ -1,19 +1,21 @@
 // What a buyer sees of the shop, below /_kz/shop/: the checkout, and the pages to which PayPal leads back. Made by the server in the language of the page that they come from and in the
 // look of the website (shop-page.ts), without JavaScript, never cached and never indexed. And the address that PayPal itself calls, and the private page of an order with its receipt and
-// its files, where the buyer renews the updates and stops the emails about them. Whether an order is paid is decided in core/shop.ts, and what it opens in core/shop-link.ts, and nowhere here.
+// its files, where the buyer renews the updates and stops the emails about them. Whether an order is paid is decided in core/shop.ts, what it opens in core/shop-link.ts, and whether a discount
+// code counts in core/discounts.ts, and nowhere here.
 import type { Context, Hono } from 'hono';
+import { findCode, hasCodeFor, isFree, quoteOf, type CodeTrouble, type Discount, type Quote } from '../core/discounts.js';
 import { KzError } from '../core/errors.js';
-import { takeRate } from '../core/leads.js';
+import { rateSpent, takeRate } from '../core/leads.js';
 import type { Platform } from '../core/platform.js';
 import { loadPublished } from '../core/publish.js';
 import { emailStr } from '../core/schema.js';
 import { sha256Hex } from '../core/sha256.js';
-import { SHOP_LIMITS, isTest, offerOf, orderOf, paidRenewals, priceText, productOf, type Offer, type OrderRow } from '../core/shop.js';
+import { SHOP_LIMITS, isTest, offerOf, orderOf, paidRenewals, priceText, productOf, type Offer, type OrderRow, type Renewal } from '../core/shop.js';
 import { sendFile } from '../core/shop-files.js';
 import { countDownload, fileFor, includedUntil, isOpen, isReturn, orderOfKey, orderPath, versionsAfter, versionsFor } from '../core/shop-link.js';
-import { holderOf, productName, receiptRows, sellerLine } from '../core/shop-mail.js';
+import { discountRows, holderOf, productName, receiptRows, sellerLine } from '../core/shop-mail.js';
 import type { Site, SiteData } from '../core/site.js';
-import { escAttr, escHtml } from '../core/util.js';
+import { escAttr, escHtml, randomHex } from '../core/util.js';
 import { t } from '../i18n/access.js';
 import { formatDate, pick } from '../i18n/index.js';
 import { notesHtml } from '../render/product.js';
@@ -41,6 +43,28 @@ const sizeText = (bytes: number, lang: string) => {
 
 /** What the pages need to know of a request. */
 interface Here { site: Site; live: SiteData; lang: string; ticket?: string }
+/** Why a discount code does not count here. rate: too many wrong ones came, so this one was not looked up. */
+type NoCode = CodeTrouble | 'rate';
+/** The random number of a form with nothing to pay: such an order is made once, however often the form is sent. */
+const FORM_NUMBER = /^[0-9a-f]{32}$/;
+
+/**
+ * Whether a form showed what the server counts now. other: it comes with another code than the one that it showed, or it has not shown yet that nothing is to be paid; then the buyer sees the new sum
+ * first, and nobody has changed a price.
+ */
+function compare(sent: Record<string, string>, q: Quote): 'same' | 'changed' | 'other' {
+  if ((sent.applied ?? '') !== (q.code ?? '')) return 'other';
+  if (sent.price !== `${q.due} ${q.currency}`) return 'changed';
+  return q.due === 0 && !FORM_NUMBER.test(sent.form ?? '') ? 'other' : 'same';
+}
+const hiddenInputs = (fields: Record<string, string>) => Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${escAttr(value)}">`).join('');
+/** What a form says of its price, for compare. */
+const priceFields = (q: Quote): Record<string, string> => ({ price: `${q.due} ${q.currency}`, ...(q.code === null ? {} : { applied: q.code }), ...(q.due === 0 ? { form: randomHex(16) } : {}) });
+const listHtml = (rows: [string, string][]) => `<dl>${rows.map(([label, value]) => `<dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd>`).join('')}</dl>`;
+/** The price before, the discount and what is to be paid; nothing without a code. */
+const sumsHtml = (lang: string, q: Quote) => (q.code === null ? '' : `${listHtml([...discountRows(lang, q), [t(lang, 'shop.due'), priceText(q.due, q.currency, lang)]])}\n`);
+/** The line for a code. Its button sends the same form, and a field that is still empty does not hold it back. */
+const codeLine = (lang: string, q: Quote) => `<div class="code"><label>${escHtml(t(lang, 'shop.code'))}<input name="code" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escAttr(q.code ?? '')}"></label><button class="second" type="submit" formnovalidate>${escHtml(t(lang, 'shop.code.apply'))}</button></div>\n`;
 
 export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
   const { shop } = platform;
@@ -53,7 +77,7 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
     if (!live) return c.html(unpublishedPage(site.settings().defaultLocale), 503, headers());
     return { site, live, lang: wish && live.settings.locales.includes(wish) ? wish : pageLocale(c), ticket };
   };
-  const checkoutUrl = ({ lang, ticket }: Here, product: string) => `${CHECKOUT}?${new URLSearchParams({ product, lang, ...(ticket ? { test: ticket } : {}) })}`;
+  const checkoutUrl = ({ lang, ticket }: Here, product: string, code?: string) => `${CHECKOUT}?${new URLSearchParams({ product, lang, ...(code ? { code } : {}), ...(ticket ? { test: ticket } : {}) })}`;
   const show = (c: Context, { live, lang }: Here, status: number, o: { title: string; body: string; test?: boolean; payHost?: string; hasLegal?: boolean }) =>
     c.html(shopPage(o.title, `${o.test ? `<p class="note">${escHtml(t(lang, 'shop.test'))}</p>` : ''}<h1>${escHtml(o.title)}</h1>\n${o.body}`, lang, live, o), status as 200, headers(o.payHost));
   const closed = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.closed'), body: `<p>${escHtml(t(at.lang, 'shop.closed.text'))}</p>` });
@@ -64,73 +88,107 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
     return p?.onSale && shop.open(site, c.req.header('host'), ticket) ? offerOf(site, p, shop.mode(site), platform.now()) : undefined;
   };
 
-  const form = (c: Context, at: Here, p: Offer, status: number, o: { email?: string; error?: string } = {}) => {
-    const { site, live, lang, ticket } = at, say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), price = (amount: number) => priceText(amount, p.currency, lang);
-    const hidden = { product: p.id, price: `${p.now} ${p.currency}`, lang, ...(ticket ? { test: ticket } : {}) };
-    return show(c, at, status, {
-      title: pick(p.name, lang, live.settings), test: isTest(shop.mode(site)), payHost: shop.payHost(site), hasLegal: true,
-      body: `<p class="price">${escHtml(price(p.now))}</p>
-${p.launch ? `<p>${say('shop.launch', { price: price(p.price) })}</p>` : ''}${o.error ? `<p class="err" role="alert">${escHtml(o.error)}</p>` : ''}
-<form method="post" action="${CHECKOUT}">
-${Object.entries(hidden).map(([name, value]) => `<input type="hidden" name="${name}" value="${escAttr(value)}">`).join('')}
-<label>${say('shop.email')}<small>${say('shop.email_hint')}</small><input name="email" type="email" required maxlength="254" autocomplete="email" value="${escAttr(o.email ?? '')}"></label>
-<button type="submit">${say('shop.pay')}</button>
-</form>
-${legalLinks(live, lang)}<p><small>${say('shop.pay_hint')}</small></p>`,
-    });
-  };
-
+  /** The counters of one visitor and of the whole website. */
+  const limits = (c: Context, site: Site, key: string) => [
+    { key: `${key}:${sha256Hex(`${site.slug}|${h.ip(c) ?? 'unknown'}`).slice(0, 24)}`, ...SHOP_LIMITS.checkout }, { key, ...SHOP_LIMITS.checkouts },
+  ];
   /** Whether this visitor may begin another order now. */
-  const mayBuy = (c: Context, site: Site): boolean => {
-    const visitor = sha256Hex(`${site.slug}|${h.ip(c) ?? 'unknown'}`).slice(0, 24);
-    return takeRate(site.db, [{ key: `shop:${visitor}`, ...SHOP_LIMITS.checkout }, { key: 'shop', ...SHOP_LIMITS.checkouts }], platform.now().getTime());
+  const mayBuy = (c: Context, site: Site): boolean => takeRate(site.db, limits(c, site, 'shop'), platform.now().getTime());
+
+  /** The discount code that somebody has sent, or why it does not count. Only one that does not count is a try; after too many of them none is looked up, so nobody learns a code by guessing. */
+  const codeIn = (c: Context, site: Site, typed: string | undefined, p: { product: string; currency: string; renewal: boolean }): { discount?: Discount; no?: NoCode } => {
+    if (!typed?.trim()) return {};
+    const now = platform.now(), tries = limits(c, site, 'shop-code');
+    if (rateSpent(site.db, tries, now.getTime())) return { no: 'rate' };
+    const found = findCode(site, typed, { ...p, mode: shop.mode(site), now });
+    if (found.no) takeRate(site.db, tries, now.getTime());
+    return found;
+  };
+  const noCode = (lang: string, no: NoCode) => t(lang, no === 'rate' ? 'shop.err.rate' : `shop.code.${no}`);
+  const changedText = (lang: string, q: Quote) => t(lang, 'shop.changed', { price: priceText(q.due, q.currency, lang) });
+  const hasLine = (site: Site, q: Quote, product: string, renewal: boolean) => q.code !== null || hasCodeFor(site, { product, currency: q.currency, renewal, mode: shop.mode(site), now: platform.now() });
+
+  const form = (c: Context, at: Here, p: Offer, status: number, o: { email?: string; error?: string; discount?: Discount } = {}) => {
+    const { site, live, lang, ticket } = at, say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), price = (amount: number) => priceText(amount, p.currency, lang);
+    const q = quoteOf(p.now, p.currency, o.discount), free = q.due === 0;
+    return show(c, at, status, {
+      title: pick(p.name, lang, live.settings), test: isTest(shop.mode(site)), ...(free ? {} : { payHost: shop.payHost(site) }), hasLegal: true,
+      body: `<p class="price">${escHtml(price(q.due))}</p>
+${p.launch ? `<p>${say('shop.launch', { price: price(p.price) })}</p>` : ''}${sumsHtml(lang, q)}${o.error ? `<p class="err" role="alert">${escHtml(o.error)}</p>` : ''}
+<form method="post" action="${CHECKOUT}">
+${hiddenInputs({ product: p.id, ...priceFields(q), lang, ...(ticket ? { test: ticket } : {}) })}
+<label>${say('shop.email')}<small>${say('shop.email_hint')}</small><input name="email" type="email" required maxlength="254" autocomplete="email" value="${escAttr(o.email ?? '')}"></label>
+${hasLine(site, q, p.id, false) ? codeLine(lang, q) : ''}<button type="submit">${say(free ? 'shop.get' : 'shop.pay')}</button>
+</form>
+${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small></p>`}`,
+    });
   };
 
   app.get(CHECKOUT, (c) => {
     const at = here(c, c.req.query('lang'), c.req.query('test'));
     if (at instanceof Response) return at;
     const p = onOffer(c, at, c.req.query('product') ?? '');
-    return p ? form(c, at, p, 200) : closed(c, at);
+    if (!p) return closed(c, at);
+    const { discount, no } = codeIn(c, at.site, c.req.query('code'), { product: p.id, currency: p.currency, renewal: false });
+    return form(c, at, p, no === 'rate' ? 429 : 200, { discount, ...(no ? { error: noCode(at.lang, no) } : {}) });
   });
 
   app.post(CHECKOUT, async (c) => {
     const sent = Object.fromEntries(new URLSearchParams(await h.readBody(c.req.raw, MAX_FORM))), at = here(c, sent.lang, sent.test || undefined);
     if (at instanceof Response) return at;
-    const { site, live, lang, ticket } = at, p = onOffer(c, at, sent.product ?? ''), origin = shop.originFor(site, c.req.header('host'), h.origin(c));
+    const { site, live, lang, ticket } = at, before = madeWith(site, sent.form);
+    // Sent twice. The product may be off sale by now, or the code used up by this very order.
+    if (before) return toPage(c, at, before);
+    const p = onOffer(c, at, sent.product ?? ''), origin = shop.originFor(site, c.req.header('host'), h.origin(c));
     if (!p || !origin) return closed(c, at);
-    const email = (sent.email ?? '').trim(), [, amount, currency] = /^(\d{1,12}) ([A-Z]{3})$/.exec(sent.price ?? '') ?? [];
-    if (!emailStr.safeParse(email).success) return form(c, at, p, 400, { email, error: t(lang, 'lead.err.email') });
+    const email = (sent.email ?? '').trim(), { discount, no } = codeIn(c, site, sent.code, { product: p.id, currency: p.currency, renewal: false });
+    if (no) return form(c, at, p, no === 'rate' ? 429 : 409, { email, error: noCode(lang, no) });
     // Before the count of tries: whoever only has to say yes to a new price has not tried to buy yet.
-    const changed = (now: Offer) => form(c, at, now, 409, { email, error: t(lang, 'shop.changed', { price: priceText(now.now, now.currency, lang) }) });
-    if (Number(amount) !== p.now || currency !== p.currency) return changed(p);
-    if (!mayBuy(c, site)) return form(c, at, p, 429, { email, error: t(lang, 'shop.err.rate') });
+    const q = quoteOf(p.now, p.currency, discount), is = compare(sent, q);
+    if (is !== 'same') return form(c, at, p, is === 'changed' ? 409 : 200, { email, discount, ...(is === 'changed' ? { error: changedText(lang, q) } : {}) });
+    if (!emailStr.safeParse(email).success) return form(c, at, p, 400, { email, discount, error: t(lang, 'lead.err.email') });
+    if (!mayBuy(c, site)) return form(c, at, p, 429, { email, discount, error: t(lang, 'shop.err.rate') });
     try {
-      const r = await shop.checkout(site, { product: p.id, shown: { amount: p.now, currency: p.currency }, email, locale: lang, origin, name: pick(p.name, lang, live.settings), ticket });
-      if ('changed' in r) return changed(r.changed);
-      return goTo(c, r.approve, shop.payHost(site));
+      const r = await shop.checkout(site, { product: p.id, shown: { amount: q.due, currency: q.currency }, email, locale: lang, origin, name: pick(p.name, lang, live.settings), ticket, code: discount?.code, form: sent.form });
+      if ('no' in r) return form(c, at, p, 409, { email, error: noCode(lang, r.no) });
+      if ('changed' in r) return form(c, at, r.offer, 409, { email, discount, error: changedText(lang, r.changed) });
+      return r.approve ? goTo(c, r.approve, shop.payHost(site)) : toPage(c, at, orderOf(platform.site(site.slug), r.order)!);
     } catch (e) {
       if (!(e instanceof KzError)) throw e;
       platform.log('warn', 'a checkout did not reach PayPal', { site: site.slug, product: p.id, error: e.message });
-      return form(c, at, p, 502, { email, error: t(lang, 'shop.err.paypal') });
+      return form(c, at, p, 502, { email, discount, error: t(lang, 'shop.err.paypal') });
     }
   });
 
-  /** The page of the order that `o` belongs to, when it has a download and this browser is that of its buyer. Once the seller has sent another link, an address from before does not lead to the new one. */
-  const homeOf = (site: Site, o: OrderRow, proof: string | undefined): string | undefined => {
+  /** The page of the order that `o` belongs to, when it has a download. Once the seller has sent another link, an address from before does not lead to the new one. */
+  const pathOf = (site: Site, o: OrderRow): string | undefined => {
     const holder = holderOf(site, o);
-    return isOpen(holder) && holder.link === (o.renews ? o.link : 1) && isReturn(site, o.id, proof) ? orderPath(site, holder) : undefined;
+    return isOpen(holder) && holder.link === (o.renews ? o.link : 1) ? orderPath(site, holder) : undefined;
+  };
+  /** The same when this browser is that of its buyer. */
+  const homeOf = (site: Site, o: OrderRow, proof: string | undefined): string | undefined => (isReturn(site, o.id, proof) ? pathOf(site, o) : undefined);
+  /** The order that was made with the number of a form. Only the browser that got the form knows the number. */
+  const madeWith = (site: Site, number: string | undefined) => (FORM_NUMBER.test(number ?? '') ? site.db.get<OrderRow>('SELECT * FROM orders WHERE form=?', number!) : undefined);
+  const noLink = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>` });
+  /** An order with nothing to pay leads straight to its download. */
+  const toPage = (c: Context, at: Here, o: OrderRow) => {
+    const path = pathOf(platform.site(at.site.slug), o);
+    return path ? goTo(c, path) : noLink(c, at);
   };
 
   /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. `proof`: see returnProof. */
   const result = (c: Context, at: Here, o: OrderRow, key: string, proof = '') => {
     const { site, live, lang } = at, product = productOf(site, o.product), name = productName(site, o, lang, live.settings), now = product && offerOf(site, product, shop.mode(site), platform.now());
-    const vars = { product: name, number: o.number, price: key === 'launch_over' && now ? priceText(now.now, now.currency, lang) : priceText(o.amount, o.currency, lang) };
+    // What it costs now: without the code when that was the reason, else with it while it counts.
+    const code = o.code && !o.code_gone ? o.code : undefined, gone = key === 'launch_over' && o.code_gone, cost = product && now && (o.renews ? product.renewalPrice ?? product.price : now.now);
+    const next = now && cost !== undefined ? quoteOf(cost, now.currency, code ? findCode(site, code, { product: o.product, currency: now.currency, renewal: !!o.renews, mode: shop.mode(site), now: platform.now() }).discount : undefined) : undefined;
+    const vars = { product: name, number: o.number, price: key === 'launch_over' && next ? priceText(next.due, next.currency, lang) : priceText(o.amount, o.currency, lang) }, words = gone ? 'code.gone' : key === 'paid' && isFree(o) ? 'free' : key;
     const again = ['open', 'cancelled', 'refused', 'launch_over', 'expired'].includes(key), wait = key === 'pending' || key === 'unknown';
     const home = o.renews ? homeOf(site, o, proof) : undefined;
     // Who wanted to renew does not want to buy the product once more.
-    const link = o.renews && !wait ? (home ? `<p><a class="button" href="${escAttr(home)}">${escHtml(t(lang, 'shop.files'))}</a></p>` : '') : again && now?.onSale ? `<p><a class="button" href="${escAttr(checkoutUrl(at, o.product))}">${escHtml(t(lang, 'shop.again'))}</a></p>`
+    const link = o.renews && !wait ? (home ? `<p><a class="button" href="${escAttr(code ? `${home}?${new URLSearchParams({ code })}` : home)}">${escHtml(t(lang, 'shop.files'))}</a></p>` : '') : again && now?.onSale ? `<p><a class="button" href="${escAttr(checkoutUrl(at, o.product, code))}">${escHtml(t(lang, 'shop.again'))}</a></p>`
       : wait ? `<p><a class="button" href="${escAttr(`/_kz/shop/return?${new URLSearchParams({ order: o.id, ...(proof ? { proof } : {}), ...(at.ticket ? { test: at.ticket } : {}) })}`)}">${escHtml(t(lang, 'shop.check'))}</a></p>` : '';
-    return show(c, at, 200, { title: t(lang, `shop.${key}`), test: isTest(o.mode), body: `<p>${escHtml(t(lang, `shop.${key}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${link}\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` });
+    return show(c, at, 200, { title: t(lang, `shop.${words}`), test: isTest(o.mode), body: `${gone ? `<p>${escHtml(noCode(lang, gone))}</p>` : ''}<p>${escHtml(t(lang, `shop.${words}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${link}\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` });
   };
   /** The order of a page that PayPal leads back to, in the language in which it was made. */
   const ofOrder = (c: Context): { at: Here; id: string } | Response => {
@@ -166,29 +224,29 @@ ${legalLinks(live, lang)}<p><small>${say('shop.pay_hint')}</small></p>`,
   const ofKey = (c: Context): { at: Here; o: OrderRow } | Response => {
     const slug = h.siteOf(c), o = slug ? orderOfKey(platform.site(slug), c.req.param('key') ?? '') : undefined, at = here(c, o?.locale, undefined);
     if (at instanceof Response) return at;
-    return o ? { at, o } : show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>` });
+    return o ? { at, o } : noLink(c, at);
   };
 
   /** Until when new versions are included, which ones came later, what a renewal costs, and the way to the emails about them. */
-  const updates = (c: Context, { site, lang }: Here, o: OrderRow): string => {
+  const updates = ({ site, lang }: Here, o: OrderRow, renewal: Renewal | undefined, q: Quote | undefined): string => {
     if (o.status !== 'paid' || o.refund_at) return '';
-    const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), until = includedUntil(o), over = until < site.iso(), later = over ? versionsAfter(site, o) : [], renewal = shop.renewalFor(site, o, c.req.header('host'));
-    const price = renewal && priceText(renewal.price, renewal.currency, lang), own = orderPath(site, o);
+    const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), until = includedUntil(o), over = until < site.iso(), later = over ? versionsAfter(site, o) : [], own = orderPath(site, o);
     return `<h2>${say('shop.updates')}</h2>
 <p>${say(over ? 'shop.updates.over' : 'shop.updates.until', { date: formatDate(until, lang) })}</p>
-${later.length ? `<p>${say('shop.updates.later')}</p><ul>${later.map((v) => `<li>${say('shop.version', { version: v.label })} <small>(${escHtml(formatDate(v.releasedAt!, lang))})</small></li>`).join('')}</ul>\n` : ''}${renewal ? `<p>${say('shop.renew.text', { price: price!, date: formatDate(renewal.until, lang) })}</p>
-<form method="post" action="${escAttr(`${own}/renew`)}"><input type="hidden" name="price" value="${renewal.price} ${renewal.currency}"><button type="submit">${say('shop.renew', { price: price! })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
+${later.length ? `<p>${say('shop.updates.later')}</p><ul>${later.map((v) => `<li>${say('shop.version', { version: v.label })} <small>(${escHtml(formatDate(v.releasedAt!, lang))})</small></li>`).join('')}</ul>\n` : ''}${renewal && q ? `<p>${say('shop.renew.text', { price: priceText(q.before, q.currency, lang), date: formatDate(renewal.until, lang) })}</p>
+${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hiddenInputs(priceFields(q))}${hasLine(site, q, o.product, true) ? codeLine(lang, q) : ''}<button type="submit">${q.due === 0 ? say('shop.renew.free') : say('shop.renew', { price: priceText(q.due, q.currency, lang) })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
   };
 
-  const orderPage = (c: Context, at: Here, o: OrderRow, status = 200, error = '') => {
+  /** `discount`: the code with which the buyer would renew. */
+  const orderPage = (c: Context, at: Here, o: OrderRow, status = 200, error = '', discount?: Discount) => {
     const { site, live, lang } = at;
     if (!isOpen(o)) return result(c, at, o, pageOf(o));
     const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), name = productName(site, o, lang, live.settings), refunded = o.status === 'refunded';
-    const list = (rows: [string, string][]) => `<dl>${rows.map(([label, value]) => `<dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd>`).join('')}</dl>`;
+    const renewal = shop.renewalFor(site, o, c.req.header('host')), q = renewal && quoteOf(renewal.price, renewal.currency, discount), free = isFree(o);
     const seller: [string, string] = [t(lang, 'shop.receipt.seller'), sellerLine(live.settings)];
     const receipts = [
-      list([...receiptRows({ product: name, locale: lang, order: o }), seller, [t(lang, 'shop.receipt.updates'), formatDate(o.updates_until!, lang)]]),
-      ...paidRenewals(site, o.id).map((r) => list([...receiptRows({ product: productName(site, r, lang, live.settings), locale: lang, order: r }), seller])),
+      listHtml([...receiptRows({ product: name, locale: lang, order: o }), seller, [t(lang, 'shop.receipt.updates'), formatDate(o.updates_until!, lang)]]),
+      ...paidRenewals(site, o.id).map((r) => listHtml([...receiptRows({ product: productName(site, r, lang, live.settings), locale: lang, order: r }), seller])),
     ];
     const versions = versionsFor(site, o).map((v) => `<h3>${say('shop.version', { version: v.label })}</h3>
 <p><small>${escHtml(formatDate(v.releasedAt!, lang))}</small></p>
@@ -196,37 +254,46 @@ ${v.files.map((f) => `<p><a class="button" href="${escAttr(`${orderPath(site, o)
 <p>${escHtml(f.name)} <small>(${escHtml(sizeText(f.size, lang))})</small><br><small>SHA-256: <code>${f.sha}</code></small></p>`).join('\n')}
 ${notesHtml(pick(v.notes, lang, live.settings))}`);
     return show(c, at, status, {
-      title: t(lang, refunded ? 'shop.refunded.order' : 'shop.paid'), test: isTest(o.mode), ...(shop.renewalFor(site, o, c.req.header('host')) ? { payHost: shop.payHost(site) } : {}),
-      body: `${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}${o.refund_at ? `<p class="note">${say('shop.refunding')}</p>` : ''}${refunded ? `${o.paypal_order ? `<p>${say('shop.refunded.text')}</p>` : ''}<p>${say('shop.refunded.keeps')}</p>` : `<p>${say('shop.paid.text', { product: name, price: priceText(o.amount, o.currency, lang) })}</p>`}
+      title: t(lang, refunded ? 'shop.refunded.order' : free ? 'shop.free' : 'shop.paid'), test: isTest(o.mode), ...(q?.due ? { payHost: shop.payHost(site) } : {}),
+      body: `${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}${o.refund_at ? `<p class="note">${say('shop.refunding')}</p>` : ''}${refunded ? `${o.paypal_order ? `<p>${say('shop.refunded.text')}</p>` : ''}<p>${say('shop.refunded.keeps')}</p>` : `<p>${say(free ? 'shop.free.text' : 'shop.paid.text', { product: name, price: priceText(o.amount, o.currency, lang) })}</p>`}
 <h2>${say('shop.files')}</h2>
 <p>${say(versions.length ? 'shop.files.text' : 'shop.files.none')}</p>
 ${versions.join('\n')}${versions.length ? `\n<p><small>${say('shop.receipt.sha')}</small></p>` : ''}
-${updates(c, at, o)}
+${updates(at, o, renewal, q)}
 <h2>${say('shop.receipt')}</h2>
 ${receipts.join('\n')}`,
     });
   };
   app.get('/_kz/shop/o/:key', (c) => {
     const r = ofKey(c);
-    return r instanceof Response ? r : orderPage(c, r.at, r.o);
+    if (r instanceof Response) return r;
+    const { at, o } = r, renewal = shop.renewalFor(at.site, o, c.req.header('host'));
+    const { discount, no } = renewal ? codeIn(c, at.site, c.req.query('code'), { product: o.product, currency: renewal.currency, renewal: true }) : {};
+    return orderPage(c, at, o, no === 'rate' ? 429 : 200, no ? noCode(at.lang, no) : '', discount);
   });
 
   /** The buyer pays for more months. The order that is made is one of its own, and the page and its link stay these. */
   app.post('/_kz/shop/o/:key/renew', async (c) => {
-    const sent = new URLSearchParams(await h.readBody(c.req.raw, MAX_FORM)), r = ofKey(c);
+    const sent = Object.fromEntries(new URLSearchParams(await h.readBody(c.req.raw, MAX_FORM))), r = ofKey(c);
     if (r instanceof Response) return r;
-    const { at, o } = r, { site, live, lang } = at, host = c.req.header('host'), renewal = shop.renewalFor(site, o, host), origin = shop.originFor(site, host, h.origin(c));
+    const { at, o } = r, { site, live, lang } = at, before = madeWith(site, sent.form);
+    if (before) return toPage(c, at, before);
+    const host = c.req.header('host'), renewal = shop.renewalFor(site, o, host), origin = shop.originFor(site, host, h.origin(c));
     if (!renewal || !origin) return orderPage(c, at, o, 409, t(lang, 'shop.closed.text'));
-    const [, amount, currency] = /^(\d{1,12}) ([A-Z]{3})$/.exec(sent.get('price') ?? '') ?? [], changed = (now: number, of: string) => orderPage(c, at, o, 409, t(lang, 'shop.changed', { price: priceText(now, of, lang) }));
-    if (Number(amount) !== renewal.price || currency !== renewal.currency) return changed(renewal.price, renewal.currency);
-    if (!mayBuy(c, site)) return orderPage(c, at, o, 429, t(lang, 'shop.err.rate'));
+    const { discount, no } = codeIn(c, site, sent.code, { product: o.product, currency: renewal.currency, renewal: true });
+    if (no) return orderPage(c, at, o, no === 'rate' ? 429 : 409, noCode(lang, no));
+    const q = quoteOf(renewal.price, renewal.currency, discount), is = compare(sent, q);
+    if (is !== 'same') return orderPage(c, at, o, is === 'changed' ? 409 : 200, is === 'changed' ? changedText(lang, q) : '', discount);
+    if (!mayBuy(c, site)) return orderPage(c, at, o, 429, t(lang, 'shop.err.rate'), discount);
     try {
-      const made = await shop.checkout(site, { product: o.product, shown: { amount: renewal.price, currency }, email: o.email, locale: o.locale, origin, name: productName(site, { product: o.product, kind: 'renewal' }, lang, live.settings), renews: { id: o.id, host } });
-      return 'changed' in made ? changed(made.changed.now, made.changed.currency) : goTo(c, made.approve, shop.payHost(site));
+      const made = await shop.checkout(site, { product: o.product, shown: { amount: q.due, currency: q.currency }, email: o.email, locale: o.locale, origin, name: productName(site, { product: o.product, kind: 'renewal' }, lang, live.settings), renews: { id: o.id, host }, code: discount?.code, form: sent.form });
+      if ('no' in made) return orderPage(c, at, o, 409, noCode(lang, made.no));
+      if ('changed' in made) return orderPage(c, at, o, 409, changedText(lang, made.changed), discount);
+      return made.approve ? goTo(c, made.approve, shop.payHost(site)) : toPage(c, at, orderOf(platform.site(site.slug), made.order)!);
     } catch (e) {
       if (!(e instanceof KzError)) throw e;
       platform.log('warn', 'a renewal did not reach PayPal', { site: site.slug, order: o.id, error: e.message });
-      return orderPage(c, at, o, 502, t(lang, 'shop.err.paypal'));
+      return orderPage(c, at, o, 502, t(lang, 'shop.err.paypal'), discount);
     }
   });
 

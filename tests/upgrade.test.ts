@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cloudflareSim } from './cloudflare-sim.js';
 import { makeEnv, run } from './helpers.js';
-import { book, knows, NEW, type On } from './new-data.js';
+import { book, knows, NEW, selling, type On } from './new-data.js';
 import { Browser, sendTo } from './people-client.js';
 import { commands, fill, release, releases, root, state, visit } from './releases.js';
 import { script, setUp, simDir } from './workers-sim.js';
@@ -108,7 +108,7 @@ describe('npm run deploy:workers -- --upgrade', () => {
       const up = await s.up(await releaseFolder(`9.6.${version.split('.').at(-1)}`), '--upgrade', '--email');
       expect(up.status, up.out).toBe(0);
       expect(up.stdout).toContain(`The way back to ${version} stays open`);
-      const on: On = { url: s.url, token: s.token, cmd: commands(s.url, s.token), workers: true, kept: {} };
+      const on: On = { url: s.url, token: s.token, cmd: commands(s.url, s.token), workers: true, kept: {}, selling: selling((paypal) => cloud.restart(name, paypal ? { KEELZEN_PAYPAL_URL: paypal } : {})) };
       for (const x of NEW) await x.make(on);
       await on.cmd('publish', { message: 'All that is new' });
       await book(on, 'Ann New');
