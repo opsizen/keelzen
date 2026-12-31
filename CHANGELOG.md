@@ -3,6 +3,7 @@
 ## Unreleased
 
 - You let your team look after orders without giving your discount codes away: only who has the right **Publish** reads the code of an order, in **Orders**, in the export and through MCP, and finds orders by it. **Content** and **Design** still see what was paid, the price before and the discount: [docs/sell.md](docs/sell.md#who-reads-a-code).
+- Your buyers select **Apply** beside a discount code as often as they like and only see the price: the order, the use of the code and the emails come from the button that buys or renews. Before, **Apply** could place the order when the code from your link was already filled in, also a free one: [docs/sell.md](docs/sell.md#codes-with-commands).
 
 ## 1.0.10 — 2026-12-31
 

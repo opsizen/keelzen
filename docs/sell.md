@@ -244,7 +244,7 @@ Each answer has an address under `links`. Open the one of `HALF`: the checkout s
 the practice PayPal asks for 9.50 USD, and the receipt names the code. Open the same address once more. It says "This discount code is used up.", and the price is $19 again.
 
 Now open the one of `TEAM`. Nothing is to be paid, so the button is **Get the download**: it leads straight to the receipt and the download, and the practice PayPal hears nothing of it. You can also open
-the checkout from the page, type `TEAM` under **Discount code** and select **Apply**.
+the checkout from the page, type `TEAM` under **Discount code** and select **Apply**: it shows the new price, and only **Get the download** makes the order.
 
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
 PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away.
@@ -388,7 +388,8 @@ overwritten.
 **The link.** The answer of a command has one under `links` for each product on sale that the code counts for. Give it to whom you mean, for example in a newsletter. A code on a public page is a price for everybody.
 
 **What the buyer sees.** While a code counts for a product, its checkout has the line **Discount code**, and otherwise nothing shows that there are codes. With a code the page has the price before, the discount and what is to
-be paid, and so have the receipt and both emails. A code that does not exist, has ended or is used up gets a sentence that says so, and the buyer can go on at the normal price. After ten wrong codes in
+be paid, and so have the receipt and both emails. **Apply**, or the Enter key while this line is there, only shows that price: an order, a use of the code and the emails come from the button below it that buys or
+renews, also when nothing is to be paid. A code that does not exist, has ended or is used up gets a sentence that says so, and the buyer can go on at the normal price. After ten wrong codes in
 ten minutes no code of this visitor is looked up for a while, so that nobody finds one by guessing; to buy without a code goes on.
 
 **What it counts on** is the price of the moment: the launch price while there are places, else the normal one, and for a renewal the price of the renewal. Below 100 percent at least the smallest unit stays to be paid, and an amount

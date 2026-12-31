@@ -49,14 +49,15 @@ type NoCode = CodeTrouble | 'rate';
 const FORM_NUMBER = /^[0-9a-f]{32}$/;
 
 /**
- * Whether a form showed what the server counts now. other: it comes with another code than the one that it showed, or it has not shown yet that nothing is to be paid; then the buyer sees the new sum
- * first, and nobody has changed a price. final: refunds were switched off after the buyer had opened the page, which did not say so.
+ * Whether a form may make an order: only as `same`, when it showed what the server counts now and the button that buys or renews has sent it. other: it comes with another code than the one that it
+ * showed, or from the button beside the code, or it has not shown yet that nothing is to be paid; then the buyer sees the sum first, and nobody has changed a price. final: refunds were switched off
+ * after the buyer had opened the page, which did not say so.
  */
 function compare(sent: Record<string, string>, q: Quote, site: Site): 'same' | 'changed' | 'other' | 'final' {
   if ((sent.applied ?? '') !== (q.code ?? '')) return 'other';
   if (sent.price !== `${q.due} ${q.currency}`) return 'changed';
   if (!givesRefunds(site) && sent.final !== '1') return 'final';
-  return q.due === 0 && !FORM_NUMBER.test(sent.form ?? '') ? 'other' : 'same';
+  return sent.apply !== undefined || (q.due === 0 && !FORM_NUMBER.test(sent.form ?? '')) ? 'other' : 'same';
 }
 const hiddenInputs = (fields: Record<string, string>) => Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${escAttr(value)}">`).join('');
 /** What a form says of its price and of refunds, for compare. */
@@ -66,8 +67,8 @@ const finalLine = (lang: string, site: Site) => (givesRefunds(site) ? '' : `<p>$
 const listHtml = (rows: [string, string][]) => `<dl>${rows.map(([label, value]) => `<dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd>`).join('')}</dl>`;
 /** The price before, the discount and what is to be paid; nothing without a code. */
 const sumsHtml = (lang: string, q: Quote) => (q.code === null ? '' : `${listHtml([...discountRows(lang, q), [t(lang, 'shop.due'), priceText(q.due, q.currency, lang)]])}\n`);
-/** The line for a code. Its button sends the same form, and a field that is still empty does not hold it back. */
-const codeLine = (lang: string, q: Quote) => `<div class="code"><label>${escHtml(t(lang, 'shop.code'))}<input name="code" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escAttr(q.code ?? '')}"></label><button class="second" type="submit" formnovalidate>${escHtml(t(lang, 'shop.code.apply'))}</button></div>\n`;
+/** The line for a code. Its button sends the same form, and a field that is still empty does not hold it back. `apply` tells it from the button that buys; the Enter key in a field sends it too. */
+const codeLine = (lang: string, q: Quote) => `<div class="code"><label>${escHtml(t(lang, 'shop.code'))}<input name="code" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escAttr(q.code ?? '')}"></label><button class="second" type="submit" name="apply" value="1" formnovalidate>${escHtml(t(lang, 'shop.code.apply'))}</button></div>\n`;
 
 export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
   const { shop } = platform;

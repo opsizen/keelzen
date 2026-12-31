@@ -35,6 +35,11 @@ const orders = async (): Promise<any[]> => (await env.ok('orders.list')).orders;
 
 /** What a form sends as it is, with the code in its line. */
 const fieldsOf = (html: string): Record<string, string> => Object.fromEntries([...html.matchAll(/<input (?:type="hidden" name="(\w+)"|name="(code)"[^>]*?) value="([^"]*)"/g)].map((m) => [m[1] ?? m[2]!, m[3]!]));
+/** The same when the button beside the code sends it: a browser adds the name of the button that was used. */
+const applyOf = (html: string): Record<string, string> => {
+  const button = /<button class="second"[^>]*>/.exec(html)![0], name = / name="([^"]*)"/.exec(button)?.[1];
+  return { ...fieldsOf(html), ...(name ? { [name]: / value="([^"]*)"/.exec(button)?.[1] ?? '' } : {}) };
+};
 const errorIn = (html: string) => /<p class="err" role="alert">([^<]*)</.exec(html)?.[1];
 const hasLine = (html: string) => html.includes('name="code"');
 let ip = 0;
@@ -89,8 +94,8 @@ describe('a code for a part of the price', () => {
     await start();
     await create('SPRING-20', { percent: 20 });
     const { html } = await open();
-    expect(html).toMatch(/<button class="second" type="submit" formnovalidate>Apply<\/button>/);
-    const applied = await post(CHECKOUT, { ...fieldsOf(html), code: ' spring-20 ', email: 'half an addr' });
+    expect(html).toMatch(/<button class="second" type="submit" [^>]*formnovalidate>Apply<\/button>/);
+    const applied = await post(CHECKOUT, { ...applyOf(html), code: ' spring-20 ', email: 'half an addr' });
     expect([applied.status, errorIn(applied.html), fieldsOf(applied.html)]).toMatchObject([200, undefined, { code: 'SPRING-20', price: '3920 USD' }]);
     expect(applied.html).toContain('value="half an addr"');
     expect(await orders()).toEqual([]);
@@ -217,6 +222,81 @@ describe('a code for all of the price', () => {
     const gift = await env.ok('orders.add', { product: 'guide', email: BUYER, amount: 0, send: false });
     expect(gift).toMatchObject({ amount: 0, code: null });
     expect(await env.ok('orders.refund', { id: gift.id, amount: 0, currency: 'USD' })).toMatchObject({ status: 'refunded' });
+  });
+});
+
+describe('the button Apply', () => {
+  it('makes no order of a form that is complete and unchanged, free or not: no use, no email and no word to PayPal, only the button that buys does', async () => {
+    await start();
+    await create('TEAM', { percent: 100, uses: 3 });
+    await create('HALF', { percent: 50, uses: 3 });
+    const calls = paypal.calls.length;
+    for (const [code, price] of [['TEAM', '0 USD'], ['HALF', '2450 USD']] as const) {
+      const applied = await post(CHECKOUT, { ...applyOf((await open(code)).html), email: BUYER });
+      expect([applied.status, errorIn(applied.html), fieldsOf(applied.html)], code).toMatchObject([200, undefined, { code, price }]);
+      expect(applied.html, code).toContain(`value="${BUYER}"`);
+      // However often: the page that comes back is no different.
+      expect((await post(CHECKOUT, { ...applyOf(applied.html), email: BUYER })).status, code).toBe(200);
+      expect(await discount(code), code).toMatchObject({ used: 0, held: 0, left: 3 });
+    }
+    expect([await orders(), mails, paypal.calls.length]).toEqual([[], [], calls]);
+
+    // A price that has changed meanwhile is said, and an empty line is the normal price.
+    const { html } = await open('HALF');
+    await env.ok('products.set', { id: 'guide', price: 5900 });
+    expect(errorIn((await post(CHECKOUT, { ...applyOf(html), email: BUYER })).html)).toContain('The price has changed. It is now $29.50.');
+    const empty = await post(CHECKOUT, { ...applyOf((await open()).html), email: BUYER });
+    expect([empty.status, errorIn(empty.html), fieldsOf(empty.html).price]).toEqual([200, undefined, '5900 USD']);
+    expect(await orders()).toEqual([]);
+
+    const applied = await post(CHECKOUT, { ...applyOf((await open('TEAM')).html), email: BUYER });
+    expect((await post(CHECKOUT, { ...fieldsOf(applied.html), email: BUYER })).to).toMatch(/^\/_kz\/shop\/o\//);
+    await until('both emails', () => mails.length === 2);
+    expect([(await orders()).length, (await discount('TEAM')).used]).toEqual([1, 1]);
+  });
+
+  it('renews nothing either, free or not', async () => {
+    await start();
+    await create('LOYAL', { percent: 100, uses: 3, renewals: true });
+    await create('AGAIN', { amount: 500, uses: 3, renewals: true });
+    const { home } = await back(paypal.choose(await toPayPal(), 'pay'));
+    await until('both emails of the purchase', () => mails.length === 2);
+    const before = await orders(), calls = paypal.calls.length;
+    for (const [code, price] of [['LOYAL', '0 USD'], ['AGAIN', '1500 USD']] as const) {
+      const applied = await post(`${home}/renew`, applyOf((await get(`${home}?code=${code}`)).html));
+      expect([applied.status, errorIn(applied.html), fieldsOf(applied.html)], code).toMatchObject([200, undefined, { code, price }]);
+      expect(await discount(code), code).toMatchObject({ used: 0, held: 0, left: 3 });
+    }
+    expect([await orders(), mails.length, paypal.calls.length]).toEqual([before, 2, calls]);
+
+    const applied = await post(`${home}/renew`, applyOf((await get(`${home}?code=LOYAL`)).html));
+    expect((await post(`${home}/renew`, fieldsOf(applied.html))).to).toBe(home);
+    expect([(await orders()).length, (await discount('LOYAL')).used]).toEqual([2, 1]);
+  });
+
+  it.skipIf(!chrome)('does the same in a browser, also with the Enter key, and the other button buys and renews', async () => {
+    await start();
+    await create('TEAM', { percent: 100, uses: 3, renewals: true });
+    const site = await listen(env), browser = await launch();
+    try {
+      await inPage(browser, { javaScriptEnabled: false }, async (page) => {
+        const sends = (act: () => Promise<unknown>) => Promise.all([page.waitForResponse((r) => r.request().method() === 'POST'), act()]).then(([r]) => r.status());
+        await page.goto(`${site.url}${CHECKOUT}?product=guide&lang=en&code=TEAM`);
+        await page.fill('input[name=email]', BUYER);
+        expect(await sends(() => page.click('button.second'))).toBe(200);
+        expect(await page.inputValue('input[name=email]')).toBe(BUYER);
+        expect(await sends(() => page.press('input[name=code]', 'Enter'))).toBe(200);
+        expect(await orders()).toEqual([]);
+        expect(await sends(() => page.click('form > button[type=submit]'))).toBe(303);
+        await page.waitForURL(`${site.url}/_kz/shop/o/*`);
+
+        await page.goto(`${page.url()}?code=TEAM`);
+        expect(await sends(() => page.click('button.second'))).toBe(200);
+        expect(await orders()).toHaveLength(1);
+        expect(await sends(() => page.click('form > button[type=submit]'))).toBe(303);
+        expect(await orders()).toHaveLength(2);
+      });
+    } finally { await browser.close(); await site.stop(); }
   });
 });
 
