@@ -64,8 +64,8 @@ function compare(sent: Record<string, string>, q: Quote, site: Site): 'same' | '
 const hiddenInputs = (fields: Record<string, string>) => Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${escAttr(value)}">`).join('');
 /** What a form says of its price and of refunds, for compare. */
 const priceFields = (q: Quote, site: Site): Record<string, string> => ({ price: `${q.due} ${q.currency}`, ...(q.code === null ? {} : { applied: q.code }), ...(q.due === 0 ? { form: randomHex(16) } : {}), ...(givesRefunds(site) ? {} : { final: '1' }) });
-/** Stands above the button that pays while refunds are switched off. */
-const finalLine = (lang: string, site: Site) => (givesRefunds(site) ? '' : `<p>${escHtml(t(lang, 'shop.final'))}</p>\n`);
+/** Stands above the button that pays or renews while refunds are switched off. `error`: the message at the top; when that says it already, it is not said again. */
+const finalLine = (lang: string, site: Site, error = '') => (givesRefunds(site) || error === t(lang, 'shop.final') ? '' : `<p>${escHtml(t(lang, 'shop.final'))}</p>\n`);
 const listHtml = (rows: [string, string][]) => `<dl>${rows.map(([label, value]) => `<dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd>`).join('')}</dl>`;
 /** The price before, the discount and what is to be paid; nothing without a code. */
 const sumsHtml = (lang: string, q: Quote) => (q.code === null ? '' : `${listHtml([...discountRows(lang, q), [t(lang, 'shop.due'), priceText(q.due, q.currency, lang)]])}\n`);
@@ -130,7 +130,7 @@ ${p.launch ? `<p>${say('shop.launch', { price: price(p.price) })}</p>` : ''}${su
 <form method="post" action="${CHECKOUT}">
 ${hiddenInputs({ product: p.id, ...priceFields(q, site), lang, ...(ticket ? { test: ticket } : {}) })}
 <label>${say('shop.email')}<small>${say('shop.email_hint')}</small><input name="email" type="email" required maxlength="254" autocomplete="email" value="${escAttr(o.email ?? '')}"></label>
-${hasLine(site, q, p.id, false) ? codeLine(lang, q) : ''}${finalLine(lang, site)}<button type="submit">${say(free ? 'shop.get' : 'shop.pay')}</button>
+${hasLine(site, q, p.id, false) ? codeLine(lang, q) : ''}${finalLine(lang, site, o.error)}<button type="submit">${say(free ? 'shop.get' : 'shop.pay')}</button>
 </form>
 ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small></p>`}`,
     });
@@ -242,14 +242,14 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     return o ? { at, o } : noLink(c, at);
   };
 
-  /** Until when new versions are included, which ones came later, what a renewal costs, and the way to the emails about them. */
-  const updates = ({ site, lang }: Here, o: OrderRow, renewal: Renewal | undefined, q: Quote | undefined): string => {
+  /** Until when new versions are included, which ones came later, what a renewal costs, and the way to the emails about them. `error`: the message at the top of the page. */
+  const updates = ({ site, lang }: Here, o: OrderRow, renewal: Renewal | undefined, q: Quote | undefined, error: string): string => {
     if (o.status !== 'paid' || o.refund_at) return '';
     const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), until = includedUntil(o), over = until < site.iso(), later = over ? versionsAfter(site, o) : [], own = orderPath(site, o);
     return `<h2>${say('shop.updates')}</h2>
 <p>${say(over ? 'shop.updates.over' : 'shop.updates.until', { date: formatDate(until, lang) })}</p>
 ${later.length ? `<p>${say('shop.updates.later')}</p><ul>${later.map((v) => `<li>${say('shop.version', { version: v.label })} <small>(${escHtml(formatDate(v.releasedAt!, lang))})</small></li>`).join('')}</ul>\n` : ''}${renewal && q ? `<p>${say('shop.renew.text', { price: priceText(q.before, q.currency, lang), date: formatDate(renewal.until, lang) })}</p>
-${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hiddenInputs(priceFields(q, site))}${hasLine(site, q, o.product, true) ? codeLine(lang, q) : ''}${finalLine(lang, site)}<button type="submit">${q.due === 0 ? say('shop.renew.free') : say('shop.renew', { price: priceText(q.due, q.currency, lang) })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
+${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hiddenInputs(priceFields(q, site))}${hasLine(site, q, o.product, true) ? codeLine(lang, q) : ''}${finalLine(lang, site, error)}<button type="submit">${q.due === 0 ? say('shop.renew.free') : say('shop.renew', { price: priceText(q.due, q.currency, lang) })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
   };
 
   /** `discount`: the code with which the buyer would renew. */
@@ -259,10 +259,12 @@ ${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hi
     const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), name = productName(site, o, lang, live.settings), refunded = o.status === 'refunded';
     const renewal = shop.renewalFor(site, o, c.req.header('host')), q = renewal && quoteOf(renewal.price, renewal.currency, discount), free = isFree(o);
     const seller: [string, string] = [t(lang, 'shop.receipt.seller'), sellerLine(live.settings)];
-    const receipt = (r: OrderRow, rows: [string, string][]) => [listHtml(rows), ...receiptTerms(lang, r).map((x) => `<p>${escHtml(x)}</p>`)].join('\n');
+    // That there are no refunds stands once on the page: at the button of the renewal or in the message at the top while they are off, else under the last receipt that has it.
+    const renewals = paidRenewals(site, o.id), last = renewal && !givesRefunds(site) ? undefined : [o, ...renewals].findLast((r) => r.no_refunds);
+    const receipt = (r: OrderRow, rows: [string, string][]) => [listHtml(rows), ...(r === last ? receiptTerms(lang, r) : []).map((x) => `<p>${escHtml(x)}</p>`)].join('\n');
     const receipts = [
       receipt(o, [...receiptRows({ product: name, locale: lang, order: o }), seller, [t(lang, 'shop.receipt.updates'), formatDate(o.updates_until!, lang)]]),
-      ...paidRenewals(site, o.id).map((r) => receipt(r, [...receiptRows({ product: productName(site, r, lang, live.settings), locale: lang, order: r }), seller])),
+      ...renewals.map((r) => receipt(r, [...receiptRows({ product: productName(site, r, lang, live.settings), locale: lang, order: r }), seller])),
     ];
     const versions = versionsFor(site, o).map((v) => `<h3>${say('shop.version', { version: v.label })}</h3>
 <p><small>${escHtml(formatDate(v.releasedAt!, lang))}</small></p>
@@ -275,7 +277,7 @@ ${notesHtml(pick(v.notes, lang, live.settings))}`);
 <h2>${say('shop.files')}</h2>
 <p>${say(versions.length ? 'shop.files.text' : 'shop.files.none')}</p>
 ${versions.join('\n')}${versions.length ? `\n<p><small>${say('shop.receipt.sha')}</small></p>` : ''}
-${updates(at, o, renewal, q)}
+${updates(at, o, renewal, q, error)}
 <h2>${say('shop.receipt')}</h2>
 ${receipts.join('\n')}`,
     });

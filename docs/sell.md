@@ -510,8 +510,8 @@ The page has every version that was released before the updates end: the moment 
 one month, it is the last day of February. What was released until then can be downloaded later too.
 
 The page shows a **receipt, and that is no tax invoice**: it has no number of an invoice, no tax and no address of the buyer. If your country asks for an
-invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal. Below the receipt of an order that was made while you gave
-no refunds stands ["All sales are final. No refunds."](#all-sales-are-final).
+invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal. The page of an order that was made while you gave
+no refunds says ["All sales are final. No refunds."](#all-sales-are-final) once: above the button of the renewal while refunds are off, else below the receipt.
 
 ### The look of these pages
 
@@ -707,8 +707,9 @@ npm run keelzen "--" cmd shop.get --site my-site
 
 It counts at once for the whole website, without a publish, and no undo takes it back. `refunds:=true` switches refunds on again. While they are off:
 
-- **Buyers read "All sales are final. No refunds."** in their language, above the button of the checkout and that of a renewal. Whoever had the page open sees it first and is asked again.
-- **The receipt says what was agreed at the purchase.** An order that is made now, also a renewal or a buyer whom you add by hand, has the sentence below its receipt and in the email with it, and keeps it when you switch refunds on again. An order from before does not get it.
+- **Buyers read "All sales are final. No refunds."** in their language, once on each page: above the button of the checkout, and on the page of an order above the button of the renewal. Whoever had the page open when you switched refunds off
+  sees it at the top instead, and is asked again. Where nothing can be renewed, it stands below the receipt of an order that was made without refunds; when several receipts on the page have it, below the last of them.
+- **Each order keeps what was agreed at the purchase.** An order that is made now, also a renewal or a buyer whom you add by hand, has the sentence in the email with its receipt, and below the receipt on the page when you switch refunds on again. The receipt of an order from before does not get it.
 - **`orders.refund` refuses every real order** with `refunds_off`, whenever it was bought. PayPal is not asked, and the order stays as it is. `refundable` in `orders.get` says whether an order can be refunded now, and the admin has no
   button where it cannot. Orders of a test can still be refunded, so that you can try it.
 - **What happens at PayPal still counts.** A refund that you make in your PayPal account, whole or in part, and a payment that PayPal took back lock new versions and stand in the order as always. A refund that was `under_way` is finished.

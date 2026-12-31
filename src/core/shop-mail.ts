@@ -273,7 +273,10 @@ export const receiptRows = ({ product, locale: L, order: o }: Pick<Facts, 'produ
   ...(o.refunded_at ? [[t(L, 'shop.receipt.refunded'), formatDate(o.refunded_at, L)] as [string, string]] : []),
 ];
 
-/** What stands under the receipt of an order, on the page and in the email to the buyer: that there are no refunds, when that was so at the purchase. The switch of now says nothing about it. */
+/**
+ * What was agreed at the purchase and stands under a receipt: that there are no refunds. The email to the buyer always has it, whatever the switch says now. The page of the order says it once, so under
+ * a receipt only where it does not stand already (orderPage in http/shop.ts).
+ */
 export const receiptTerms = (L: string, o: Pick<OrderRow, 'no_refunds'>): string[] => (o.no_refunds ? [t(L, 'shop.final')] : []);
 
 /** The link comes first: the provider "log" writes only the beginning of a message. */

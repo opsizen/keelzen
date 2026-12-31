@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Your list of orders has only real orders, with numbers that follow each other without a gap: a purchase becomes an order when it is paid or needs you. Whoever goes to PayPal and does not pay leaves an unfinished purchase, which stands apart, can still be paid for three days, and is then deleted with the email address in it, once PayPal has said that nothing was paid. You see them with `orders.list {"unfinished":true}` and delete one with `orders.delete`. Paid orders keep their numbers with the upgrade, and old unpaid ones leave the list: [docs/sell.md](docs/sell.md#unfinished-purchases).
+- Your buyers read “All sales are final. No refunds.” once on every page of a purchase, and no longer twice or under each receipt: above the button that pays or renews, at the top when you switched refunds off while they had the page open, and else below the receipt. Each order keeps what was agreed at the purchase, and the email with the receipt stays as it was: [docs/sell.md](docs/sell.md#all-sales-are-final).
 
 ## 1.0.10 — 2026-12-31
 

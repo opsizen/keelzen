@@ -15,10 +15,10 @@ afterEach(async () => { vi.restoreAllMocks(); env?.close(); await paypal?.stop()
 const later = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); };
 
 /** A published site that sells the guide for $49, and $20 for a renewal. `real`: it was not started with the practice PayPal, which answers at the addresses of the real one instead. */
-async function shop({ real = false } = {}) {
+async function shop({ real = false, locales = ['en', 'de'] } = {}) {
   clock = { now: new Date('2027-01-31T09:00:00.000Z') };
   paypal = await startPractice();
-  env = await makeEnv({ now: () => clock.now, paypal: real ? undefined : paypal.url, locales: ['en', 'de'] });
+  env = await makeEnv({ now: () => clock.now, paypal: real ? undefined : paypal.url, locales });
   vi.spyOn(env.platform, 'log').mockImplementation(() => undefined);
   mails = [];
   env.platform.notifier.fetchImpl = (async (_: string, init: any) => { mails.push(JSON.parse(init.body)); return Response.json({ id: String(mails.length) }); }) as any;
@@ -65,6 +65,9 @@ const atPayPal = () => paypal.calls.filter((c: string) => c.endsWith('/refund'))
 /** The text of the email with the receipt to somebody. */
 const mailTo = (email: string): Promise<{ text: string; html: string }> => vi.waitFor(() => { const mail = mails.find((m) => m.to.includes(email)); if (!mail) throw new Error(`no email to ${email}`); return mail; }, { timeout: 20_000, interval: 20 });
 const times = (html: string, text: string) => html.split(text).length - 1;
+/** How often a text stands on the page of an order: in all, in the form of the renewal, and below each receipt. */
+const places = (html: string, text: string) => ({ all: times(html, text), button: times(html.split('/renew"')[1]?.split('</form>')[0] ?? '', text), receipts: html.split('<dl>').slice(1).map((x) => times(x, text)) });
+const NINE = ['de', 'en', 'es', 'fr', 'hi', 'ja', 'nb', 'vi', 'zh'];
 
 describe('what buyers read', () => {
   it('is the same as ever on a site on which nobody has used the switch, and refunds work there', async () => {
@@ -101,8 +104,8 @@ describe('what buyers read', () => {
     await byHand('hand@example.com');
     await pay(await toRenew(old.home));
     expect((await order(old.id)).renewals).toMatchObject([{ status: 'paid' }]);
-    // While it is off it stands twice there: at the receipt and at the button.
-    expect([times(await page(made[0]!.home), FINAL), times(await page(made[1]!.home), GERMAN)]).toEqual([2, 2]);
+    // While it is off it stands at the button, and not at the receipt too.
+    expect([places(await page(made[0]!.home), FINAL), places(await page(made[1]!.home), GERMAN)]).toEqual([{ all: 1, button: 1, receipts: [0] }, { all: 1, button: 1, receipts: [0] }]);
     for (const [email, text] of [['new@example.com', FINAL], ['neu@example.com', GERMAN], ['hand@example.com', FINAL]] as const) { const m = await mailTo(email); expect([times(m.text, text), times(m.html, text)], email).toEqual([1, 1]); }
 
     await refunds(true);
@@ -133,8 +136,62 @@ describe('what buyers read', () => {
     expect((row(theirs.purchase_units[0].custom_id) as any).no_refunds).toBe(0);
   });
 
+  it.each(NINE)('stands exactly once on every page of a purchase (%s)', async (lang) => {
+    await shop({ locales: [...new Set(['en', lang])] });
+    const said = t(lang, 'shop.final'), onSale = (on: boolean) => env.ok('products.set', { id: 'guide', onSale: on }), atButton = (n: number) => ({ all: 1, button: 1, receipts: Array(n).fill(0) });
+    const open = fieldsOf(await checkout(lang)), old = await buy('old@example.com', lang), renew = fieldsOf((await page(old.home)).split('/renew"')[1]!);
+    await refunds(false);
+
+    // Both pages were open meanwhile: the message at the top says it, and the next click buys.
+    const asked = await post('/_kz/shop/checkout', { ...open, email: BUYER }), askedToRenew = await post(`${old.home}/renew`, renew), again = [await asked.text(), await askedToRenew.text()];
+    expect([asked.status, askedToRenew.status]).toEqual([409, 409]);
+    for (const html of again) expect([times(html, said), times(html, `<p class="err" role="alert">${said}</p>`), fieldsOf(html).final]).toEqual([1, 1, '1']);
+    const home = await pay(await theirsOf(await post('/_kz/shop/checkout', { ...fieldsOf(again[0]!), email: BUYER })));
+    await theirsOf(await post(`${old.home}/renew`, fieldsOf(again[1]!.split('/renew"')[1]!)));
+
+    const form = await checkout(lang);
+    expect([times(form, said), times(form, `<p>${said}</p>\n<button type="submit">`)]).toEqual([1, 1]);
+    expect([places(await page(old.home), said), places(await page(home), said)]).toEqual([atButton(1), atButton(1)]);
+    const mail = await mailTo(BUYER);
+    expect([times(mail.text, said), times(mail.html, said)]).toEqual([1, 1]);
+
+    // Without the button it stands below the receipt.
+    await onSale(false);
+    expect([places(await page(old.home), said).all, places(await page(home), said)]).toEqual([0, { all: 1, button: 0, receipts: [1] }]);
+    await onSale(true);
+
+    // With two renewals all three receipts have it: at the button, or else below the last one.
+    for (let i = 0; i < 2; i++) await pay(await toRenew(home));
+    expect(places(await page(home), said)).toEqual(atButton(3));
+    await onSale(false);
+    const last = { all: 1, button: 0, receipts: [0, 0, 1] };
+    expect(places(await page(home), said)).toEqual(last);
+    await onSale(true);
+    await refunds(true);
+    expect([places(await page(home), said), places(await page(old.home), said).all, times(await checkout(lang), said)]).toEqual([last, 0, 0]);
+  });
+
+  it('stands below the last receipt that has it, also after a refund, and at the button when another message is at the top', async () => {
+    await shop();
+    await env.ok('discounts.create', { code: 'HALF', percent: 50 });
+    await refunds(false);
+    const { id, home } = await buy();
+    for (const path of ['/_kz/shop/checkout?product=guide&lang=en&code=WRONG', `${home}?code=WRONG`]) {
+      const html = await page(path);
+      expect([times(html, 'role="alert"'), times(html, FINAL), times(html, `<p>${FINAL}</p>\n<button type="submit">`)], path).toEqual([1, 1, 1]);
+    }
+    // A renewal that is bought with refunds on does not have it: it stays below the first receipt.
+    await refunds(true);
+    await pay(await toRenew(home));
+    expect(places(await page(home), FINAL)).toEqual({ all: 1, button: 0, receipts: [1, 0] });
+    await refunds(false);
+    expect(places(await page(home), FINAL)).toEqual({ all: 1, button: 1, receipts: [0, 0] });
+    expect((await refund(id)).data.status).toBe('refunded');
+    expect(places(await page(home), FINAL)).toEqual({ all: 1, button: 0, receipts: [1, 0] });
+  });
+
   it('is there in all nine languages', () => {
-    const all = ['de', 'en', 'es', 'fr', 'hi', 'ja', 'nb', 'vi', 'zh'].map((lang) => t(lang, 'shop.final'));
+    const all = NINE.map((lang) => t(lang, 'shop.final'));
     expect(new Set(all).size).toBe(9);
     expect([all[0], all[1]]).toEqual([GERMAN, FINAL]);
   });

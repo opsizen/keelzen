@@ -146,14 +146,14 @@ const shopView = (ctx: RunCtx) => ({ refunds: givesRefunds(ctx.site) });
 
 define({
   name: 'shop.get', title: 'Read whether refunds are on', scope: 'read',
-  description: 'refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language at the checkout, beside the button of a renewal, and with the receipt of what they have bought since, and orders.refund refuses a real order.',
+  description: 'refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt of what they have bought since, and orders.refund refuses a real order.',
   input: o({}),
   run: (ctx) => shopView(ctx),
 });
 
 define({
   name: 'shop.set', title: 'Switch refunds on or off', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: 'It counts AT ONCE for the whole website, without a publish, so agree on it with the owner first; undo, rollback and history.restore do not touch it. refunds:false: buyers read "All sales are final. No refunds." in their language at the checkout, beside the button of a renewal, on the receipt and in its email, and orders.refund refuses every real order with refunds_off, whenever it was bought. The receipt says what was agreed at the purchase: one from before stays without the sentence, and one from now keeps it when refunds are on again. Orders of a test can still be refunded, a refund that is under way goes on, and what goes back at PayPal, by the seller or after a complaint, is stored as before. refunds:true: orders.refund works again for all orders.',
+  description: 'It counts AT ONCE for the whole website, without a publish, so agree on it with the owner first; undo, rollback and history.restore do not touch it. refunds:false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt, and in the email with the receipt, and orders.refund refuses every real order with refunds_off, whenever it was bought. Each order keeps what was agreed at the purchase: the receipt of one from before stays without the sentence, and that of one from now has it when refunds are on again. Orders of a test can still be refunded, a refund that is under way goes on, and what goes back at PayPal, by the seller or after a complaint, is stored as before. refunds:true: orders.refund works again for all orders.',
   input: o({ refunds: z.boolean().describe('false: all sales are final.') }),
   example: { refunds: false },
   run(ctx, { refunds }) {
