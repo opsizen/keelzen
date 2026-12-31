@@ -339,6 +339,9 @@ code can use it. Like prices they count at once, without a publish, and no undo 
 
 Whoever has the right **content** or **design** reads the orders, but not their codes: the admin says "with a discount code" and does not name it, `code` is `null` in `orders.list`, `orders.get` and `orders.check` and
 empty in `orders.export`, and the filter `code` is refused with `forbidden`. What was paid, the price before and the discount are there for everybody who may read orders. With the right **publish** the code is there too.
+The pages to which PayPal leads back keep to it: a buyer who has cancelled, or whose payment was refused, gets a link to try again with the code, and whoever opens such a page with only the id of an order gets it without
+the code. The id of the order at PayPal (`paypal.order`, `paypal_order` in the export) opens the page where the buyer pays, which leads back as the buyer, so it takes the right **publish** as well. The id of the payment,
+`paypal.capture`, is there for everybody who may read orders.
 The email to you about a sale names the code, so it is for people who may know it: an admin says with `notifications.set` who gets it.
 
 ### Codes in the admin
@@ -609,7 +612,7 @@ have the money: Keelzen has read at PayPal that the payment was completed, with 
 
 `orders.list look:=true` has only those that need you: in `review`, with an email that did not reach the buyer, or a renewal of a refunded order. `orders.export` gives them as CSV, with the
 same filters. An order with [a discount code](#discount-codes) names it as `code`, with the `discount` and the price before it; `amount` is what was paid.
-Reading the code, and the filter `code`, [take the right **publish**](#who-reads-a-code).
+Reading the code and the id of the order at PayPal, and the filter `code`, [take the right **publish**](#who-reads-a-code).
 
 `orders.check id=ord_...` asks PayPal about one order now. `orders.get` also has `downloads`: how often the buyer has downloaded a file, and when last. `"test": true` marks orders of the practice PayPal and of the sandbox,
 and buyers that you added by hand while Keelzen ran with the practice PayPal.

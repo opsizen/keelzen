@@ -85,10 +85,13 @@ const productFromRow = (r: ProductRow): Product => ({
   id: r.id, name: JSON.parse(r.name) as Localized, currency: r.currency, price: r.price, renewalPrice: r.renewal_price, launch: r.launch_price !== null && r.launch_places !== null ? { price: r.launch_price, places: r.launch_places } : null,
   updateMonths: r.update_months, onSale: !!r.on_sale, createdAt: r.created_at, updatedAt: r.updated_at,
 });
-/** An order as the commands give it out. `readsCodes`: whether whoever asks may read discount codes, because whoever knows one can use it; without that `code` is null and the discount stays. */
+/**
+ * An order as the commands give it out. `readsCodes`: whether whoever asks may read discount codes, because whoever knows one can use it; without that `code` is null and the discount stays. So is
+ * `paypalOrder`: it opens the page at PayPal where the buyer pays, and the way back from there is that of the buyer (returnProof). `paypalCapture`, the payment, leads nowhere.
+ */
 export const orderFromRow = (r: OrderRow, readsCodes: boolean): Order => ({
   id: r.id, number: r.number, product: r.product, kind: r.kind as Order['kind'], renews: r.renews, email: r.email, locale: r.locale, amount: r.amount, currency: r.currency, launch: !!r.launch, mode: r.mode as Mode, status: r.status as OrderStatus,
-  paypalOrder: r.paypal_order, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, updatesUntil: r.updates_until, downloads: { count: r.downloads, last: r.downloaded_at }, nextCheckAt: r.next_check_at, lastError: r.last_error,
+  paypalOrder: readsCodes ? r.paypal_order : null, paypalCapture: r.paypal_capture, origin: r.origin, createdAt: r.created_at, updatedAt: r.updated_at, paidAt: r.paid_at, updatesUntil: r.updates_until, downloads: { count: r.downloads, last: r.downloaded_at }, nextCheckAt: r.next_check_at, lastError: r.last_error,
   note: r.note, refund: r.status === 'refunded' ? { status: 'refunded', at: r.refunded_at, amount: r.refunded_amount || r.amount } : r.refund_at ? { status: 'under_way', since: r.refund_at } : r.refunded_amount ? { status: 'partial', amount: r.refunded_amount } : null,
   code: readsCodes ? r.code : null, discount: r.discount, priceBefore: r.amount + r.discount, codeGone: r.code_gone,
 });
@@ -470,7 +473,7 @@ export class Shop {
     });
     if (made) return made;
     try {
-      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}${page === 'return' || o.renews ? `&proof=${returnProof(this.platform.site(slug), id)}` : ''}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
+      const back = (page: string) => `${o.origin}/_kz/shop/${page}?order=${id}&proof=${returnProof(this.platform.site(slug), id)}${o.ticket ? `&test=${encodeURIComponent(o.ticket)}` : ''}`;
       const { id: paypal, approve } = await client.createOrder({ id, amount: o.shown.amount, currency: o.shown.currency, name: o.name, brand: site.settings().name, returnUrl: back('return'), cancelUrl: back('cancel') });
       db().run('UPDATE orders SET paypal_order=?, next_check_at=?, updated_at=? WHERE id=?', paypal, at(OPEN_EVERY[0]), at(), id);
       this.scan(this.platform.site(slug));

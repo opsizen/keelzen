@@ -150,7 +150,48 @@ describe('a code for a part of the price', () => {
   it('stays in the way back after the buyer has cancelled or PayPal has refused', async () => {
     await start();
     await create('HALF', { percent: 50 });
-    for (const how of ['cancel', 'refused']) expect((await back(paypal.choose(await toPayPal('HALF'), how))).html, how).toContain(`href="${CHECKOUT}?product=guide&amp;lang=en&amp;code=HALF"`);
+    for (const how of ['cancel', 'refused']) {
+      expect((await back(paypal.choose(await toPayPal('HALF'), how))).html, how).toContain(`href="${CHECKOUT}?product=guide&amp;lang=en&amp;code=HALF"`);
+      const again = await toPayPal('HALF');
+      expect(again.purchase_units[0].amount.value, how).toBe('24.50');
+      await back(paypal.choose(again, 'cancel'));
+    }
+  });
+
+  it('is on no page after PayPal for who has only what the rights Content and Design read of an order, whatever became of it, and on that of its buyer', async () => {
+    await start({ launch: { price: 2900, places: 1 } });
+    await create('SECRET-7', { percent: 50, uses: 9, renewals: true });
+    const late = await toPayPal('SECRET-7');
+    later(31 * MINUTE);
+    // Takes the place at the launch price.
+    const { home } = await back(paypal.choose(await toPayPal('SECRET-7'), 'pay'));
+    const open = await toPayPal('SECRET-7'), cancelled = await toPayPal('SECRET-7'), refused = await toPayPal('SECRET-7'), expired = await toPayPal('SECRET-7');
+    const renewal = theirsOf((await post(`${home}/renew`, fieldsOf((await get(`${home}?code=SECRET-7`)).html))).to);
+    paypal.orders.delete(expired.id);
+    await env.ok('orders.check', { id: ours(expired) });
+
+    const ways: [any, string][] = [[late, paypal.choose(late, 'pay')], [cancelled, paypal.choose(cancelled, 'cancel')], [refused, paypal.choose(refused, 'refused')], [renewal, paypal.choose(renewal, 'cancel')], [open, open.back], [expired, expired.back]];
+    for (const [theirs, href] of ways) expect((await back(href)).html, href).toMatch(/href="[^"]*[?;]code=SECRET-7"/);
+    const became = Object.fromEntries((await orders()).map((o) => [o.id, o.status]));
+    expect([late, cancelled, refused, renewal, open, expired].map((o) => became[ours(o)])).toEqual(['launch_over', 'open', 'refused', 'open', 'open', 'expired']);
+
+    const proofOf = (o: any) => new URL(o.back).searchParams.get('proof')!;
+    for (const scope of ['content', 'design'] as const) {
+      const me = { ...ADMIN, scopes: [scope] }, list = await env.ok('orders.list', {}, me), seen: unknown[] = [list, await env.ok('orders.export', {}, me), await env.ok('orders.check', { id: ours(open) }, me)];
+      expect(list.orders).toHaveLength(7);
+      for (const { id } of list.orders) {
+        seen.push(await env.ok('orders.get', { id }, me));
+        for (const page of ['return', 'cancel']) for (const proof of ['', '&proof=', `&proof=${'0'.repeat(64)}`, `&proof=${proofOf(id === ours(open) ? refused : open)}`]) {
+          const r = await get(`/_kz/shop/${page}?order=${id}${proof}`);
+          expect([r.status, /secret-/i.test(r.html), r.html.includes('/_kz/shop/o/')], `${scope}: ${page} ${became[id]} ${proof}`).toEqual([200, false, false]);
+        }
+      }
+      // Whoever has the id of the order at PayPal can open its page there and cancel, and comes back like the buyer.
+      for (const { id } of [...paypal.orders.values(), expired]) expect(JSON.stringify(seen), scope).not.toContain(id);
+      expect(list.orders.filter((o: any) => o.paypal.capture)).toHaveLength(1);
+    }
+    expect((await get(`/_kz/shop/cancel?order=${ours(open)}`)).html).toContain(`href="${CHECKOUT}?product=guide&amp;lang=en"`);
+    expect((await env.ok('orders.get', { id: ours(open) }, { ...ADMIN, scopes: ['publish'] })).paypal.order).toBe(open.id);
   });
 
   it.skipIf(!chrome)('works in a browser without JavaScript, also before the email is typed', async () => {

@@ -30,8 +30,8 @@ export function orderOfKey(site: Site, key: string): OrderRow | undefined {
 export const withoutKey = (path: string): string => path.replace(/^(\/_kz\/shop\/o\/)[^/]+/, '$1[redacted]');
 
 /**
- * Goes along to PayPal in the address to which it leads the buyer back, and says there that it is the browser of the buyer: the id of an order alone does not, a key that was ended has
- * it too.
+ * Goes along to PayPal in both addresses to which it leads the buyer back, and says there that it is the browser of the buyer: the id of an order alone does not, a key that was ended has
+ * it too, and so has everybody who may read orders.
  */
 export const returnProof = (site: Site, id: string): string => sign(site, `return|${id}`) ?? '';
 export const isReturn = (site: Site, id: string, given: string | undefined): boolean => proves(site, `return|${id}`, given ?? '');

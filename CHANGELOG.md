@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Your discount codes stay private on the pages after PayPal too: a buyer who has cancelled, or whose payment was refused, tries again with the code, and somebody of your team with the right **Content** or **Design** who opens such a page with the id of an order gets a link without it. The id of the order at PayPal takes the right **Publish** now, because it leads back there as the buyer; the id of the payment stays for everybody who may read orders: [docs/sell.md](docs/sell.md#who-reads-a-code).
+
 ## 1.0.10 — 2026-12-31
 
 - You give discount codes, for a part of the price or for all of it: a buyer types one at the checkout or opens your link, sees the price before, the discount and what is to be paid, and with 100 percent gets the download without PayPal. You say how often a code counts, until when, for which product and whether for renewals, and the receipt, both emails and the list for your accounting name it: [docs/sell.md](docs/sell.md#discount-codes).

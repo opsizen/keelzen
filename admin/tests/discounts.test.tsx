@@ -277,6 +277,9 @@ describe('who sees codes', () => {
     const half = await demo.buy(BUYER, 'SECRET-1'), free = await demo.buy(BUYER, 'SECRET-2');
     await seeOrder(half, person('Cleo', [scope]));
     for (const x of ['$24.50', '$49.00, less $24.50 with a discount code']) expect((await one()).textContent).toContain(x);
+    // Paid with PayPal and not added by hand, though this right does not read the id of the order there.
+    expect((await one()).textContent).toContain('Practice PayPal');
+    expect((await one()).textContent).not.toContain('Added by hand');
     expect(document.body.textContent).not.toContain('SECRET-');
     cleanup();
     await seeOrder(free, person('Cleo', [scope]));

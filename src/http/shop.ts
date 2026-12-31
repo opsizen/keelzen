@@ -182,11 +182,11 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     return path ? goTo(c, path) : noLink(c, at);
   };
 
-  /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. `proof`: see returnProof. */
+  /** What became of an order. Each page says whether money was taken, and what to do. `key`: the text, mostly that of the status. `proof`: see returnProof. Without it whoever asks has only the id of the order, like everybody who may read orders, and does not get to know its discount code. */
   const result = (c: Context, at: Here, o: OrderRow, key: string, proof = '') => {
     const { site, live, lang } = at, product = productOf(site, o.product), name = productName(site, o, lang, live.settings), now = product && offerOf(site, product, shop.mode(site), platform.now());
-    // What it costs now: without the code when that was the reason, else with it while it counts.
-    const code = o.code && !o.code_gone ? o.code : undefined, gone = key === 'launch_over' && o.code_gone, cost = product && now && (o.renews ? product.renewalPrice ?? product.price : now.now);
+    // What it costs now: without the code when that was the reason, or when this is not the browser of the buyer, else with it while it counts.
+    const code = o.code && !o.code_gone && isReturn(site, o.id, proof) ? o.code : undefined, gone = key === 'launch_over' && o.code_gone, cost = product && now && (o.renews ? product.renewalPrice ?? product.price : now.now);
     const next = now && cost !== undefined ? quoteOf(cost, now.currency, code ? findCode(site, code, { product: o.product, currency: now.currency, renewal: !!o.renews, mode: shop.mode(site), now: platform.now() }).discount : undefined) : undefined;
     const vars = { product: name, number: o.number, price: key === 'launch_over' && next ? priceText(next.due, next.currency, lang) : priceText(o.amount, o.currency, lang) }, words = gone ? 'code.gone' : key === 'paid' && isFree(o) ? 'free' : key;
     const again = ['open', 'cancelled', 'refused', 'launch_over', 'expired'].includes(key), wait = key === 'pending' || key === 'unknown';

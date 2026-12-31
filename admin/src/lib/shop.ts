@@ -51,7 +51,7 @@ export interface Mail { status: 'sent' | 'waiting' | 'failed'; sentAt: string | 
 export interface Order {
   id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
   updatesUntil: string | null; downloads: { count: number; last: string | null }; lastError: string | null; note: string; refund: { status: 'under_way' | 'refunded' | 'partial'; amount?: number; at?: string } | null; look: boolean; test: boolean; paypal: { order: string | null; capture: string | null };
-  /** The discount code (null also for whoever has no right to publish), how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
+  /** The discount code (null also for whoever has no right to publish, like paypal.order), how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
   code: string | null; discount: number; priceBefore: number; codeGone: CodeTrouble | null;
 }
 export interface OrderPage { orders: Order[]; total: number; next: number | null; counts: Record<string, number> }
@@ -71,7 +71,7 @@ export async function readOrders(call: SiteState['call'], only: Record<string, u
 export const stateKey = (x: Pick<Order, 'status' | 'codeGone'>): string => (x.status === 'launch_over' && x.codeGone ? 'order.gone.' + x.codeGone : 'order.s.' + x.status);
 export const meansKey = (x: Pick<Order, 'status' | 'codeGone' | 'amount'>): string => (x.status === 'launch_over' && x.codeGone ? 'order.goneMeans.' + x.codeGone : x.status === 'paid' && !x.amount ? 'order.means.free' : 'order.means.' + x.status);
 /** Whether the seller added it: PayPal knows nothing of it, also when it is a try with the practice PayPal. One that a discount code made free is none, though PayPal does not know it either. */
-export const byHand = (x: Order): boolean => x.mode === 'manual' || (x.mode === 'practice' && !!x.paidAt && !x.paypal.order && !isFree(x));
+export const byHand = (x: Order): boolean => x.mode === 'manual' || (x.mode === 'practice' && !!x.paidAt && !x.paypal.capture && !isFree(x));
 /** `refundable`: whether the server takes a refund of it now. `onlyLogged`: a test without an email service, so the email with the private link is in the log of the server. */
 export interface OrderMore extends Order { refundable: boolean; notices: boolean; renewals: { id: string; number: number; status: Status; paidAt: string | null }[]; emails: { buyer: Mail | null; seller: Mail | null; onlyLogged: boolean } }
 

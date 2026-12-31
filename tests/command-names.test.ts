@@ -10,7 +10,7 @@ const root = path.join(import.meta.dirname, '..');
 /** The same form for something else. */
 const NO_COMMAND = new Set([
   'auth.apps.connect', 'people.signIn', 'people.password', // what the journal calls it when somebody signs in or lets an app in
-  'deploy.cloudflare', 'site.business', 'seo.image', 'seo.canonical', 'seo.verification', 'types.card', 'types.template', 'fonts.heading.family', 'fonts.body.family', // fields
+  'deploy.cloudflare', 'site.business', 'seo.image', 'seo.canonical', 'seo.verification', 'types.card', 'types.template', 'fonts.heading.family', 'fonts.body.family', 'paypal.order', 'paypal.capture', // fields
   'blog.title', 'blog.description', // keys of texts
   'site.db', 'forms.json', 'people.md', 'blog.md', // files
   'shop.paypal', 'shop.number', 'shop.test', 'shop.link', 'shop.refunds', // what a site stores about its shop
