@@ -154,7 +154,7 @@ describe('buying', () => {
     expect((await send({ ...fieldsOf(again), email: 'no address' })).status).toBe(400);
 
     await env.ok('products.set', { id: 'guide', onSale: false });
-    expect((await send({ ...fieldsOf(again), email: BUYER })).status).toBe(404);
+    expect((await send({ ...fieldsOf(again), form: '0'.repeat(32), email: BUYER })).status).toBe(404);
     expect(await (await env.get('/')).text()).not.toContain('/_kz/shop/checkout');
 
     await env.ok('site.create', { slug: 'other', name: 'Other', domains: ['other.test'] });
@@ -163,11 +163,11 @@ describe('buying', () => {
 
   it('limits the tries of a visitor, and tells who cannot reach PayPal that nothing was paid', async () => {
     await start();
-    const fields = { ...fieldsOf((await checkout()).html), email: BUYER }, tries: number[] = [];
-    for (let i = 0; i < 11; i++) tries.push((await send(fields, 'demo.test', '192.0.2.77')).status);
+    const fresh = async () => ({ ...fieldsOf((await checkout()).html), email: BUYER }), tries: number[] = [];
+    for (let i = 0; i < 11; i++) tries.push((await send(await fresh(), 'demo.test', '192.0.2.77')).status);
     expect(tries).toEqual([...Array(10).fill(303), 429]);
     await paypal.stop();
-    const r = await send(fields);
+    const r = await send(await fresh());
     expect([r.status, (await r.text()).includes('No money was taken.')]).toEqual([502, true]);
     // Sent to nobody, so nothing of it stays.
     expect(await env.ok('orders.list')).toMatchObject({ total: 0, counts: { all: 0, unfinished: 10 } });
@@ -321,8 +321,8 @@ describe('the launch price', () => {
     const live = (await env.ok('history.list')).snapshots.length, etag = (await env.get('/')).headers.get('etag');
 
     // Both have the page with the lower price open and send it at the same moment.
-    const fields = fieldsOf((await checkout()).html);
-    const both = await Promise.all([send({ ...fields, email: 'a@example.com' }), send({ ...fields, email: 'b@example.com' })]);
+    const [one, other] = [fieldsOf((await checkout()).html), fieldsOf((await checkout()).html)];
+    const both = await Promise.all([send({ ...one, email: 'a@example.com' }), send({ ...other, email: 'b@example.com' })]);
     expect(both.map((r) => r.status).sort()).toEqual([303, 409]);
     expect(await both.find((r) => r.status === 409)!.text()).toContain('It is now $49.');
     expect(await home()).not.toContain('$29');

@@ -280,8 +280,8 @@ describe('first run on Node', () => {
     expect(legal).toEqual([['/privacy', 'Privacy'], ['/terms', 'Terms of sale']]);
     for (const [, title] of legal) expect(steps).toContain(`**${title}**`);
     expect(checkout).toContain('<a href="mailto:hello@example.com">hello@example.com</a>');
-    const hidden = Object.fromEntries([...checkout.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-    const payment = await page(`${base}/_kz/shop/checkout`, { ...hidden, email: 'buyer@example.com' });
+    const hiddenIn = (html: string) => Object.fromEntries([...html.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+    const payment = await page(`${base}/_kz/shop/checkout`, { ...hiddenIn(checkout), email: 'buyer@example.com' });
     const buttons = [...steps.matchAll(/^\| ((?:Pay|Cancel)[^|]*) \|/gm)].map((m) => m[1]!);
     expect([...payment.matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(buttons);
     const pays = (asked: string) => page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(asked)![1]!, how: 'pay' });
@@ -294,7 +294,7 @@ describe('first run on Node', () => {
     const dataOf = (answer: string) => JSON.parse(/^\{[\s\S]*^\}/m.exec(answer)![0]).data;
     const begun: string[] = [...steps.matchAll(/^- with `([^`]+)`/gm)].map((m) => m[1]!), asked3: string[] = [];
     expect(begun).toEqual(['cancel@example.com', 'closed@example.com', 'late@example.com']);
-    for (const email of begun) asked3.push(await page(`${base}/_kz/shop/checkout`, { ...hidden, email }));
+    for (const email of begun) asked3.push(await page(`${base}/_kz/shop/checkout`, { ...hiddenIn(await page(base + link)), email }));
     expect(await page(`${paypal.url}/checkoutnow`, { token: /name="token" value="(\w+)"/.exec(asked3[0]!)![1]!, how: 'cancel' })).toContain('You cancelled the payment');
     const [unfinished, away, all] = mine.slice(listed), left = dataOf((await copied([unfinished!], set)).stdout);
     expect(left.orders.map((x: any) => [x.email, x.number, typeof x.removedAt])).toEqual([...begun].reverse().map((email) => [email, null, 'string']));

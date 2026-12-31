@@ -347,7 +347,7 @@ describe('the last use', () => {
   it('goes to one of two buyers at the same moment, is free at once after a cancelled payment, and after 30 minutes when somebody left', async () => {
     await start();
     await create('ONCE', { percent: 50 });
-    const fields = fieldsOf((await open('ONCE')).html), both = await Promise.all(['a@example.com', 'b@example.com'].map((email) => post(CHECKOUT, { ...fields, email })));
+    const pages = [await open('ONCE'), await open('ONCE')], both = await Promise.all(['a@example.com', 'b@example.com'].map((email, i) => post(CHECKOUT, { ...fieldsOf(pages[i]!.html), email })));
     expect(both.map((r) => r.status).sort()).toEqual([303, 409]);
     const refused = both.find((r) => r.status === 409)!;
     expect([errorIn(refused.html)?.includes('Somebody is paying with the last use'), fieldsOf(refused.html)]).toMatchObject([true, { price: '4900 USD', code: '' }]);
@@ -526,7 +526,7 @@ describe('the commands', () => {
 
     // While somebody can still pay with it, it stays, also when the use is free again.
     const theirs = await toPayPal('TEN-OFF');
-    await get(`/_kz/shop/cancel?order=${ours(theirs)}`);
+    await back(theirs.cancel);
     expect(await discount('TEN-OFF')).toMatchObject({ held: 0, orders: [] });
     expect((await env.run('discounts.delete', { code: 'TEN-OFF' })).error).toMatchObject({ code: 'code_in_use', message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
     // Later buyers get the change; who has paid keeps the amount.

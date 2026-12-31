@@ -74,14 +74,14 @@ describe('what buyers read', () => {
     await shop();
     const form = await checkout(), { id, home } = await buy(), mail = await mailTo(BUYER);
     expect([env.platform.site('demo').meta('shop.refunds'), await env.ok('shop.get')]).toEqual([undefined, { refunds: true }]);
-    expect(Object.keys(fieldsOf(form))).toEqual(['product', 'price', 'lang']);
+    expect(Object.keys(fieldsOf(form))).toEqual(['product', 'price', 'form', 'lang']);
     for (const text of [form, await page(home), mail.text, mail.html]) expect(text).not.toMatch(/final|refund/i);
     expect(form).toContain('autocomplete="email" value=""></label>\n<button type="submit">');
-    // The page of the order is what it is again after the switch was off and on, to the letter.
-    const before = await page(home);
+    // The page of the order is what it is again after the switch was off and on, to the letter, but for the random number of its form.
+    const same = (html: string) => html.replace(/(name="form" value=")[0-9a-f]{32}"/, '$1"'), before = await page(home);
     await refunds(false);
     await refunds(true);
-    expect([await page(home), await checkout()]).toEqual([before, form]);
+    expect([await page(home), await checkout()].map(same)).toEqual([before, form].map(same));
     expect(await order(id)).toMatchObject({ refundable: true, refund: null });
     expect((await refund(id)).data).toMatchObject({ status: 'refunded', refundable: false });
     expect(atPayPal()).toBe(1);

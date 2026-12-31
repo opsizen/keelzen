@@ -6,7 +6,7 @@ import { sha256Hex } from './sha256.js';
 import { putOrdersRight } from './shop-orders.js';
 import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 13;
+export const SITE_SCHEMA_VERSION = 14;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -466,6 +466,12 @@ CREATE INDEX IF NOT EXISTS orders_unfinished ON orders(created_at) WHERE order_a
 };
 
 /**
+ * v14 (additive): `pay_page`: the address of the page at PayPal where the buyer pays an unfinished purchase, for when the same form is sent again. It opens the payment as `paypal_order` does, so nothing
+ * gives it out but the answer to that form, and it is emptied when PayPal is asked for the money or the purchase is decided. `form` has the number of every form from here on, not only of a free order.
+ */
+const SITE_V14 = 'ALTER TABLE orders ADD COLUMN pay_page TEXT;';
+
+/**
  * People who sign in with email and password, and where they are signed in (people.ts). Passwords are stored as slow hashes (password.ts),
  * invitations and sessions as sha256 hashes. An invitation is part of its person: a new one takes the place of the one before.
  */
@@ -511,7 +517,7 @@ interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
 /** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
 const FIRST = { release: '1.0.0', site: 6, instance: 1 };
 
-const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }, { up: SITE_V11 }, { up: SITE_V12 }, { up: siteV13 }];
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }, { up: SITE_V11 }, { up: SITE_V12 }, { up: siteV13 }, { up: SITE_V14 }];
 const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }, { up: instancePeople(p) }, { up: instancePeopleOfSite(p) }];
 
 /** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */

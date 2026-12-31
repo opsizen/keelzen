@@ -669,6 +669,11 @@ npm run keelzen "--" cmd orders.list unfinished:=true --site my-site
   has, Keelzen asks PayPal one last time after 73 hours and then deletes the purchase, with the email address in it. `removedAt` says when. When PayPal closes it earlier, it goes earlier.
 - **It never goes before PayPal has answered.** While PayPal cannot be asked, it stays, and Keelzen asks again. When PayPal was asked for the money and nobody can say what came of it, it becomes an order in `review`.
   Only a test whose PayPal is not connected any more goes without a question, because no money can be behind it.
+- **A form that is sent twice is one purchase.** Whoever clicks twice, or goes back and sends the same page again, gets to the same page of PayPal. Who goes back and corrects the email address begins a new purchase,
+  which takes the launch price or the use of a discount code over from the first one. Keelzen knows the form again and not the buyer: the same address in another browser is another purchase.
+- **When Keelzen asks PayPal.** The buyer who comes back from PayPal, and PayPal's own message, make it ask at once. Without both it asks by itself 2, 5, 10, 20, 40, 70 and 130 minutes after the purchase was begun
+  and once more after about four hours. PayPal normally takes no money after three hours, so from then on it asks every twelve hours, and one last time after 73 hours. Your orders, like one with a refund under way, always come first.
+- **More than 500 are too many.** Then the oldest above that number go early, but only when they are older than three hours and PayPal has just answered that nobody has approved them. Nobody is kept from buying for it.
 - **Delete one yourself** with `orders.delete id=ord_...`, also a real one. For a real one Keelzen asks PayPal first. When the buyer has paid meanwhile, nothing is deleted: it is a paid order then, and the answer
   names its number. When PayPal does not answer, nothing is deleted either: try again later.
 - **A buyer who comes back to a purchase that is gone** reads that it has ended and that no money was taken, with a link to your home page.
