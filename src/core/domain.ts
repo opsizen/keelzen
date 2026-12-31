@@ -2,6 +2,8 @@
 
 /** A name of one's own computer, or an IP address: there somebody can look at a website, but nobody is ever to be led there. */
 export const noDomain = (host: string): boolean => host === 'localhost' || host.endsWith('.localhost') || /^[\d.]+$/.test(host);
+/** The same with the names of a network at home and of tests: they are never redirected to the primary domain, and the checkout does not take them for a domain. */
+export const localHost = (h: string): boolean => noDomain(h) || h.endsWith('.local') || h.endsWith('.test') || h.includes(':') || h.startsWith('[');
 
 /** settings.primaryDomain when it is one of `domains`, which only an admin sets, else the first of them, as Instance.sites has them; undefined without any. */
 export const mainDomain = (domains: string[], settings?: { primaryDomain?: unknown }): string | undefined => domains.find((d) => d === settings?.primaryDomain) ?? domains[0];

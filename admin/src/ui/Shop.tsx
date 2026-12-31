@@ -1,7 +1,7 @@
 // What the screens of selling share: the mark of a test, the state of an order, a field for an amount, and who may do something when this person may not.
 import { useRef, type ReactNode } from 'react';
 import { useFresh, useSession } from '../lib/session';
-import { amountIn, CURRENCIES, isTest, moneyIn, type Mode, type Order, type Status } from '../lib/shop';
+import { amountIn, CURRENCIES, isTest, moneyIn, stateKey, type Mode, type Order, type Status } from '../lib/shop';
 import { currencyNames } from '../lib/places';
 import { useI18n, useT } from '../i18n';
 import { Field, Icon, Tag, useLoad } from './kit';
@@ -30,7 +30,7 @@ export function OrderTags({ of: x }: { of: Order }) {
     <span className="row wrap order-t">
       {x.test && <Tag kind="waits">{t('order.test')}</Tag>}
       {x.look && x.status !== 'review' && <Tag kind="bad">{t('order.look')}</Tag>}
-      <Tag kind={TAG[x.status]}>{t('order.s.' + x.status)}</Tag>
+      <Tag kind={TAG[x.status]}>{t(stateKey(x))}</Tag>
     </span>
   );
 }

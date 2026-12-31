@@ -73,6 +73,7 @@ export const REFUSED: Record<string, Say> = {
   version_required: 'refused.shop.needVersion', version_needed: 'refused.shop.lastVersion', version_not_found: 'refused.gone', version_released: 'refused.shop.released', version_empty: 'refused.shop.noFile', upload_unfinished: 'refused.shop.unfinished',
   file_not_found: 'refused.gone', wrong_part: 'refused.upload', checksum_mismatch: 'refused.shop.damaged',
   order_not_found: 'refused.gone', order_not_paid: 'refused.shop.notPaid', order_is_real: 'refused.shop.real', order_is_renewal: 'refused.shop.renewal', updates_too_short: 'refused.shop.short', date_in_future: 'refused.shop.future', amount_mismatch: 'refused.changed',
+  code_taken: 'refused.code.taken', code_in_use: 'refused.code.inUse', currency_mismatch: 'refused.code.currency', percent_or_amount: 'refused.required', discount_not_found: 'refused.gone', nothing_paid: 'refused.shop.nothingPaid',
   refund_refused: ({ why }, t) => t(REFUND.includes(why) ? `refused.refund.${why}` : 'refused.refund.other'),
   cloudflare_credentials: 'refused.cfKey', cloudflare_api: 'refused.cf', deploy_failed: 'refused.cfFailed', not_deployed: 'refused.cfNone', capitals_only: ({ path, to }, t) => path && t('refused.capitals', { path, to }),
 };

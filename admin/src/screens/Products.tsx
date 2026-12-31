@@ -16,6 +16,7 @@ import { FormModal, useCreate } from '../ui/FormModal';
 import { Btn, Card, CopyBtn, ErrorBox, Field, Icon, Loading, PageHead, Refused, Saver, Switch, useAction, useConfirm, useLoad } from '../ui/kit';
 import { Drawing } from '../ui/parts';
 import { Allowed, AmountField, CurrencyField, TestMark, useKept } from '../ui/Shop';
+import { Discounts } from './Discounts';
 import { PayPalCard, PayPalDialog } from './PayPalCard';
 import { ReleaseDialog, VersionDialog, Versions } from './Versions';
 import { loc, same, typedIn, type PageSummary } from './shared';
@@ -137,6 +138,7 @@ function One({ id, mode }: { id: string; mode: Mode | null }) {
         <Steps product={p} mode={mode} draft={draft} busy={turning} ask={setAsked} sell={() => void sell(true)} />
         <Prices product={p} mode={mode} can={can} onSaved={load.reload} />
         <Versions product={p} versions={versions} onEdit={(version) => setAsked({ of: 'version', version })} onRelease={(version) => setAsked({ of: 'release', version })} reload={load.reload} />
+        {s.can('discounts.list') && <Discounts product={p} mode={mode} />}
       </div>
       <div className="side-c">
         <Card title={t('shop.sale')}>

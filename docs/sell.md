@@ -44,10 +44,12 @@ From then on the menu has **Orders** and **Products**.
 Name, price, launch price, the price of a renewal and the months of new versions count as soon as you save them. As long as it is a test, a mark that you cannot miss
 stands above both screens.
 
+The card **Discount codes** stands below the versions: there you [make a code, pass its link on, see who has used it and switch it off](#codes-in-the-admin).
+
 The card **What buyers can read** shows the contact and the pages with privacy and terms that [buyers find now](#what-buyers-can-read-about-you), and leads to where you set them.
 
 **Orders** finds an order by email or number and shows each state; **Look at it** has those that need you, and the home screen names them too. An open order shows the payment, the end of the
-updates, the emails and the downloads. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
+updates, the emails and the downloads, and with a discount code the price before, the discount and the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
 [refund](#refunds). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
 
 Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
@@ -332,6 +334,27 @@ A [static copy](deploy-cloudflare.md) has no server that could sell: it shows th
 A code makes a purchase cheaper, or free. The buyer types it at the checkout, or opens a link that brings it along. Everything about codes takes the right **publish**, also to read them, because whoever knows a
 code can use it. Like prices they count at once, without a publish, and no undo touches them.
 
+### Codes in the admin
+
+Open **Products** and choose the product. The card **Discount codes** has the codes that count for it, also those for every product. Whoever does not have the right **publish** does not see the card.
+
+1. **Make a code.** Select **New code**. Leave **Code** empty to get one that nobody can guess, or write your own, like `SPRING-20`. Say what it takes off, in percent or as an amount, whether it counts for this product or for
+   every product, and how many orders can have it: one, when you change nothing. A last day, **Also for renewals** and a note for yourself are up to you. At 100 percent the form says that buyers get the product for
+   nothing and without PayPal. Select **Create**.
+2. **Pass it on.** The code and its private link stand there to copy. The link opens the checkout with the code. Later **Copy the link** stands beside each code, as long as the product is on sale.
+3. **See who used it.** Each code says how often it was used, of how many, its last day, and whether it is usable, off, over or used up. **Who used it** lists the orders with it, also those that were not paid, and
+   each leads to the order.
+4. **Switch it off** with the switch beside it. The checkout refuses it from that moment on; only who is at PayPal with it already keeps the price for 30 minutes. The same switch brings it back.
+
+Behind the three dots you change a code or delete it. The code itself stays as it is. Once an order names it, it cannot be deleted, and the admin offers to switch it off.
+
+While PayPal is in its sandbox on a website with a domain, the link does not open for visitors. To try the code, an admin opens the test address in the card **PayPal** and types the code there.
+
+In **Orders** an order with a code shows the price before, the discount and the code beside the amount. One that cost nothing says **Free with a code** under **Payment**: there is nothing to refund and nothing to ask PayPal. When
+the code was used up, over or switched off before the buyer paid, the order says so, and no money was taken.
+
+### Codes with commands
+
 ```sh
 npm run keelzen -- cmd discounts.create percent:=20 product=checklist uses:=50 until=2027-12-31 "note=Newsletter" --site my-site
 npm run keelzen -- cmd discounts.create code=THANKS-5 amount:=500 currency=USD renewals:=true --site my-site
@@ -355,7 +378,7 @@ overwritten.
 | `note` | only for you, like whom it is for |
 | `on` | `false` switches it off |
 
-**The link.** The answer has one under `links` for each product on sale that the code counts for. Give it to whom you mean, for example in a newsletter. A code on a public page is a price for everybody.
+**The link.** The answer of a command has one under `links` for each product on sale that the code counts for. Give it to whom you mean, for example in a newsletter. A code on a public page is a price for everybody.
 
 **What the buyer sees.** While a code counts for a product, its checkout has the line **Discount code**, and otherwise nothing shows that there are codes. With a code the page has the price before, the discount and what is to
 be paid, and so have the receipt and both emails. A code that does not exist, has ended or is used up gets a sentence that says so, and the buyer can go on at the normal price. After ten wrong codes in

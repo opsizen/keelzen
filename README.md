@@ -204,7 +204,7 @@ Open `http://localhost:8080/admin/` and sign in with email and password, or with
 [docs/people.md](docs/people.md). What your role or the key does not allow is left out of the menu:
 
 - **Home**, **Requests** and **Hours & contact** for every day,
-- **Selling**, as soon as you have a product: **Orders** and **Products** ([docs/sell.md](docs/sell.md#in-the-admin)),
+- **Selling**, as soon as you have a product: **Orders** and **Products**, with your discount codes ([docs/sell.md](docs/sell.md#in-the-admin)),
 - **Content**: **Pages**, **Blog**, your own lists such as prices or a team, **Pictures & files**,
 - **Website**: **Design**, **Menus**, **Forms**, **Search engines**, **Redirects**,
 - **Administration**: **People**, **Assistants & keys**, **History**, **Settings**.

@@ -5,7 +5,7 @@ import { langName, upper } from '../lib/langs';
 import { Said } from '../lib/refused';
 import { go, goSaved, siteHref } from '../lib/router';
 import { useFresh, useSession, useSite } from '../lib/session';
-import { amountIn, byHand, firstCurrency, isTest, moneyIn, saveCsv, STATUSES, typedAmount, type Mail, type Mode, type Order, type OrderMore, type Product } from '../lib/shop';
+import { amountIn, byHand, firstCurrency, isFree, isTest, meansKey, moneyIn, readOrders, saveCsv, stateKey, STATUSES, typedAmount, type Mail, type Mode, type OrderMore, type Product } from '../lib/shop';
 import { useI18n, useT } from '../i18n';
 import { DateInput } from '../ui/DateInput';
 import { FormModal, useCreate } from '../ui/FormModal';
@@ -15,8 +15,7 @@ import { AmountField, CurrencyField, OrderTags, TestMark, useKept } from '../ui/
 import { loc, today } from './shared';
 import './Orders.css';
 
-const PAGE = 50, MOST = 500;
-interface Page { orders: Order[]; total: number; next: number | null; counts: Record<string, number> }
+const PAGE = 50;
 
 export default function Orders({ id }: { id?: string }) {
   const { t, lang } = useI18n();
@@ -30,15 +29,7 @@ export default function Orders({ id }: { id?: string }) {
   const [size, setSize] = useState(PAGE);
   const [adding, setAdding] = useState(false);
   const only = { ...(q ? { q } : {}), ...(state === 'look' ? { look: true } : state ? { status: state } : {}) };
-  const list = useLoad(async () => {
-    const first = await site.call<Page>('orders.list', { ...only, limit: Math.min(size, MOST) });
-    for (let { next } = first; next !== null && next < size; ) {
-      const more: Page = await site.call('orders.list', { ...only, offset: next, limit: Math.min(size - next, MOST) });
-      first.orders.push(...more.orders);
-      next = more.next;
-    }
-    return first;
-  }, [site.slug, q, state, size]);
+  const list = useLoad(() => readOrders(site.call, only, size), [site.slug, q, state, size]);
   const shop = useLoad(() => site.call<{ products: Product[]; mode: Mode | null }>('products.list'), [site.slug]);
   useFresh(list.reload);
   const shown = list.data?.orders ?? [], n = (x: string) => list.data?.counts[x || 'all'] ?? 0;
@@ -66,7 +57,7 @@ export default function Orders({ id }: { id?: string }) {
         <PageHead title={t('nav.orders')} actions={<>{add}{s.can('orders.export') && <Btn small icon="down" onClick={save}>{t('req.export')}</Btn>}</>} />
         <TestMark mode={shop.data?.mode} />
         <div className="picks" role="group" aria-label={t('common.status')}>
-          {picks.map((x) => <button key={x} type="button" className={state === x ? 'on' : ''} aria-pressed={state === x} onClick={() => { setState(x); setSize(PAGE); }}>{x === '' ? t('req.s.all') : x === 'look' ? t('order.look') : t('order.s.' + x)}{list.data && <span>{fmt.number(n(x))}</span>}</button>)}
+          {picks.map((x) => <button key={x} type="button" className={state === x ? 'on' : ''} aria-pressed={state === x} onClick={() => { setState(x); setSize(PAGE); }}>{x === '' ? t('req.s.all') : x === 'look' ? t('order.look') : t(x === 'launch_over' ? 'order.priceGone' : 'order.s.' + x)}{list.data && <span>{fmt.number(n(x))}</span>}</button>)}
         </div>
         <label className="find-in"><Icon name="search" size={16} /><input type="search" value={typed} placeholder={t('order.find')} aria-label={t('order.find')} onChange={(e) => { setTyped(e.target.value); setSize(PAGE); }} /></label>
         {list.error ? <ErrorBox error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : !shown.length ? <Empty icon="search" title={t('order.noMatch')} /> : (
@@ -119,7 +110,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   if (!load.data) return <Loading />;
   const x = load.data, total = moneyIn(lang, x.amount, x.currency), { buyer, seller } = x.emails;
   /** Paid, and the money has not gone back: the buyer has a download. After a refund they keep what was released before. */
-  const has = !!x.paidAt && ['paid', 'refunded'].includes(x.status), paid = x.status === 'paid', first = x.kind === 'new';
+  const free = isFree(x), has = !!x.paidAt && ['paid', 'refunded'].includes(x.status), paid = x.status === 'paid', first = x.kind === 'new';
   const work = async (name: string, fn: () => Promise<OrderMore>, said: (now: OrderMore) => void) => {
     setBusy(name);
     const now = await run(fn, '');
@@ -129,9 +120,9 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const mailed = (now: OrderMore) => sayMailed(now, 'order.sentAgain');
   const resend = () => work('send', () => site.call('orders.resend', { id }), mailed);
   const renew = async () => { if (await confirm(t('order.newLinkAsk', { email: x.email }), { ok: t('order.newLink') })) await work('link', () => site.call('orders.resend', { id, newLink: true }), mailed); };
-  const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t('order.s.' + now.status) }), 'info'));
+  const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t(stateKey(now)) }), 'info'));
   const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id }), t('order.deleted'))) onGone(); };
-  const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: s.can('orders.update'), refund: paid && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
+  const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: s.can('orders.update'), refund: paid && !free && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: !free && !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
   const say = (mail: Mail | null) => (!mail ? t('order.mail.none') : mail.status === 'sent' ? t('order.mail.sent', { when: fmt.date(mail.sentAt) }) : mail.status === 'waiting' ? t('order.mail.waiting') : t('order.mail.failed'));
   const why = !x.look ? undefined : x.status === 'review' ? 'order.look.review' : buyer?.status === 'failed' ? 'order.look.mail' : 'order.look.renewal';
   return (
@@ -151,8 +142,8 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
       {x.test && <TestMark mode={x.mode} />}
       {why && <div className="note bad" role="alert"><Icon name="warn" /><div className="grow"><b>{t(why)}</b>{(why === 'order.look.mail' ? buyer?.error : x.lastError) && <Support text={(why === 'order.look.mail' ? buyer?.error : x.lastError)!} />}</div></div>}
       {x.refund?.status === 'under_way' && <p className="note warn"><Icon name="history" /><span>{t('order.refundWaits')}</span></p>}
-      <div className="grid g3 order-w"><div><small>{t('order.product')}</small><b>{nameOf(x.product)}</b></div><div><small>{t('order.amount')}</small><b>{total}</b></div><div><small>{t('common.status')}</small><OrderTags of={x} /></div></div>
-      <p className="hint">{t('order.means.' + x.status)}</p>
+      <div className="grid g3 order-w"><div><small>{t('order.product')}</small><b>{nameOf(x.product)}</b></div><div><small>{t('order.amount')}</small><b>{total}</b>{x.code !== null && <span className="hint block wrap-any">{t('order.withCode', { before: moneyIn(lang, x.priceBefore, x.currency), discount: moneyIn(lang, x.discount, x.currency), code: x.code })}</span>}</div><div><small>{t('common.status')}</small><OrderTags of={x} /></div></div>
+      <p className="hint">{t(meansKey(x))}</p>
       {sends && !opens && <p className="note warn"><Icon name="warn" /><span>{t('order.notLive')}</span></p>}
       <div className="row wrap">
         {may.send && <Btn kind="pri" icon="send" busy={busy === 'send'} disabled={!!busy} onClick={() => void resend()}>{t('order.resend')}</Btn>}
@@ -162,7 +153,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
       <dl className="meta">
         <dt>{t('order.created')}</dt><dd>{fmt.date(x.createdAt)}</dd>
         {x.paidAt && <><dt>{t('order.paidAt')}</dt><dd>{fmt.date(x.paidAt)}</dd></>}
-        <dt>{t('order.payment')}</dt><dd>{t('order.mode.' + (byHand(x) ? 'manual' : x.mode))}{x.paypal.capture && <span className="row wrap"><code>{x.paypal.capture}</code><CopyBtn text={x.paypal.capture} /></span>}</dd>
+        <dt>{t('order.payment')}</dt><dd>{t('order.mode.' + (free ? 'free' : byHand(x) ? 'manual' : x.mode))}{x.paypal.capture && <span className="row wrap"><code>{x.paypal.capture}</code><CopyBtn text={x.paypal.capture} /></span>}</dd>
         {x.refund && x.refund.status !== 'under_way' && <><dt>{t('order.back')}</dt><dd>{[x.refund.amount !== undefined && moneyIn(lang, x.refund.amount, x.currency), x.refund.at && fmt.date(x.refund.at)].filter(Boolean).join(' · ')}</dd></>}
         {has && <><dt>{t('order.until')}</dt><dd>{x.refund?.status === 'refunded' ? t('order.untilOver') : fmt.dateOnly(x.updatesUntil)}</dd>
           <dt>{t('order.downloads')}</dt><dd>{x.downloads.count ? t('order.downloaded', { n: x.downloads.count, when: fmt.relative(x.downloads.last) }) : t('order.notYet')}</dd>

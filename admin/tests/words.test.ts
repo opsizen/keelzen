@@ -15,7 +15,7 @@ const en = inLang('en');
 beforeAll(async () => { for (const l of LANGS) await loadDict(l.id); });
 
 /** A person can meet these, but there is nothing better to say than the general sentence; what the server said stands behind the toggle. */
-const GENERAL = ['internal', 'other_origin', 'deploy_unavailable', 'bundle_too_large', 'esbuild_missing', 'worker_missing', 'forms_missing', 'implicit_element', 'nothing_paid'];
+const GENERAL = ['internal', 'other_origin', 'deploy_unavailable', 'bundle_too_large', 'esbuild_missing', 'worker_missing', 'forms_missing', 'implicit_element'];
 /** No screen of the admin sends what these refuse: commands and inputs that only agents, programs and the command line use, and answers to visitors. */
 const AGENTS = ['batch_nested', 'batch_slow', 'broken_html', 'confirm_mismatch', 'duplicate_field', 'entry_exists', 'fetch_failed', 'fields_required', 'forbidden_attr', 'form_exists', 'form_id_fixed',
   'import_closed', 'import_elsewhere', 'import_language', 'import_no_wordpress', 'import_not_begun', 'import_refused', 'import_running', 'import_too_big', 'incomplete', 'invalid_attr', 'invalid_base64', 'invalid_body',
@@ -23,9 +23,7 @@ const AGENTS = ['batch_nested', 'batch_slow', 'broken_html', 'confirm_mismatch',
   'lead_invalid', 'lead_unknown_form', 'method_not_allowed', 'move_into_self', 'nothing_to_change', 'nothing_to_undo', 'options_required', 'out_not_empty', 'outside_root', 'page_exists', 'page_is_home', 'part_too_large', 'path_required', 'paypal_url', 'product_not_on_sale', 'rate_limited', 'ref_type_unknown', 'reserved_field',
   'rollback_failed', 'section_exists', 'setup_done', 'site_required', 'spam', 'temporarily_unavailable', 'topic_not_found', 'type_without_pages', 'unknown_op', 'unknown_setting', 'unsupported_file', 'upload_required', 'url_forbidden', 'use_notifications_set', 'use_theme_css', 'void_element',
   // Files from an address, which the admin does not fetch, and what buyers alone can meet.
-  'no_ranges', 'order_not_renewable', 'url_not_https',
-  // Discount codes, for which the admin has no screen.
-  'code_in_use', 'code_taken', 'currency_mismatch', 'discount_not_found', 'percent_or_amount'];
+  'no_ranges', 'order_not_renewable', 'url_not_https'];
 /** Remarks on something that was done (remarksOf). */
 const NOTES = { leads_elsewhere: { now: 'new@example.com', to: 'old@example.com' }, form_recipients: { form: 'contact', kind: 'contact' }, no_recipients: { forms: ['contact'] }, auto_reply: {}, original_gone: { file: 'a.jpg' }, address_gone: { domain: 'www.example.com' }, language_moved: { from: 'en', to: 'vi' }, home_missing: { locale: 'vi' }, language_hidden: { locale: 'nb' }, domain_not_mapped: { to: 'example.com' } };
 

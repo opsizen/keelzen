@@ -1,9 +1,11 @@
 // Selling as the admin shows it: what the server says about products, versions and orders, and amounts as people write them.
 import { amountOf, CURRENCIES, inUnits, takesCurrency } from '../../../src/core/currency';
+import { codeOf, isFor, isFree, MAX_USES, type CodeTrouble } from '../../../src/core/discounts';
 import { makeFmt, tagOf } from '../i18n';
 import type { Localized } from '../screens/shared';
+import type { SiteState } from './session';
 
-export { CURRENCIES };
+export { codeOf, CURRENCIES, isFree, MAX_USES };
 /** Which PayPal takes the payments. Only `live` moves real money; `manual`: somebody paid in another way, and the seller added the order. */
 export type Mode = 'practice' | 'sandbox' | 'live' | 'manual';
 export const isTest = (mode: Mode | null | undefined): mode is 'practice' | 'sandbox' => mode === 'practice' || mode === 'sandbox';
@@ -23,6 +25,22 @@ export interface Version {
   emails: { next: number; sent: number; waiting: number; failed: number };
 }
 
+/** `product` null: for every product. `used` and `held` are counted among the orders of the PayPal of now. `links`: one for each product on sale that it counts for. */
+export interface Discount {
+  code: string; product: string | null; percent: number | null; amount: number | null; currency: string | null; uses: number; until: string | null; renewals: boolean; note: string; on: boolean; createdAt: string; updatedAt: string;
+  used: number; held: number; left: number; state: 'usable' | 'off' | 'expired' | 'used_up'; links: { product: string; url: string }[];
+}
+/** The codes that count for a product, also those for every product, the newest first. */
+export async function readDiscounts(call: SiteState['call'], product: Product): Promise<Discount[]> {
+  const all: Discount[] = [];
+  for (let next: number | null = 0; next !== null; ) {
+    const page: { discounts: Discount[]; next: number | null } = await call('discounts.list', { limit: 200, offset: next });
+    all.push(...page.discounts);
+    next = page.next;
+  }
+  return all.filter((d) => isFor(d, product));
+}
+
 interface Account { clientId: string | null; secretSet: boolean }
 export interface PayPal { connected: boolean; mode: 'practice' | 'sandbox' | 'live' | null; sandbox: Account; live: Account; webhook: { url: string; registered: boolean } | null; test: { until: string; addresses: { product: string; url: string }[] } | null; problem?: string }
 
@@ -33,9 +51,27 @@ export interface Mail { status: 'sent' | 'waiting' | 'failed'; sentAt: string | 
 export interface Order {
   id: string; number: number; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
   updatesUntil: string | null; downloads: { count: number; last: string | null }; lastError: string | null; note: string; refund: { status: 'under_way' | 'refunded' | 'partial'; amount?: number; at?: string } | null; look: boolean; test: boolean; paypal: { order: string | null; capture: string | null };
+  /** The discount code, how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
+  code: string | null; discount: number; priceBefore: number; codeGone: CodeTrouble | null;
 }
-/** Whether the seller added it: PayPal knows nothing of it, also when it is a try with the practice PayPal. */
-export const byHand = (x: Order): boolean => x.mode === 'manual' || (x.mode === 'practice' && !!x.paidAt && !x.paypal.order);
+export interface OrderPage { orders: Order[]; total: number; next: number | null; counts: Record<string, number> }
+/** The most that the server gives at once. */
+const MOST = 500;
+/** The newest `size` orders of those that `only` names. */
+export async function readOrders(call: SiteState['call'], only: Record<string, unknown>, size: number): Promise<OrderPage> {
+  const first = await call<OrderPage>('orders.list', { ...only, limit: Math.min(size, MOST) });
+  for (let { next } = first; next !== null && next < size; ) {
+    const more: OrderPage = await call('orders.list', { ...only, offset: next, limit: Math.min(size - next, MOST) });
+    first.orders.push(...more.orders);
+    next = more.next;
+  }
+  return first;
+}
+/** The key of the words for how an order stands, and of the sentence that says what it means. */
+export const stateKey = (x: Pick<Order, 'status' | 'codeGone'>): string => (x.status === 'launch_over' && x.codeGone ? 'order.gone.' + x.codeGone : 'order.s.' + x.status);
+export const meansKey = (x: Pick<Order, 'status' | 'codeGone' | 'amount'>): string => (x.status === 'launch_over' && x.codeGone ? 'order.goneMeans.' + x.codeGone : x.status === 'paid' && !x.amount ? 'order.means.free' : 'order.means.' + x.status);
+/** Whether the seller added it: PayPal knows nothing of it, also when it is a try with the practice PayPal. One that a discount code made free is none, though PayPal does not know it either. */
+export const byHand = (x: Order): boolean => x.mode === 'manual' || (x.mode === 'practice' && !!x.paidAt && !x.paypal.order && !isFree(x));
 /** `onlyLogged`: a test without an email service, so the email with the private link is in the log of the server. */
 export interface OrderMore extends Order { notices: boolean; renewals: { id: string; number: number; status: Status; paidAt: string | null }[]; emails: { buyer: Mail | null; seller: Mail | null; onlyLogged: boolean } }
 
@@ -47,7 +83,10 @@ export function moneyIn(lang: string, amount: number, currency: string): string 
   forms.set(key, form);
   return form.format(inUnits(amount, currency));
 }
-/** The same as it stands in a field, without the currency: "49", "49.50". */
+/** What a discount code takes off, as the language writes it: "20%", "$5.00". */
+export const worthIn = (lang: string, d: Pick<Discount, 'percent' | 'amount' | 'currency'>): string =>
+  (d.percent === null ? moneyIn(lang, d.amount!, d.currency!) : new Intl.NumberFormat(tagOf(lang), { style: 'percent' }).format(d.percent / 100));
+/** The same amount as it stands in a field, without the currency: "49", "49.50". */
 export const typedAmount = (lang: string, amount: number, currency: string): string => makeFmt(lang, { currency }).price(inUnits(amount, currency));
 
 /**

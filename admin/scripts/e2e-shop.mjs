@@ -1,6 +1,7 @@
 // The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
 // seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; a visitor buys and downloads it; and the
-// seller finds the order, sends its link again, adds a buyer by hand and refunds. No command line, and no screen that has to be moved sideways. The website is dark and has a wide logo,
+// seller finds the order, sends its link again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, and refunds.
+// No command line, and no screen that has to be moved sideways, also in German, Norwegian and Japanese. The website is dark and has a wide logo,
 // and the checkout and the page of the order look like it. Both name whom to ask, and lead to the pages with privacy and terms.
 // It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
 import { createHash, randomBytes } from 'node:crypto';
@@ -257,6 +258,128 @@ export async function walkSelling({ browser, step, out, port }) {
         const [download] = await Promise.all([theirs.waitForEvent('download'), theirs.locator(`a[href*="${id}.pdf"]`).first().click()]);
         check(sha(fs.readFileSync(await download.path())) === sha(file), 'the buyer added by hand gets another file');
         await theirs.context().close();
+      });
+
+      /** What the button has copied. */
+      const copy = async (label, within) => {
+        await page.evaluate(() => navigator.clipboard.writeText(''));
+        await button(label, within).click();
+        await toast(/^Copied/);
+        return page.evaluate(() => navigator.clipboard.readText());
+      };
+      const half = `HALF-${width}`, codes = card('Discount codes'), row = (code) => codes.locator('.codes > li', { hasText: code });
+      /** What a visitor reads who opens the link of a code. */
+      const reads = async (link, text) => {
+        const visitor = await open(width, height);
+        await visitor.goto(link);
+        await visitor.getByText(text).waitFor();
+        await fits('code-refused', visitor);
+        await visitor.context().close();
+      };
+      /** Buys with the link of a code; `free`: there is nothing to pay. */
+      const buyWith = async (link, email, sum, free) => {
+        const visitor = await open(width, height);
+        await visitor.goto(link);
+        await visitor.getByText(sum, { exact: true }).first().waitFor();
+        await visitor.getByLabel('Your email address').fill(email);
+        await fits(free ? 'checkout-free' : 'checkout-half', visitor);
+        if (free) await button('Get the download', visitor).click();
+        else {
+          await visitor.getByRole('button', { name: /PayPal/ }).click();
+          await visitor.getByRole('button', { name: 'Pay', exact: true }).click();
+        }
+        await visitor.getByText(free ? 'Done. Thank you!' : 'Paid. Thank you!').waitFor();
+        await visitor.locator(`a[href*="${id}.pdf"]`).first().waitFor();
+        await visitor.context().close();
+      };
+      let halfLink, freeCode, freeLink;
+      await step(`${at} a code for half of the price and one for all of it are made in the admin, each with a link to copy`, async () => {
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+        await page.goto(`${base}/admin/#/s/demo/products/${id}`);
+        await codes.getByText(/With a code somebody pays less or nothing/).waitFor();
+        await fits('codes-none');
+        await button('New code', codes).click();
+        await dialog.getByLabel(/^Code/).fill(half.toLowerCase());
+        await dialog.getByLabel(/^Percent off/).fill('50');
+        check(await dialog.getByLabel(/^How many orders can have it/).inputValue() === '1', 'a new code does not begin with one use');
+        await fits('code-new');
+        await button('Create', dialog).click();
+        await dialog.getByText('Your code is ready').waitFor();
+        check(await copy('Copy the code', dialog) === half, 'the code was not copied');
+        halfLink = await copy('Copy the link', dialog);
+        await fits('code-made');
+        await button('Done', dialog).click();
+        await closed();
+        await button('New code', codes).click();
+        await dialog.getByLabel(/^Percent off/).fill('100');
+        await dialog.getByText(/for nothing and without PayPal/).waitFor();
+        await dialog.getByLabel(/^How many orders can have it/).fill('2');
+        await fits('code-new-free');
+        await button('Create', dialog).click();
+        await dialog.getByText('Your code is ready').waitFor();
+        freeCode = await copy('Copy the code', dialog);
+        check(/^[A-Z2-9]{10}$/.test(freeCode), `an empty field made the code "${freeCode}"`);
+        await button('Done', dialog).click();
+        await closed();
+        freeLink = await copy('Copy the link', row(freeCode));
+        for (const [link, code] of [[halfLink, half], [freeLink, freeCode]]) check(link.startsWith(base) && new URL(link).searchParams.get('code') === code, `the link of ${code} is ${link}`);
+        await fits('codes');
+      });
+
+      await step(`${at} visitors buy with both links, and the code for one use is used up then`, async () => {
+        await buyWith(halfLink, `half.${id}@example.com`, '$14.50', false);
+        await reads(halfLink, 'This discount code is used up.');
+        await buyWith(freeLink, `free.${id}@example.com`, '$0', true);
+      });
+
+      await step(`${at} both orders stand at their codes, and say what was taken off`, async () => {
+        for (const [code, email, sum, off, paid] of [[half, `half.${id}@example.com`, '$14.50', `$29.00, less $14.50 with the code ${half}`, 'Practice PayPal, no real money'], [freeCode, `free.${id}@example.com`, '$0.00', `$29.00, less $29.00 with the code ${freeCode}`, 'Free with a code']]) {
+          await page.goto(`${base}/admin/#/s/demo/products/${id}`);
+          await page.reload(); // it was open while the visitors bought
+          await row(code).getByText(code === half ? /used 1 of 1/ : /used 1 of 2/).waitFor();
+          await row(code).getByText(code === half ? 'Used up' : 'Usable', { exact: true }).waitFor();
+          await button('Who used it', row(code)).click();
+          await dialog.getByText(email).waitFor();
+          await fits('code-orders');
+          await dialog.getByRole('link', { name: new RegExp(email.replaceAll('.', '\\.')) }).click();
+          const order = page.locator('article.order');
+          await order.getByText(email).first().waitFor();
+          await order.getByText(sum, { exact: true }).waitFor();
+          await order.getByText(off).waitFor();
+          await order.getByText(paid).waitFor();
+          check(await button('Refund', order).count() === (code === half ? 1 : 0), `the order with ${code} has the wrong buttons`);
+          await fits(code === half ? 'order-half' : 'order-free');
+        }
+      });
+
+      await step(`${at} a code that is switched off is refused at the checkout at once`, async () => {
+        await page.goto(`${base}/admin/#/s/demo/products/${id}`);
+        await row(freeCode).getByRole('switch').click();
+        await toast(/The code does not count any more/);
+        await reads(freeLink, 'This discount code does not exist, or it does not count here.');
+        await row(freeCode).getByText('Off', { exact: true }).waitFor();
+      });
+
+      await step(`${at} the codes and an order with one have room in German, Norwegian and Japanese too`, async () => {
+        const { orders: [{ id: free }] } = await api('orders.list', { code: freeCode });
+        const speak = async (lang) => { await page.evaluate((x) => localStorage.setItem('kz.lang', x), lang); await page.reload(); };
+        for (const lang of ['de', 'nb', 'ja']) {
+          await page.goto(`${base}/admin/#/s/demo/products/${id}`);
+          await speak(lang);
+          const list = page.locator('section', { has: page.locator('.codes') }).last();
+          await list.locator('.codes > li').nth(1).waitFor();
+          await fits(`codes-${lang}`);
+          await list.locator('.box-h button').click();
+          await dialog.locator('form input').first().waitFor();
+          await dialog.locator('input[inputmode=numeric]').first().fill('100');
+          await fits(`code-new-${lang}`);
+          await dialog.locator('input[inputmode=numeric]').first().fill(''); // what is typed would hold the page
+          await page.goto(`${base}/admin/#/s/demo/orders/${free}`);
+          await page.reload();
+          await page.locator('article.order .order-w').waitFor();
+          await fits(`order-free-${lang}`);
+        }
+        await speak('en');
       });
 
       await step(`${at} the refund asks with the amount, and the money goes back at PayPal`, async () => {

@@ -335,7 +335,7 @@ describe('who may do what', () => {
 
 describe('the list of what happened', () => {
   it('has a sentence for every command of selling that changes something', async () => {
-    const all = (await registry!()).listCommands().filter((c) => c.write && /^(products|orders|paypal)\./.test(c.name)).map((c) => c.name);
+    const all = (await registry!()).listCommands().filter((c) => c.write && /^(products|discounts|orders|paypal)\./.test(c.name)).map((c) => c.name);
     expect(all.length).toBeGreaterThan(10);
     expect(Object.keys(DEEDS).sort()).toEqual(all.sort());
   });

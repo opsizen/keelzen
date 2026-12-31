@@ -5,4 +5,6 @@
 .shop-pages{display:grid;gap:8px}.shop-pages a{display:flex;align-items:center;gap:8px;min-height:28px;text-decoration:underline var(--line-2);text-underline-offset:4px}
 .shop-line{gap:8px;padding-top:14px;border-top:1px solid var(--line)}.shop-line code{padding:8px 10px}
 .shop-buyers{display:grid;gap:12px;margin:0}.shop-buyers dt{font-weight:600}.shop-buyers dd{margin:2px 0 0}.shop-buyers a{text-decoration:underline var(--line-2);text-underline-offset:4px}
+/* The orders with a code: where a long state has no room beside the address, it goes below it. */
+.code-orders>li{flex-wrap:wrap;gap:6px 14px}
 .sending{gap:8px}
