@@ -1,18 +1,19 @@
 // The screen Orders in front of the server and a practice PayPal: finding an order, helping its buyer, giving the money back, and what each role may do there.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { saveCsv } from '../src/lib/shop';
+import { I18nCtx, loadDict, makeFmt, translate } from '../src/i18n';
 import { useRoute } from '../src/lib/router';
 import { Home } from '../src/screens/Home';
 import Orders from '../src/screens/Orders';
 import { open, person } from './server';
 import { BUYER, shop, type Shop } from './selling';
-import { press, write } from './stage';
+import { press, widths, write } from './stage';
 
 vi.mock('../src/lib/shop', async (real) => ({ ...await real<object>(), saveCsv: vi.fn() }));
 
 /** As App.tsx does: the address says which order is open. */
-const Screen = () => <Orders id={useRoute().parts[3]} />;
+const Screen = () => { const { parts } = useRoute(); return <Orders id={parts[3]} sub={parts[4]} />; };
 let demo: Shop;
 beforeEach(async () => { demo = await shop(); });
 afterEach(async () => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); await demo.close(); });
@@ -225,6 +226,208 @@ describe('an order', () => {
     fireEvent.click(await screen.findByText('More', { selector: '.vh' }));
     await screen.findByRole('button', { name: 'Make a new link' });
     expect(screen.queryByRole('button', { name: 'Delete this test order' })).toBeNull();
+  });
+});
+
+describe('unfinished purchases', () => {
+  const LINE = /^\d+ unfinished purchases?$/, apart = (id = '', me = person('Dana')) => see(`unfinished/${id}`, me);
+  const line = () => screen.findByRole('link', { name: LINE });
+  const purchase = async () => (await screen.findByRole('heading', { level: 2, name: 'Unfinished purchase' })).closest('article')!;
+  /** The window has room for the list and for the one that is open beside it. */
+  const wide = () => onTestFinished(widths(1200).undo);
+  const emails = () => [...document.querySelectorAll('.inbox-r li b')].map((x) => x.textContent);
+  const three = async () => { const all = []; for (const x of ['one', 'two', 'three']) all.push(await demo.begin(`${x}@example.com`)); return all; };
+  const left = async () => (await demo.env.ok('orders.list', { unfinished: true })).orders.map((x: any) => x.email);
+  /** A purchase for real money, as far as the website can tell: PayPal itself is answered by the practice server. */
+  const real = async (email: string) => {
+    const made = await demo.begin(email), { ports } = demo.env.platform as any, ask = ports.practice.safeFetch;
+    await demo.env.ok('notifications.set', { provider: 'resend', from: 'Demo <shop@example.com>', to: ['owner@example.com'], secret: 're_0123456789abcdef' });
+    (demo.env.platform as any).notifier.fetchImpl = async () => Response.json({ id: '1' });
+    ports.fetcher = { safeFetch: (url: string, o: any) => { const u = new URL(url); return ask(demo.paypal.url + u.pathname + u.search, o); } };
+    await demo.env.ok('paypal.set', { mode: 'live', clientId: 'client-of-live', secret: 'LiveSecret-0123456789abc' });
+    demo.env.platform.site('demo').db.run("UPDATE orders SET mode='live' WHERE id=?", made.id);
+    return made;
+  };
+
+  it('stand behind one line, also when there is no order yet, and there is no line without them', async () => {
+    await see();
+    await screen.findByText('No orders yet');
+    expect(screen.queryByRole('link', { name: LINE })).toBeNull();
+    cleanup();
+    await three();
+    await see();
+    await screen.findByText('No orders yet');
+    expect((await line()).textContent).toBe('3 unfinished purchases');
+    location.hash = (await line()).getAttribute('href')!;
+    await screen.findByRole('heading', { level: 1, name: 'Unfinished purchases' });
+    await waitFor(() => expect(emails()).toEqual(['three@example.com', 'two@example.com', 'one@example.com']));
+    cleanup();
+    await demo.buy();
+    await see();
+    await waitFor(() => expect(emails()).toEqual([BUYER]));
+    expect((await line()).textContent).toBe('3 unfinished purchases');
+    for (const id of (await demo.env.ok('orders.list', { unfinished: true })).orders.map((x: any) => x.id)) await demo.env.ok('orders.delete', { id });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole('link', { name: LINE })).toBeNull());
+    expect(emails()).toEqual([BUYER]);
+  });
+
+  it('are in neither the list, its states and its export, nor on the home screen', async () => {
+    await three();
+    await demo.buy();
+    await see();
+    await waitFor(() => expect(buttons(screen.getByRole('group', { name: 'Status' }))).toEqual(['All1', 'Paid1']));
+    expect(emails()).toEqual([BUYER]);
+    await press('Export');
+    await waitFor(() => expect(saveCsv).toHaveBeenCalledOnce());
+    expect(vi.mocked(saveCsv).mock.calls[0]![0].csv.trim().split('\r\n')).toHaveLength(2);
+    cleanup();
+    await open(demo.env, <Home />);
+    const box = (await screen.findByRole('heading', { name: 'Orders' })).closest('section')!;
+    await within(box).findByText(BUYER);
+    expect(within(box).getAllByRole('listitem')).toHaveLength(1);
+    expect(box.textContent).not.toMatch(/to look at|one@|two@|three@|null/);
+  });
+
+  it('have a button for refused only while an order is refused', async () => {
+    const id = await demo.buy();
+    demo.env.platform.site('demo').db.run("UPDATE orders SET status='refused' WHERE id=?", id);
+    await three();
+    await see();
+    await waitFor(() => expect(buttons(screen.getByRole('group', { name: 'Status' }))).toEqual(['All1', 'Paid0', 'Payment refused1']));
+  });
+
+  it('are listed with a way back and what they are, the newest first and 50 at a time, without a number and without what makes no sense before a payment', async () => {
+    wide();
+    for (let i = 1; i <= 52; i++) await demo.begin(`buyer${i}@example.com`);
+    await apart();
+    const order = await purchase();
+    screen.getByText('Somebody began to pay and did not finish: no money was taken, and these purchases go away by themselves after three days at most.');
+    expect(screen.getByRole('link', { name: 'Back' }).getAttribute('href')).toBe('#/s/demo/orders');
+    expect([emails().length, emails()[0]]).toEqual([50, 'buyer52@example.com']);
+    const row = document.querySelector('.inbox-r li')!.textContent!;
+    for (const x of ['Repair guide', '$49.00', 'goes away ', 'Not paid yet', 'Test']) expect(row).toContain(x);
+    await press('Show older ones');
+    await waitFor(() => expect(emails()).toHaveLength(52));
+    // The one beside the list.
+    for (const x of ['buyer52@example.com', 'Repair guide', '$49.00', 'The buyer went to PayPal and has not paid yet.', 'Begun', 'Goes away by itself']) expect(order.textContent).toContain(x);
+    expect(buttons(order)).toEqual(['Ask PayPal again', 'Delete']);
+    expect(within(order).queryByRole('textbox')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Order \d|null|-\d+ ·|Ordered|New versions until|Email to the buyer/);
+    for (const x of ['Export', 'Add a buyer']) expect(screen.queryByRole('button', { name: x })).toBeNull();
+    write(screen.getByRole('searchbox', { name: 'Search by email' }), 'buyer7@');
+    await waitFor(() => expect(emails()).toEqual(['buyer7@example.com']));
+    write(screen.getByRole('searchbox'), 'nobody@');
+    await screen.findByText('No unfinished purchase matches');
+  });
+
+  it('are deleted after a question that says what becomes of a buyer who is still at PayPal', async () => {
+    const [, two] = await three(), { sent } = await apart(two!.id);
+    fireEvent.click(within(await purchase()).getByRole('button', { name: 'Delete' }));
+    expect((await dialog()).textContent).toContain('Somebody who is still at PayPal cannot pay for it any more, and no money is taken.');
+    expect(sent('orders.delete')).toEqual([]);
+    fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Unfinished purchase deleted');
+    expect(sent('orders.delete')).toEqual([{ id: two!.id }]);
+    await waitFor(() => expect(location.hash).toBe('#/s/demo/orders/unfinished'));
+    await waitFor(() => expect(emails()).toEqual(['three@example.com', 'one@example.com']));
+    expect(await left()).toEqual(['three@example.com', 'one@example.com']);
+  });
+
+  it('become an order with a number when PayPal says that one was paid, and one that nobody can pay any more leads back to the list', async () => {
+    wide();
+    const [one, two, three_] = await three();
+    demo.paypal.choose(two!.theirs, 'pay'); // and the buyer did not come back
+    await apart(two!.id);
+    await purchase();
+    await press('Ask PayPal again');
+    await screen.findByRole('heading', { level: 2, name: 'Order 1' });
+    await screen.findByText('PayPal has answered: Paid');
+    await waitFor(() => expect(location.hash).toBe(`#/s/demo/orders/${two!.id}`));
+    await waitFor(() => expect(emails()).toEqual(['two@example.com']));
+    expect((await line()).textContent).toBe('2 unfinished purchases');
+    cleanup();
+    one!.theirs.status = 'VOIDED';
+    await apart(one!.id);
+    await purchase();
+    await press('Ask PayPal again');
+    await screen.findByText('Nobody can pay for this purchase any more, so it is gone. No money was taken.');
+    await waitFor(() => expect(emails()).toEqual(['three@example.com']));
+    expect(location.hash).toBe('#/s/demo/orders/unfinished');
+    // Also when the address names none, and the first of the list stands beside it.
+    demo.paypal.choose(three_!.theirs, 'pay');
+    await purchase();
+    await press('Ask PayPal again');
+    await screen.findByRole('heading', { level: 2, name: 'Order 2' });
+    expect(location.hash).toBe(`#/s/demo/orders/${three_!.id}`);
+  });
+
+  it('are found in their own list by an address without it, and an order by one that calls it unfinished', async () => {
+    const [one] = await three();
+    await see(one!.id);
+    await purchase();
+    await waitFor(() => expect(location.hash).toBe(`#/s/demo/orders/unfinished/${one!.id}`));
+    await waitFor(() => expect(emails()).toHaveLength(3));
+    cleanup();
+    await one!.pay();
+    await apart(one!.id);
+    await screen.findByRole('heading', { level: 2, name: 'Order 1' });
+    await waitFor(() => expect(location.hash).toBe(`#/s/demo/orders/${one!.id}`));
+  });
+
+  it.each(['unfinished/ord_0123456789abcdef0123456789abcdef', 'ord_0123456789abcdef0123456789abcdef', 'ord_0123'])('that are gone are told calmly at their address, with a way back (%s)', async (at) => {
+    await see(at);
+    const box = (await screen.findByText('This is not there any more')).closest('article')!;
+    expect(box.textContent).toContain('An unfinished purchase goes away by itself after three days at most');
+    expect(within(box).getAllByRole('link').at(-1)!.getAttribute('href')).toBe(at.startsWith('unfinished') ? '#/s/demo/orders/unfinished' : '#/s/demo/orders');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('about whose money PayPal was asked say that they stay until it has answered', async () => {
+    const { id } = await demo.begin();
+    demo.env.platform.site('demo').db.run("UPDATE orders SET capture_at=created_at, next_check_at='2099-01-01T00:00:00Z' WHERE id=?", id);
+    await apart(id);
+    expect((await purchase()).textContent).toContain('PayPal was asked for the money and has not answered yet.');
+    await waitFor(() => expect(document.querySelector('.inbox-r li')!.textContent).toContain('stays until PayPal has answered'));
+  });
+
+  it('are seen by the right Content, which has no button to delete them', async () => {
+    wide();
+    await three();
+    await see('', person('Cleo', ['content']));
+    location.hash = (await line()).getAttribute('href')!;
+    expect(buttons(await purchase())).toEqual(['Ask PayPal again']);
+    expect(emails()).toHaveLength(3);
+    cleanup();
+    await apart('', person('Pia', ['publish']));
+    expect(buttons(await purchase())).toEqual(['Ask PayPal again', 'Delete']);
+  });
+
+  it('that the server does not delete stay, with the reason in the language of the admin', async () => {
+    await loadDict('de');
+    const de = { lang: 'de', setLang: () => {}, t: (k: string, v?: any) => translate('de', k, v), fmt: makeFmt('de') };
+    const refuse = async (id: string) => {
+      await open(demo.env, <I18nCtx.Provider value={de}><Screen /></I18nCtx.Provider>, { route: `orders/unfinished/${id}` });
+      await press('Löschen');
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Löschen' })).at(-1)!);
+      return waitFor(() => { const said = document.querySelector('.toast.bad'); expect(said).not.toBeNull(); return said!.textContent!; });
+    };
+    const silent = await real('silent@example.com');
+    demo.paypal.tamper = () => { throw new Error('out of order'); };
+    const first = await refuse(silent.id);
+    expect(first).toBe(translate('de', 'refused.shop.notAsked'));
+    expect(first).toMatch(/^Es wurde nichts gelöscht, weil PayPal nicht gefragt werden konnte/);
+    cleanup();
+    // Asked for the money, and no answer.
+    demo.paypal.tamper = (o: any) => { if (o.purchase_units[0].payments) throw new Error('out of order'); return o; };
+    demo.paypal.choose(silent.theirs, 'pay');
+    expect(await refuse(silent.id)).toBe(translate('de', 'refused.shop.moneyAsked'));
+    expect(await left()).toEqual(['silent@example.com']);
+    cleanup();
+    // Paid meanwhile: it is an order now, and shown as one.
+    demo.paypal.tamper = undefined;
+    expect(await refuse(silent.id)).toBe(translate('de', 'refused.shop.real'));
+    await screen.findByRole('heading', { level: 2, name: 'Bestellung 1' });
   });
 });
 

@@ -52,7 +52,12 @@ The card **What buyers can read** shows the contact and the pages with privacy a
 updates, the emails and the downloads, and with a discount code the price before, the discount and, [with the right **Publish**](#who-reads-a-code), the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
 [refund](#refunds). Whether you give refunds at all is a switch under **Settings**, **Sell a download**: [it counts at once](#all-sales-are-final). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
 
-Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
+The list, its counts and the export have only orders. When somebody went to PayPal and did not pay, a line under the search says so, like **3 unfinished purchases**, also while you have no order yet; without any there is no line. Select it, and you see
+[the unfinished purchases](#unfinished-purchases), the newest first: the email address, the product, the amount, when each was begun and when it goes away by itself. None has a number. What you typed into the search counts there too, so you find a buyer who has
+ordered and one who has not finished. Open one to **Ask PayPal again**: when it was paid, it becomes an order and you see it with its number. With the right **Publish** you can **Delete** it; somebody who is still at PayPal cannot pay for it any more then. For a real one
+Keelzen asks PayPal first, and says why when it does not delete it. **Back** leads to your orders.
+
+Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders and the unfinished purchases, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
 
 ## Try it without an account
 
@@ -174,7 +179,8 @@ opens the same page again.
 - with `closed@example.com` close the tab when the practice PayPal asks;
 - with `late@example.com` leave the practice PayPal open in its tab.
 
-None of them is an order. This lists them:
+None of them is an order. In the admin, **Orders** has a line **3 unfinished purchases** under the search. Select it: each has its email address and when it goes away by itself, and with **Delete** you take one away, like `cancel@example.com`. Then leave out the
+commands of this step and go on with the tab that is still open. With commands, this lists them:
 
 ```sh
 npm run keelzen -- cmd orders.list unfinished:=true --site my-site
@@ -195,7 +201,7 @@ npm run keelzen -- cmd orders.delete id=ord_... --site my-site
 npm run keelzen "--" cmd orders.delete id=ord_... --site my-site
 ```
 
-Now go to the tab that is still open and select **Pay**. "Paid. Thank you!": who pays late gets the download like everybody else, and only now this purchase becomes an order, with the next number.
+Now go to the tab that is still open and select **Pay**. "Paid. Thank you!": who pays late gets the download like everybody else, and only now this purchase becomes an order, with the next number. In the admin it stands in the list of **Orders** then, and the line says **1 unfinished purchase**.
 
 **9. Look at the orders:**
 
@@ -382,10 +388,10 @@ Open **Products** and choose the product. The card **Discount codes** has the co
    nothing and without PayPal. Select **Create**.
 2. **Pass it on.** The code and its private link stand there to copy. The link opens the checkout with the code. Later **Copy the link** stands beside each code, as long as the product is on sale.
 3. **See who used it.** Each code says how often it was used, of how many, its last day, and whether it is usable, off, over or used up. **Who used it** lists the orders with it, and
-   each leads to the order.
+   each leads to the order. Who began to pay with it and did not finish has not used it, and is not there.
 4. **Switch it off** with the switch beside it. The checkout refuses it from that moment on; only who is at PayPal with it already keeps the price for 30 minutes. The same switch brings it back.
 
-Behind the three dots you change a code or delete it. The code itself stays as it is. Once an order or [an unfinished purchase](#unfinished-purchases) names it, it cannot be deleted, and the admin offers to switch it off.
+Behind the three dots you change a code or delete it. The code itself stays as it is. Once an order or [an unfinished purchase](#unfinished-purchases) names it, it cannot be deleted, and the admin says which of the two it is and offers to switch it off. An unfinished purchase goes away after three days at most, or when you delete it under **Orders**; then you can delete the code.
 
 While PayPal is in its sandbox on a website with a domain, the link does not open for visitors. To try the code, an admin opens the test address in the card **PayPal** and types the code there.
 
@@ -648,7 +654,7 @@ and buyers that you added by hand while Keelzen ran with the practice PayPal.
 ### Unfinished purchases
 
 Whoever goes to PayPal and does not pay leaves an unfinished purchase. It is no order: it has no number, stands neither in the list nor in the export, and `counts.unfinished` of `orders.list` only says how
-many there are. This lists them, the newest first:
+many there are. In the admin they stand [behind a line under **Orders**](#in-the-admin). This lists them, the newest first:
 
 ```sh
 npm run keelzen -- cmd orders.list unfinished:=true --site my-site

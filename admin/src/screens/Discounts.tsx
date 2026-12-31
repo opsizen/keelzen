@@ -34,12 +34,13 @@ export function Discounts({ product: p, mode }: { product: ProductMore; mode: Mo
     setTurning('');
     load.reload();
   };
-  /** A code that an order names stays: then the switch does what is meant. */
+  /** A code that an order names stays, and so does one with which somebody can still pay: then the switch does what is meant. */
   const remove = async (d: Discount) => {
     const named = await run(() => readOrders(site.call, { code: d.code }, 1), '');
     if (!named) return;
-    if (named.total && !d.on) toast(t('refused.code.inUse'), 'info');
-    else if (named.total) { if (await confirm(t('shop.code.keepAsk', { code: d.code }), { ok: t('shop.code.turnOff') })) await turn(d, false); }
+    const ordered = named.total > 0;
+    if ((ordered || named.counts.unfinished) && !d.on) toast(t(ordered ? 'refused.code.inUse' : 'refused.code.unpaid'), 'info');
+    else if (ordered || named.counts.unfinished) { if (await confirm(t(ordered ? 'shop.code.keepAsk' : 'shop.code.unpaidAsk', { code: d.code }), { ok: t('shop.code.turnOff') })) await turn(d, false); }
     else if (await confirm(t('shop.code.deleteAsk', { code: d.code }), { danger: true, ok: t('common.delete') }) && await run(() => site.call('discounts.delete', { code: d.code }), t('shop.code.deleted'))) load.reload();
   };
   // Visitors of a domain get no checkout from the sandbox, also not with a code: everybody can have a test account there.
@@ -149,7 +150,7 @@ function DiscountDialog({ product: p, discount: d, about, onClose }: { product: 
 const Copied = ({ label, text, copy }: { label: string; text: string; copy: string }) => <div className="field"><span className="lbl">{label}</span><div className="row wrap"><code className="grow">{text}</code><CopyBtn text={text} label={copy} /></div></div>;
 
 const PAGE = 50;
-/** Who has used it: also orders that were not paid, or whose money went back, each with how it stands. */
+/** Who has used it: every order with it, also one whose money went back, each with how it stands. Who did not finish paying has not used it. */
 function CodeOrders({ discount: d, onClose }: { discount: Discount; onClose: () => void }) {
   const { t, lang } = useI18n();
   const site = useSite();

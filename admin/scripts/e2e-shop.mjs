@@ -1,6 +1,6 @@
 // The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
-// seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; a visitor buys and downloads it; and the
-// seller finds the order, sends its link again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, switches refunds off and on again, and refunds.
+// seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; three visitors go to PayPal and do not pay, one buys and downloads it; and the
+// seller finds the order, looks at the three unfinished purchases behind their line and deletes one, while another is paid late; sends the link of the order again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, switches refunds off and on again, and refunds.
 // No command line, and no screen that has to be moved sideways, also in German, Norwegian and Japanese. The website is dark and has a wide logo,
 // and the checkout and the page of the order look like it. Both name whom to ask, and lead to the pages with privacy and terms.
 // It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
@@ -36,7 +36,7 @@ const CONTACT = 'hello@example.com', LEGAL = [['privacy', 'Privacy and your data
 /** `step(name, fn)` runs and reports one step; `port` has to be free. */
 export async function walkSelling({ browser, step, out, port }) {
   const paypal = await startPractice(), { dir: data, remove } = tempFolder('keelzen-e2e-shop'), base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, KEELZEN_DATA: data, PORT: String(port), KEELZEN_IMAGES: 'none', KEELZEN_PAYPAL_URL: paypal.url };
+  const env = { ...process.env, KEELZEN_DATA: data, PORT: String(port), KEELZEN_IMAGES: 'none', KEELZEN_PAYPAL_URL: paypal.url, KEELZEN_TRUST_PROXY: '127.0.0.1' };
   for (const k of Object.keys(env)) if (k.startsWith('CLOUDFLARE_')) delete env[k];
   const init = spawnSync(process.execPath, [...cli, 'init', '--site', 'demo', '--name', 'Demo Books', '--locales', 'en'], { cwd: root, env, encoding: 'utf8' });
   if (init.status !== 0) throw new Error('init failed: ' + init.stderr);
@@ -72,12 +72,13 @@ export async function walkSelling({ browser, step, out, port }) {
     await api('site.update', { patch: { logo: { src: '/media/brand/wide.svg', alt: 'Demo Books' }, business: { email: CONTACT }, legal: { privacy: LEGAL[0][0], terms: LEGAL[1][0] } } });
     await api('publish');
     const errors = [];
-    const open = async (width, height) => {
-      const ctx = await browser.newContext({ viewport: { width, height }, acceptDownloads: true }), page = await ctx.newPage();
+    /** `ip`: the address that this visitor comes from. From one the checkout takes ten purchases in ten minutes. */
+    const open = async (width, height, ip) => {
+      const ctx = await browser.newContext({ viewport: { width, height }, acceptDownloads: true, ...(ip ? { extraHTTPHeaders: { 'x-forwarded-for': ip } } : {}) }), page = await ctx.newPage();
       contexts.push(ctx);
       page.setDefaultTimeout(15_000);
-      // One part of the file is stopped on purpose, and neither the website nor the practice PayPal has an icon.
-      page.on('console', (m) => { if (m.type() === 'error' && !/ERR_FAILED|ERR_CONNECTION/.test(m.text()) && !m.location().url.endsWith('/favicon.ico')) errors.push(`${page.url()}: ${m.text()}`); });
+      // One part of the file is stopped on purpose, a purchase that was deleted is asked for again, and neither the website nor the practice PayPal has an icon.
+      page.on('console', (m) => { if (m.type() === 'error' && !/ERR_FAILED|ERR_CONNECTION/.test(m.text()) && !/\/(?:favicon\.ico|api\/cmd\/orders\.get)$/.test(m.location().url)) errors.push(`${page.url()}: ${m.text()}`); });
       page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
       return page;
     };
@@ -197,6 +198,44 @@ export async function walkSelling({ browser, step, out, port }) {
         check((await api('publish.pending')).added.length === 0, 'the page with the button was not published');
       });
 
+      const unpaid = ['one', 'two', 'late'].map((x) => `${x}.${id}@example.com`), line = page.locator('.unfinished-l'), rows = page.locator('.inbox-r li'), purchase = page.locator('article.order');
+      /** Nothing here has an order number, not even what the server keeps in its place. */
+      const noNumber = async (shot) => {
+        const text = await page.locator('main').innerText();
+        check(!/Order \d|null|undefined|-\d+ ·/.test(text), `${shot} has a number: ${text}`);
+        await fits(shot);
+      };
+      /** Goes to PayPal with this address and pays nothing; the answer is the tab, which stays open there. */
+      const goToPayPal = async (email) => {
+        const visitor = await open(width, height, `198.51.100.${contexts.length}`);
+        await visitor.goto(`${base}/_kz/shop/checkout?product=${id}&lang=en`);
+        await visitor.getByLabel('Your email address').fill(email);
+        await visitor.getByRole('button', { name: /PayPal/ }).click();
+        await visitor.getByRole('button', { name: 'Pay', exact: true }).waitFor();
+        return visitor;
+      };
+      let late;
+      await step(`${at} three visitors go to PayPal and do not pay, and the screen without orders leads to them`, async () => {
+        await page.goto(`${base}/admin/#/s/demo/orders`);
+        await page.getByText('No orders yet').waitFor();
+        check(await line.count() === 0, 'there is a line to unfinished purchases, and there are none');
+        for (const email of unpaid) {
+          late = await goToPayPal(email);
+          if (email === unpaid[0]) await late.getByRole('button', { name: 'Cancel and go back' }).click();
+          if (email === unpaid[0]) await late.getByText(/No money was taken/i).first().waitFor();
+          if (email !== unpaid[2]) await late.context().close();
+        }
+        await page.reload();
+        await page.getByText('No orders yet').waitFor();
+        await line.getByText('3 unfinished purchases').waitFor();
+        await fits('orders-none');
+        await line.click();
+        await page.getByRole('heading', { name: 'Unfinished purchases', exact: true }).waitFor();
+        await rows.nth(2).waitFor();
+        await page.getByRole('link', { name: 'Back', exact: true }).click();
+        await page.getByText('No orders yet').waitFor();
+      });
+
       await step(`${at} a visitor buys it and gets the same file`, async () => {
         const visitor = await open(width, height);
         await visitor.goto(base);
@@ -226,6 +265,8 @@ export async function walkSelling({ browser, step, out, port }) {
         await (await menu()).getByRole('link', { name: /^Orders/ }).click(); // with the number of those to look at, if any
         await page.locator('.inbox-r a', { hasText: buyer }).waitFor();
         await fits('orders');
+        check(await rows.count() === 1, `the list has ${await rows.count()} orders, not one`);
+        check(/^All\s*1$/.test(await page.locator('.picks button').first().innerText()), 'the list does not count one order');
         await page.getByRole('searchbox').fill(buyer);
         await page.locator('.inbox-r a', { hasText: buyer }).click();
         const order = page.locator('article.order');
@@ -235,6 +276,64 @@ export async function walkSelling({ browser, step, out, port }) {
         await button('Send the link again', order).click();
         await toast(/the private link is in the server log/);
         await fits('order');
+      });
+
+      await step(`${at} a line leads to the three unfinished purchases, which have no number; one is deleted, and one is paid late and is an order then`, async () => {
+        await page.goto(`${base}/admin/#/s/demo/orders`);
+        await page.reload(); // the search of the step before
+        await line.getByText('3 unfinished purchases').click();
+        await rows.nth(2).waitFor();
+        check(await rows.count() === 3, `there are ${await rows.count()} unfinished purchases, not three`);
+        for (const [i, email] of [...unpaid].reverse().entries()) for (const text of [email, name, '$29.00', /goes away /, 'Not paid yet']) await rows.nth(i).getByText(text).first().waitFor();
+        await page.getByText(/no money was taken, and these purchases go away by themselves/).waitFor();
+        await noNumber('unfinished');
+        const entry = (email) => page.locator('.inbox-r a', { hasText: email });
+        await entry(unpaid[0]).click();
+        await purchase.getByText(unpaid[0]).first().waitFor();
+        await purchase.getByText('The buyer went to PayPal and has not paid yet.').waitFor();
+        await noNumber('unfinished-one');
+        for (const lang of ['de', 'nb', 'ja']) {
+          await page.evaluate((x) => localStorage.setItem('kz.lang', x), lang);
+          await page.reload();
+          await purchase.locator('.order-w').waitFor();
+          await fits(`unfinished-one-${lang}`);
+          await page.goto(`${base}/admin/#/s/demo/orders/unfinished`);
+          await rows.nth(2).waitFor();
+          await fits(`unfinished-${lang}`);
+          await page.goto(`${base}/admin/#/s/demo/orders`);
+          await line.waitFor();
+          await fits(`orders-line-${lang}`);
+          await line.click();
+          await entry(unpaid[0]).click();
+          await purchase.locator('.order-w').waitFor();
+        }
+        await page.evaluate(() => localStorage.setItem('kz.lang', 'en'));
+        await page.reload();
+        const gone = page.url();
+        await button('Delete', purchase).click();
+        await dialog.getByText(/Somebody who is still at PayPal cannot pay for it any more, and no money is taken/).waitFor();
+        await fits('unfinished-delete');
+        await button('Delete', dialog).click();
+        await toast(/Unfinished purchase deleted/);
+        await closed();
+        await rows.nth(1).waitFor();
+        await entry(unpaid[0]).waitFor({ state: 'detached' });
+        check(await rows.count() === 2, 'the deleted purchase is still in the list');
+        await page.goto(gone);
+        await page.getByText('This is not there any more').waitFor();
+        await fits('unfinished-gone');
+        await purchase.locator('a.btn').click();
+        await rows.nth(1).waitFor();
+
+        // The tab at PayPal is still open.
+        await button('Pay', late).click();
+        await late.getByText('Paid. Thank you!').waitFor();
+        await late.context().close();
+        await page.goto(`${base}/admin/#/s/demo/orders`);
+        await page.reload();
+        await entry(unpaid[2]).getByText(/^Order \d+ · \$29\.00$/).waitFor();
+        await line.getByText('1 unfinished purchase', { exact: true }).waitFor();
+        check(await rows.count() === 2 && await entry(unpaid[1]).count() === 0, 'the list has something else than the two orders');
       });
 
       await step(`${at} a buyer is added by hand, and the link in their email opens the receipt and the download`, async () => {
@@ -429,6 +528,8 @@ export async function walkSelling({ browser, step, out, port }) {
         await order.getByText('Ended with the refund').waitFor();
         const theirs = [...paypal.orders.values()].find((o) => o.purchase_units[0].custom_id === bought);
         check(theirs.purchase_units[0].payments.captures[0].status === 'REFUNDED', 'PayPal has not sent the money back');
+        // The next width begins without orders too.
+        for (const input of [{}, { unfinished: true }]) for (const x of (await api('orders.list', { ...input, limit: 500 })).orders) await api('orders.delete', { id: x.id });
         await page.context().close();
       });
     }

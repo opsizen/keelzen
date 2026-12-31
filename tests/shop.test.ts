@@ -544,7 +544,7 @@ describe('products', () => {
     expect(await env.ok('products.delete', { id: 'spare' })).toEqual({ deleted: 'spare', pages: [] });
     // An unfinished purchase can still be paid. Then there is an order, which names the product for good.
     const theirs = await toPayPal();
-    expect((await env.run('products.delete', { id: 'guide' })).error).toMatchObject({ code: 'product_in_use', message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
+    expect((await env.run('products.delete', { id: 'guide' })).error).toMatchObject({ code: 'product_in_use', data: { unfinished: true }, message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
     await back(paypal.choose(theirs, 'pay'));
     expect((await env.run('products.delete', { id: 'guide' })).error).toMatchObject({ code: 'product_in_use', message: expect.stringContaining('has orders') });
   });

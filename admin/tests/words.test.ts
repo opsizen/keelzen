@@ -23,9 +23,7 @@ const AGENTS = ['batch_nested', 'batch_slow', 'broken_html', 'confirm_mismatch',
   'lead_invalid', 'lead_unknown_form', 'method_not_allowed', 'move_into_self', 'nothing_to_change', 'nothing_to_undo', 'options_required', 'out_not_empty', 'outside_root', 'page_exists', 'page_is_home', 'part_too_large', 'path_required', 'paypal_url', 'product_not_on_sale', 'rate_limited', 'ref_type_unknown', 'reserved_field',
   'rollback_failed', 'section_exists', 'setup_done', 'site_required', 'spam', 'temporarily_unavailable', 'topic_not_found', 'type_without_pages', 'unknown_op', 'unknown_setting', 'unsupported_file', 'upload_required', 'url_forbidden', 'use_notifications_set', 'use_theme_css', 'void_element',
   // Files from an address, which the admin does not fetch, and what buyers alone can meet.
-  'no_ranges', 'order_not_renewable', 'url_not_https',
-  // Deleting an unfinished live purchase: the admin deletes test purchases only.
-  'payment_unknown', 'paypal_not_asked'];
+  'no_ranges', 'order_not_renewable', 'url_not_https'];
 /** Remarks on something that was done (remarksOf). */
 const NOTES = { leads_elsewhere: { now: 'new@example.com', to: 'old@example.com' }, form_recipients: { form: 'contact', kind: 'contact' }, no_recipients: { forms: ['contact'] }, auto_reply: {}, original_gone: { file: 'a.jpg' }, address_gone: { domain: 'www.example.com' }, language_moved: { from: 'en', to: 'vi' }, home_missing: { locale: 'vi' }, language_hidden: { locale: 'nb' }, domain_not_mapped: { to: 'example.com' } };
 

@@ -2,5 +2,8 @@
 .order-l b{font-weight:600;font-size:15px;overflow-wrap:anywhere}.order-l .sub{gap:6px;margin-top:3px}
 .order{gap:18px;padding:28px}.order-h{gap:16px}.order h2{font-size:24px;font-weight:700}
 .order-w{gap:1px;border:1px solid var(--line);border-radius:var(--r);background:var(--line);overflow:hidden}.order-w>div{padding:12px 16px;background:var(--surface-2)}.order-w small{display:block;margin-bottom:2px}.order-w b{font-size:16px;overflow-wrap:anywhere}
+/* The quiet line that leads to the unfinished purchases, and the way back from their list, which is there also when one stands beside it. */
+.unfinished-l{width:max-content;max-width:100%;min-height:40px;gap:6px;color:var(--ink-2);font-size:13px;font-weight:550}.unfinished-l:hover{color:var(--ink);text-decoration:underline}
+.inbox .page-h .back{display:flex}
 .bullets{display:grid;gap:8px;list-style:disc!important;padding-inline-start:20px!important}
 @container deck (max-width:899px){.order{padding:18px 16px 24px}}

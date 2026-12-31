@@ -116,7 +116,7 @@ define({
     const d = mustDiscount(ctx, code);
     const by = namedBy(ctx.site, 'code', d.code), off = sayCall('discounts.update', { code: '…', on: false });
     if (by === 'order') fail('code_in_use', 'There are orders that name this discount code.', `Switch it off instead: ${off}.`, 'code');
-    if (by) fail('code_in_use', 'An unfinished purchase names this discount code, and it can still be paid.', `Switch the code off first, so that nobody begins another one with it: ${off}. ${UNFINISHED_FIX}`, 'code');
+    if (by) fail('code_in_use', 'An unfinished purchase names this discount code, and it can still be paid.', `Switch the code off first, so that nobody begins another one with it: ${off}. ${UNFINISHED_FIX}`, 'code', { unfinished: true });
     removeDiscount(ctx.site, d.code);
     return { deleted: true, product: d.product && (productOf(ctx.site, d.product)?.id ?? null) };
   },

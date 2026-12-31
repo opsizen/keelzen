@@ -528,7 +528,7 @@ describe('the commands', () => {
     const theirs = await toPayPal('TEN-OFF');
     await back(theirs.cancel);
     expect(await discount('TEN-OFF')).toMatchObject({ held: 0, orders: [] });
-    expect((await env.run('discounts.delete', { code: 'TEN-OFF' })).error).toMatchObject({ code: 'code_in_use', message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
+    expect((await env.run('discounts.delete', { code: 'TEN-OFF' })).error).toMatchObject({ code: 'code_in_use', data: { unfinished: true }, message: expect.stringContaining('unfinished purchase'), fix: expect.stringMatching(/goes away by itself.*orders\.delete/) });
     // Later buyers get the change; who has paid keeps the amount.
     await back(paypal.choose(theirs, 'pay'));
     expect(await env.ok('discounts.update', { code: 'TEN-OFF', percent: 20, until: '2027-12-31', note: 'Fair' })).toMatchObject({ percent: 20, amount: null, currency: null, until: '2027-12-31', uses: 3, used: 1 });

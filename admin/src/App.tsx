@@ -188,7 +188,7 @@ function SiteRoutes({ parts, query }: { parts: string[]; query: URLSearchParams 
     case 'seo': el = <Seo />; break;
     case 'items': { const type = site.types?.find((x) => x.id === a); el = !type ? <Lists /> : type.kind === 'article' ? <Blog type={type.id} /> : <Records key={type.id + site.locale} type={type} />; break; }
     case 'leads': el = <Requests id={a} />; break;
-    case 'orders': el = <Orders id={a} />; break;
+    case 'orders': el = <Orders id={a} sub={b} />; break;
     case 'products': el = <Products id={a} />; break;
     case 'forms': el = <Forms />; break;
     case 'publish': case 'history': el = <History />; break;

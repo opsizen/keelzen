@@ -316,6 +316,21 @@ describe('a product that nobody has bought', () => {
     await screen.findByText('Your first product');
     expect((await demo.env.ok('products.list')).products).toEqual([]);
   });
+
+  it('stays while somebody can still pay for it, and the screen does not say that it was bought', async () => {
+    demo = await shop();
+    const { pay } = await demo.begin(), refused = async () => {
+      await open(demo!.env, <Screen />, { route: 'products/guide' });
+      await press('Delete this product');
+      fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete' }));
+      const said = await waitFor(() => { const x = document.querySelector('.toast.bad'); expect(x).not.toBeNull(); return x!.textContent; });
+      cleanup();
+      return said;
+    };
+    expect(await refused()).toMatch(/^Somebody began to pay for this product and can still finish/);
+    await pay();
+    expect(await refused()).toMatch(/^Somebody has bought this product/);
+  });
 });
 
 describe('the switch for refunds in the settings', () => {

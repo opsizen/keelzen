@@ -68,12 +68,12 @@ export const REFUSED: Record<string, Say> = {
   invalid_from: 'refused.sender', from_required: 'refused.needSender', secret_required: 'refused.required', invalid_webhook: 'refused.https', provider_unavailable: 'refused.mailHost', provider_not_ready: 'refused.mailHost',
   notify_off: 'refused.mailOff', notify_no_recipients: 'refused.mailNobody', notify_failed: 'mail.why.refused',
   // Selling. A price that is too high for the launch is said at its field; everything about PayPal has what PayPal answered behind it.
-  currency_not_supported: 'refused.shop.currency', invalid_price: 'refused.shop.launch', product_not_found: 'refused.gone', product_in_use: 'refused.shop.inUse',
+  currency_not_supported: 'refused.shop.currency', invalid_price: 'refused.shop.launch', product_not_found: 'refused.gone', product_in_use: ({ unfinished }, t) => t(unfinished ? 'refused.shop.unpaid' : 'refused.shop.inUse'),
   paypal_not_connected: 'refused.shop.connect', paypal_denied: 'refused.shop.account', paypal_refused: 'refused.shop.paypal', paypal_unreachable: 'refused.shop.silent', email_required: ({ why }, t) => t(why === 'only_verified' ? 'refused.shop.verified' : 'refused.shop.email'),
   version_required: 'refused.shop.needVersion', version_needed: 'refused.shop.lastVersion', version_not_found: 'refused.gone', version_released: 'refused.shop.released', version_empty: 'refused.shop.noFile', upload_unfinished: 'refused.shop.unfinished',
   file_not_found: 'refused.gone', wrong_part: 'refused.upload', checksum_mismatch: 'refused.shop.damaged',
-  order_not_found: 'refused.gone', order_not_paid: 'refused.shop.notPaid', order_is_real: 'refused.shop.real', order_is_renewal: 'refused.shop.renewal', updates_too_short: 'refused.shop.short', date_in_future: 'refused.shop.future', amount_mismatch: 'refused.changed',
-  code_taken: 'refused.code.taken', code_in_use: 'refused.code.inUse', currency_mismatch: 'refused.code.currency', percent_or_amount: 'refused.required', discount_not_found: 'refused.gone', nothing_paid: 'refused.shop.nothingPaid', refunds_off: 'refused.shop.refundsOff',
+  order_not_found: 'refused.gone', order_not_paid: 'refused.shop.notPaid', order_is_real: 'refused.shop.real', order_is_renewal: 'refused.shop.renewal', updates_too_short: 'refused.shop.short', date_in_future: 'refused.shop.future', amount_mismatch: 'refused.changed', paypal_not_asked: 'refused.shop.notAsked', payment_unknown: 'refused.shop.moneyAsked',
+  code_taken: 'refused.code.taken', code_in_use: ({ unfinished }, t) => t(unfinished ? 'refused.code.unpaid' : 'refused.code.inUse'), currency_mismatch: 'refused.code.currency', percent_or_amount: 'refused.required', discount_not_found: 'refused.gone', nothing_paid: 'refused.shop.nothingPaid', refunds_off: 'refused.shop.refundsOff',
   refund_refused: ({ why }, t) => t(REFUND.includes(why) ? `refused.refund.${why}` : 'refused.refund.other'),
   cloudflare_credentials: 'refused.cfKey', cloudflare_api: 'refused.cf', deploy_failed: 'refused.cfFailed', not_deployed: 'refused.cfNone', capitals_only: ({ path, to }, t) => path && t('refused.capitals', { path, to }),
 };

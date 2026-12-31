@@ -131,7 +131,7 @@ define({
     const { id } = mustProduct(ctx, input.id), live = loadPublished(ctx.site);
     const by = namedBy(ctx.site, 'product', id), offSale = sayCall('products.set', { id, onSale: false });
     if (by === 'order') fail('product_in_use', `The product "${id}" has orders, which name it.`, `Take it off sale instead: ${offSale}.`, 'id');
-    if (by) fail('product_in_use', `An unfinished purchase names the product "${id}", and it can still be paid.`, `Take it off sale first, so that nobody begins another one: ${offSale}. ${UNFINISHED_FIX}`, 'id');
+    if (by) fail('product_in_use', `An unfinished purchase names the product "${id}", and it can still be paid.`, `Take it off sale first, so that nobody begins another one: ${offSale}. ${UNFINISHED_FIX}`, 'id', { unfinished: true });
     ctx.site.db.run('DELETE FROM products WHERE id=?', id);
     removeVersionsOf(ctx.site, id);
     removeDiscountsOf(ctx.site, id);

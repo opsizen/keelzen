@@ -44,21 +44,24 @@ export async function readDiscounts(call: SiteState['call'], product: Product): 
 interface Account { clientId: string | null; secretSet: boolean }
 export interface PayPal { connected: boolean; mode: 'practice' | 'sandbox' | 'live' | null; sandbox: Account; live: Account; webhook: { url: string; registered: boolean } | null; test: { until: string; addresses: { product: string; url: string }[] } | null; problem?: string }
 
-export const STATUSES = ['paid', 'pending', 'open', 'refused', 'launch_over', 'expired', 'refunded', 'review'] as const;
-export type Status = (typeof STATUSES)[number];
+/** Those of orders for which the list has a button; `review` is among those to look at. */
+export const STATUSES = ['paid', 'pending', 'refused', 'refunded'] as const;
+/** `open`, `launch_over` and `expired`: only of an unfinished purchase. */
+export type Status = (typeof STATUSES)[number] | 'review' | 'open' | 'launch_over' | 'expired';
 export interface Mail { status: 'sent' | 'waiting' | 'failed'; sentAt: string | null; nextTryAt: string | null; error: string | null }
 /** In a list; `look`: somebody has to look at it. */
 export interface Order {
-  /** `number` null: an unfinished purchase. No list here has one; it opens only by its address. */
-  id: string; number: number | null; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
+  /** `number` null: an unfinished purchase, which stands in a list of its own. `removedAt`: when that goes away by itself; null for an order, and while PayPal was asked for the money and has not answered. */
+  id: string; number: number | null; removedAt: string | null; product: string; kind: 'new' | 'renewal'; renews: string | null; email: string; locale: string; amount: number; currency: string; mode: Mode; status: Status; createdAt: string; paidAt: string | null;
   updatesUntil: string | null; downloads: { count: number; last: string | null }; lastError: string | null; note: string; refund: { status: 'under_way' | 'refunded' | 'partial'; amount?: number; at?: string } | null; look: boolean; test: boolean; paypal: { order: string | null; capture: string | null };
   /** The discount code (null also for whoever has no right to publish, like paypal.order), how much less it made the price, which was priceBefore, and why it counted no more when the buyer approved the payment. */
   code: string | null; discount: number; priceBefore: number; codeGone: CodeTrouble | null;
 }
+/** `counts`: of the orders, in all, to look at and of each status; `unfinished`: how many unfinished purchases there are beside them. */
 export interface OrderPage { orders: Order[]; total: number; next: number | null; counts: Record<string, number> }
 /** The most that the server gives at once. */
 const MOST = 500;
-/** The newest `size` orders of those that `only` names. */
+/** The newest `size` orders of those that `only` names; with `unfinished: true` unfinished purchases instead. */
 export async function readOrders(call: SiteState['call'], only: Record<string, unknown>, size: number): Promise<OrderPage> {
   const first = await call<OrderPage>('orders.list', { ...only, limit: Math.min(size, MOST) });
   for (let { next } = first; next !== null && next < size; ) {

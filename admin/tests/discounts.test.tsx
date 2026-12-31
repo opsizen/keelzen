@@ -10,7 +10,7 @@ import { open, person, start, type Env } from './server';
 import { BUYER, shop, version, type Shop } from './selling';
 import { press, write } from './stage';
 
-const Screen = () => { const { parts } = useRoute(); return parts[2] === 'orders' ? <Orders id={parts[3]} /> : <Products id={parts[3]} />; };
+const Screen = () => { const { parts } = useRoute(); return parts[2] === 'orders' ? <Orders id={parts[3]} sub={parts[4]} /> : <Products id={parts[3]} />; };
 let demo: Shop, other: Env | undefined, copied: string[];
 beforeEach(async () => {
   copied = [];
@@ -208,9 +208,31 @@ describe('the codes of a product', () => {
     expect((await codes()).map((d: any) => [d.code, d.on])).toEqual([['KEPT', false]]);
   });
 
+  it('with which somebody can still pay are switched off instead, and the screen says why, also when it was begun after the question', async () => {
+    await make({ code: 'HELD', percent: 50 });
+    await demo.begin(BUYER, 'HELD');
+    const { sent } = await see();
+    await menu('HELD', 'Delete');
+    expect((await dialog()).textContent).toContain('Somebody began to pay with the code HELD and can still finish, so it has to stay for now.');
+    fireEvent.click(within(await dialog()).getByRole('button', { name: 'Switch it off' }));
+    await screen.findByText('The code does not count any more');
+    await waitFor(async () => expect((await line('HELD')).textContent).toContain('Off'));
+    await menu('HELD', 'Delete');
+    await screen.findByText(/^Somebody began to pay with this code and can still finish/);
+    expect(sent('discounts.delete')).toEqual([]);
+    cleanup();
+    await make({ code: 'QUICK', percent: 50 });
+    await open(demo.env, <Screen />, { route: 'products/guide', meanwhile: async (name) => { if (name === 'discounts.delete') await demo.begin('quick@example.com', 'QUICK'); } });
+    await menu('QUICK', 'Delete');
+    fireEvent.click(within(await dialog()).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(document.querySelector('.toast.bad')?.textContent).toMatch(/^Somebody began to pay with this code and can still finish/));
+    expect((await codes()).map((d: any) => d.code).sort()).toEqual(['HELD', 'QUICK']);
+  });
+
   it('show who has used them, with the way to each order', async () => {
-    await make({ code: 'HALF', percent: 50 });
+    await make({ code: 'HALF', percent: 50, uses: 2 });
     const id = await demo.buy(BUYER, 'HALF');
+    await demo.begin('unpaid@example.com', 'HALF');
     await demo.buy('else@example.com');
     await see();
     fireEvent.click(within(await line('HALF')).getByRole('button', { name: 'Who used it' }));
@@ -290,7 +312,7 @@ describe('who sees codes', () => {
   });
 });
 
-describe('an order with a code', () => {
+describe('an order or an unfinished purchase with a code', () => {
   it('shows the price before, the discount and the code beside the amount', async () => {
     await make({ code: 'HALF', percent: 50 });
     await seeOrder(await demo.buy(BUYER, 'HALF'));
@@ -323,15 +345,14 @@ describe('an order with a code', () => {
   it.each([['used', 'Code used up', 'The discount code was used up before this buyer paid. No money was taken.'], ['held', 'Code used up', 'somebody else was paying with its last use'],
     ['over', 'Code over', 'The discount code had ended'], ['unknown', 'Code not valid any more', 'switched off, changed or deleted']])('whose code counted no more (%s) says so, in the list too', async (why, tag, means) => {
     await make({ code: 'HALF', percent: 50 });
-    const id = await demo.buy(BUYER, 'HALF');
-    demo.env.platform.site('demo').db.run("UPDATE orders SET status='launch_over', paid_at=NULL, code_gone=? WHERE id=?", why, id);
-    await seeOrder(id);
-    const order = await one();
+    const { id } = await demo.begin(BUYER, 'HALF');
+    demo.env.platform.site('demo').db.run("UPDATE orders SET status='launch_over', code_gone=? WHERE id=?", why, id);
+    await seeOrder(`unfinished/${id}`);
+    const order = (await screen.findByRole('heading', { level: 2, name: 'Unfinished purchase' })).closest('article')!;
     expect(order.textContent).toContain(tag);
     expect(order.textContent).toContain(means);
-    const list = document.querySelector<HTMLElement>('.inbox-r')!;
+    const list = await waitFor(() => { const x = document.querySelector<HTMLElement>('.inbox-r'); expect(x).not.toBeNull(); return x!; });
     expect(list.textContent).toContain(tag);
     expect(`${order.textContent}${list.textContent}`).not.toMatch(/launch price/i);
-    screen.getByRole('button', { name: /^Launch price or code gone/ });
   });
 });
