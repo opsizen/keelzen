@@ -13,6 +13,9 @@ const NO_COMMAND = new Set([
   'deploy.cloudflare', 'site.business', 'seo.image', 'seo.canonical', 'seo.verification', 'types.card', 'types.template', 'fonts.heading.family', 'fonts.body.family', // fields
   'blog.title', 'blog.description', // keys of texts
   'site.db', 'forms.json', 'people.md', 'blog.md', // files
+  'shop.paypal', 'shop.number', 'shop.test', 'shop.link', 'shop.refunds', // what a site stores about its shop
+  'shop.localhost', // an address
+  ...['locales', 'access'].flatMap((dir) => Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'src/i18n', dir, 'en.json'), 'utf8')))), // keys of the texts for visitors and buyers
 ]);
 
 const files = (dir: string, ending: string): string[] => fs.readdirSync(path.join(root, dir), { withFileTypes: true })

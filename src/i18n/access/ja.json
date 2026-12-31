@@ -125,5 +125,6 @@
   "shop.free.text": "割引コードのご利用により、{product} のお支払いはありませんでした。注文番号を控えておいてください。",
   "shop.renew.free": "無料で更新する",
   "shop.mail.free": "ご注文ありがとうございます。{product} のダウンロードと領収内容は、次のお客様専用リンクからご覧ください。",
-  "shop.mail.sold.free": "{email} が割引コードを使って {product} を注文しました。お支払いはありませんでした。"
+  "shop.mail.sold.free": "{email} が割引コードを使って {product} を注文しました。お支払いはありませんでした。",
+  "shop.final": "すべての販売は確定となります。返金はいたしません。"
 }

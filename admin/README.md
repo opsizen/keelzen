@@ -60,7 +60,7 @@ it should keep: before a new rule look for the part that does it, and move a rul
 - A kind of content has the same colour everywhere: `<Tile kind="page">`. It is a hue (`--h`); how light and how strong it is follows from the theme. People are round, assistants are square: `<Face who={…}>`.
 
 Saving changes the draft. Only `publish` changes what visitors see, and only the panel of changes calls it: `openPanel(true, 'entry:<id>')` opens it with that change on top.
-Selling is the exception: products, versions, discount codes and orders count at once, so their forms say so, and `<TestMark>` (`ui/Shop.tsx`) stands above them while no real money moves.
+Selling is the exception: products, versions, discount codes, orders and the switch for refunds in the settings count at once, so their forms say so, and `<TestMark>` (`ui/Shop.tsx`) stands above them while no real money moves.
 
 ## Writing texts
 

@@ -125,5 +125,6 @@
   "shop.free.text": "Với mã giảm giá của bạn, bạn không phải trả gì cho {product}. Vui lòng giữ lại mã số đơn hàng.",
   "shop.renew.free": "Gia hạn miễn phí",
   "shop.mail.free": "Cảm ơn bạn đã đặt hàng. Đây là liên kết riêng của bạn đến tệp tải xuống của {product} và biên nhận:",
-  "shop.mail.sold.free": "{email} đã đặt {product} bằng mã giảm giá. Không phải thanh toán khoản nào."
+  "shop.mail.sold.free": "{email} đã đặt {product} bằng mã giảm giá. Không phải thanh toán khoản nào.",
+  "shop.final": "Mọi giao dịch mua hàng là cuối cùng. Không hoàn tiền."
 }

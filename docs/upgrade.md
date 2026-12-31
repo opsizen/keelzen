@@ -139,6 +139,9 @@ The releases 1.0.8 and 1.0.9 know no discount codes. Your codes stay stored, and
 - orders with a code, and their receipts, stay with the amount that was paid, but do not name the code or the discount. The downloads of an order that a code made free go on working;
 - a buyer who was at PayPal with a code when you went back pays the lower price, also when the code has been used up since. An order whose code counted no more says that the last place at the launch price was gone.
 
+They do not know [the switch for refunds](sell.md#all-sales-are-final) either. When you have switched refunds off, `orders.refund` and its button work again there for every order, and "All sales are final. No refunds." is shown nowhere, not at
+the checkout and not with a receipt. After the next upgrade refunds are off again and the receipts that had the sentence have it back; an order that was made in between counts as bought while there were refunds.
+
 In between, 1.0.6 and the releases before it
 
 - say at an address that is gone for good what they say at every wrong one, without your own words for it;

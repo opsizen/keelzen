@@ -125,5 +125,6 @@
   "shop.free.text": "Con su código de descuento no había nada que pagar por {product}. Guarde el número de pedido.",
   "shop.renew.free": "Renovar gratis",
   "shop.mail.free": "Gracias por su pedido. Este es su enlace privado a la descarga de {product} y al recibo:",
-  "shop.mail.sold.free": "{email} ha pedido {product} con un código de descuento. No había nada que pagar."
+  "shop.mail.sold.free": "{email} ha pedido {product} con un código de descuento. No había nada que pagar.",
+  "shop.final": "Todas las ventas son definitivas. No se hacen reembolsos."
 }

@@ -10,10 +10,10 @@ import type { Platform } from '../core/platform.js';
 import { loadPublished } from '../core/publish.js';
 import { emailStr } from '../core/schema.js';
 import { sha256Hex } from '../core/sha256.js';
-import { SHOP_LIMITS, isTest, offerOf, orderOf, paidRenewals, priceText, productOf, type Offer, type OrderRow, type Renewal } from '../core/shop.js';
+import { SHOP_LIMITS, givesRefunds, isTest, offerOf, orderOf, paidRenewals, priceText, productOf, type Offer, type OrderRow, type Renewal } from '../core/shop.js';
 import { sendFile } from '../core/shop-files.js';
 import { countDownload, fileFor, includedUntil, isOpen, isReturn, orderOfKey, orderPath, versionsAfter, versionsFor } from '../core/shop-link.js';
-import { discountRows, holderOf, productName, receiptRows, sellerLine } from '../core/shop-mail.js';
+import { discountRows, holderOf, productName, receiptRows, receiptTerms, sellerLine } from '../core/shop-mail.js';
 import type { Site, SiteData } from '../core/site.js';
 import { escAttr, escHtml, randomHex } from '../core/util.js';
 import { t } from '../i18n/access.js';
@@ -50,16 +50,19 @@ const FORM_NUMBER = /^[0-9a-f]{32}$/;
 
 /**
  * Whether a form showed what the server counts now. other: it comes with another code than the one that it showed, or it has not shown yet that nothing is to be paid; then the buyer sees the new sum
- * first, and nobody has changed a price.
+ * first, and nobody has changed a price. final: refunds were switched off after the buyer had opened the page, which did not say so.
  */
-function compare(sent: Record<string, string>, q: Quote): 'same' | 'changed' | 'other' {
+function compare(sent: Record<string, string>, q: Quote, site: Site): 'same' | 'changed' | 'other' | 'final' {
   if ((sent.applied ?? '') !== (q.code ?? '')) return 'other';
   if (sent.price !== `${q.due} ${q.currency}`) return 'changed';
+  if (!givesRefunds(site) && sent.final !== '1') return 'final';
   return q.due === 0 && !FORM_NUMBER.test(sent.form ?? '') ? 'other' : 'same';
 }
 const hiddenInputs = (fields: Record<string, string>) => Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${escAttr(value)}">`).join('');
-/** What a form says of its price, for compare. */
-const priceFields = (q: Quote): Record<string, string> => ({ price: `${q.due} ${q.currency}`, ...(q.code === null ? {} : { applied: q.code }), ...(q.due === 0 ? { form: randomHex(16) } : {}) });
+/** What a form says of its price and of refunds, for compare. */
+const priceFields = (q: Quote, site: Site): Record<string, string> => ({ price: `${q.due} ${q.currency}`, ...(q.code === null ? {} : { applied: q.code }), ...(q.due === 0 ? { form: randomHex(16) } : {}), ...(givesRefunds(site) ? {} : { final: '1' }) });
+/** Stands above the button that pays while refunds are switched off. */
+const finalLine = (lang: string, site: Site) => (givesRefunds(site) ? '' : `<p>${escHtml(t(lang, 'shop.final'))}</p>\n`);
 const listHtml = (rows: [string, string][]) => `<dl>${rows.map(([label, value]) => `<dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd>`).join('')}</dl>`;
 /** The price before, the discount and what is to be paid; nothing without a code. */
 const sumsHtml = (lang: string, q: Quote) => (q.code === null ? '' : `${listHtml([...discountRows(lang, q), [t(lang, 'shop.due'), priceText(q.due, q.currency, lang)]])}\n`);
@@ -106,6 +109,8 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
   };
   const noCode = (lang: string, no: NoCode) => t(lang, no === 'rate' ? 'shop.err.rate' : `shop.code.${no}`);
   const changedText = (lang: string, q: Quote) => t(lang, 'shop.changed', { price: priceText(q.due, q.currency, lang) });
+  /** Why a form is shown once more; '' when the buyer has only entered a code. */
+  const againText = (lang: string, q: Quote, is: ReturnType<typeof compare>) => (is === 'changed' ? changedText(lang, q) : is === 'final' ? t(lang, 'shop.final') : '');
   const hasLine = (site: Site, q: Quote, product: string, renewal: boolean) => q.code !== null || hasCodeFor(site, { product, currency: q.currency, renewal, mode: shop.mode(site), now: platform.now() });
 
   const form = (c: Context, at: Here, p: Offer, status: number, o: { email?: string; error?: string; discount?: Discount } = {}) => {
@@ -116,9 +121,9 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
       body: `<p class="price">${escHtml(price(q.due))}</p>
 ${p.launch ? `<p>${say('shop.launch', { price: price(p.price) })}</p>` : ''}${sumsHtml(lang, q)}${o.error ? `<p class="err" role="alert">${escHtml(o.error)}</p>` : ''}
 <form method="post" action="${CHECKOUT}">
-${hiddenInputs({ product: p.id, ...priceFields(q), lang, ...(ticket ? { test: ticket } : {}) })}
+${hiddenInputs({ product: p.id, ...priceFields(q, site), lang, ...(ticket ? { test: ticket } : {}) })}
 <label>${say('shop.email')}<small>${say('shop.email_hint')}</small><input name="email" type="email" required maxlength="254" autocomplete="email" value="${escAttr(o.email ?? '')}"></label>
-${hasLine(site, q, p.id, false) ? codeLine(lang, q) : ''}<button type="submit">${say(free ? 'shop.get' : 'shop.pay')}</button>
+${hasLine(site, q, p.id, false) ? codeLine(lang, q) : ''}${finalLine(lang, site)}<button type="submit">${say(free ? 'shop.get' : 'shop.pay')}</button>
 </form>
 ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small></p>`}`,
     });
@@ -144,8 +149,8 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     const email = (sent.email ?? '').trim(), { discount, no } = codeIn(c, site, sent.code, { product: p.id, currency: p.currency, renewal: false });
     if (no) return form(c, at, p, no === 'rate' ? 429 : 409, { email, error: noCode(lang, no) });
     // Before the count of tries: whoever only has to say yes to a new price has not tried to buy yet.
-    const q = quoteOf(p.now, p.currency, discount), is = compare(sent, q);
-    if (is !== 'same') return form(c, at, p, is === 'changed' ? 409 : 200, { email, discount, ...(is === 'changed' ? { error: changedText(lang, q) } : {}) });
+    const q = quoteOf(p.now, p.currency, discount), is = compare(sent, q, site);
+    if (is !== 'same') return form(c, at, p, is === 'other' ? 200 : 409, { email, discount, error: againText(lang, q, is) });
     if (!emailStr.safeParse(email).success) return form(c, at, p, 400, { email, discount, error: t(lang, 'lead.err.email') });
     if (!mayBuy(c, site)) return form(c, at, p, 429, { email, discount, error: t(lang, 'shop.err.rate') });
     try {
@@ -234,7 +239,7 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     return `<h2>${say('shop.updates')}</h2>
 <p>${say(over ? 'shop.updates.over' : 'shop.updates.until', { date: formatDate(until, lang) })}</p>
 ${later.length ? `<p>${say('shop.updates.later')}</p><ul>${later.map((v) => `<li>${say('shop.version', { version: v.label })} <small>(${escHtml(formatDate(v.releasedAt!, lang))})</small></li>`).join('')}</ul>\n` : ''}${renewal && q ? `<p>${say('shop.renew.text', { price: priceText(q.before, q.currency, lang), date: formatDate(renewal.until, lang) })}</p>
-${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hiddenInputs(priceFields(q))}${hasLine(site, q, o.product, true) ? codeLine(lang, q) : ''}<button type="submit">${q.due === 0 ? say('shop.renew.free') : say('shop.renew', { price: priceText(q.due, q.currency, lang) })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
+${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hiddenInputs(priceFields(q, site))}${hasLine(site, q, o.product, true) ? codeLine(lang, q) : ''}${finalLine(lang, site)}<button type="submit">${q.due === 0 ? say('shop.renew.free') : say('shop.renew', { price: priceText(q.due, q.currency, lang) })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
   };
 
   /** `discount`: the code with which the buyer would renew. */
@@ -244,9 +249,10 @@ ${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hi
     const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), name = productName(site, o, lang, live.settings), refunded = o.status === 'refunded';
     const renewal = shop.renewalFor(site, o, c.req.header('host')), q = renewal && quoteOf(renewal.price, renewal.currency, discount), free = isFree(o);
     const seller: [string, string] = [t(lang, 'shop.receipt.seller'), sellerLine(live.settings)];
+    const receipt = (r: OrderRow, rows: [string, string][]) => [listHtml(rows), ...receiptTerms(lang, r).map((x) => `<p>${escHtml(x)}</p>`)].join('\n');
     const receipts = [
-      listHtml([...receiptRows({ product: name, locale: lang, order: o }), seller, [t(lang, 'shop.receipt.updates'), formatDate(o.updates_until!, lang)]]),
-      ...paidRenewals(site, o.id).map((r) => listHtml([...receiptRows({ product: productName(site, r, lang, live.settings), locale: lang, order: r }), seller])),
+      receipt(o, [...receiptRows({ product: name, locale: lang, order: o }), seller, [t(lang, 'shop.receipt.updates'), formatDate(o.updates_until!, lang)]]),
+      ...paidRenewals(site, o.id).map((r) => receipt(r, [...receiptRows({ product: productName(site, r, lang, live.settings), locale: lang, order: r }), seller])),
     ];
     const versions = versionsFor(site, o).map((v) => `<h3>${say('shop.version', { version: v.label })}</h3>
 <p><small>${escHtml(formatDate(v.releasedAt!, lang))}</small></p>
@@ -282,8 +288,8 @@ ${receipts.join('\n')}`,
     if (!renewal || !origin) return orderPage(c, at, o, 409, t(lang, 'shop.closed.text'));
     const { discount, no } = codeIn(c, site, sent.code, { product: o.product, currency: renewal.currency, renewal: true });
     if (no) return orderPage(c, at, o, no === 'rate' ? 429 : 409, noCode(lang, no));
-    const q = quoteOf(renewal.price, renewal.currency, discount), is = compare(sent, q);
-    if (is !== 'same') return orderPage(c, at, o, is === 'changed' ? 409 : 200, is === 'changed' ? changedText(lang, q) : '', discount);
+    const q = quoteOf(renewal.price, renewal.currency, discount), is = compare(sent, q, site);
+    if (is !== 'same') return orderPage(c, at, o, is === 'other' ? 200 : 409, againText(lang, q, is), discount);
     if (!mayBuy(c, site)) return orderPage(c, at, o, 429, t(lang, 'shop.err.rate'), discount);
     try {
       const made = await shop.checkout(site, { product: o.product, shown: { amount: q.due, currency: q.currency }, email: o.email, locale: o.locale, origin, name: productName(site, { product: o.product, kind: 'renewal' }, lang, live.settings), renews: { id: o.id, host }, code: discount?.code, form: sent.form });

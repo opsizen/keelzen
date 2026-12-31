@@ -125,5 +125,6 @@
   "shop.free.text": "Med rabattkoden din var det ingenting å betale for {product}. Ta vare på bestillingsnummeret.",
   "shop.renew.free": "Forny gratis",
   "shop.mail.free": "Takk for bestillingen. Dette er den private lenken din til nedlastingen av {product} og kvitteringen:",
-  "shop.mail.sold.free": "{email} har bestilt {product} med en rabattkode. Det var ingenting å betale."
+  "shop.mail.sold.free": "{email} har bestilt {product} med en rabattkode. Det var ingenting å betale.",
+  "shop.final": "Alle salg er endelige. Ingen refusjon."
 }

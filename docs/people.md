@@ -37,7 +37,7 @@ server there is `npm run keelzen -- cmd people.invite '{"name":"Ann Miller","ema
 |---|---|
 | **Content** | change texts, pictures, prices in lists, opening hours and forms, and read the messages of visitors and [the orders](sell.md#orders); somebody else publishes |
 | **Design** | also change the design and the settings |
-| **Publish** | also publish, and [sell](sell.md#in-the-admin): products and their prices, discount codes, versions, refunds, buyers. Right for the owner of a website |
+| **Publish** | also publish, and [sell](sell.md#in-the-admin): products and their prices, discount codes, versions, refunds and whether there are any, buyers. Right for the owner of a website |
 | **Admin** | everything on every website, also people, keys, domains and the connection to PayPal |
 
 A person works on one website or on all; an admin always on all. Whoever works on all starts on the website of the address where they sign

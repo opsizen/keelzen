@@ -7,8 +7,9 @@
 // Only an order that a discount code (discounts.ts) made free is paid without PayPal, which takes no payment of 0: Shop.checkout makes it, and has counted the uses of the code in the same transaction.
 //
 // A refund goes the same way: that it was asked for is stored first, and it is one only when PayPal has said so. What an order includes is counted in one place, updatesEnd.
+// Whether the seller gives refunds at all is one switch (givesRefunds). It stops only what is asked for here from then on (checkRefunds): what PayPal says still counts.
 import { sayCall } from './calls.js';
-import { TAKES, findCode, quoteOf, type CodeTrouble, type Quote } from './discounts.js';
+import { TAKES, findCode, isFree, quoteOf, type CodeTrouble, type Quote } from './discounts.js';
 import { KzError, fail } from './errors.js';
 import { normHost } from './instance.js';
 import { isIPv4, isPrivateAddress } from './net.js';
@@ -78,7 +79,7 @@ export interface OrderRow {
   paypal_order: string | null; paypal_capture: string | null; origin: string; created_at: string; updated_at: string; capture_at: string | null; paid_at: string | null; checks: number; next_check_at: string | null; last_error: string | null;
   updates_until: string | null; link: number; downloads: number; downloaded_at: string | null;
   months: number | null; granted: string | null; note: string; refund_at: string | null; refund_no: number; refunded_at: string | null; refunded_amount: number; declined_at: string | null;
-  code: string | null; discount: number; code_gone: CodeTrouble | null; form: string | null;
+  code: string | null; discount: number; code_gone: CodeTrouble | null; form: string | null; no_refunds: number;
 }
 const productFromRow = (r: ProductRow): Product => ({
   id: r.id, name: JSON.parse(r.name) as Localized, currency: r.currency, price: r.price, renewalPrice: r.renewal_price, launch: r.launch_price !== null && r.launch_places !== null ? { price: r.launch_price, places: r.launch_places } : null,
@@ -104,6 +105,27 @@ export function putProduct(site: Site, p: Omit<Product, 'createdAt' | 'updatedAt
 }
 export const orderOf = (site: Site, id: string): OrderRow | undefined => site.db.get<OrderRow>('SELECT * FROM orders WHERE id=?', id);
 export const hasOrders = (site: Site, product: string): boolean => !!site.db.get('SELECT id FROM orders WHERE product=? LIMIT 1', product);
+
+// ---------- whether the seller gives refunds ----------
+
+const REFUNDS = 'shop.refunds';
+/** Site meta of its own and no setting, because it counts at once and no undo touches it. Nothing stored: yes. */
+export const givesRefunds = (site: Site): boolean => site.meta(REFUNDS) !== 'off';
+export const switchRefunds = (site: Site, on: boolean): void => site.setMeta(REFUNDS, on ? 'on' : 'off');
+/** An order of a test always, so that the seller can try it. */
+const mayRefund = (site: Site, o: Pick<OrderRow, 'mode'>): boolean => isTest(o.mode) || givesRefunds(site);
+/** Whether orders.refund would send the money of an order back now, or note that it went back. */
+export const isRefundable = (site: Site, o: OrderRow): boolean => o.status === 'paid' && !o.refund_at && !isFree(o) && mayRefund(site, o);
+/** Every new refund that is asked for here goes through this. One that is under way already goes on. */
+export function checkRefunds(site: Site, o: OrderRow): void {
+  if (o.refund_at || mayRefund(site, o)) return;
+  fail('refunds_off', `Nothing was refunded: refunds are switched off, and order ${o.number} is a real one.`, `Leave it as it is, or switch refunds on first: in the admin under Settings, "Sell a download", or with ${sayCall('shop.set', { refunds: true })}.${o.paypal_order ? ' A refund that the owner makes in the PayPal account reaches Keelzen too.' : ''}`, 'id');
+}
+
+const PAY_BACK = 'The order that it renews was refunded meanwhile, so it brings nothing: send this money back too, ', BY_COMMAND = `${PAY_BACK}with orders.refund.`;
+/** What the seller reads as the error of an order. The advice to refund a renewal names a way that is open now. */
+export const lastErrorOf = (site: Site, o: OrderRow): string | null =>
+  (o.last_error === BY_COMMAND && !mayRefund(site, o) ? `${PAY_BACK}in your PayPal account. Refunds are switched off, so orders.refund does it only after ${sayCall('shop.set', { refunds: true })}.` : o.last_error);
 
 // ---------- what an order includes ----------
 
@@ -139,8 +161,8 @@ const NUMBER = 'shop.number', NEXT_NUMBER = `(SELECT MAX(COALESCE((SELECT MAX(nu
 export function addOrder(site: Site, o: { product: Product; email: string; locale: string; amount: number; currency: string; origin: string; paidAt: string; note: string; mode: 'manual' | 'practice' }): string {
   const id = `ord_${randomHex(16)}`, now = site.iso();
   ensureLinkSecret(site);
-  site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, mode, status, origin, created_at, updated_at, paid_at, months, note) VALUES(?,${NEXT_NUMBER},?,?,?,?,?,?,'paid',?,?,?,?,?,?)`,
-    id, o.product.id, o.email, o.locale, o.amount, o.currency, o.mode, o.origin, now, now, o.paidAt, o.product.updateMonths, o.note);
+  site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, mode, status, origin, created_at, updated_at, paid_at, months, note, no_refunds) VALUES(?,${NEXT_NUMBER},?,?,?,?,?,?,'paid',?,?,?,?,?,?,?)`,
+    id, o.product.id, o.email, o.locale, o.amount, o.currency, o.mode, o.origin, now, now, o.paidAt, o.product.updateMonths, o.note, givesRefunds(site) ? 0 : 1);
   recount(site, id);
   return id;
 }
@@ -438,9 +460,9 @@ export class Shop {
       if (found?.no) return { no: found.no };
       const q = quoteOf(offer.now, offer.currency, found?.discount), free = q.due === 0, launch = !!offer.launch && !free;
       if (q.due !== o.shown.amount || q.currency !== o.shown.currency) return { changed: q, offer };
-      site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, launch, held_until, mode, status, origin, created_at, updated_at, next_check_at, months, kind, renews, link, code, discount, form)
-        VALUES(?,${NEXT_NUMBER},?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?,?)`, id, p.id, o.email, o.locale, q.due, q.currency, launch ? 1 : 0, !free && (launch || q.code !== null) ? at(HOLD_MS) : null, mode, o.origin, at(), at(), free ? null : at(LOST_MS), p.updateMonths,
-      old ? 'renewal' : 'new', old?.id ?? null, old?.link ?? 1, q.code, q.discount, free ? o.form ?? null : null);
+      site.db.run(`INSERT INTO orders(id, number, product, email, locale, amount, currency, launch, held_until, mode, status, origin, created_at, updated_at, next_check_at, months, kind, renews, link, code, discount, form, no_refunds)
+        VALUES(?,${NEXT_NUMBER},?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,?,?,?)`, id, p.id, o.email, o.locale, q.due, q.currency, launch ? 1 : 0, !free && (launch || q.code !== null) ? at(HOLD_MS) : null, mode, o.origin, at(), at(), free ? null : at(LOST_MS), p.updateMonths,
+      old ? 'renewal' : 'new', old?.id ?? null, old?.link ?? 1, q.code, q.discount, free ? o.form ?? null : null, givesRefunds(site) ? 0 : 1);
       if (!free) return undefined;
       this.become(slug, orderOf(site, id)!, 'paid', {});
       return { order: id };
@@ -476,13 +498,21 @@ export class Shop {
 
   /** Have PayPal send the money of a paid order back. What comes of it is stored like everything that PayPal says; until then the order says since when it was asked. */
   async refund(slug: string, id: string, save: Save): Promise<void> {
-    await save(() => this.platform.site(slug).db.run("UPDATE orders SET refund_at=COALESCE(refund_at, ?), checks=0, next_check_at=?, updated_at=? WHERE id=? AND status='paid'", this.platform.site(slug).iso(), new Date(this.platform.now().getTime() + OPEN_EVERY[0]!).toISOString(), this.platform.site(slug).iso(), id));
+    await save(() => {
+      const site = this.platform.site(slug), o = orderOf(site, id);
+      if (o) checkRefunds(site, o);
+      site.db.run("UPDATE orders SET refund_at=COALESCE(refund_at, ?), checks=0, next_check_at=?, updated_at=? WHERE id=? AND status='paid'", site.iso(), new Date(this.platform.now().getTime() + OPEN_EVERY[0]!).toISOString(), site.iso(), id);
+    });
     // Whoever asks about this order already does not know of it yet.
     await this.asking.get(`${slug}/${id}`)?.catch(() => undefined);
     await this.settle(slug, id, save);
   }
   /** It went back outside PayPal, and somebody says so. Called in a transaction. */
-  noteRefund(slug: string, id: string): void { this.become(slug, orderOf(this.platform.site(slug), id)!, 'refunded', {}); }
+  noteRefund(slug: string, id: string): void {
+    const site = this.platform.site(slug), o = orderOf(site, id)!;
+    checkRefunds(site, o);
+    this.become(slug, o, 'refunded', {});
+  }
 
   /** The one place that asks for the money back, with a request id that stays the same until PayPal has said no: however often it is asked, the money goes once. */
   private async giveBack(client: PayPal, o: OrderRow, said: Verdict & { is: 'paid' }, read: () => Promise<Verdict>): Promise<Verdict> {
@@ -610,7 +640,7 @@ export class Shop {
     }
     // A renewal has no updates of its own: it is the order that it renews which gets longer, or shorter again.
     if (done) recount(site, o.renews ?? o.id);
-    if (done && status === 'paid' && o.renews && orderOf(site, o.renews)?.status !== 'paid') site.db.run('UPDATE orders SET last_error=? WHERE id=?', 'The order that it renews was refunded meanwhile, so it brings nothing: send this money back too, with orders.refund.', o.id);
+    if (done && status === 'paid' && o.renews && orderOf(site, o.renews)?.status !== 'paid') site.db.run('UPDATE orders SET last_error=? WHERE id=?', BY_COMMAND, o.id);
     // In the same transaction: no paid order without its emails, whatever happens next.
     if (done && status === 'paid' && !o.paid_at) {
       ensureLinkSecret(site);

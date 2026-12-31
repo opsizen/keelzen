@@ -125,5 +125,6 @@
   "shop.free.text": "Avec votre code de réduction, il n’y avait rien à payer pour {product}. Veuillez conserver le numéro de commande.",
   "shop.renew.free": "Renouveler gratuitement",
   "shop.mail.free": "Merci pour votre commande. Voici votre lien privé vers le téléchargement de {product} et le reçu :",
-  "shop.mail.sold.free": "{email} a commandé {product} avec un code de réduction. Il n’y avait rien à payer."
+  "shop.mail.sold.free": "{email} a commandé {product} avec un code de réduction. Il n’y avait rien à payer.",
+  "shop.final": "Toutes les ventes sont définitives. Aucun remboursement."
 }

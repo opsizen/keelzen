@@ -48,6 +48,13 @@ describe('a website that sells nothing', () => {
     expect([await offered({}), await offered({ products: 1 }), await offered({ without: ['products.set'] })]).toEqual(['#/s/demo/products', undefined, undefined]);
   });
 
+  it('has no switch for refunds in its settings', async () => {
+    env = await start();
+    const { sent } = await open(env, <Settings />, { route: 'settings' });
+    await screen.findByRole('link', { name: 'Sell a download' });
+    expect([screen.queryByRole('switch', { name: /Give refunds/ }), sent('shop.get')]).toEqual([null, []]);
+  });
+
   it('asks nothing about orders on the home screen', async () => {
     env = await start();
     await env.ok('publish', {});
@@ -311,6 +318,32 @@ describe('a product that nobody has bought', () => {
   });
 });
 
+describe('the switch for refunds in the settings', () => {
+  const lever = async () => await screen.findByRole('switch', { name: /^Give refunds/ }) as HTMLInputElement, now = () => demo!.env.ok('shop.get');
+
+  it('is there once there is a product, turns both ways, counts at once and leaves nothing to save', async () => {
+    demo = await shop();
+    const { sent } = await open(demo.env, <Settings />, { me: person('Pia', ['publish']), route: 'settings/sell' }), box = (await lever()).closest('section')!;
+    expect([box.querySelector('h2')!.textContent, screen.queryByRole('link', { name: 'Sell a download' }), (await lever()).checked]).toEqual(['Sell a download', null, true]);
+    for (const x of ['Refunds are on: you can refund every paid order.', 'The switch counts at once, without publishing.']) expect(box.textContent).toContain(x);
+    fireEvent.click(await lever());
+    await within(box).findByText(/^Refunds are off: buyers read “All sales are final\. No refunds\.”/);
+    expect([(await lever()).checked, await now()]).toEqual([false, { refunds: false }]);
+    fireEvent.click(await lever());
+    await within(box).findByText(/^Refunds are on/);
+    expect([(await lever()).checked, await now(), sent('shop.set')]).toEqual([true, { refunds: true }, [{ refunds: false }, { refunds: true }]]);
+    expect([sent('site.update'), screen.queryByRole('button', { name: 'Save' })]).toEqual([[], null]);
+  });
+
+  it('shows how it stands, and which right it needs, to whoever may not turn it', async () => {
+    demo = await shop();
+    await demo.env.ok('shop.set', { refunds: false });
+    await open(demo.env, <Settings />, { me: person('Cleo', ['content']), route: 'settings' });
+    expect([(await lever()).checked, (await lever()).disabled]).toEqual([false, true]);
+    expect((await lever()).closest('section')!.textContent).toMatch(/Refunds are off.*Needs the right “Publish”\./);
+  });
+});
+
 describe('who may do what', () => {
   it('the role Publish gets prices, versions and the sale, and nothing of the PayPal connection', async () => {
     demo = await shop();
@@ -335,7 +368,7 @@ describe('who may do what', () => {
 
 describe('the list of what happened', () => {
   it('has a sentence for every command of selling that changes something', async () => {
-    const all = (await registry!()).listCommands().filter((c) => c.write && /^(products|discounts|orders|paypal)\./.test(c.name)).map((c) => c.name);
+    const all = (await registry!()).listCommands().filter((c) => c.write && /^(products|discounts|orders|paypal|shop)\./.test(c.name)).map((c) => c.name);
     expect(all.length).toBeGreaterThan(10);
     expect(Object.keys(DEEDS).sort()).toEqual(all.sort());
   });

@@ -474,7 +474,7 @@ describe('selling through MCP', () => {
     const mcp = async (method: string, params: object = {}) => (await (await env.app.request('/mcp', { method: 'POST', headers: { host: 'demo.test', 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json() as any).result;
     const call = async (name: string, args: object) => { const r = await mcp('tools/call', { name, arguments: args }); expect(r.isError, `${name}: ${JSON.stringify(r)}`).toBeFalsy(); return r.structuredContent; };
-    const { tools } = await mcp('tools/list'), offered = tools.map((t: any) => t.name), selling = listCommands().map((c) => c.name).filter((n) => /^(products|orders)\./.test(n));
+    const { tools } = await mcp('tools/list'), offered = tools.map((t: any) => t.name), selling = listCommands().map((c) => c.name).filter((n) => /^(products|orders|shop)\./.test(n));
     expect(selling).toEqual(expect.arrayContaining(['orders.add', 'orders.update', 'orders.refund', 'orders.delete', 'products.versions.release']));
     expect(selling.filter((n) => !offered.includes(toolName(n)))).toEqual([]);
     expect(offered.filter((n: string) => n.startsWith('paypal_'))).toEqual([]);

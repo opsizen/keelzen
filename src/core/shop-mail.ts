@@ -273,11 +273,14 @@ export const receiptRows = ({ product, locale: L, order: o }: Pick<Facts, 'produ
   ...(o.refunded_at ? [[t(L, 'shop.receipt.refunded'), formatDate(o.refunded_at, L)] as [string, string]] : []),
 ];
 
+/** What stands under the receipt of an order, on the page and in the email to the buyer: that there are no refunds, when that was so at the purchase. The switch of now says nothing about it. */
+export const receiptTerms = (L: string, o: Pick<OrderRow, 'no_refunds'>): string[] => (o.no_refunds ? [t(L, 'shop.final')] : []);
+
 /** The link comes first: the provider "log" writes only the beginning of a message. */
 function buyerMessage(q: ToBuyer): Message {
   const { locale: L, order: o } = q, until = q.until && formatDate(q.until, L), text = o.kind === 'renewal' && until ? t(L, 'shop.mail.renewed', { date: until }) : t(L, isFree(o) ? 'shop.mail.free' : 'shop.mail.text', { product: q.product });
   return mail(L, withSiteName(o.kind === 'renewal' ? q.product : t(L, 'shop.mail.subject', { product: q.product }), q.site), [...test(L, o), text], { href: q.link, text: t(L, 'shop.mail.open') }, [t(L, 'shop.mail.private')],
-    [...receiptRows(q), [t(L, 'shop.receipt.seller'), q.seller], ...(until ? [[t(L, 'shop.receipt.updates'), until] as [string, string]] : [])], question(q));
+    [...receiptRows(q), [t(L, 'shop.receipt.seller'), q.seller], ...(until ? [[t(L, 'shop.receipt.updates'), until] as [string, string]] : [])], [...receiptTerms(L, o), ...question(q)]);
 }
 /** A new version, with its notes. The link at the end leads to a page with a button: mail scanners open every link, and that alone changes nothing. */
 function noticeMessage(q: ToBuyer & { version: string; notes: string }): Message {

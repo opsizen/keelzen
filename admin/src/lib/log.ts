@@ -276,7 +276,7 @@ export const DEEDS: Record<string, string> = {
   'products.versions.set': 'log.shop.version', 'products.versions.upload': 'log.shop.file', 'products.versions.fetch': 'log.shop.file', 'products.versions.release': 'log.shop.release',
   'products.versions.withdraw': 'log.shop.withdraw', 'products.versions.delete': 'log.shop.versionGone',
   'discounts.create': 'log.shop.code', 'discounts.update': 'log.shop.codeSet', 'discounts.delete': 'log.shop.codeGone',
-  'orders.add': 'log.shop.buyer', 'orders.resend': 'log.shop.link', 'orders.update': 'log.shop.order', 'orders.refund': 'log.shop.refund', 'orders.check': 'log.shop.orderAsk', 'orders.delete': 'log.shop.orderGone',
+  'orders.add': 'log.shop.buyer', 'orders.resend': 'log.shop.link', 'orders.update': 'log.shop.order', 'orders.refund': 'log.shop.refund', 'shop.set': 'log.shop.refunds','orders.check': 'log.shop.orderAsk', 'orders.delete': 'log.shop.orderGone',
 };
 /** One of these, `k`: its sentence. */
 export interface Deed { who: Who; at: string; k: string }

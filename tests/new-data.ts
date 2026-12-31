@@ -104,6 +104,16 @@ async function asApp(on: On, token: string, name = 'site_get', input: object = {
   return r.status === 200 ? ((await r.json()) as any).result.structuredContent.ok : r.status;
 }
 
+/** What stands at a checkout and with a receipt while there are no refunds. */
+const FINAL = 'All sales are final. No refunds.';
+/** Somebody buys the product `poster` with the practice PayPal: the order and its private page. */
+async function buyPoster(on: On, paypal: any, email: string, code?: string): Promise<{ id: string; home: string }> {
+  const form = await page(on, `/_kz/shop/checkout?product=poster&lang=en${code ? `&code=${code}` : ''}`), fields = Object.fromEntries([...form.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+  const go = async (url: string, init: RequestInit = {}) => { const r = await fetch(url, { ...init, redirect: 'manual' }); expect(r.status, await r.clone().text()).toBe(303); return new URL(r.headers.get('location')!, on.url); };
+  const there = await go(`${on.url}/_kz/shop/checkout`, { method: 'POST', body: new URLSearchParams({ ...fields, ...(code ? { code } : {}), email }) }), theirs = paypal.orders.get(there.searchParams.get('token'));
+  return { id: theirs.purchase_units[0].custom_id, home: (await go(paypal.choose(theirs, 'pay'))).pathname };
+}
+
 export const NEW: NewThing[] = [
   {
     since: '1.0.2', what: 'opening hours, contact and the line at the top from the screen Business, with a night past midnight',
@@ -604,8 +614,8 @@ export const NEW: NewThing[] = [
       const [paid, back] = [await on.cmd('orders.get', { id: on.kept.orders[0] }), await on.cmd('orders.get', { id: on.kept.orders[1] })];
       expect(paid).toMatchObject({ mode: 'manual', status: 'paid', note: 'Bank transfer', updatesUntil: '2099-12-31T23:59:59.999Z', refund: null });
       expect(back).toMatchObject({ status: 'refunded', refund: { status: 'refunded', amount: 2900 } });
-      // Older releases say nothing of discount codes.
-      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, ...order }: any) => order);
+      // Older releases say nothing of discount codes, nor of whether an order can be refunded.
+      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, refundable: _r, ...order }: any) => order);
     },
   },
   {
@@ -634,10 +644,7 @@ export const NEW: NewThing[] = [
       await on.cmd('discounts.create', { code: 'SPARE', amount: 500, currency: 'EUR', renewals: true, on: false });
       await on.selling(async (paypal) => {
         await on.cmd('products.set', { id: 'poster', onSale: true });
-        const form = await page(on, '/_kz/shop/checkout?product=poster&lang=en&code=half-off'), fields = Object.fromEntries([...form.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-        const go = async (url: string, init: RequestInit = {}) => { const r = await fetch(url, { ...init, redirect: 'manual' }); expect(r.status, await r.clone().text()).toBe(303); return new URL(r.headers.get('location')!, on.url); };
-        const there = await go(`${on.url}/_kz/shop/checkout`, { method: 'POST', body: new URLSearchParams({ ...fields, code: 'half-off', email: 'reader@example.com' }) }), theirs = paypal.orders.get(there.searchParams.get('token'));
-        on.kept.poster = { id: theirs.purchase_units[0].custom_id, home: (await go(paypal.choose(theirs, 'pay'))).pathname };
+        on.kept.poster = await buyPoster(on, paypal, 'reader@example.com', 'half-off');
       });
     },
     read: async (on) => {
@@ -651,6 +658,25 @@ export const NEW: NewThing[] = [
       // The releases that sell show the receipt with the amount that was paid; those before them have no such page.
       const r = await fetch(on.url + on.kept.poster.home), html = await r.text();
       expect([r.status, html.includes('€9.50'), html.includes('HALF-OFF')]).toEqual(r.status === 404 ? [404, false, false] : [200, true, false]);
+    },
+  },
+  {
+    since: '1.0.10', what: 'the switch for refunds, and an order that was made while it was off',
+    make: async (on) => {
+      await on.cmd('shop.set', { refunds: false });
+      await on.selling(async (paypal) => { on.kept.final = await buyPoster(on, paypal, 'final@example.com'); });
+    },
+    read: async (on) => {
+      const shop = await on.cmd('shop.get'), { emails: _, ...order } = await on.cmd('orders.get', { id: on.kept.final.id }), receipt = await main(on, on.kept.final.home);
+      expect(shop).toEqual({ refunds: false });
+      expect(order).toMatchObject({ status: 'paid', amount: 1900 });
+      expect(receipt).toContain(FINAL);
+      expect(await main(on, on.kept.poster.home)).not.toContain(FINAL);
+      return [shop, order, receipt];
+    },
+    older: async (on) => {
+      const r = await fetch(on.url + on.kept.final.home), html = await r.text();
+      expect([r.status, html.includes('€19'), html.includes(FINAL)]).toEqual(r.status === 404 ? [404, false, false] : [200, true, false]);
     },
   },
 ];

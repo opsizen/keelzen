@@ -170,6 +170,40 @@ describe('an order', () => {
     expect(within(await one()).queryByRole('button', { name: 'Refund' })).toBeNull();
   });
 
+  it('has no button to refund while refunds are off, but a line that leads to the switch; one of a test has the button and says why', async () => {
+    const real = (await sold('real@example.com')).id, test = await demo.buy();
+    await see(real);
+    expect(buttons(await one())).toContain('Refund');
+    expect((await one()).textContent).not.toMatch(/Refunds are off/);
+    cleanup();
+    await demo.env.ok('shop.set', { refunds: false });
+    await see(real);
+    const link = await within(await one()).findByRole('link', { name: 'To the switch' });
+    expect([link.getAttribute('href'), link.closest('p')!.textContent]).toEqual(['#/s/demo/settings/sell', 'Refunds are off. To the switch']);
+    expect(buttons(await one())).not.toContain('Refund');
+    cleanup();
+    const { sent } = await see(test);
+    await within(await one()).findByText('Refunds are off. This order can still be refunded, because it is a test.');
+    expect(within(await one()).queryByRole('link', { name: 'To the switch' })).toBeNull();
+    await press('Refund');
+    await press('Refund $49.00');
+    await waitFor(() => expect(sent('orders.refund')).toHaveLength(1));
+    await waitFor(async () => expect((await one()).textContent).toContain('Ended with the refund'));
+    expect((await one()).textContent).not.toMatch(/Refunds are off/);
+  });
+
+  it('that renews a refunded one leads to PayPal or the switch while refunds are off', async () => {
+    const first = await sold('real@example.com'), { id } = await sold('real@example.com');
+    await demo.env.ok('orders.refund', { id: first.id, amount: 4900, currency: 'USD' });
+    demo.env.platform.site('demo').db.run("UPDATE orders SET kind='renewal', renews=?, last_error='It brings nothing.' WHERE id=?", first.id, id);
+    await see(id);
+    await within(await one()).findByText(/^This renewal was paid for an order that was refunded\. Pay it back, or/);
+    cleanup();
+    await demo.env.ok('shop.set', { refunds: false });
+    await see(id);
+    await within(await one()).findByText(/Pay it back in your PayPal account, or switch refunds on first/);
+  });
+
   it('of a test can be deleted, and a real one cannot', async () => {
     await see(await demo.buy());
     await one();

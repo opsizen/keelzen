@@ -104,6 +104,8 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const confirm = useConfirm();
   const opens = useLinkOpens();
   const load = useKept(() => site.call<OrderMore>('orders.get', { id }), [id]);
+  // Only for the words: whether this order can be refunded says the order.
+  const off = useKept(() => site.call<{ refunds: boolean }>('shop.get'), [site.slug]).data?.refunds === false;
   const [asked, setAsked] = useState<Asked>();
   const [busy, setBusy] = useState('');
   if (load.error) return <ErrorBox error={load.error} onRetry={load.reload} />;
@@ -122,9 +124,9 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
   const renew = async () => { if (await confirm(t('order.newLinkAsk', { email: x.email }), { ok: t('order.newLink') })) await work('link', () => site.call('orders.resend', { id, newLink: true }), mailed); };
   const check = () => work('check', () => site.call('orders.check', { id }), (now) => toast(t('order.checked', { state: t(stateKey(now)) }), 'info'));
   const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id }), t('order.deleted'))) onGone(); };
-  const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: s.can('orders.update'), refund: paid && !free && x.refund?.status !== 'under_way' && s.can('orders.refund'), check: !free && !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
+  const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: s.can('orders.update'), refund: x.refundable && s.can('orders.refund'), check: !free && !byHand(x) && s.can('orders.check'), del: x.test && s.can('orders.delete') };
   const say = (mail: Mail | null) => (!mail ? t('order.mail.none') : mail.status === 'sent' ? t('order.mail.sent', { when: fmt.date(mail.sentAt) }) : mail.status === 'waiting' ? t('order.mail.waiting') : t('order.mail.failed'));
-  const why = !x.look ? undefined : x.status === 'review' ? 'order.look.review' : buyer?.status === 'failed' ? 'order.look.mail' : 'order.look.renewal';
+  const why = !x.look ? undefined : x.status === 'review' ? 'order.look.review' : buyer?.status === 'failed' ? 'order.look.mail' : off && !x.refundable ? 'order.look.renewalOff' : 'order.look.renewal';
   return (
     <article className="box stack order">
       <a className="back" href={siteHref(site.slug, 'orders')}><Icon name="back" size={17} />{t('nav.orders')}</a>
@@ -150,6 +152,7 @@ function One({ id, nameOf, onGone }: { id: string; nameOf: (product: string) => 
         {may.check && <Btn icon="turn" busy={busy === 'check'} disabled={!!busy} onClick={() => void check()}>{t('order.check')}</Btn>}
         {may.refund && <Btn icon="undo" disabled={!!busy} onClick={() => setAsked('refund')}>{t('order.refund')}</Btn>}
       </div>
+      {off && paid && !free && x.refund?.status !== 'under_way' && <p className="hint">{x.refundable ? t('order.refundsOffTest') : <>{t('order.refundsOff')} <a href={siteHref(site.slug, 'settings', 'sell')}>{t('order.refundsOffTo')}</a></>}</p>}
       <dl className="meta">
         <dt>{t('order.created')}</dt><dd>{fmt.date(x.createdAt)}</dd>
         {x.paidAt && <><dt>{t('order.paidAt')}</dt><dd>{fmt.date(x.paidAt)}</dd></>}

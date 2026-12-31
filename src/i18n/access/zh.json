@@ -125,5 +125,6 @@
   "shop.free.text": "使用您的优惠码后，{product} 无需付款。请保存订单号。",
   "shop.renew.free": "免费续期",
   "shop.mail.free": "感谢您的订购。以下是您下载 {product} 和查看收据的专用链接：",
-  "shop.mail.sold.free": "{email} 使用优惠码订购了 {product}，无需付款。"
+  "shop.mail.sold.free": "{email} 使用优惠码订购了 {product}，无需付款。",
+  "shop.final": "所有销售均为最终交易，概不退款。"
 }

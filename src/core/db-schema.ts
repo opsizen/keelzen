@@ -5,7 +5,7 @@ import type { SiteDb } from './ports.js';
 import { sha256Hex } from './sha256.js';
 import { stableJson } from './util.js';
 
-export const SITE_SCHEMA_VERSION = 11;
+export const SITE_SCHEMA_VERSION = 12;
 
 /**
  * Draft tables hold what agents edit. Publishing copies the draft into content-addressed `objects` and records a
@@ -451,6 +451,9 @@ CREATE INDEX IF NOT EXISTS orders_code ON orders(code, mode) WHERE code IS NOT N
 CREATE UNIQUE INDEX IF NOT EXISTS orders_form ON orders(form) WHERE form IS NOT NULL;
 `;
 
+/** v12 (additive): `no_refunds` 1: refunds were switched off (givesRefunds in shop.ts) when the order was made, so its receipt says that there are none. What an older release makes has 0. */
+const SITE_V12 = 'ALTER TABLE orders ADD COLUMN no_refunds INTEGER NOT NULL DEFAULT 0;';
+
 /**
  * People who sign in with email and password, and where they are signed in (people.ts). Passwords are stored as slow hashes (password.ts),
  * invitations and sessions as sha256 hashes. An invitation is part of its person: a new one takes the place of the one before.
@@ -497,7 +500,7 @@ interface Step { up: string | ((db: SiteDb) => void); breaks?: string }
 /** The first release. Its programs know the site database up to step 6 and the instance database up to step 1. */
 const FIRST = { release: '1.0.0', site: 6, instance: 1 };
 
-const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }, { up: SITE_V11 }];
+const SITE_STEPS: Step[] = [{ up: SITE_V1 }, { up: SITE_V2 }, { up: SITE_V3 }, { up: SITE_V4 }, { up: SITE_V5 }, { up: SITE_V6 }, { up: siteV7 }, { up: SITE_V8 }, { up: SITE_V9 }, { up: SITE_V10 }, { up: SITE_V11 }, { up: SITE_V12 }];
 const instanceSteps = (p: string): Step[] => [{ up: instanceV1(p) }, { up: instanceV2(p) }, { up: instancePeople(p) }, { up: instancePeopleOfSite(p) }];
 
 /** Number of the oldest program that can use a database after all these steps: that of the last step that breaks older ones. */

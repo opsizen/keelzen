@@ -125,5 +125,6 @@
   "shop.free.text": "Mit Ihrem Rabattcode war für {product} nichts zu bezahlen. Bitte bewahren Sie die Bestellnummer auf.",
   "shop.renew.free": "Kostenlos verlängern",
   "shop.mail.free": "Vielen Dank für Ihre Bestellung. Das ist Ihr privater Link zum Download von {product} und zum Beleg:",
-  "shop.mail.sold.free": "{email} hat {product} mit einem Rabattcode bestellt. Es war nichts zu bezahlen."
+  "shop.mail.sold.free": "{email} hat {product} mit einem Rabattcode bestellt. Es war nichts zu bezahlen.",
+  "shop.final": "Alle Verkäufe sind endgültig. Keine Erstattung."
 }

@@ -50,7 +50,7 @@ The card **What buyers can read** shows the contact and the pages with privacy a
 
 **Orders** finds an order by email or number and shows each state; **Look at it** has those that need you, and the home screen names them too. An open order shows the payment, the end of the
 updates, the emails and the downloads, and with a discount code the price before, the discount and the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
-[refund](#refunds). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
+[refund](#refunds). Whether you give refunds at all is a switch under **Settings**, **Sell a download**: [it counts at once](#all-sales-are-final). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
 
 Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
 
@@ -297,7 +297,8 @@ npm run keelzen -- cmd paypal.get --site my-site
 4. Buyers find [whom to ask, your privacy page and your terms](#what-buyers-can-read-about-you): `products.get id=checklist` shows them under `buyerInfo`, with `null` for what is missing.
    Keelzen sells without them too. Whether the law asks for them where you and your buyers live is for you to find out.
 5. `products.get id=checklist` has an empty `todo` when nothing is missing.
-6. Buy the product once yourself, and send the money back with [orders.refund](#refunds).
+6. Buy the product once yourself, and send the money back with [orders.refund](#refunds). When you have [switched refunds off](#all-sales-are-final), it refuses this order too, because it is a real one:
+   send the money back in your PayPal account, or switch refunds off only after this try.
 
 `paypal.set` also tells PayPal which address of your website it should call when something happens to a payment, and
 `paypal.check` does it when you added the domain later. Nothing depends on that call: without it Keelzen asks PayPal by itself, only some
@@ -470,7 +471,8 @@ The page has every version that was released before the updates end: the moment 
 one month, it is the last day of February. What was released until then can be downloaded later too.
 
 The page shows a **receipt, and that is no tax invoice**: it has no number of an invoice, no tax and no address of the buyer. If your country asks for an
-invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal.
+invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal. Below the receipt of an order that was made while you gave
+no refunds stands ["All sales are final. No refunds."](#all-sales-are-final).
 
 ### The look of these pages
 
@@ -621,6 +623,60 @@ order, nothing happens. To send a part back use your PayPal account; the order s
 - **An order that a discount code made free** cannot be refunded: nobody has paid. The buyer keeps the download.
 - **A renewal** is refunded by its own number: its months go, and the rest of the order stays. A refund of the first order does not send its renewals back; the answer names them.
 
+### All sales are final
+
+Refunds are on until you switch them off, and then everything is as described above. In the admin the switch is under **Settings**, **Sell a download**, as soon as there is a product. It saves by itself. With a command it takes the right **publish**:
+
+```sh
+npm run keelzen -- cmd shop.set refunds:=false --site my-site
+npm run keelzen -- cmd shop.get --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd shop.set refunds:=false --site my-site
+npm run keelzen "--" cmd shop.get --site my-site
+```
+
+It counts at once for the whole website, without a publish, and no undo takes it back. `refunds:=true` switches refunds on again. While they are off:
+
+- **Buyers read "All sales are final. No refunds."** in their language, above the button of the checkout and that of a renewal. Whoever had the page open sees it first and is asked again.
+- **The receipt says what was agreed at the purchase.** An order that is made now, also a renewal or a buyer whom you add by hand, has the sentence below its receipt and in the email with it, and keeps it when you switch refunds on again. An order from before does not get it.
+- **`orders.refund` refuses every real order** with `refunds_off`, whenever it was bought. PayPal is not asked, and the order stays as it is. `refundable` in `orders.get` says whether an order can be refunded now, and the admin has no
+  button where it cannot. Orders of a test can still be refunded, so that you can try it.
+- **What happens at PayPal still counts.** A refund that you make in your PayPal account, whole or in part, and a payment that PayPal took back lock new versions and stand in the order as always. A refund that was `under_way` is finished.
+
+In some countries buyers have a right to their money back whatever stands there, and it is up to you to find out what holds for you and your buyers.
+
+**See the refusal without a PayPal account.** Do this only in the folder of [the try above](#try-it-without-an-account), because a real order can never be deleted. Stop Keelzen with Ctrl+C and start it in the same terminal without the practice PayPal:
+
+```sh
+unset KEELZEN_PAYPAL_URL
+npm start
+```
+
+```powershell
+Remove-Item Env:KEELZEN_PAYPAL_URL -ErrorAction SilentlyContinue
+npm start
+```
+
+In the terminal for the commands take the variable away too. A buyer whom you add now is a real sale, and its refund is refused. Put the `id` from the answer of `orders.add` in place of `ord_...`:
+
+```sh
+unset KEELZEN_PAYPAL_URL
+npm run keelzen -- cmd shop.set refunds:=false --site my-site
+npm run keelzen -- cmd orders.add product=checklist email=real@example.com send:=false --site my-site
+npm run keelzen -- cmd orders.refund id=ord_... amount:=1900 currency=USD --site my-site
+```
+
+```powershell
+Remove-Item Env:KEELZEN_PAYPAL_URL -ErrorAction SilentlyContinue
+npm run keelzen "--" cmd shop.set refunds:=false --site my-site
+npm run keelzen "--" cmd orders.add product=checklist email=real@example.com send:=false --site my-site
+npm run keelzen "--" cmd orders.refund id=ord_... amount:=1900 currency=USD --site my-site
+```
+
+The last command answers `refunds_off` and says where the switch is. After `shop.set refunds:=true` the same command notes the refund.
+
 ## Buyers by hand
 
 Somebody paid by bank transfer, or gets the product as a gift:
@@ -642,7 +698,7 @@ stays one: add buyers who have really paid after you have started Keelzen withou
 - `orders.update` corrects the `email`, writes a `note` that only you see, or gives longer updates with `updatesUntil`; only [an order of a test](#try-it-without-an-account) can have shorter ones.
   A day counts up to its end in UTC, and as over as soon as it is over in the time zone of your website, or, in the admin, where you are.
   With another address the old private link ends; send the new one with `orders.resend`.
-- `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came.
+- `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came. While [refunds are switched off](#all-sales-are-final) it is refused.
 - `orders.delete` takes tests away, those of the practice PayPal, also added by hand, and of the sandbox, and no others.
 
 ## When something is wrong
@@ -656,6 +712,7 @@ stays one: add buyers who have really paid after you have started Keelzen withou
 - **The buyer got no email.** `orders.get` says why under `emails`, for example that the website [is not published yet](#buyers-by-hand). Repair it, then `orders.resend`. The page after the payment had the download too.
 - **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works.
 - **"PayPal did not send the money back"**, or another reason after `orders.refund`: nothing was moved. Do what the message says, or make the refund in your PayPal account.
+- **`orders.refund` answers `refunds_off`**, or a real order has no button **Refund**: refunds are [switched off](#all-sales-are-final). Switch them on first, or send the money back in your PayPal account.
 - **An order stays `open` although the buyer has paid.** Call `orders.check`. `lastError` says when PayPal could not be asked.
 - **The buyer reads that Keelzen waits for PayPal.** The payment was asked for and the answer has not come. Keelzen goes on asking; the buyer must not
   pay again.

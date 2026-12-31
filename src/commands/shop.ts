@@ -12,7 +12,8 @@ import { dropExpired, hasReleased, removeVersionsOf } from '../core/shop-files.j
 import { loadPublished } from '../core/publish.js';
 import { currencyOf, emailStr, idStr, localized, type Localized } from '../core/schema.js';
 import {
-  CONNECT, ORDER_STATUSES, addOrder, checkCurrency, grantUpdates, hasAccount, hasOrders, isTest, noteWebhook, orderFromRow, orderOf, paidRenewals, paypalSettings, placesTaken, priceText, productOf, products, putProduct, removeOrder, savePayPal, updatesEnd, usualCurrency,
+  CONNECT, ORDER_STATUSES, addOrder, checkCurrency, checkRefunds, givesRefunds, grantUpdates, hasAccount, hasOrders, isRefundable, isTest, lastErrorOf, noteWebhook, orderFromRow, orderOf, paidRenewals, paypalSettings, placesTaken, priceText, productOf, products, putProduct, removeOrder,
+  savePayPal, switchRefunds, updatesEnd, usualCurrency,
   type Mode, type NoMail, type OrderRow, type Product,
 } from '../core/shop.js';
 import { isOpen } from '../core/shop-link.js';
@@ -136,6 +137,28 @@ define({
   },
 });
 
+// ---------- whether there are refunds ----------
+
+const shopView = (ctx: RunCtx) => ({ refunds: givesRefunds(ctx.site) });
+
+define({
+  name: 'shop.get', title: 'Read whether refunds are on', scope: 'read',
+  description: 'refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language at the checkout, beside the button of a renewal, and with the receipt of what they have bought since, and orders.refund refuses a real order.',
+  input: o({}),
+  run: (ctx) => shopView(ctx),
+});
+
+define({
+  name: 'shop.set', title: 'Switch refunds on or off', scope: 'publish', write: true, atomic: true, openWorld: true,
+  description: 'It counts AT ONCE for the whole website, without a publish, so agree on it with the owner first; undo, rollback and history.restore do not touch it. refunds:false: buyers read "All sales are final. No refunds." in their language at the checkout, beside the button of a renewal, on the receipt and in its email, and orders.refund refuses every real order with refunds_off, whenever it was bought. The receipt says what was agreed at the purchase: one from before stays without the sentence, and one from now keeps it when refunds are on again. Orders of a test can still be refunded, a refund that is under way goes on, and what goes back at PayPal, by the seller or after a complaint, is stored as before. refunds:true: orders.refund works again for all orders.',
+  input: o({ refunds: z.boolean().describe('false: all sales are final.') }),
+  example: { refunds: false },
+  run(ctx, { refunds }) {
+    switchRefunds(ctx.site, refunds);
+    return shopView(ctx);
+  },
+});
+
 // ---------- the account at PayPal ----------
 
 function paypalView(ctx: RunCtx) {
@@ -220,14 +243,14 @@ type LookRow = OrderRow & { look: number };
 /** `test`: no real money is behind it. */
 function orderView(ctx: RunCtx, row: LookRow) {
   const { paypalOrder, paypalCapture, ...x } = orderFromRow(row);
-  return { ...x, look: !!row.look, test: isTest(x.mode), total: totalOf(ctx, row), paypal: { order: paypalOrder, capture: paypalCapture } };
+  return { ...x, lastError: lastErrorOf(ctx.site, row), look: !!row.look, test: isTest(x.mode), total: totalOf(ctx, row), paypal: { order: paypalOrder, capture: paypalCapture } };
 }
 const totalOf = (ctx: RunCtx, o: Pick<OrderRow, 'amount' | 'currency'>): string => priceText(o.amount, o.currency, ctx.site.settings().defaultLocale);
-/** With its renewals, whether the buyer wants to hear of new versions, and how its emails went. They are there from the payment on. */
+/** With its renewals, whether it can be refunded, whether the buyer wants to hear of new versions, and how its emails went. They are there from the payment on. */
 const wholeOrder = (ctx: RunCtx, { id }: OrderRow) => {
   const row = ctx.site.db.get<LookRow>(`SELECT *, ${LOOK} AS look FROM orders WHERE id=?`, id)!, { mails } = ctx.platform, state = (kind: 'buyer' | 'seller') => mails.stateOf(ctx.site, row.id, kind);
   return {
-    ...orderView(ctx, row), notices: !mails.declined(ctx.site, row), renewals: paidRenewals(ctx.site, row.id).map((r) => ({ id: r.id, number: r.number, status: r.status, paidAt: r.paid_at, total: totalOf(ctx, r) })),
+    ...orderView(ctx, row), refundable: isRefundable(ctx.site, row), notices: !mails.declined(ctx.site, row), renewals: paidRenewals(ctx.site, row.id).map((r) => ({ id: r.id, number: r.number, status: r.status, paidAt: r.paid_at, total: totalOf(ctx, r) })),
     emails: { buyer: state('buyer'), seller: state('seller'), onlyLogged: mails.onlyLogged(ctx.site, row) },
   };
 };
@@ -280,7 +303,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a code was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
+  description: 'One order: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal, times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a code was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). refundable: whether orders.refund takes it now; false for one that is not paid, is being refunded already or cost nothing with a code, and for a real one while refunds are switched off (shop.get). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),
@@ -326,7 +349,7 @@ const note = z.string().max(2000).describe('Only for the seller, like the number
 
 define({
   name: 'orders.add', title: 'Add a buyer by hand', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. Before the first publish of the website the link does not open, so no email goes out and emails.buyer is failed: publish, then orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update and refunded, but not deleted. While Keelzen runs with the practice PayPal on one's own computer the order is a try and never counts as a sale: mode practice and test:true for good, orders.delete takes it away, and without a mail service its email stands in the log of the server, as emails.onlyLogged of the answer says.`,
+  description: `For somebody who has paid outside PayPal, like by bank transfer: only when the owner says that the money is there. The order is paid at once, with mode manual, and takes no launch place. The buyer has the same private link, receipt, months of new versions and emails about them as any other. send:true writes to the buyer now, with the link and the receipt; with send:false do it later with orders.resend. Before the first publish of the website the link does not open, so no email goes out and emails.buyer is failed: publish, then orders.resend. amount and currency: what was paid (default: the price of the product; 0 for a gift). ${PRICES} paidAt: when (default: now); the months count from then. locale: the language of the buyer. It can be corrected with orders.update, and refunded while refunds are on (shop.get), but not deleted. While Keelzen runs with the practice PayPal on one's own computer the order is a try and never counts as a sale: mode practice and test:true for good, orders.delete takes it away, and without a mail service its email stands in the log of the server, as emails.onlyLogged of the answer says.`,
   input: o({
     product: idStr, email: emailStr, amount: paidAmount.optional(), currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters like "USD".').optional(), paidAt: moment.optional(), locale: z.string().max(35).optional(), note: note.optional(),
     send: z.boolean().describe('true: the buyer gets the email with the private link now.'),
@@ -380,7 +403,7 @@ define({
 
 define({
   name: 'orders.refund', title: 'Refund an order', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order that was added by hand it only notes the refund: the money has to be returned outside Keelzen. An order that a discount code made free is refused: nobody has paid.',
+  description: 'SENDS REAL MONEY BACK, and nothing undoes it: ask the owner first, with the number, the buyer and the total of the order. Always the whole amount. Repeat amount and currency as orders.get gives them; when they differ nothing happens, because it is probably another order. PayPal takes it for 180 days after the payment. Then new versions are locked from this moment on, what was released before stays downloadable, and no more emails about versions go out. A refund of a renewal only takes the months of that renewal away. refund.status is under_way until PayPal has confirmed it; Keelzen asks again by itself, and to call this again does nothing twice. For an order that was added by hand it only notes the refund: the money has to be returned outside Keelzen. An order that a discount code made free is refused: nobody has paid. While refunds are switched off (shop.get) every real order is refused with refunds_off, and PayPal is not asked; only orders of a test can be refunded then. Do not switch refunds on for it by yourself: that is for the owner to decide.',
   input: o({ id: orderId, amount: paidAmount.describe('The amount of the order in the smallest unit.'), currency: z.string().max(10).describe('The currency of the order.') }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef', amount: 4900, currency: 'USD' },
   async run(given, { id, amount: sent, currency }) {
@@ -392,6 +415,8 @@ define({
     const others = renewals.length ? `Its renewals were paid apart and are not refunded with it (order ${renewals.join(', ')}).` : undefined;
     if (row.status === 'refunded') return answer();
     if (row.status !== 'paid') return fail('order_not_paid', `The order is ${row.status}, so there is nothing to refund here.`, row.status === 'review' || row.status === 'pending' ? 'Look at the payment in your PayPal account. A refund that you make there reaches Keelzen too.' : 'Only a paid order can be refunded.', 'id');
+    // Before anything is said about the account. What is stored below asks once more, in its transaction.
+    checkRefunds(ctx.site, row);
     // Added by hand: PayPal knows nothing of it.
     if (!row.paypal_order) {
       await ctx.save(() => shop.noteRefund(slug, id));
@@ -410,12 +435,12 @@ define({
 
 define({
   name: 'orders.delete', title: 'Delete an order of a test', scope: 'publish', write: true, atomic: true,
-  description: 'Deletes an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: refund it with orders.refund, or correct it with orders.update.',
+  description: 'Deletes an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: correct it with orders.update, or refund it with orders.refund, which works only while refunds are on (shop.get).',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run(ctx, { id }) {
     const row = mustOrder(ctx, id);
-    if (!isTest(row.mode)) fail('order_is_real', `Order ${row.number} is no test, so it stays.`, 'Send the money back with orders.refund, or correct the order with orders.update.', 'id');
+    if (!isTest(row.mode)) fail('order_is_real', `Order ${row.number} is no test, so it stays.`, givesRefunds(ctx.site) ? 'Send the money back with orders.refund, or correct the order with orders.update.' : 'Correct the order with orders.update. Refunds are switched off (shop.get), so orders.refund does not take it either.', 'id');
     removeOrder(ctx.site, row);
     return { deleted: id, number: row.number };
   },

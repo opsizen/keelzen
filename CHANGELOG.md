@@ -4,6 +4,7 @@
 
 - You give discount codes, for a part of the price or for all of it: a buyer types one at the checkout or opens your link, sees the price before, the discount and what is to be paid, and with 100 percent gets the download without PayPal. You say how often a code counts, until when, for which product and whether for renewals, and the receipt, both emails and the list for your accounting name it: [docs/sell.md](docs/sell.md#discount-codes).
 - You make discount codes in the admin, on a computer or a phone: under **Products** you say what a code takes off, copy its link and send it to somebody, see who has used it, and switch it off, all at once and without a publish. **Orders** shows the price before, the discount and the code, and that an order was free with a code: [docs/sell.md](docs/sell.md#codes-in-the-admin).
+- You decide with one switch whether you give refunds: under **Settings**, **Sell a download**, or with `shop.set`. Switched off, buyers read “All sales are final. No refunds.” in their language at the checkout, beside the button of a renewal, on the receipt and in its email, and no real order can be refunded by mistake. It counts at once, each receipt keeps what was agreed at the purchase, and as long as you do not touch the switch everything stays as it is: [docs/sell.md](docs/sell.md#all-sales-are-final).
 
 ## 1.0.9 — 2026-12-30
 

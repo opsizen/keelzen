@@ -125,5 +125,6 @@
   "shop.free.text": "With your discount code there was nothing to pay for {product}. Please keep the order number.",
   "shop.renew.free": "Renew for free",
   "shop.mail.free": "Thank you for your order. This is your private link to the download of {product} and the receipt:",
-  "shop.mail.sold.free": "{email} has ordered {product} with a discount code. There was nothing to pay."
+  "shop.mail.sold.free": "{email} has ordered {product} with a discount code. There was nothing to pay.",
+  "shop.final": "All sales are final. No refunds."
 }

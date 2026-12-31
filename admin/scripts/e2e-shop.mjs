@@ -1,6 +1,6 @@
 // The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
 // seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; a visitor buys and downloads it; and the
-// seller finds the order, sends its link again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, and refunds.
+// seller finds the order, sends its link again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, switches refunds off and on again, and refunds.
 // No command line, and no screen that has to be moved sideways, also in German, Norwegian and Japanese. The website is dark and has a wide logo,
 // and the checkout and the page of the order look like it. Both name whom to ask, and lead to the pages with privacy and terms.
 // It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
@@ -380,6 +380,40 @@ export async function walkSelling({ browser, step, out, port }) {
           await fits(`order-free-${lang}`);
         }
         await speak('en');
+      });
+
+      await step(`${at} refunds are switched off in the settings, a visitor reads it at the checkout at once, and an order of a test can still be refunded`, async () => {
+        const { orders: [{ id: bought }] } = await api('orders.list', { q: buyer }), FINAL = 'All sales are final. No refunds.';
+        const turn = async (on) => {
+          await page.goto(`${base}/admin/#/s/demo/settings/sell`);
+          const box = card('Sell a download'), lever = box.getByRole('switch');
+          await lever.waitFor();
+          check(await lever.isChecked() !== on, `the switch for refunds is ${on ? 'on' : 'off'} already`);
+          await lever.click();
+          await box.getByText(on ? /^Refunds are on/ : /^Refunds are off/).waitFor();
+          await box.getByText('The switch counts at once, without publishing.').waitFor();
+          check(await page.locator('.saver').count() === 0, 'the switch for refunds waits for the button that saves');
+        };
+        const atCheckout = async (shot) => {
+          const visitor = await open(width, height);
+          await visitor.goto(`${base}/_kz/shop/checkout?product=${id}&lang=en`);
+          await visitor.getByRole('button', { name: /PayPal/ }).waitFor();
+          if (shot) await fits(shot, visitor);
+          const n = await visitor.getByText(FINAL, { exact: true }).count();
+          await visitor.context().close();
+          return n;
+        };
+        check(await atCheckout() === 0, 'the checkout says that sales are final before anybody has said so');
+        await turn(false);
+        await fits('refunds-off');
+        check(await atCheckout('checkout-final') === 1, 'the checkout does not say that sales are final');
+        await page.goto(`${base}/admin/#/s/demo/orders/${bought}`);
+        const order = page.locator('article.order');
+        await order.getByText('This order can still be refunded, because it is a test.').waitFor();
+        await button('Refund', order).waitFor();
+        await fits('order-refunds-off');
+        await turn(true);
+        check(await atCheckout() === 0, 'the checkout still says that sales are final');
       });
 
       await step(`${at} the refund asks with the amount, and the money goes back at PayPal`, async () => {

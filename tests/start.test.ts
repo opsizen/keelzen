@@ -333,7 +333,13 @@ describe('first run on Node', () => {
     await server.stop();
     await serve(data, port);
     const cmd = async (...args: string[]) => { const r = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'cmd', ...args, '--site', 'my-site'], dir, { ...env, ...set }); expect(r.status, r.out).toBe(0); return dataOf(r.stdout); };
-    expect(await cmd('orders.add', 'product=checklist', 'email=real@example.com', 'send:=false')).toMatchObject({ mode: 'manual', test: false });
+    const real = await cmd('orders.add', 'product=checklist', 'email=real@example.com', 'send:=false');
+    expect(real).toMatchObject({ mode: 'manual', test: false });
+    // The refusal that the part about refunds shows without an account at PayPal.
+    expect(await cmd('shop.set', 'refunds:=false')).toEqual({ refunds: false });
+    const no = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'cmd', 'orders.refund', `id=${real.id}`, 'amount:=1900', 'currency=USD', '--site', 'my-site'], dir, { ...env, ...set });
+    expect([no.status === 0, no.out.includes('refunds_off')]).toEqual([false, true]);
+    expect(await cmd('shop.set', 'refunds:=true')).toEqual({ refunds: true });
     const lines: string[] = (await cmd('orders.export')).csv.trim().split('\r\n').slice(1);
     expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['half@example.com', 'yes'], ['team@example.com', 'yes'], ['real@example.com', 'no']]);
     expect(await cmd('orders.delete', `id=${tried}`)).toMatchObject({ deleted: tried });

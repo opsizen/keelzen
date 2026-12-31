@@ -1,5 +1,5 @@
 // Settings: what has no better place, in groups with a menu beside them on a wide window. Everything is one form with one button to save (site.update,
-// a merge patch on the draft). Only the addresses of the website and its deletion act at once, each with its own button.
+// a merge patch on the draft). Only the addresses of the website, the switch for refunds and the deletion act at once, each by itself.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { opensAt } from '../lib/address';
 import { api, ApiError, hasScope } from '../lib/api';
@@ -18,10 +18,11 @@ import type { UsedBy } from '../lib/usage';
 import { useI18n, useT } from '../i18n';
 import { Fold } from '../ui/Fold';
 import { useCreate } from '../ui/FormModal';
-import { Btn, Field, FieldGroup, Icon, Modal, PageHead, Saver, Tag, fieldErrors, useAction, useConfirm, useLoad, useRemarks, useToast } from '../ui/kit';
+import { Btn, ErrorBox, Field, FieldGroup, Icon, Loading, Modal, PageHead, Saver, Switch, Tag, fieldErrors, useAction, useConfirm, useLoad, useRemarks, useToast } from '../ui/kit';
 import { NotLive } from '../ui/parts';
 import { goodHref, leadsNowhere, LinkPick, targetOf, useTargets } from '../ui/LinkPick';
 import { PictureInput } from '../ui/Pictures';
+import { Allowed, useKept } from '../ui/Shop';
 import { Texts } from '../ui/Texts';
 import { useRemoveAddress } from '../ui/useRemoveAddress';
 import { few, useNamed } from '../ui/useTakeBack';
@@ -97,8 +98,8 @@ export default function Settings() {
   const info = site.info!, { settings: st, domains } = info;
   const canEdit = hasScope(s.me.scopes, 'design');
   const canDelete = s.can('site.delete');
-  /** Once there is a product the menu leads to it. */
-  const maySell = !site.info?.products && s.can('products.set');
+  /** Once there is a product the menu leads to it, and here is the switch for refunds. */
+  const maySell = !info.products && s.can('products.set'), sells = !!info.products && s.can('shop.get');
   const canDeploy = s.can('deploy.cloudflare.get') && s.can('deploy.cloudflare.publish');
   const { parts } = useRoute();
   const targets = useTargets();
@@ -171,7 +172,7 @@ export default function Settings() {
   const here = language(site.locale);
   const many = st.locales.length > 1;
   const inHere = (label: string) => (many ? t('settings.inLanguage', { label, language: here }) : label);
-  const groups = GROUPS.filter((g) => (g !== 'delete' || canDelete) && (g !== 'cloudflare' || canDeploy) && (g !== 'sell' || maySell));
+  const groups = GROUPS.filter((g) => (g !== 'delete' || canDelete) && (g !== 'cloudflare' || canDeploy) && (g !== 'sell' || maySell || sells));
   return (
     <>
       <PageHead unsavedIn={[]} title={t('nav.settings')} sub={<>{t('settings.lead')}<NotLive of="settings" /></>} />
@@ -296,6 +297,7 @@ export default function Settings() {
               </fieldset>
             </Part>
             {maySell && <Part id="sell"><p>{t('shop.intro')}</p><div><a className="btn" href={siteHref(site.slug, 'products')}><Icon name="store" size={17} />{t('shop.start')}</a></div></Part>}
+            {sells && <Part id="sell"><Refunds /></Part>}
             {canDeploy && <Fold id="set-cloudflare" title={t('cf.title')} sub={t('cf.lead')} start={parts[3] === 'cloudflare'}><CloudflarePanel liveSnapshot={live?.live?.id ?? null} /></Fold>}
             {canDelete && <Part id="delete"><Delete /></Part>}
           </div>
@@ -397,6 +399,31 @@ function Domains({ main }: { main: string }) {
           <Btn type="submit" busy={busy} disabled={!typed.trim()}>{t('common.add')}</Btn>
         </form>
       ) : <p className="hint">{t('settings.domainAdmin')}</p>}
+    </>
+  );
+}
+
+/** Whether the seller gives refunds. It is no part of the form: it saves by itself and counts at once. */
+function Refunds() {
+  const t = useT();
+  const s = useSession();
+  const site = useSite();
+  const run = useAction();
+  const load = useKept(() => site.call<{ refunds: boolean }>('shop.get'), [site.slug]);
+  const [turning, setTurning] = useState(false);
+  if (load.error) return <ErrorBox error={load.error} onRetry={load.reload} />;
+  if (!load.data) return <Loading />;
+  const { refunds } = load.data;
+  const turn = async (on: boolean) => {
+    setTurning(true);
+    const now = await run(() => site.call<{ refunds: boolean }>('shop.set', { refunds: on }));
+    setTurning(false);
+    if (now) load.set(now);
+  };
+  return (
+    <>
+      <label className="check"><Switch on={refunds} disabled={!s.can('shop.set') || turning} onChange={(on) => void turn(on)} /><span>{t('shop.refunds')}<span className="hint block">{t(refunds ? 'shop.refundsOn' : 'shop.refundsOff')}</span><span className="hint block">{t('shop.refundsHint')}</span></span></label>
+      <Allowed cmd="shop.set">{null}</Allowed>
     </>
   );
 }
