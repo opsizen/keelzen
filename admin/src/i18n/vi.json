@@ -2087,6 +2087,7 @@
  "refused.shop.damaged": "Tệp tới nơi bị hỏng nên đã bị bỏ. Hãy tải lên lại.",
  "refused.shop.notPaid": "Đơn này chưa được trả tiền nên không làm được việc này.",
  "refused.shop.real": "Đây là đơn thật nên phải giữ lại. Nếu vừa rồi còn là lượt mua dở dang thì người mua đã tiếp tục thanh toán.",
+ "refused.shop.ordered": "Chưa xóa gì: trong lúc đó người mua đã tiếp tục thanh toán nên đây đã là một đơn hàng.",
  "refused.shop.notAsked": "Chưa xóa gì, vì không hỏi được PayPal xem người mua đã trả tiền chưa. Hãy thử lại sau, hoặc cứ để đó: lượt mua sẽ tự biến mất.",
  "refused.shop.moneyAsked": "Chưa xóa gì: đã yêu cầu PayPal thu tiền nhưng PayPal chưa cho biết đã trả hay chưa. Hãy hỏi lại PayPal sau vài phút.",
  "refused.shop.renewal": "Đây là lần gia hạn. Hãy sửa đơn đầu tiên.",

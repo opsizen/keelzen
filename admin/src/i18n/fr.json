@@ -2104,6 +2104,7 @@
  "refused.shop.damaged": "Le fichier est arrivé endommagé et a été écarté. Envoyez-le de nouveau.",
  "refused.shop.notPaid": "Cette commande n’est pas payée, ce n’est donc pas possible.",
  "refused.shop.real": "C’est une vraie commande, elle doit rester. Si c’était encore un achat inachevé à l’instant, le paiement a continué entre-temps.",
+ "refused.shop.ordered": "Rien n’a été supprimé : le paiement a continué entre-temps, c’est donc maintenant une commande.",
  "refused.shop.notAsked": "Rien n’a été supprimé, car il n’a pas été possible de demander à PayPal si l’achat a été payé entre-temps. Réessayez plus tard, ou laissez-le : il disparaît de lui-même.",
  "refused.shop.moneyAsked": "Rien n’a été supprimé : l’argent a été demandé à PayPal, qui n’a pas encore dit si c’est payé. Interrogez PayPal de nouveau dans quelques minutes.",
  "refused.shop.renewal": "C’est un renouvellement. Modifiez plutôt la première commande.",

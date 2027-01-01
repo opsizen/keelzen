@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You keep an order that was paid while you were about to delete it as an unfinished purchase, also a test: the admin says that it is an order now and shows it, and its download still opens. With `orders.delete` you send the number of an order of a test too, like `number:=2`; without it only an unfinished purchase is deleted: [docs/sell.md](docs/sell.md#unfinished-purchases).
+
 ## 1.0.11 — 2027-01-01
 
 - You open **Orders** in the admin and see sales only, in the list, its counts and the export. One line under the search, like “3 unfinished purchases”, leads to those who went to PayPal and did not pay, each with the email address, the amount and when it goes away by itself. There you ask PayPal again, and with the right **Publish** you delete one; when Keelzen cannot delete it, or a discount code or a product that it holds back, you read why in your language: [docs/sell.md](docs/sell.md#in-the-admin).

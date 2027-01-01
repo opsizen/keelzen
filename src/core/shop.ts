@@ -204,8 +204,12 @@ export function addOrder(site: Site, o: { product: Product; email: string; local
   recount(site, id);
   return id;
 }
-/** An order of a test goes, or an unfinished purchase of one, with its renewals and emails. No number comes twice, also when the order that had it was deleted. */
-export function removeOrder(site: Site, o: OrderRow): void {
+/**
+ * An order of a test goes, or an unfinished purchase of one, with its renewals and emails. No number comes twice, also when the order that had it was deleted. `named`: the number that whoever deletes
+ * it has read. Without the right one an order stays: it was an unfinished purchase when they looked, and the buyer has paid since. Called in a transaction, with `o` as it is stored in it.
+ */
+export function removeOrder(site: Site, o: OrderRow, named: number | undefined): void {
+  if (o.order_at && o.number !== named) fail('number_mismatch', `Nothing was deleted: this is order ${o.number}${named === undefined ? ' and no unfinished purchase (any more)' : `, and you have sent the number ${named}`}.`, `Read it with orders.get. An order of a test is deleted only together with its number: ${sayCall('orders.delete', { id: o.id, number: o.number })}.`, 'number');
   site.setMeta(NUMBER, String(site.db.get<{ n: number }>(`SELECT ${NEXT_NUMBER}-1 AS n`)!.n));
   site.db.run('DELETE FROM shop_mails WHERE order_id IN (SELECT id FROM orders WHERE id=? OR renews=?)', o.id, o.id);
   site.db.run('DELETE FROM orders WHERE id=? OR renews=?', o.id, o.id);

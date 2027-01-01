@@ -440,7 +440,7 @@ describe('a buyer added by hand', () => {
     const { csv } = await env.ok('orders.export'), rows = csv.trim().split('\r\n').map((x: string) => x.split(','));
     expect(rows.map((x: string[]) => [x[rows[0].indexOf('email')], x[rows[0].indexOf('test')]])).toEqual([['email', 'test'], ['bank@example.com', 'yes'], ['other@example.com', 'yes'], ['real@example.com', 'no']]);
     expect((await refund(other.id)).data).toMatchObject({ status: 'refunded', next: expect.stringContaining('nobody has paid') });
-    expect(await env.ok('orders.delete', { id: tried.id })).toEqual({ deleted: tried.id, number: 1 });
+    expect(await env.ok('orders.delete', { id: tried.id, number: 1 })).toEqual({ deleted: tried.id, number: 1 });
     expect((await env.run('orders.delete', { id: sold.id })).error.code).toBe('order_is_real');
   });
 
@@ -460,7 +460,7 @@ describe('a buyer added by hand', () => {
     await shop();
     const real = await withoutPractice(env, () => env.ok('orders.add', { product: 'guide', email: 'hand@example.com', send: false })), { id, home } = await buy();
     expect((await env.run('orders.delete', { id: real.id })).error.code).toBe('order_is_real');
-    expect(await env.ok('orders.delete', { id })).toEqual({ deleted: id, number: 2 });
+    expect(await env.ok('orders.delete', { id, number: 2 })).toEqual({ deleted: id, number: 2 });
     expect([(await env.get(home)).status, (await env.run('orders.get', { id })).error.code]).toEqual([404, 'order_not_found']);
     expect((await order((await buy()).id)).number).toBe(3);
     expect((await env.run('orders.add', { product: 'guide', email: 'x@example.com', paidAt: '2027-02-02', send: false })).error.code).toBe('date_in_future');
@@ -489,7 +489,7 @@ describe('selling through MCP', () => {
     await call('orders_resend', { id });
     await call('orders_refund', { id, amount: 4900, currency: 'USD' });
     await call('orders_check', { id });
-    await call('orders_delete', { id });
+    await call('orders_delete', { id, number: 1 });
     expect(refunds()).toBe(1);
   });
 });

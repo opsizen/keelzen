@@ -529,7 +529,7 @@ export async function walkSelling({ browser, step, out, port }) {
         const theirs = [...paypal.orders.values()].find((o) => o.purchase_units[0].custom_id === bought);
         check(theirs.purchase_units[0].payments.captures[0].status === 'REFUNDED', 'PayPal has not sent the money back');
         // The next width begins without orders too.
-        for (const input of [{}, { unfinished: true }]) for (const x of (await api('orders.list', { ...input, limit: 500 })).orders) await api('orders.delete', { id: x.id });
+        for (const input of [{}, { unfinished: true }]) for (const x of (await api('orders.list', { ...input, limit: 500 })).orders) await api('orders.delete', { id: x.id, number: x.number ?? undefined });
         await page.context().close();
       });
     }

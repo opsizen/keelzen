@@ -65,8 +65,8 @@ test order an \`updatesUntil\` that is over.
 **Ask the owner before a refund**, with number, buyer and total: \`orders_refund\` sends the whole amount back for good.
 If the owner wants none, \`shop_set\` with \`refunds: false\` tells buyers at once that all sales are final, and real orders are refused with
 \`refunds_off\`. \`refundable\` in \`orders_get\` says what works.
-\`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for who paid in another way, when the owner says that the money
-is there. \`orders_update\` corrects an address or gives longer updates; \`orders_delete\` takes tests and unfinished purchases.
+\`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for who paid in another way, when the owner says the money
+is there. \`orders_update\` corrects an address or lengthens updates; \`orders_delete\` takes unfinished purchases; tests with \`number\`.
 
 \`orders_check\` asks PayPal now. \`orders_get\` says whether the emails went out; \`orders_resend\` sends the link again, \`newLink: true\` another one. \`orders_export\`: a CSV for the accounting. The link is as good as the file, so no command returns it. The email of a buyer is private: never pass it on.
 

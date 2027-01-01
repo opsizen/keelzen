@@ -2104,6 +2104,7 @@
  "refused.shop.damaged": "El archivo llegó dañado y se descartó. Súbelo de nuevo.",
  "refused.shop.notPaid": "Este pedido no está pagado, por eso no es posible.",
  "refused.shop.real": "Es un pedido real y debe quedarse. Si hace un momento era una compra sin terminar, el pago ha seguido adelante mientras tanto.",
+ "refused.shop.ordered": "No se eliminó nada: el pago ha seguido adelante mientras tanto, así que ahora es un pedido.",
  "refused.shop.notAsked": "No se eliminó nada, porque no se pudo preguntar a PayPal si entretanto se ha pagado. Prueba de nuevo más tarde, o déjala: desaparece sola.",
  "refused.shop.moneyAsked": "No se eliminó nada: se pidió el dinero a PayPal y aún no ha dicho si está pagado. Pregunta otra vez a PayPal en unos minutos.",
  "refused.shop.renewal": "Es una renovación. Cambia el primer pedido.",

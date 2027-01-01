@@ -54,7 +54,7 @@ updates, the emails and the downloads, and with a discount code the price before
 
 The list, its counts and the export have only orders. When somebody went to PayPal and did not pay, a line under the search says so, like **3 unfinished purchases**, also while you have no order yet; without any there is no line. Select it, and you see
 [the unfinished purchases](#unfinished-purchases), the newest first: the email address, the product, the amount, when each was begun and when it goes away by itself. None has a number. What you typed into the search counts there too, so you find a buyer who has
-ordered and one who has not finished. Open one to **Ask PayPal again**: when it was paid, it becomes an order and you see it with its number. With the right **Publish** you can **Delete** it; somebody who is still at PayPal cannot pay for it any more then. For a real one
+ordered and one who has not finished. Open one to **Ask PayPal again**: when it was paid, it becomes an order and you see it with its number. With the right **Publish** you can **Delete** it; somebody who is still at PayPal cannot pay for it any more then. When the buyer pays before you confirm, nothing is deleted and you see the order. For a real one
 Keelzen asks PayPal first, and says why when it does not delete it. **Back** leads to your orders.
 
 Who may do what is [a matter of the role](people.md#what-each-role-may-do): **Content** sees the orders and the unfinished purchases, **Publish** does everything but the connection to PayPal, and that takes an **Admin**.
@@ -282,7 +282,7 @@ Now open the one of `TEAM`. Nothing is to be paid, so the button is **Get the do
 the checkout from the page, type `TEAM` under **Discount code** and select **Apply**: it shows the new price, and only **Get the download** makes the order.
 
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
-PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away, as it does with an unfinished purchase.
+PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away when you send its number too, like `number:=2`.
 
 The checkout with the practice PayPal opens only under names of your own computer or network, like `localhost`. The variable takes no address of another
 computer; Keelzen then says so and does not start. Neither the admin nor an agent can set it.
@@ -681,7 +681,8 @@ npm run keelzen "--" cmd orders.list unfinished:=true --site my-site
   and once more after about four hours. PayPal normally takes no money after three hours, so from then on it asks every twelve hours, and one last time after 73 hours. Your orders, like one with a refund under way, always come first.
 - **More than 500 are too many.** Then the oldest above that number go early, but only when they are older than three hours and PayPal has just answered that nobody has approved them. Nobody is kept from buying for it.
 - **Delete one yourself** with `orders.delete id=ord_...`, also a real one. For a real one Keelzen asks PayPal first. When the buyer has paid meanwhile, nothing is deleted: it is a paid order then, and the answer
-  names its number. When PayPal does not answer, nothing is deleted either: try again later.
+  names its number. When PayPal does not answer, nothing is deleted either: try again later. A purchase at the practice PayPal or the sandbox goes without that question, but when the buyer has the receipt by then, it is
+  an order and stays, also when you had **Delete** open in the admin before. [An order of a test](#buyers-by-hand) goes only when you send its number too.
 - **A buyer who comes back to a purchase that is gone** reads that it has ended and that no money was taken, with a link to your home page.
 - **It holds a product or a discount code back** from being deleted, because it can still be paid.
 
@@ -779,7 +780,7 @@ stays one: add buyers who have really paid after you have started Keelzen withou
   A day counts up to its end in UTC, and as over as soon as it is over in the time zone of your website, or, in the admin, where you are.
   With another address the old private link ends; send the new one with `orders.resend`.
 - `orders.refund` only notes the refund of such an order. Return the money yourself, in the way that it came. While [refunds are switched off](#all-sales-are-final) it is refused.
-- `orders.delete` takes tests away, those of the practice PayPal, also added by hand, and of the sandbox. Of real ones it takes only [an unfinished purchase](#unfinished-purchases), never an order. It waits for PayPal, so an agent calls it by
+- `orders.delete id=ord_... number:=2` takes an order of a test away, of the practice PayPal, also added by hand, or of the sandbox. Without its number, or with another one, nothing is deleted (`number_mismatch`). Of real ones it takes only [an unfinished purchase](#unfinished-purchases), never an order. It waits for PayPal, so an agent calls it by
   itself and not in a `batch`.
 
 ## When something is wrong

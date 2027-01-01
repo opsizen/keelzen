@@ -231,7 +231,23 @@ describe('an unfinished purchase', () => {
 });
 
 describe('orders.delete', () => {
-  const remove = (id: string) => env.run('orders.delete', { id });
+  const remove = (id: string, number?: number) => env.run('orders.delete', { id, number });
+
+  it('keeps an order of a test that was still unfinished when somebody looked, and its download, until its own number is sent', async () => {
+    await start();
+    await buy('first@example.com');
+    const theirs = await toPayPal('late@example.com'), id = ours(theirs);
+    expect((await unfinished()).map((o) => [o.id, o.number])).toEqual([[id, null]]);
+    const receipt = await back(paypal.choose(theirs, 'pay')), file = /href="(\/_kz\/shop\/o\/[^"]+\/1\.0\.0\/guide\.txt)"/.exec(receipt.html)![1]!;
+
+    expect((await remove(id)).error).toMatchObject({ code: 'number_mismatch', message: expect.stringContaining('this is order 2'), fix: expect.stringContaining('"number":2') });
+    expect((await remove(id, 1)).error).toMatchObject({ code: 'number_mismatch', message: expect.stringContaining('the number 1') });
+    expect((await list()).orders[0]).toMatchObject({ id, number: 2, status: 'paid' });
+    expect((await get(file)).html).toBe('The file.');
+
+    expect((await remove(id, 2)).data).toEqual({ deleted: id, number: 2 });
+    expect([(await list()).total, (await get(file)).status]).toEqual([1, 404]);
+  });
 
   it('takes a real unfinished purchase after it has asked PayPal, and nothing when PayPal does not answer, was asked for the money, or says that it is paid', async () => {
     await start({ live: true });
@@ -266,7 +282,7 @@ describe('orders.delete', () => {
     await env.ok('paypal.set', { mode: 'sandbox', clientId: 'client-of-sandbox', secret: 'SandboxSecret-0123456789' });
     const open = await toPayPal('b@example.com'), tried = await buy('c@example.com');
     silent(); // a test needs no answer
-    expect([(await remove(ours(open))).data, (await remove(tried)).data]).toEqual([{ deleted: ours(open), number: null }, { deleted: tried, number: 2 }]);
+    expect([(await remove(ours(open))).data, (await remove(tried, 2)).data]).toEqual([{ deleted: ours(open), number: null }, { deleted: tried, number: 2 }]);
     expect(await list({ unfinished: true })).toMatchObject({ total: 0, counts: { all: 1, unfinished: 0 } });
   });
 });

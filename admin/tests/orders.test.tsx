@@ -334,6 +334,25 @@ describe('unfinished purchases', () => {
     expect(await left()).toEqual(['three@example.com', 'one@example.com']);
   });
 
+  it('that are paid while the question stands there stay as an order, which is shown with why, and the download still opens', async () => {
+    await demo.buy();
+    const late = await demo.begin('late@example.com'), { sent } = await apart(late.id);
+    fireEvent.click(within(await purchase()).getByRole('button', { name: 'Delete' }));
+    const question = await dialog(), choose = vi.spyOn(demo.paypal, 'choose');
+    await late.pay();
+    fireEvent.click(within(question).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('Nothing was deleted: the buyer has gone on with the payment meanwhile, so this is an order now.');
+    await screen.findByRole('heading', { level: 2, name: 'Order 2' });
+    expect(sent('orders.delete')).toEqual([{ id: late.id }]);
+    await waitFor(() => expect(location.hash).toBe(`#/s/demo/orders/${late.id}`));
+    await waitFor(() => expect(emails()).toEqual(['late@example.com', BUYER]));
+    // The buyer opens the way back from PayPal again, and the file on the receipt.
+    const visit = async (path: string): Promise<Response> => { const r = new Request(`http://demo.test${path}`); r.headers.set('host', 'demo.test'); return (demo.env as any).app.request(r); };
+    const home = new URL(choose.mock.results[0]!.value), receipt = (await visit(home.pathname + home.search)).headers.get('location')!;
+    const file = /href="(\/_kz\/shop\/o\/[^"]+\/guide\.txt)"/.exec(await (await visit(receipt)).text())![1]!;
+    expect(await (await visit(file)).text()).toBe('file 1.0');
+  });
+
   it('become an order with a number when PayPal says that one was paid, and one that nobody can pay any more leads back to the list', async () => {
     wide();
     const [one, two, three_] = await three();

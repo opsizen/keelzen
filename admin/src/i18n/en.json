@@ -2104,6 +2104,7 @@
  "refused.shop.damaged": "The file arrived damaged and was thrown away. Upload it again.",
  "refused.shop.notPaid": "This order is not paid, so this is not possible here.",
  "refused.shop.real": "This is a real order, so it has to stay. If it was an unfinished purchase just now, the buyer has gone on with the payment meanwhile.",
+ "refused.shop.ordered": "Nothing was deleted: the buyer has gone on with the payment meanwhile, so this is an order now.",
  "refused.shop.notAsked": "Nothing was deleted, because PayPal could not be asked whether the buyer has paid meanwhile. Try again later, or leave it: it goes away by itself.",
  "refused.shop.moneyAsked": "Nothing was deleted: PayPal was asked for the money and has not said yet whether it is paid. Ask PayPal again in a few minutes.",
  "refused.shop.renewal": "This is a renewal. Change the first order instead.",

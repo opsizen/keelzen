@@ -245,7 +245,7 @@ describe('a code for all of the price', () => {
     const { error } = await env.run('orders.refund', { id: all[0].id, amount: 0, currency: 'USD' });
     expect([error.code, error.message]).toEqual(['nothing_paid', expect.stringContaining('Nothing was paid')]);
     expect((await env.ok('orders.get', { id: all[0].id })).status).toBe('paid');
-    await env.ok('orders.delete', { id: all[0].id });
+    await env.ok('orders.delete', { id: all[0].id, number: all[0].number });
     expect((await discount('TEAM')).left).toBe(2);
   });
 

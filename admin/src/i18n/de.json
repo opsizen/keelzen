@@ -2104,6 +2104,7 @@
  "refused.shop.damaged": "Die Datei kam beschädigt an und wurde verworfen. Laden Sie sie noch einmal hoch.",
  "refused.shop.notPaid": "Diese Bestellung ist nicht bezahlt, deshalb geht das hier nicht.",
  "refused.shop.real": "Das ist eine echte Bestellung, sie muss bleiben. War es eben noch ein nicht abgeschlossener Kauf, dann wurde die Zahlung inzwischen fortgesetzt.",
+ "refused.shop.ordered": "Es wurde nichts gelöscht: Die Zahlung wurde inzwischen fortgesetzt, deshalb ist das jetzt eine Bestellung.",
  "refused.shop.notAsked": "Es wurde nichts gelöscht, weil PayPal nicht gefragt werden konnte, ob inzwischen bezahlt wurde. Versuchen Sie es später noch einmal, oder lassen Sie den Kauf stehen: Er verschwindet von selbst.",
  "refused.shop.moneyAsked": "Es wurde nichts gelöscht: PayPal wurde nach dem Geld gefragt und hat noch nicht gesagt, ob bezahlt ist. Fragen Sie PayPal in ein paar Minuten noch einmal.",
  "refused.shop.renewal": "Das ist eine Verlängerung. Ändern Sie stattdessen die erste Bestellung.",

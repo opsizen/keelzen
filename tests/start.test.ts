@@ -315,14 +315,14 @@ describe('first run on Node', () => {
     expect(versions(await page(home))).toEqual(['1.0', '1.1', '1.2']);
 
     // The buyer added by hand: the email stands above the answer, with a link that works as it is printed. Also from a new terminal, which knows nothing of the practice PayPal.
-    let tried = '';
+    let tried = { id: '', number: 0 };
     for (const terminal of [set, { KEELZEN_TOKEN: token }]) {
       const { stdout: answer, stderr: mail } = await copied([byHand!], terminal), made = dataOf(answer);
       expect(made).toMatchObject({ mode: 'practice', test: true, emails: { buyer: { status: 'sent' }, onlyLogged: true } });
       expect(mail).toContain('To: bank@example.com');
       const theirs = await page(/http:\/\/\S+\/_kz\/shop\/o\/\S+/.exec(mail)![0]);
       expect([theirs.includes('Receipt'), await page(files(theirs)[0]!.at)]).toEqual([true, 'twenty checks']);
-      tried = made.id;
+      tried = made;
     }
 
     // Both codes, each through the link of its answer: half of the price once, and then not any more; and all of it, without PayPal.
@@ -352,7 +352,7 @@ describe('first run on Node', () => {
     expect(await cmd('shop.set', 'refunds:=true')).toEqual({ refunds: true });
     const lines: string[] = (await cmd('orders.export')).csv.trim().split('\r\n').slice(1);
     expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['late@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['half@example.com', 'yes'], ['team@example.com', 'yes'], ['real@example.com', 'no']]);
-    expect(await cmd('orders.delete', `id=${tried}`)).toMatchObject({ deleted: tried });
+    expect(await cmd('orders.delete', `id=${tried.id}`, `number:=${tried.number}`)).toMatchObject({ deleted: tried.id, number: tried.number });
   });
 
   it('does not share a port that another program has on IPv4 only', async () => {

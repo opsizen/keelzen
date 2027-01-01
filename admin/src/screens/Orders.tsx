@@ -161,6 +161,7 @@ function One({ id, named, apart, at, nameOf, again, onGone }: Opened) {
     // An unfinished purchase that nobody can pay any more: the answer of PayPal has deleted it.
     if (!now) await look(); else if ('gone' in now) { toast(t('order.unpaid.closed'), 'info'); onGone(); } else { see(now); toast(t('order.checked', { state: t(stateKey(now)) }), 'info'); }
   };
+  /** Only as an unfinished purchase, so without a number: when the buyer has paid while the question stood here, the server keeps the order. */
   const drop = async () => {
     if (!await confirm(t('order.unpaid.deleteAsk'), { danger: true, ok: t('common.delete') })) return;
     setBusy('drop');
@@ -168,7 +169,7 @@ function One({ id, named, apart, at, nameOf, again, onGone }: Opened) {
     setBusy('');
     if (done) onGone(); else await look();
   };
-  const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id }), t('order.deleted'))) onGone(); };
+  const del = async () => { if (await confirm(t('order.deleteAsk'), { danger: true, ok: t('common.delete') }) && await run(() => site.call('orders.delete', { id, number: x.number }), t('order.deleted'))) onGone(); };
   const sends = has && s.can('orders.resend'), may = { send: sends && opens, change: !begun && s.can('orders.update'), refund: x.refundable && s.can('orders.refund'), check: !free && !byHand(x) && s.can('orders.check'), del: !begun && x.test && s.can('orders.delete'), drop: begun && s.can('orders.delete') };
   const say = (mail: Mail | null) => (!mail ? t('order.mail.none') : mail.status === 'sent' ? t('order.mail.sent', { when: fmt.date(mail.sentAt) }) : mail.status === 'waiting' ? t('order.mail.waiting') : t('order.mail.failed'));
   const why = !x.look ? undefined : x.status === 'review' ? 'order.look.review' : buyer?.status === 'failed' ? 'order.look.mail' : off && !x.refundable ? 'order.look.renewalOff' : 'order.look.renewal';

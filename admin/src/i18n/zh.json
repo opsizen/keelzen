@@ -2044,6 +2044,7 @@
  "refused.shop.damaged": "文件在传输中损坏，已丢弃。请重新上传。",
  "refused.shop.notPaid": "此订单未付款，无法执行此操作。",
  "refused.shop.real": "这是真实订单，必须保留。如果它刚才还是未完成的购买，说明买家在此期间继续付款了。",
+ "refused.shop.ordered": "没有删除任何内容：买家在此期间继续付款了，所以它现在是一个订单。",
  "refused.shop.notAsked": "没有删除任何内容，因为无法向 PayPal 查询买家是否已付款。请稍后重试，或不作处理：它会自动消失。",
  "refused.shop.moneyAsked": "没有删除任何内容：已向 PayPal 请求收款，但还不知道是否已付款。请几分钟后重新查询 PayPal。",
  "refused.shop.renewal": "这是续期订单，请修改首个订单。",

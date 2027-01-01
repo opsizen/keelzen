@@ -423,7 +423,7 @@ define({
   async run(given, { id, amount: sent, currency }) {
     const ctx = given as SlowCtx, { shop } = ctx.platform, { slug } = ctx.site, row = mustOrder(ctx, id), total = totalOf(ctx, row);
     if (!row.order_at) return fail('order_not_paid', `This is an unfinished purchase (${row.status}): nothing was paid, so there is nothing to refund.`, 'Only a paid order can be refunded. orders.check asks PayPal whether the buyer has paid meanwhile.', 'id');
-    if (isFree(row)) return fail('nothing_paid', `Nothing was paid for order ${row.number}: its discount code left nothing to pay. So there is nothing to refund.`, isTest(row.mode) ? 'It is a test: orders.delete takes it away.' : 'The buyer keeps the download.', 'id');
+    if (isFree(row)) return fail('nothing_paid', `Nothing was paid for order ${row.number}: its discount code left nothing to pay. So there is nothing to refund.`, isTest(row.mode) ? `It is a test: ${sayCall('orders.delete', { id, number: row.number })} takes it away.` : 'The buyer keeps the download.', 'id');
     if (sent !== row.amount || currency !== row.currency) fail('amount_mismatch', `Nothing was refunded: order ${row.number} is about ${total} (${row.amount} ${row.currency}), and you have sent ${sent} ${currency}.`, 'Read the order with orders.get and make sure that it is the one that the owner means.', sent !== row.amount ? 'amount' : 'currency');
     const renewals = paidRenewals(ctx.site, id).filter((r) => r.status === 'paid').map((r) => r.number);
     const answer = (next?: string) => ({ ...wholeOrder(ctx, mustOrder(ctx, id)), ...(next ? { next } : {}) });
@@ -450,14 +450,14 @@ define({
 
 define({
   name: 'orders.delete', title: 'Delete an unfinished purchase, or an order of a test', scope: 'publish', write: true, slow: true, openWorld: true,
-  description: 'Deletes an unfinished purchase (orders.list {"unfinished":true}), also a real one, with the email address in it; without this it goes away by itself at removedAt. For a real one PayPal is asked first: when the buyer has approved it meanwhile, it is paid and becomes an order, and nothing is deleted; when PayPal cannot be asked, or was asked for the money and has not said what came of it, nothing is deleted either. A buyer who is still at PayPal cannot pay it any more then. Deletes also an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: correct it with orders.update, or refund it with orders.refund, which works only while refunds are on (shop.get). It waits for PayPal, so call it by itself: a batch refuses it.',
-  input: o({ id: orderId }),
+  description: 'Deletes an unfinished purchase (orders.list {"unfinished":true}), also a real one, with the email address in it; without this it goes away by itself at removedAt. For a real one PayPal is asked first: when the buyer has approved it meanwhile, it is paid and becomes an order, and nothing is deleted; when PayPal cannot be asked, or was asked for the money and has not said what came of it, nothing is deleted either. A buyer who is still at PayPal cannot pay it any more then. Deletes also an order of the practice PayPal or of the sandbox, also one that was added by hand while Keelzen ran with the practice PayPal, with its renewals: its private link ends. Such an order needs its number too, as orders.get gives it; without it nothing is deleted (number_mismatch), because a purchase that was unfinished when you looked can be a paid order by now. It has no undo. An order with real money behind it, of PayPal or added by hand, is never deleted: correct it with orders.update, or refund it with orders.refund, which works only while refunds are on (shop.get). It waits for PayPal, so call it by itself: a batch refuses it.',
+  input: o({ id: orderId, number: z.number().int().min(1).optional().describe('The number of the order of a test. Leave it out for an unfinished purchase, which has none.') }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
-  async run(given, { id }) {
+  async run(given, { id, number }) {
     const ctx = given as SlowCtx, { shop } = ctx.platform, { slug } = ctx.site, was = mustOrder(ctx, id);
     const isReal = (o: OrderRow, before = '') => fail('order_is_real', `${before}Order ${o.number} is no test, so it stays.`, givesRefunds(ctx.site) ? 'Send the money back with orders.refund, or correct the order with orders.update.' : 'Correct the order with orders.update. Refunds are switched off (shop.get), so orders.refund does not take it either.', 'id');
     const deleted = (o: OrderRow) => ({ deleted: id, number: o.order_at ? o.number : null });
-    if (isTest(was.mode)) return ctx.save(() => { const row = mustOrder(ctx, id); removeOrder(ctx.site, row); return deleted(row); });
+    if (isTest(was.mode)) return ctx.save(() => { const row = mustOrder(ctx, id); removeOrder(ctx.site, row, number); return deleted(row); });
     if (was.order_at) return isReal(was);
     try {
       await shop.settle(slug, id, ctx.save);

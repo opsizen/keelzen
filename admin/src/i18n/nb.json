@@ -2104,6 +2104,7 @@
  "refused.shop.damaged": "Filen kom frem skadet og ble forkastet. Last den opp på nytt.",
  "refused.shop.notPaid": "Denne bestillingen er ikke betalt, så dette går ikke her.",
  "refused.shop.real": "Dette er en ekte bestilling, så den må bli. Var den et uferdig kjøp for litt siden, har kjøperen gått videre med betalingen i mellomtiden.",
+ "refused.shop.ordered": "Ingenting ble slettet: Kjøperen har gått videre med betalingen i mellomtiden, så dette er en bestilling nå.",
  "refused.shop.notAsked": "Ingenting ble slettet, fordi PayPal ikke kunne spørres om kjøperen har betalt i mellomtiden. Prøv igjen senere, eller la det være: Det forsvinner av seg selv.",
  "refused.shop.moneyAsked": "Ingenting ble slettet: PayPal er spurt om pengene og har ikke sagt ennå om det er betalt. Spør PayPal på nytt om noen minutter.",
  "refused.shop.renewal": "Dette er en fornyelse. Endre den første bestillingen i stedet.",
