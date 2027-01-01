@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).
 - Your buyers find the page with their downloads without asking you: the checkout, the page of an order and the email with the receipt each have a link to it, and you put the easy address `/my-downloads` into your menu, the footer or an answer, `/de/my-downloads` in another language. A page, an entry or a redirect of yours at that address stays and goes first. The page of an order also says that new versions appear there and, when it is so, that an email comes: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
