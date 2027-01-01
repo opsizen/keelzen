@@ -95,6 +95,8 @@
   "shop.refunding": "Đơn hàng này đang được hoàn tiền. PayPal chưa xác nhận.",
   "shop.updates": "Phiên bản mới",
   "shop.updates.until": "Các phiên bản mới được bao gồm đến {date}.",
+  "shop.updates.here": "Các phiên bản đó xuất hiện trên trang này.",
+  "shop.updates.mail": "Các phiên bản đó xuất hiện trên trang này, và bạn nhận được email khi có phiên bản mới.",
   "shop.updates.over": "Các phiên bản mới được bao gồm đến {date}. Bạn vẫn tải được tại đây những gì đã phát hành đến lúc đó.",
   "shop.updates.later": "Phát hành từ đó đến nay:",
   "shop.renew.text": "Gia hạn có giá {price}. Gia hạn bao gồm mọi phiên bản phát hành đến {date}, kể cả những phiên bản bạn đã bỏ lỡ. Liên kết của bạn vẫn giữ nguyên.",
@@ -148,5 +150,7 @@
   "shop.links.version": "Phiên bản mới nhất cho đơn hàng này",
   "shop.links.nothing": "hiện không có gì để tải xuống",
   "shop.links.private": "Đừng chia sẻ các liên kết này: ai có liên kết nào đều tải được tệp của liên kết đó.",
-  "shop.links.not_you": "Nếu bạn không yêu cầu email này, bạn không cần làm gì cả."
+  "shop.links.not_you": "Nếu bạn không yêu cầu email này, bạn không cần làm gì cả.",
+  "shop.links.bought": "Đã mua rồi? Nhận lại liên kết tải xuống",
+  "shop.links.lost": "Nếu bạn làm mất liên kết này, hãy nhận lại tại đây"
 }

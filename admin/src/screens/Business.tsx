@@ -262,7 +262,7 @@ function next(closes: string): Range {
 function Line({ canEdit, f, set, err, tz, targets }: { canEdit: boolean; f: BusinessForm; set: (x: Partial<BusinessForm>) => void; err: Err; tz: string; targets: ReturnType<typeof useTargets> }) {
   const { t } = useI18n();
   const fmt = useSiteFmt();
-  const { locales } = useSite().info!.settings;
+  const info = useSite().info!, { locales } = info.settings;
   const written = Object.values(f.texts).some((x) => x.trim());
   const ends = f.until && !isNaN(Date.parse(f.until)) ? fmt.date(f.until) : '';
   const over = ended(f.until);
@@ -276,7 +276,7 @@ function Line({ canEdit, f, set, err, tz, targets }: { canEdit: boolean; f: Busi
           </Field>
           <div className={'field' + (err('href') ? ' has-err' : '')}><span className="lbl" aria-hidden="true">{t('business.link')}</span>
             <LinkPick label={t('business.link')} value={f.href} targets={targets} invalid={!!err('href')} onChange={(href) => set({ href })} />
-            {err('href') ? <span className="err">{err('href')}</span> : leadsNowhere(f.href, targets) ? <span className="hint warn-t">{t('menus.lost')}</span> : <span className="hint">{t('business.linkHint')}</span>}
+            {err('href') ? <span className="err">{err('href')}</span> : leadsNowhere(f.href, targets, info) ? <span className="hint warn-t">{t('menus.lost')}</span> : <span className="hint">{t('business.linkHint')}</span>}
           </div>
         </div>
       </div>

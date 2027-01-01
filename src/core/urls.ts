@@ -129,6 +129,13 @@ export function ownPath(typed: string, locale: string, { locales, defaultLocale 
 
 const MEDIA = '/media/';
 
+/**
+ * The page on which a buyer asks for the private links again (http/shop.ts). The long address is there in any case, so whatever Keelzen links itself uses that one. The easy one is for people and for
+ * menus, the same word in every language ("/de/my-downloads"). It is none of SERVER_PATHS: what the website has there wins (UrlTable.downloadsIn).
+ */
+export const DOWNLOADS = '/_kz/shop/downloads', MY_DOWNLOADS = '/my-downloads';
+export const downloadsPath = (lang: string): string => `${DOWNLOADS}?${new URLSearchParams({ lang })}`;
+
 /** What tells of a link that the pages of all languages share whether it is there for a language (UrlTable.targetIn). */
 export interface Shared {
   /** The pages to which the same menu or component links in several languages (UrlTable.inSeveral). */
@@ -273,8 +280,20 @@ export class UrlTable {
   }
   /** As href, for such a link. */
   hrefIn(to: string, locale: string, shared?: Shared): string {
-    const end = this.targetIn(to, locale, shared);
-    return end ? end.start + writtenPath(end.route.path, this.slash) + end.rest : this.href(to);
+    const end = this.targetIn(to, locale, shared), at = end ? { ...end, path: end.route.path } : this.downloadsFrom(to, locale);
+    return at ? at.start + writtenPath(at.path, this.slash) + at.rest : this.href(to);
+  }
+  /** As targetIn, for a link to the easy address of the downloads in the main language: no page stands there that could have a translation. */
+  downloadsFrom(to: string, locale: string): { start: string; path: string; rest: string } | undefined {
+    const at = locale === this.defaultLocale ? undefined : this.inside(to), path = localePrefix(locale, this.defaultLocale) + MY_DOWNLOADS;
+    return at && this.downloadsIn(at.path, [this.defaultLocale]) && this.downloadsIn(path, [locale]) ? { ...at, path } : undefined;
+  }
+  /** The language in whose easy address (MY_DOWNLOADS) the path is, while the website has nothing of its own there: no page, no redirect, and nothing that the address could mean (near). */
+  downloadsIn(asked: string, locales: readonly string[]): string | undefined {
+    const path = readablePath(asked), small = path.toLowerCase();
+    if (!small.endsWith(MY_DOWNLOADS)) return undefined;
+    const locale = locales.find((L) => small === (localePrefix(L, this.defaultLocale) + MY_DOWNLOADS).toLowerCase());
+    return locale !== undefined && !this.has(path) && !this.redirectOf(asked) ? locale : undefined;
   }
   /** The pages to which some of these links lead in one language and some in another: with them somebody chooses the language (Shared). */
   inSeveral(links: string[]): Set<string> {

@@ -95,6 +95,8 @@
   "shop.refunding": "El reembolso de este pedido está en curso. PayPal aún no lo ha confirmado.",
   "shop.updates": "Versiones nuevas",
   "shop.updates.until": "Las versiones nuevas están incluidas hasta el {date}.",
+  "shop.updates.here": "Aparecen en esta página.",
+  "shop.updates.mail": "Aparecen en esta página, y recibes un correo cuando hay una.",
   "shop.updates.over": "Las versiones nuevas estaban incluidas hasta el {date}. Lo que se publicó hasta entonces se puede seguir descargando aquí.",
   "shop.updates.later": "Publicado desde entonces:",
   "shop.renew.text": "Una renovación cuesta {price}. Incluye todas las versiones que se publiquen hasta el {date}, también las que se ha perdido. Su enlace sigue siendo el mismo.",
@@ -148,5 +150,7 @@
   "shop.links.version": "Versión más reciente para este pedido",
   "shop.links.nothing": "nada que descargar en este momento",
   "shop.links.private": "No compartas los enlaces: quien tenga uno puede descargar sus archivos.",
-  "shop.links.not_you": "Si no has pedido este correo, no tienes que hacer nada."
+  "shop.links.not_you": "Si no has pedido este correo, no tienes que hacer nada.",
+  "shop.links.bought": "¿Ya lo compraste? Recibe de nuevo el enlace a tu descarga",
+  "shop.links.lost": "Si pierdes este enlace, recíbelo de nuevo aquí"
 }

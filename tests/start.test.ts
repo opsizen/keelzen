@@ -276,7 +276,7 @@ describe('first run on Node', () => {
     const link = /href="(\/_kz\/shop\/checkout[^"]*)"[^>]*>Buy now</.exec(await page(base))![1]!.replaceAll('&amp;', '&'), checkout = await page(base + link);
     expect(checkout).toContain('Pay with PayPal');
     // What the guide says that stands below the button and at the foot.
-    const legal = [...checkout.matchAll(/<a href="(\/[^"]*)" target="_blank" rel="noopener">([^<]*)</g)].map((m) => [m[1], m[2]]);
+    const legal = [...(/<p class="legal">.*?<\/p>/.exec(checkout)?.[0] ?? '').matchAll(/<a href="(\/[^"]*)" target="_blank" rel="noopener">([^<]*)</g)].map((m) => [m[1], m[2]]);
     expect(legal).toEqual([['/privacy', 'Privacy'], ['/terms', 'Terms of sale']]);
     for (const [, title] of legal) expect(steps).toContain(`**${title}**`);
     expect(checkout).toContain('<a href="mailto:hello@example.com">hello@example.com</a>');
@@ -366,10 +366,10 @@ describe('first run on Node', () => {
     const real = await cmd('orders.add', 'product=checklist', 'email=real@example.com', 'send:=false');
     expect(real).toMatchObject({ mode: 'manual', test: false });
     // The refusal that the part about refunds shows without an account at PayPal.
-    expect(await cmd('shop.set', 'refunds:=false')).toEqual({ refunds: false });
+    expect(await cmd('shop.set', 'refunds:=false')).toMatchObject({ refunds: false });
     const no = await run(process.execPath, ['--import', 'tsx', 'src/entry/cli.ts', 'cmd', 'orders.refund', `id=${real.id}`, 'amount:=1900', 'currency=USD', '--site', 'my-site'], dir, { ...env, ...set });
     expect([no.status === 0, no.out.includes('refunds_off')]).toEqual([false, true]);
-    expect(await cmd('shop.set', 'refunds:=true')).toEqual({ refunds: true });
+    expect(await cmd('shop.set', 'refunds:=true')).toMatchObject({ refunds: true });
     const lines: string[] = (await cmd('orders.export')).csv.trim().split('\r\n').slice(1);
     expect(lines.map((x) => [/[\w.]+@example\.com/.exec(x)![0], /,(yes|no),/.exec(x)![1]])).toEqual([['buyer@example.com', 'yes'], ['late@example.com', 'yes'], ['buyer@example.com', 'yes'], ['bank@example.com', 'yes'], ['bank@example.com', 'yes'], ['half@example.com', 'yes'], ['team@example.com', 'yes'], ['twice@example.com', 'yes'], ['Twice@example.com', 'yes'], ['real@example.com', 'no']]);
     expect(await cmd('orders.delete', `id=${tried.id}`, `number:=${tried.number}`)).toMatchObject({ deleted: tried.id, number: tried.number });

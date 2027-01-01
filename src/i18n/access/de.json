@@ -95,6 +95,8 @@
   "shop.refunding": "Die Erstattung dieser Bestellung läuft. PayPal hat sie noch nicht bestätigt.",
   "shop.updates": "Neue Versionen",
   "shop.updates.until": "Neue Versionen sind bis {date} enthalten.",
+  "shop.updates.here": "Sie finden sie auf dieser Seite.",
+  "shop.updates.mail": "Sie finden sie auf dieser Seite und bekommen eine E-Mail, wenn es eine gibt.",
   "shop.updates.over": "Neue Versionen waren bis {date} enthalten. Was bis dahin erschienen ist, können Sie hier weiterhin herunterladen.",
   "shop.updates.later": "Seitdem erschienen:",
   "shop.renew.text": "Eine Verlängerung kostet {price}. Sie enthält alle Versionen, die bis {date} erscheinen, auch die, die Sie verpasst haben. Ihr Link bleibt derselbe.",
@@ -148,5 +150,7 @@
   "shop.links.version": "Neueste Version für diese Bestellung",
   "shop.links.nothing": "im Moment nichts herunterzuladen",
   "shop.links.private": "Geben Sie die Links nicht weiter: Wer einen hat, kann dessen Dateien herunterladen.",
-  "shop.links.not_you": "Wenn Sie diese E-Mail nicht angefordert haben, müssen Sie nichts tun."
+  "shop.links.not_you": "Wenn Sie diese E-Mail nicht angefordert haben, müssen Sie nichts tun.",
+  "shop.links.bought": "Schon gekauft? Download-Link noch einmal erhalten",
+  "shop.links.lost": "Wenn Sie diesen Link verlieren, bekommen Sie ihn hier noch einmal"
 }

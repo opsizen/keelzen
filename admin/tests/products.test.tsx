@@ -334,7 +334,7 @@ describe('a product that nobody has bought', () => {
 });
 
 describe('the switch for refunds in the settings', () => {
-  const lever = async () => await screen.findByRole('switch', { name: /^Give refunds/ }) as HTMLInputElement, now = () => demo!.env.ok('shop.get');
+  const lever = async () => await screen.findByRole('switch', { name: /^Give refunds/ }) as HTMLInputElement, now = async () => { const { refunds } = await demo!.env.ok('shop.get'); return { refunds }; };
 
   it('is there once there is a product, turns both ways, counts at once and leaves nothing to save', async () => {
     demo = await shop();

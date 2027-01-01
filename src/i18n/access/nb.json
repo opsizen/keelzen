@@ -95,6 +95,8 @@
   "shop.refunding": "Refusjonen av denne bestillingen er i gang. PayPal har ikke bekreftet den ennå.",
   "shop.updates": "Nye versjoner",
   "shop.updates.until": "Nye versjoner er inkludert til {date}.",
+  "shop.updates.here": "De vises på denne siden.",
+  "shop.updates.mail": "De vises på denne siden, og du får en e-post når det kommer en.",
   "shop.updates.over": "Nye versjoner var inkludert til {date}. Det som kom ut innen da, kan fortsatt lastes ned her.",
   "shop.updates.later": "Kommet ut siden da:",
   "shop.renew.text": "En fornyelse koster {price}. Den inkluderer alle versjoner som kommer ut til {date}, også dem du har gått glipp av. Lenken din er den samme.",
@@ -148,5 +150,7 @@
   "shop.links.version": "Nyeste versjon for denne bestillingen",
   "shop.links.nothing": "ikke noe å laste ned akkurat nå",
   "shop.links.private": "Ikke del lenkene med andre: Alle som har en av dem, kan laste ned filene.",
-  "shop.links.not_you": "Hvis du ikke har bedt om denne e-posten, trenger du ikke å gjøre noe."
+  "shop.links.not_you": "Hvis du ikke har bedt om denne e-posten, trenger du ikke å gjøre noe.",
+  "shop.links.bought": "Allerede kjøpt? Få nedlastingslenken på nytt",
+  "shop.links.lost": "Hvis du mister denne lenken, får du den på nytt her"
 }

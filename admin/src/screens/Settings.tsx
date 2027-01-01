@@ -200,7 +200,7 @@ export default function Settings() {
               <Part id="buttons" mark={<NotLive of={['settings:button', 'settings:dock']} />}>
                 <fieldset disabled={!canEdit}>
                   {([['top', 'header.cta', 'area.button', many ? 'settings.buttonHintMany' : 'settings.buttonHint'], ...(hasBar ? [['bar', 'dock.cta', 'area.dock', many ? 'settings.barHintMany' : 'settings.barHint'] as const] : [])] as const).map(([k, field, name, hint]) => { const bad = err(`${field}.href`); return (
-                    <FieldGroup key={k} label={t(name)} hint={leadsNowhere(f[k].href, targets) ? <span className="warn-t">{t('menus.lost')}</span> : t(hint)} error={bad ? undefined : err(field)}>
+                    <FieldGroup key={k} label={t(name)} hint={leadsNowhere(f[k].href, targets, info) ? <span className="warn-t">{t('menus.lost')}</span> : t(hint)} error={bad ? undefined : err(field)}>
                       <div className="grid g2">
                         <Texts value={f[k].texts} onChange={(texts) => set({ [k]: { ...f[k], texts } })} />
                         <div className={'field' + (bad ? ' has-err' : '')}><span className="lbl" aria-hidden="true">{t('business.link')}</span><LinkPick label={t('business.link')} value={f[k].href} targets={targets} disabled={!canEdit} invalid={!!bad} describedBy={bad && field} onChange={(href) => set({ [k]: { ...f[k], href } })} />{bad && <span id={field} className="err">{bad}</span>}</div>

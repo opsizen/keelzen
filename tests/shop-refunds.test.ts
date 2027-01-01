@@ -73,7 +73,7 @@ describe('what buyers read', () => {
   it('is the same as ever on a site on which nobody has used the switch, and refunds work there', async () => {
     await shop();
     const form = await checkout(), { id, home } = await buy(), mail = await mailTo(BUYER);
-    expect([env.platform.site('demo').meta('shop.refunds'), await env.ok('shop.get')]).toEqual([undefined, { refunds: true }]);
+    expect([env.platform.site('demo').meta('shop.refunds'), await env.ok('shop.get')]).toEqual([undefined, expect.objectContaining({ refunds: true })]);
     expect(Object.keys(fieldsOf(form))).toEqual(['product', 'price', 'form', 'lang']);
     for (const text of [form, await page(home), mail.text, mail.html]) expect(text).not.toMatch(/final|refund/i);
     expect(form).toContain('autocomplete="email" value=""></label>\n<button type="submit">');
@@ -90,7 +90,7 @@ describe('what buyers read', () => {
   it('is the sentence in their language from the next request on, at each button that pays, without a publish; a receipt has it when it was so at the purchase, and keeps it', async () => {
     await shop();
     const old = await buy('old@example.com'), oldMail = await mailTo('old@example.com'), { version } = await env.ok('site.get');
-    expect(await refunds(false)).toEqual({ refunds: false });
+    expect(await refunds(false)).toMatchObject({ refunds: false });
     expect([(await env.ok('site.get')).version, (await env.ok('publish.pending')).changed]).toEqual([version, []]);
     const form = await checkout();
     expect([form, await checkout('de')].map((x, i) => times(x, [FINAL, GERMAN][i]!))).toEqual([1, 1]);
@@ -362,14 +362,14 @@ describe('the switch', () => {
       const [status, { ok }] = await call(scope, 'shop.set', { refunds: false });
       expect([scope, status, ok]).toEqual([scope, 403, false]);
     }
-    expect((await call('read', 'shop.get'))[1].data).toEqual({ refunds: true });
-    expect((await call('publish', 'shop.set', { refunds: false }))[1].data).toEqual({ refunds: false });
+    expect((await call('read', 'shop.get'))[1].data).toMatchObject({ refunds: true });
+    expect((await call('publish', 'shop.set', { refunds: false }))[1].data).toMatchObject({ refunds: false });
     expect(JSON.stringify(await env.ok('journal.list', { limit: 5 }))).toContain('shop.set');
     await env.ok('site.update', { patch: { name: 'Other name' } });
     await env.ok('publish', {});
     await env.run('undo', {});
     await env.run('rollback', {});
-    expect(await env.ok('shop.get')).toEqual({ refunds: false });
+    expect(await env.ok('shop.get')).toMatchObject({ refunds: false });
     expect((await env.run('shop.set', {})).error.code).toBe('invalid_input');
   });
 });

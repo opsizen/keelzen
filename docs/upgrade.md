@@ -136,6 +136,10 @@ A release before 1.0.8 cannot sell. Your products, orders and the connection to 
 The releases 1.0.8 to 1.0.11 do not have the page on which [a buyer gets the links again](sell.md#when-a-buyer-has-lost-the-link). In between
 
 - `/_kz/shop/downloads` answers 404. You send a link with `orders.resend`;
+- [the easy address](sell.md#the-easy-address-and-where-buyers-find-it) `/my-downloads` answers 404 too, unless a page or a redirect of yours stands there. A link to it in a menu or the footer stays on your pages and leads
+  nowhere, and **it stops every publish** with the error `broken_link`, as one on a page does: these releases do not know the address. Take the link out and publish before you go back. Or lead the address to a page of yours with a redirect, like
+  `redirects.set {"from":"/my-downloads","to":"/contact"}`, and delete that after the next upgrade, because it goes first there too;
+- links to the page in emails that have gone out answer 404 until the next upgrade. The private links in them go on working;
 - an email with links that still waits goes out as the usual email of the newest of these orders, with its receipt and its link only, to the address that the order has now.
 
 The releases 1.0.8 to 1.0.10 know no [unfinished purchases](sell.md#unfinished-purchases). They list what nobody has paid among the orders, with a minus number like -3. In between

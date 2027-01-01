@@ -21,6 +21,7 @@ import { isOpen } from '../core/shop-link.js';
 import { contactOf, legalPage, type Legal } from '../core/shop-seller.js';
 import { holderOf } from '../core/shop-mail.js';
 import { productPages } from '../core/used-on.js';
+import { DOWNLOADS, MY_DOWNLOADS, buildUrlTable } from '../core/urls.js';
 import { urlTableOf } from '../render/page.js';
 
 // ---------- products ----------
@@ -140,20 +141,24 @@ define({
   },
 });
 
-// ---------- whether there are refunds ----------
+// ---------- the whole shop: refunds, and where buyers get their downloads again ----------
 
-const shopView = (ctx: RunCtx) => ({ refunds: givesRefunds(ctx.site) });
+function shopView({ site }: RunCtx) {
+  // What visitors get counts; before the first publish what they would get.
+  const live = loadPublished(site), table = live ? urlTableOf(live) : buildUrlTable(site.loadDraft({ brief: true })), { defaultLocale } = live?.settings ?? site.settings();
+  return { refunds: givesRefunds(site), downloads: { path: DOWNLOADS, short: table.downloadsIn(MY_DOWNLOADS, [defaultLocale]) ? MY_DOWNLOADS : null } };
+}
 
 define({
-  name: 'shop.get', title: 'Read whether refunds are on', scope: 'read',
-  description: 'refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt of what they have bought since, also while PayPal holds the payment back, and orders.refund refuses a real order.',
+  name: 'shop.get', title: 'Read whether refunds are on, and where buyers get their downloads again', scope: 'read',
+  description: 'downloads: where a buyer who has lost the private link gets those of all paid orders by email, once there is a product. path: the address that is always there, which the checkout, the page of an order and the email with the receipt link to. short: the easy one for a menu, the footer or an answer to a buyer, "/my-downloads", in another language of the website "/de/my-downloads"; null when a page, an entry or a redirect of the website stands there, which goes first. refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt of what they have bought since, also while PayPal holds the payment back, and orders.refund refuses a real order.',
   input: o({}),
   run: (ctx) => shopView(ctx),
 });
 
 define({
   name: 'shop.set', title: 'Switch refunds on or off', scope: 'publish', write: true, atomic: true, openWorld: true,
-  description: 'It counts AT ONCE for the whole website, without a publish, so agree on it with the owner first; undo, rollback and history.restore do not touch it. refunds:false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt, also while PayPal holds the payment back, and in the email with the receipt, and orders.refund refuses every real order with refunds_off, whenever it was bought. Each order keeps what was agreed at the purchase: the receipt of one from before stays without the sentence, and that of one from now has it when refunds are on again. Orders of a test can still be refunded, a refund that is under way goes on, and what goes back at PayPal, by the seller or after a complaint, is stored as before. refunds:true: orders.refund works again for all orders.',
+  description: 'It counts AT ONCE for the whole website, without a publish, so agree on it with the owner first; undo, rollback and history.restore do not touch it. refunds:false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt, also while PayPal holds the payment back, and in the email with the receipt, and orders.refund refuses every real order with refunds_off, whenever it was bought. Each order keeps what was agreed at the purchase: the receipt of one from before stays without the sentence, and that of one from now has it when refunds are on again. Orders of a test can still be refunded, a refund that is under way goes on, and what goes back at PayPal, by the seller or after a complaint, is stored as before. refunds:true: orders.refund works again for all orders. The answer is that of shop.get.',
   input: o({ refunds: z.boolean().describe('false: all sales are final.') }),
   example: { refunds: false },
   run(ctx, { refunds }) {
@@ -316,7 +321,7 @@ define({
 
 define({
   name: 'orders.get', title: 'Read an order', scope: 'content',
-  description: 'One order, or an unfinished purchase (orders.list), which has number null and in removedAt when it goes away by itself: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal (paypal.capture is the payment; paypal.order opens the page where the buyer pays, so it is null without the scope publish), times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null, which it always is without the scope publish; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a discount was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). refundable: whether orders.refund takes it now; false for one that is not paid, is being refunded already or cost nothing with a code, and for a real one while refunds are switched off (shop.get). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. emails.links: the same for the last email with the links to all orders of this address, which the buyer asks for at /_kz/shop/downloads; null when there was none. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
+  description: 'One order, or an unfinished purchase (orders.list), which has number null and in removedAt when it goes away by itself: number, product, email of the buyer, amount in the smallest unit and total as text, mode, status, the ids at PayPal (paypal.capture is the payment; paypal.order opens the page where the buyer pays, so it is null without the scope publish), times, nextCheckAt (when PayPal is asked again) and lastError. code: the discount code of the buyer, or null, which it always is without the scope publish; discount: how much less it made the price, which was priceBefore; amount is what is left. An amount of 0 with a discount was never at PayPal. codeGone: with the status launch_over, why the code counted no more when the buyer approved the payment (unknown: switched off or deleted, over, used, or held by another buyer). kind renewal: it was paid for more months of the order in renews, which has the page, the link and updatesUntil; renewals lists those of an order. updatesUntil: versions released up to then belong to it. refund: null, or its status: under_way (PayPal was asked and has not confirmed it), refunded, or partial (somebody sent a part back at PayPal; it locks nothing). refundable: whether orders.refund takes it now; false for one that is not paid, is being refunded already or cost nothing with a code, and for a real one while refunds are switched off (shop.get). notices:false: the buyer wants no emails about new versions. note: only for the seller. mode manual: added by hand with orders.add. mode practice: a try with the practice PayPal, also one added by hand. downloads: how often the buyer has downloaded a file, and when last. emails: whether the one with the private link went to the buyer and the one about the sale to the seller (status sent, waiting or failed), and why not; null before the payment. emails.links: the same for the last email with the links to all orders of this address, which the buyer asks for at /_kz/shop/downloads or /my-downloads (shop.get); null when there was none. onlyLogged: this order is a test, and its emails, with the link, stand in the log of the server and go to nobody. The private link itself is never returned.',
   input: o({ id: orderId }),
   example: { id: 'ord_0123456789abcdef0123456789abcdef' },
   run: (ctx, input) => wholeOrder(ctx, mustOrder(ctx, input.id)),

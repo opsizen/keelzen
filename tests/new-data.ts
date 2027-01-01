@@ -67,6 +67,8 @@ const newPage = async (on: On, slug: string, title: string, html: string, more =
   await on.cmd('sections.create', { id: `${slug}-text`, page: slug, html: section(`${slug}-text`, `<h1>${title}</h1>${html}`, more) });
 };
 const main = async (on: On, at: string) => /<main[^>]*>(.*)<\/main>/s.exec(await page(on, at))![1]!;
+/** The page of an order without the lines that only 1.0.12 and later have: where the buyer gets the link again, and where new versions come. */
+const orderPage = async (on: On, at: string) => (await main(on, at)).replace(/<p><small><a href="\/_kz\/shop\/downloads[^"]*">[^<]*<\/a><\/small><\/p>\n/, '').replace(/\n<p>They appear on this page[^<]*<\/p>/, '');
 /** The same of the draft, for `older`: the oldest releases go back to an earlier version on the way, and show visitors that one. */
 const drafted = async (on: On, path: string): Promise<string> => (await on.cmd('preview.render', { path })).html;
 /** The text of an article. The releases before 1.0.6 show less around it, and guess how wide the first picture in it is. */
@@ -659,7 +661,7 @@ export const NEW: NewThing[] = [
       });
     },
     read: async (on) => {
-      const { discounts } = await on.cmd('discounts.list'), { emails: _, removedAt: _a, ...order } = await on.cmd('orders.get', { id: on.kept.poster.id }), receipt = await main(on, on.kept.poster.home);
+      const { discounts } = await on.cmd('discounts.list'), { emails: _, removedAt: _a, ...order } = await on.cmd('orders.get', { id: on.kept.poster.id }), receipt = await orderPage(on, on.kept.poster.home);
       expect(discounts).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'HALF-OFF', percent: 50, uses: 3, state: 'usable' }), expect.objectContaining({ code: 'SPARE', amount: 500, renewals: true, state: 'off' })]));
       expect(order).toMatchObject({ status: 'paid', amount: 950, code: 'HALF-OFF', discount: 950, priceBefore: 1900 });
       expect(receipt).toMatch(/€19[\s\S]*HALF-OFF[\s\S]*€9\.50/);
@@ -678,7 +680,8 @@ export const NEW: NewThing[] = [
       await on.selling(async (paypal) => { on.kept.final = await buyPoster(on, paypal, 'final@example.com'); });
     },
     read: async (on) => {
-      const shop = await on.cmd('shop.get'), { emails: _, removedAt: _a, ...order } = await on.cmd('orders.get', { id: on.kept.final.id }), receipt = await main(on, on.kept.final.home);
+      // Older releases do not say where buyers get their downloads again.
+      const { downloads: _w, ...shop } = await on.cmd('shop.get'), { emails: _, removedAt: _a, ...order } = await on.cmd('orders.get', { id: on.kept.final.id }), receipt = await orderPage(on, on.kept.final.home);
       expect(shop).toEqual({ refunds: false });
       expect(order).toMatchObject({ status: 'paid', amount: 1900 });
       expect(receipt).toContain(FINAL);
@@ -727,6 +730,16 @@ export const NEW: NewThing[] = [
       await expect.poll(async () => (await on.cmd('orders.get', { id: on.kept.final.id })).emails.links?.status, { timeout: 20_000 }).toBe('sent');
     }),
     read: async (on) => (await on.cmd('orders.get', { id: on.kept.final.id })).emails.links,
-    older: async (on) => { expect((await fetch(`${on.url}/_kz/shop/downloads`)).status).toBe(404); },
+    older: async (on) => {
+      for (const at of ['/_kz/shop/downloads', '/my-downloads']) expect((await fetch(on.url + at)).status, at).toBe(404);
+      if ((await fetch(on.url + on.kept.poster.home)).status === 404) return; // it does not sell
+      // As docs/upgrade.md says: a link to the easy address stops a publish there.
+      const broken = async () => (await on.cmd('validate')).errors.map((x: any) => x.code);
+      expect(await broken()).toEqual([]);
+      await on.cmd('menus.set', { name: 'help', items: [{ label: 'My downloads', href: '/my-downloads' }] });
+      expect(await broken()).toEqual(['broken_link']);
+      await expect(on.cmd('publish')).rejects.toThrow('broken_link');
+      await on.cmd('menus.delete', { name: 'help' });
+    },
   },
 ];

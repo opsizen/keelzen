@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Your buyers find the page with their downloads without asking you: the checkout, the page of an order and the email with the receipt each have a link to it, and you put the easy address `/my-downloads` into your menu, the footer or an answer, `/de/my-downloads` in another language. A page, an entry or a redirect of yours at that address stays and goes first. The page of an order also says that new versions appear there and, when it is so, that an email comes: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
 - Your buyers get lost downloads back by themselves: on `/_kz/shop/downloads` they enter the email address of the purchase and get one email with the private links to all their paid orders, in their language and without a password, an account or a message to you. The page says the same for every address, so nobody learns who buys from you, and `orders.get` shows under `emails.links` how that email went: [docs/sell.md](docs/sell.md#when-a-buyer-has-lost-the-link).
 
 ## 1.0.11 — 2027-01-01

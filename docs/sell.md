@@ -391,7 +391,8 @@ minutes later. Refunds that you make at PayPal are heard of only through it, or 
 On a page, `<kz-slot name="product" of="checklist"></kz-slot>` shows price and button, and tells search engines the offer. With `show="price"` or
 `show="button"` it is only that part. `show="versions"` lists the released versions with their dates and notes, for everybody to read and without a download.
 
-A [static copy](deploy-cloudflare.md) has no server that could sell: it shows the normal price without a button, and the export says so.
+A [static copy](deploy-cloudflare.md) has no server that could sell: it shows the normal price without a button, and the export says so. It also names a link to the page where
+[buyers get their downloads again](#the-easy-address-and-where-buyers-find-it), because that leads nowhere in the copy.
 
 ## Discount codes
 
@@ -541,7 +542,8 @@ download for each file with its size and its SHA-256. The address of the page is
 the file itself. It has no end.
 
 The page has every version that was released before the updates end: the moment of the payment plus `updateMonths`, by the calendar. Bought on 31 January with
-one month, it is the last day of February. What was released until then can be downloaded later too.
+one month, it is the last day of February. What was released until then can be downloaded later too. While the updates run, the page says that new versions appear there, and
+[whether an email comes](#a-new-version). A small line says [where to get the link again](#when-a-buyer-has-lost-the-link).
 
 The page shows a **receipt, and that is no tax invoice**: it has no number of an invoice, no tax and no address of the buyer. If your country asks for an
 invoice, write it with your own accounting. The order has the email address, the amount and the ids at PayPal. The page of an order that was made while you gave
@@ -647,6 +649,10 @@ release it again, writes to nobody twice. Who did not get it because the service
 The running server sends these emails, also when you release the version in the shell: it begins within a minute, whether anybody visits the website or not. When it is not running, they
 wait for its next start.
 
+**Buyers read this promise.** As long as the updates of an order run, its page says under **New versions**: "They appear on this page, and you get an email when there is one." `"notify":true` keeps that promise. You still decide at
+each release whether to write, and after one with `"notify":false` the new version stands on the page and nobody is told. The page speaks of the email only when one can come: not to a buyer who has stopped these emails, and not
+while [email does not reach buyers](#email). Then it only says that new versions appear there. After the end of the updates, or a refund, it says neither.
+
 At the end of the email a link leads to a page with a button, and one click there stops these emails for this product. The receipt and the link still come.
 
 **How many a day** is up to your mail service, and these emails go out in small groups:
@@ -660,7 +666,45 @@ At the end of the email a link leads to a page with a button, and one click ther
 ## When a buyer has lost the link
 
 Every website with a product has the page `/_kz/shop/downloads`, like `https://www.example.com/_kz/shop/downloads`. The buyer enters the email address of the purchase and gets one email with the private links to all paid orders of this address. It takes no password, no
-account and no message to you. The page looks like the checkout, in the language of the visitor or in that of `?lang=`. It is there also when nothing is on sale now. The page "This link does not work" leads to it; put a link to it on a page of yours or into your answers.
+account and no message to you. The page looks like the checkout, in the language of the visitor or in that of `?lang=`. It is there also when nothing is on sale now.
+
+### The easy address, and where buyers find it
+
+Nobody has to remember the long address. `/my-downloads` leads to the page too, like `https://www.example.com/my-downloads`, and `/de/my-downloads` opens it in German when that is a further language of your website. The word is the same in every
+language. Tell it to a buyer on the phone, print it, or put it into a menu.
+
+**What you have there goes first.** When a page, an entry or a redirect of your website stands at `/my-downloads`, visitors get that, and the long address still opens the page. `shop.get` says under `downloads` how it is now: `path` is the long address, and `short`
+the easy one, or `null` when something of yours stands there.
+
+Buyers find the page without you as well, always by the long address:
+
+- at the checkout, below the button: "Already bought it? Get your download link again". It opens in a new tab, so nothing that is typed gets lost;
+- on the page of an order, and at the end of the email with the receipt: "If you lose this link, get it again here";
+- on the page "This link does not work".
+
+**In the footer.** In the admin open **Menus**, choose the footer, add an item and write `/my-downloads` as its link. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
+`footer.json`, with your other items:
+
+```json
+{"name":"footer","items":[{"label":"About","href":"/about"},{"label":"My downloads","href":"/my-downloads"}]}
+```
+
+```sh
+npm run keelzen -- cmd menus.list --site my-site
+npm run keelzen -- cmd menus.set "@footer.json" --site my-site
+npm run keelzen -- cmd publish --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd menus.list --site my-site
+npm run keelzen "--" cmd menus.set "@footer.json" --site my-site
+npm run keelzen "--" cmd publish --site my-site
+```
+
+A language without a footer of its own takes this one over, and the link leads to the page in that language. The check before a publish knows the address as soon as there is a product; without one it says that the link leads nowhere. Before you go back to an older release,
+read [what it does with such a link](upgrade.md#what-an-older-release-does-with-new-things).
+
+### The email, and what the page says
 
 **The email** names for each order the product, the number, the newest version that this order may download, and until when new versions are included, or when it was refunded. The newest order comes first and gives the language. A renewal is part of the order that it
 renews. Capitals do not matter. What counts is how things are when the email goes out: an address that you have corrected, a link that you have replaced, a refund. It also goes to somebody who wants no emails about new versions. An unfinished purchase is never in it.

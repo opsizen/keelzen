@@ -137,14 +137,18 @@ function readPage(html: string): Reading {
 const LOCAL = /^\/(?!\/)/;
 const STATIC_PATHS = new Set(['/sitemap.xml', '/robots.txt', '/llms.txt']);
 
-/** What a link to a path of this site finds: something, or what a redirect says to be gone for good; undefined: nothing. A short address, "/?p=12", finds what its redirect leads to. */
-export function linkTo(d: SiteData, table: UrlTable, href: string): 'there' | 'gone' | undefined {
+/**
+ * What a link to a path of this site finds: something, or what a redirect says to be gone for good; undefined: nothing. A short address, "/?p=12", finds what its redirect leads to. `sells`: the website
+ * has a product, so the easy address of the downloads leads on where nothing else stands (http/app.ts).
+ */
+export function linkTo(d: SiteData, table: UrlTable, href: string, sells = false): 'there' | 'gone' | undefined {
   const short = table.shortIn(href), decoded = short ?? tryDecode(href.split('#')[0]!.split('?')[0]!, decodeURI);
   if (decoded === undefined) return undefined;
   const p = short ?? normPath(decoded || '/'), file = /^\/media\/(.+)$/.exec(p)?.[1];
   if (!short && (table.has(p) || STATIC_PATHS.has(p) || p.startsWith('/_kz/') || (file && d.media.has(file)))) return 'there';
   const hop = table.redirectOf(p);
-  return hop && (hop.to === undefined ? 'gone' : !short || !LOCAL.test(hop.to) || linkTo(d, table, hop.to) ? 'there' : undefined);
+  if (!hop && sells && table.downloadsIn(p, d.settings.locales)) return 'there';
+  return hop && (hop.to === undefined ? 'gone' : !short || !LOCAL.test(hop.to) || linkTo(d, table, hop.to, sells) ? 'there' : undefined);
 }
 /** Where the redirect of a short address leads, whatever is there. */
 const shortTo = (table: UrlTable, href: string): string | undefined => table.redirects.get(table.shortIn(href) ?? '')?.to;
@@ -189,7 +193,7 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   const d: SiteData = { ...draft, entries: draft.entries.filter((e) => e.status === 'published'), redirects: draft.redirects.map((r) => ({ ...r, to: ownAddress(r.to, opts.names ?? []) })) };
   const errors: Found[] = [];
   const warnings: Found[] = [];
-  const table = urlTableOf(d);
+  const table = urlTableOf(d), sells = Object.keys(opts.shop?.offers ?? {}).length > 0;
   const s = d.settings;
   // A language that is off is off: what is stored in it waits until it is on again, and nobody has to repair it before.
   const isOn = (locale: string) => s.locales.includes(locale);
@@ -262,7 +266,7 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
 
   /** Checks a link into the site. `by`: what has it; `broken`: what to say in `list` when nothing is there. */
   const checkLink = (href: string | undefined, by: string, at: Pick<Found, 'where' | 'section' | 'data'>, broken: Pick<Found, 'message' | 'fix'>, list = errors) => {
-    const found = href && LOCAL.test(href) ? linkTo(d, table, href) : 'there';
+    const found = href && LOCAL.test(href) ? linkTo(d, table, href, sells) : 'there';
     if (!found && holdsBack(d, table, href!)) list.push({ code: 'broken_link', ...broken, ...at });
     else if (!found) warnings.push({ code: 'broken_link', message: broken.message, fix: `${broken.fix} ${href} leads to ${shortTo(table, href!)}: a redirect from there counts for both.`, ...at });
     if (found === 'gone') warnings.push({ code: 'link_gone', message: `${by} links to ${href}, which is gone for good.`, fix: 'Take the link out, or lead it to a page that is there.', ...at });
@@ -357,7 +361,7 @@ function* checking(draft: SiteData, opts: ValidateOpts): Generator<string, Valid
   }
   for (const c of checkContrast(d.tokens)) warnings.push({ code: 'low_contrast', message: `Contrast ${c.pair} is ${c.ratio}:1 (needs ${c.min}:1).`, fix: c.fix, where: 'tokens' });
   // Of a whole folder, "/new/*", there has to be something below.
-  const there = (to: string) => !!linkTo(d, table, to.replace(/\/\*$/, '') || '/') || (to.endsWith('/*') && [...table.byPath.keys(), ...[...d.media.keys()].map((m) => `/media/${m}`)].some((p) => p.startsWith(to.slice(0, -1))));
+  const there = (to: string) => !!linkTo(d, table, to.replace(/\/\*$/, '') || '/', sells) || (to.endsWith('/*') && [...table.byPath.keys(), ...[...d.media.keys()].map((m) => `/media/${m}`)].some((p) => p.startsWith(to.slice(0, -1))));
   // An import keeps for what stayed behind on the old website where its short address and its former ones led there: what somebody says of that one counts for them too, and nobody has to.
   const waits = (r: Redirect) => [...off].some((L) => `${r.from}/`.startsWith(`${localePrefix(L, s.defaultLocale)}/`)) || (r.auto && (table.leftBehind().has(readablePath(r.to)) || !!table.unseen?.has(readablePath(r.to), false)));
   for (const r of table.redirects.values()) if (r.to.startsWith('/') && !there(r.to) && !waits(r)) warnings.push({ code: 'redirect_target_missing', message: `Redirect ${r.from} → ${r.to} points to a path that is not a page.`, fix: 'Fix the target or delete the redirect (redirects.delete).', where: 'redirect:' + r.from, data: { from: r.from, to: r.to } });

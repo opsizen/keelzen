@@ -95,6 +95,8 @@
   "shop.refunding": "A refund of this order is under way. PayPal has not confirmed it yet.",
   "shop.updates": "New versions",
   "shop.updates.until": "New versions are included until {date}.",
+  "shop.updates.here": "They appear on this page.",
+  "shop.updates.mail": "They appear on this page, and you get an email when there is one.",
   "shop.updates.over": "New versions were included until {date}. What was released by then stays here to download.",
   "shop.updates.later": "Released since then:",
   "shop.renew.text": "A renewal costs {price}. It includes all versions that are released until {date}, also those that you have missed. Your link stays the same.",
@@ -148,5 +150,7 @@
   "shop.links.version": "Newest version for this order",
   "shop.links.nothing": "nothing to download at the moment",
   "shop.links.private": "Keep the links to yourself: whoever has one can download its files.",
-  "shop.links.not_you": "If you did not ask for this email, you need not do anything."
+  "shop.links.not_you": "If you did not ask for this email, you need not do anything.",
+  "shop.links.bought": "Already bought it? Get your download link again",
+  "shop.links.lost": "If you lose this link, get it again here"
 }

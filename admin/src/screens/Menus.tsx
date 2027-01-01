@@ -223,6 +223,7 @@ const AddRow = ({ full, onAdd }: { full: boolean; onAdd: () => void }) => { cons
 interface Held { id: number; from: number; dy: number; x: number; y: number; next: Row[] }
 function Rows({ rows, setRows, targets, locale, wrong, canEdit, onAt, fresh, setFresh, add }: { rows: Row[]; setRows: (next: Row[] | ((rows: Row[]) => Row[]), what?: string) => void; targets: Target[] | undefined; locale: string; wrong: Mistakes; canEdit: boolean; onAt: (id: number) => void; fresh?: number; setFresh: (id: number | undefined) => void; add: (row: Row, next: (rows: Row[]) => Row[]) => void }) {
   const { t } = useI18n();
+  const { info } = useSite();
   const list = useRef<HTMLUListElement>(null);
   const [said, setSaid] = useState('');
   /** On a phone a row opens when somebody taps it. */
@@ -309,7 +310,7 @@ function Rows({ rows, setRows, targets, locale, wrong, canEdit, onAt, fresh, set
         {rows.map((r, i) => {
           const end = endOf(rows, i), subs = r.depth ? r.more?.length ?? 0 : end - i - 1;
           const err = wrong[r.id];
-          const lost = !err?.href && leadsNowhere(r.href, targets);
+          const lost = !err?.href && leadsNowhere(r.href, targets, info);
           const why = `why-${r.id}`;
           const mine = block?.has(r.id);
           const line = landing && !mine ? (landing.before === r.id ? ' to-before' : landing.before === undefined && rows.filter((x) => !block!.has(x.id)).at(-1) === r ? ' to-after' : '') : '';

@@ -95,6 +95,8 @@
   "shop.refunding": "此订单正在退款。PayPal 尚未确认。",
   "shop.updates": "新版本",
   "shop.updates.until": "{date}之前的新版本都包含在内。",
+  "shop.updates.here": "新版本会显示在本页。",
+  "shop.updates.mail": "新版本会显示在本页，发布时您还会收到邮件。",
   "shop.updates.over": "新版本的包含期已于{date}结束。在此之前发布的内容仍可在此下载。",
   "shop.updates.later": "此后发布的版本：",
   "shop.renew.text": "续期价格为 {price}，包含{date}之前发布的所有版本，也包括您错过的版本。您的链接保持不变。",
@@ -148,5 +150,7 @@
   "shop.links.version": "此订单可用的最新版本",
   "shop.links.nothing": "目前没有可下载的内容",
   "shop.links.private": "请勿分享这些链接：任何人拿到其中一个都能下载相应的文件。",
-  "shop.links.not_you": "如果您没有申请此邮件，则无需任何操作。"
+  "shop.links.not_you": "如果您没有申请此邮件，则无需任何操作。",
+  "shop.links.bought": "已经购买？重新获取下载链接",
+  "shop.links.lost": "如果您丢失了此链接，可在此重新获取"
 }

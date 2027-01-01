@@ -1,9 +1,9 @@
 // Where something leads, chosen and not typed: the pages of the site by their names. Whoever types gets the pages that match, and what the text can
 // be besides: a web address, a phone number, an email address.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { readablePath } from '../../../src/core/urls';
+import { localePrefix, MY_DOWNLOADS, readablePath } from '../../../src/core/urls';
 import { cleanHref } from '../lib/sectionText';
-import { useSite } from '../lib/session';
+import { useSite, type SiteInfo } from '../lib/session';
 import { useT } from '../i18n';
 import { typesWithPages, type PageSummary } from '../screens/shared';
 import { Icon, useLoad } from './kit';
@@ -29,8 +29,10 @@ export function useTargets(): Target[] | undefined {
 }
 
 export const targetOf = (href: string, all: Target[] | undefined) => { const path = href.startsWith('/') && readablePath(href); return path ? all?.find((x) => x.path === path) : undefined; };
-/** An address of this site without a page behind it. A file and a place on the same page are none. */
-export const leadsNowhere = (href: string, all: Target[] | undefined) => !!all?.length && href.startsWith('/') && !/^\/(media|_kz)\//.test(href) && !targetOf(href, all);
+/** The easy address at which buyers get their downloads again, in a language of the website. It is there as soon as there is a product. */
+const isDownloads = (href: string, info: SiteInfo | undefined) => !!info?.products && info.settings.locales.some((L) => readablePath(href).toLowerCase() === (localePrefix(L, info.settings.defaultLocale) + MY_DOWNLOADS).toLowerCase());
+/** An address of this site without a page behind it. A file and a place on the same page are none. `info`: of the website, for a link that visitors follow. */
+export const leadsNowhere = (href: string, all: Target[] | undefined, info?: SiteInfo) => !!all?.length && href.startsWith('/') && !/^\/(media|_kz)\//.test(href) && !targetOf(href, all) && !isDownloads(href, info);
 export const goodHref = (href: string) => /^(https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/.test(href);
 
 /** What a typed text can be, beside the name of a page. */

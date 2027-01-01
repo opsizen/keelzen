@@ -21,6 +21,7 @@ import { includedUntil, isOpen, orderKey, orderPath, versionsFor } from './shop-
 import { contactOf, withSiteName, type Contact } from './shop-seller.js';
 import { notesHtml } from '../render/product.js';
 import type { Site } from './site.js';
+import { downloadsPath } from './urls.js';
 import { escAttr, escHtml } from './util.js';
 import type { Settings } from './schema.js';
 
@@ -85,6 +86,15 @@ export class ShopMails {
   declined = (site: Site, o: Pick<OrderRow, 'product' | 'email'>): boolean => !!site.db.get('SELECT id FROM orders WHERE product=? AND lower(email)=lower(?) AND declined_at IS NOT NULL LIMIT 1', o.product, o.email);
   decline(site: Site, o: Pick<OrderRow, 'product' | 'email'>, declined: boolean): void {
     site.db.run('UPDATE orders SET declined_at=? WHERE product=? AND lower(email)=lower(?)', declined ? site.iso() : null, o.product, o.email);
+  }
+
+  /**
+   * Whether the page of an order whose updates still run can promise an email about the next version: nobody has declined it, and email reaches buyers, or this is a try whose emails go to the log. Who
+   * is written to in the end is in recipients.
+   */
+  reaches(site: Site, o: OrderRow): boolean {
+    const { shop } = this.platform;
+    return counts(o, shop.mode(site)) && !this.declined(site, o) && (this.onlyLogged(site, o) || !shop.mailObstacle(site)) && !!shop.linkOrigin(site, o);
   }
 
   buyersOf = (site: Site, product: string): Buyer[] => site.db.all<Buyer>("SELECT id, lower(email) AS address, mode, status, refund_at, updates_until, declined_at FROM orders WHERE product=? AND kind='new' AND paid_at IS NOT NULL ORDER BY updates_until DESC, number DESC", product);
@@ -290,7 +300,7 @@ export class ShopMails {
     const order = o.code !== null && cfg?.provider === 'log' ? { ...o, code: '…' } : o;
     const facts = { site: live.name, seller: sellerLine(live), product: productName(site, o, L, live as Languages), locale: L, order }, mine = { ...facts, link: origin + orderPath(site, holder), contact, until: holder.updates_until };
     const [product, label] = version?.split('/') ?? [], v = version ? versionOf(site, product!, label!)! : undefined;
-    const message = v ? noticeMessage({ ...mine, version: v.label, notes: pick(v.notes, L, live as Languages) }) : toBuyer ? buyerMessage(mine) : sellerMessage(facts), replyTo = !toBuyer ? o.email : contact?.kind === 'email' ? contact.text : undefined;
+    const message = v ? noticeMessage({ ...mine, version: v.label, notes: pick(v.notes, L, live as Languages) }) : toBuyer ? buyerMessage({ ...mine, again: origin + downloadsPath(L) }) : sellerMessage(facts), replyTo = !toBuyer ? o.email : contact?.kind === 'email' ? contact.text : undefined;
     return { ...way, message: { to, ...(replyTo ? { replyTo } : {}), ...message } };
   }
 
@@ -366,11 +376,11 @@ export const receiptRows = ({ product, locale: L, order: o }: Pick<Facts, 'produ
  */
 export const receiptTerms = (L: string, o: Pick<OrderRow, 'no_refunds'>): string[] => (o.no_refunds ? [t(L, 'shop.final')] : []);
 
-/** The link comes first: the provider "log" writes only the beginning of a message. */
-function buyerMessage(q: ToBuyer): Message {
+/** The link comes first: the provider "log" writes only the beginning of a message. `again`: where the buyer gets it once more. */
+function buyerMessage(q: ToBuyer & { again: string }): Message {
   const { locale: L, order: o } = q, until = q.until && formatDate(q.until, L), text = o.kind === 'renewal' && until ? t(L, 'shop.mail.renewed', { date: until }) : t(L, isFree(o) ? 'shop.mail.free' : 'shop.mail.text', { product: q.product });
   return mail(L, withSiteName(o.kind === 'renewal' ? q.product : t(L, 'shop.mail.subject', { product: q.product }), q.site), [...test(L, o), text], { href: q.link, text: t(L, 'shop.mail.open') }, [t(L, 'shop.mail.private')],
-    [...receiptRows(q), [t(L, 'shop.receipt.seller'), q.seller], ...(until ? [[t(L, 'shop.receipt.updates'), until] as [string, string]] : [])], [...receiptTerms(L, o), ...question(q)]);
+    [...receiptRows(q), [t(L, 'shop.receipt.seller'), q.seller], ...(until ? [[t(L, 'shop.receipt.updates'), until] as [string, string]] : [])], [...receiptTerms(L, o), ...question(q)], { end: { href: q.again, text: t(L, 'shop.links.lost') } });
 }
 /** A new version, with its notes. The link at the end leads to a page with a button: mail scanners open every link, and that alone changes nothing. */
 function noticeMessage(q: ToBuyer & { version: string; notes: string }): Message {

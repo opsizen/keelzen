@@ -14,7 +14,7 @@ import { faceUrl, fontKey } from '../core/site-fonts.js';
 import { variantUrl, variantWidths, VARIANT_FORMATS } from '../core/media.js';
 import { readOriginal } from '../core/originals.js';
 import { notFoundPage, renderNotFound, renderRoute, urlTableOf } from '../render/page.js';
-import { localePrefix, pagedPath, readablePath, writtenPath } from '../core/urls.js';
+import { DOWNLOADS, localePrefix, pagedPath, readablePath, writtenPath } from '../core/urls.js';
 import { feedXml } from '../render/blog.js';
 import { llmsTxt, robotsTxt, sitemapXml } from '../render/seo.js';
 import { PLATFORM_JS } from '../render/assets.js';
@@ -51,6 +51,8 @@ export interface ExportResult { files: { path: string; bytes: number }[]; routes
 
 /** `pages`: the addresses of those that show a product. */
 const noShop = (pages: string[]): string => `Nobody can buy in a static copy, because it has no server that could ask PayPal: ${pages.slice(0, 5).join(', ')}${pages.length > 5 ? ' …' : ''} show${pages.length === 1 ? 's' : ''} the normal price without the button. Sell from a running Keelzen, under a domain of its own if the copy is to stay.`;
+/** `links`: those on its pages that lead to where a buyer gets the private links again. */
+const noDownloads = (links: string[]): string => `No buyer gets the download links again in a static copy, because it has no server that could send them: on its pages ${links.join(' and ')} lead${links.length === 1 ? 's' : ''} nowhere. Take the link out, or write the whole address of a running Keelzen, like https://shop.example.com${DOWNLOADS}.`;
 
 export interface ExportOptions {
   origin?: string;
@@ -91,11 +93,19 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
       picturesLeft.push({ path: m.path, why: `No smaller size of it could be made, so the pages show the original. ${String((e as Error)?.message ?? e).trim()}` });
     }
   }
-  const how = { origin, canTransform, unsized, now, shop: viewForCopy(site) }, sells = new Set<string>();
+  const how = { origin, canTransform, unsized, now, shop: viewForCopy(site) }, sells = new Set<string>(), downloads = new Set<string>();
+  /** Takes note of the links in a page that lead to the downloads of a buyer. */
+  const look = (html: string): string => {
+    for (const [, href] of Object.keys(how.shop.offers).length ? html.matchAll(/<a\s[^>]*?\bhref="(\/[^"]*)"/gi) : []) {
+      const path = readablePath(href!);
+      if (path === DOWNLOADS || table.downloadsIn(path, d.settings.locales)) downloads.add(path);
+    }
+    return html;
+  };
 
   /** A page, and the index for a search on it. */
   const setPage = async (file: string, html: string, locale: string) => {
-    files.set(file, html);
+    files.set(file, look(html));
     const index = searchPath(d, locale);
     if (!files.has(index.slice(1)) && html.includes(` data-kz-search="${index}"`)) files.set(index.slice(1), (await searchIndex(d, locale))!);
   };
@@ -103,7 +113,7 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
     const res = renderRoute(d, table, route, how);
     if (res.sells) sells.add(table.href(route.path));
     await setPage(fileForPath(table.href(route.path)), res.html, route.locale);
-    for (let n = 2; n <= res.pages; n++) files.set(fileForPath(table.href(pagedPath(route.path, n))), renderRoute(d, table, route, how, n).html);
+    for (let n = 2; n <= res.pages; n++) files.set(fileForPath(table.href(pagedPath(route.path, n))), look(renderRoute(d, table, route, how, n).html));
   }
   // A page that has a former address back stands at those that lead to it too, as on a server (UrlTable.backAt). Two names that differ in capital letters only are one file on many computers.
   const names = new Set([...files.keys()].map((file) => file.toLowerCase()));
@@ -170,7 +180,7 @@ export async function exportSite(platform: Platform, slug: string, write: Writer
   const redirects = redirectsFile([...table.redirects.values()], table, files);
   files.set('_redirects', redirects.text);
 
-  const shop = sells.size ? [noShop([...sells])] : [];
+  const shop = [...(sells.size ? [noShop([...sells])] : []), ...(downloads.size ? [noDownloads([...downloads].sort())] : [])];
   const out: ExportResult['files'] = [], all = [...files.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
   opts.before?.(all.map(([path]) => path));
   for (const [path, body] of all) {

@@ -21,7 +21,7 @@ const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 interface Menu { name: string; locale: string; items: MenuItem[] }
 
 /** The screen on a server with these menus; `sent`: what was saved. */
-function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
+function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, products = 0, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
   const sent: any[] = [];
   const server = { menus: plain(menus) as Menu[] };
   let gone: Menu[] = [];
@@ -37,7 +37,7 @@ function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[]
     if (name === 'menus.delete') { gone = server.menus; revisions.unshift({ ...revisions[0]!, id: 2, entityId: `${input.name}:${input.locale}` }); server.menus = server.menus.filter((m) => m.name !== input.name || m.locale !== input.locale); return {}; }
     return {};
   };
-  const site = { slug: 'demo', locale, setLocale: () => {}, reload: () => {}, call, info: { slug: 'demo', settings: { name: 'Demo', locales, defaultLocale: 'en', ...settings }, domains: [], published: 1 } } as unknown as SiteState;
+  const site = { slug: 'demo', locale, setLocale: () => {}, reload: () => {}, call, info: { slug: 'demo', settings: { name: 'Demo', locales, defaultLocale: 'en', ...settings }, domains: [], published: 1, products } } as unknown as SiteState;
   const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, can.map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Menus /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return { sent, server };
@@ -85,6 +85,12 @@ describe('a menu as rows', () => {
 });
 
 describe('the screen', () => {
+  it('knows the easy address of the downloads in every language as soon as there is a product, and a new language begins with its own', async () => {
+    const menus = [{ name: 'main', locale: 'en', items: [{ label: 'My downloads', href: '/my-downloads' }, { label: 'Auf Vietnamesisch', href: '/vi/my-downloads' }, { label: 'Gone', href: '/gone' }] }];
+    const marked = async (products: number) => { open({ menus, products }); await screen.findByText('No page has this address.', { selector: '[data-row]:last-child *' }); const n = screen.getAllByText('No page has this address.').length; cleanup(); return n; };
+    expect([await marked(1), await marked(0)]).toEqual([1, 3]);
+    expect(inLanguage(menus[0]!.items.slice(0, 1), PAGES as never, { defaultLocale: 'en' }, 'vi')).toEqual([{ label: 'My downloads', href: '/vi/my-downloads' }]);
+  });
   it('saves a heading without its link; an item without sub-items needs one', async () => {
     const { sent } = open();
     await screen.findByText(/Sub-items open below their item/);

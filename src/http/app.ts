@@ -38,7 +38,7 @@ import { LEGACY_SITE_JS_PATH, PLATFORM_JS } from '../render/assets.js';
 import { canonicalOrigin, primaryRedirect } from '../core/origin.js';
 import { ICON_FILES, MANIFEST_PATH, iconFile, webManifest } from '../core/site-icon.js';
 import type { MediaItem } from '../core/schema.js';
-import type { ShopView } from '../core/shop.js';
+import { products, type ShopView } from '../core/shop.js';
 import type { SiteData } from '../core/site.js';
 import { createSite } from '../commands/site.js';
 import { acceptedLanguages, pageLocale, platformPage, unpublishedPage } from './platform-page.js';
@@ -46,7 +46,7 @@ import { t } from '../i18n/access.js';
 import { langTag, languageName, textLocale, uiLocale } from '../i18n/index.js';
 import { LANGUAGES, isLanguage, languageFor } from '../i18n/offered.js';
 import type { Site } from '../core/site.js';
-import { serverUse, withQuery } from '../core/urls.js';
+import { downloadsPath, serverUse, withQuery } from '../core/urls.js';
 
 export interface AppOptions {
   /** Client IP for rate limits (the adapter knows the socket and trusted proxies). */
@@ -548,6 +548,14 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const url = new URL(c.req.url);
     const sent = url.searchParams.get('sent') ?? undefined;
     const asked = urlTableOf(live).shortIn(c.req.path + url.search) ?? c.req.path;
+    // Another name of the site sends people to its main one, in the same step to where the address leads there; the addresses of the server answer under each.
+    const main = (serverUse(c.req.path) ? undefined : primaryRedirect(platform, slug, live.settings, c.req.header('host'))) ?? '';
+    // Where the website has nothing, the easy address of the downloads leads on. Products and pages change without each other, so no cache keeps that, here or in a browser.
+    const downloads = main ? undefined : urlTableOf(live).downloadsIn(asked, live.settings.locales);
+    if (downloads && products(platform.site(slug)).length) {
+      c.header('cache-control', 'no-store');
+      return c.redirect(downloadsPath(downloads), 302);
+    }
     // The page names its origin (canonical link, og:url, JSON-LD), and without a domain that is what the client sent as Host.
     const origin = domainOrigin(slug, c, live.settings);
     // The footer names the current year.
@@ -570,8 +578,6 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
       if (sells && !sent) platform.pageCache.set(key, { status: 0, body: '', type: 'note', sells }, ['site:' + slug], 200);
       if (!sent) platform.pageCache.set(sells ? withShop() : key, out, ['site:' + slug], out.body.length + 200);
     }
-    // Another name of the site sends people to its main one, in the same step to where the address leads there; the addresses of the server answer under each.
-    const main = (serverUse(c.req.path) ? undefined : primaryRedirect(platform, slug, live.settings, c.req.header('host'))) ?? '';
     if (main && out.type !== 'redirect') out = { status: 301, body: '', type: 'redirect', headers: { location: url.pathname } };
     if (out.type === 'redirect') {
       const to = withQuery(out.headers!.location!, queryOf(c, (x) => urlTableOf(live).shortIn(`${c.req.path}?${x}`) !== asked));

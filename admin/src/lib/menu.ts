@@ -60,10 +60,10 @@ function tableOf(pages: Linked[], { defaultLocale, primaryDomain }: Main): UrlTa
   for (const { path, title, locale, group, kind } of pages) if (path) table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
   return table;
 }
-/** Where a link that all languages share leads on a page in `locale`, by the rule of the site (UrlTable.targetIn), as the admin writes addresses. */
+/** Where a link that all languages share leads on a page in `locale`, by the rule of the site (UrlTable.hrefIn), as the admin writes addresses. */
 function linkIn(table: UrlTable, href: string, locale: string, shared: Shared): string {
-  const to = table.targetIn(href, locale, shared);
-  return to ? to.start + to.route.path + to.rest : href;
+  const to = table.targetIn(href, locale, shared), at = to ? { ...to, path: to.route.path } : table.downloadsFrom(href, locale);
+  return at ? at.start + at.path + at.rest : href;
 }
 /** The menu of another language as a beginning, with the links that the site shows there: one that leads to a translation gets the title of that page. */
 export function inLanguage(items: MenuItem[], pages: Linked[], main: Main, locale: string): MenuItem[] {

@@ -46,7 +46,7 @@ async function walked(lang = 'en'): Promise<Record<string, string>> {
   const open = (await toPayPal(lang)).purchase_units[0].custom_id, left = (await toPayPal(lang)).purchase_units[0].custom_id;
   return { checkout: checkout(lang), return: `/_kz/shop/return?order=${open}`, cancel: `/_kz/shop/cancel?order=${left}`, order: await pay(await toPayPal(lang)) };
 }
-const legalOf = (html: string) => [...html.matchAll(/<a href="([^"]*)" target="_blank" rel="noopener">([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+const legalOf = (html: string) => [...(/<p class="legal">.*?<\/p>/.exec(html)?.[0] ?? '').matchAll(/<a href="([^"]*)" target="_blank" rel="noopener">([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
 const contactOn = (html: string) => /<p>Do you have a question\? <a href="([^"]*)">([^<]*)<\/a><\/p>/.exec(html)?.slice(1);
 const NONE = { checkout: [], return: [], cancel: [], order: [] };
 async function onEach<T>(at: Record<string, string>, read: (html: string) => T): Promise<Record<string, T>> {

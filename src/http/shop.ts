@@ -16,6 +16,7 @@ import { countDownload, fileFor, includedUntil, isOpen, isReturn, orderOfKey, or
 import { discountRows, holderOf, productName, receiptRows, receiptTerms, sellerLine, small } from '../core/shop-mail.js';
 import { contactOf } from '../core/shop-seller.js';
 import type { Site, SiteData } from '../core/site.js';
+import { DOWNLOADS, downloadsPath } from '../core/urls.js';
 import { escAttr, escHtml, randomHex } from '../core/util.js';
 import { t } from '../i18n/access.js';
 import { formatDate, pick } from '../i18n/index.js';
@@ -27,7 +28,7 @@ import { pageLocale, unpublishedPage } from './platform-page.js';
 import { rangeOf } from './range.js';
 import { legalLinks, shopPage } from './shop-page.js';
 
-const CHECKOUT = '/_kz/shop/checkout', DOWNLOADS = '/_kz/shop/downloads';
+const CHECKOUT = '/_kz/shop/checkout';
 const MAX_FORM = 8 * 1024, MAX_EVENT = 256 * 1024;
 
 /** `payHost`: only the page with the form may lead to PayPal. Logo, icon and fonts come from the host of the page: the address of an order is a private link, and no other host may hear of it. */
@@ -73,6 +74,8 @@ function wanted(sent: Record<string, string>, of: Pick<Wanted, 'product' | 'emai
 }
 /** Stands above the button that pays or renews while refunds are switched off. `error`: the message at the top; when that says it already, it is not said again. */
 const finalLine = (lang: string, site: Site, error = '') => (givesRefunds(site) || error === t(lang, 'shop.final') ? '' : `<p>${escHtml(t(lang, 'shop.final'))}</p>\n`);
+/** The quiet link to where a buyer gets the private links again. `newTab`: like the legal links, so that nobody loses what is typed. */
+const downloadsLine = (lang: string, key: string, newTab = false) => `<p><small><a href="${escAttr(downloadsPath(lang))}"${newTab ? ' target="_blank" rel="noopener"' : ''}>${escHtml(t(lang, key))}</a></small></p>`;
 const listHtml = (rows: [string, string][]) => `<dl>${rows.map(([label, value]) => `<dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd>`).join('')}</dl>`;
 /** The price before, the discount and what is to be paid; nothing without a code. */
 const sumsHtml = (lang: string, q: Quote) => (q.code === null ? '' : `${listHtml([...discountRows(lang, q), [t(lang, 'shop.due'), priceText(q.due, q.currency, lang)]])}\n`);
@@ -138,7 +141,7 @@ ${hiddenInputs({ product: p.id, ...priceFields(q, site, o.number), lang, ...(tic
 <label>${say('shop.email')}<small>${say('shop.email_hint')}</small><input name="email" type="email" required maxlength="254" autocomplete="email" value="${escAttr(o.email ?? '')}"></label>
 ${hasLine(site, q, p.id, false) ? codeLine(lang, q) : ''}${finalLine(lang, site, o.error)}<button type="submit">${say(free ? 'shop.get' : 'shop.pay')}</button>
 </form>
-${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small></p>`}`,
+${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small></p>\n`}${downloadsLine(lang, 'shop.links.bought', true)}`,
     });
   };
 
@@ -190,7 +193,7 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
   };
   /** The same when this browser is that of its buyer. */
   const homeOf = (site: Site, o: OrderRow, proof: string | undefined): string | undefined => (isReturn(site, o.id, proof) ? pathOf(site, o) : undefined);
-  const noLink = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>${products(at.site).length ? `<p><a class="button" href="${escAttr(downloadsUrl(at.lang))}">${escHtml(t(at.lang, 'shop.links'))}</a></p>` : ''}` });
+  const noLink = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>${products(at.site).length ? `<p><a class="button" href="${escAttr(downloadsPath(at.lang))}">${escHtml(t(at.lang, 'shop.links'))}</a></p>` : ''}` });
   /** An order with nothing to pay leads straight to its download. */
   const toPage = (c: Context, at: Here, o: OrderRow) => {
     const path = pathOf(platform.site(at.site.slug), o);
@@ -259,12 +262,12 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     return o ? { at, o } : noLink(c, at);
   };
 
-  /** Until when new versions are included, which ones came later, what a renewal costs, and the way to the emails about them. `error`: the message at the top of the page. */
+  /** Until when new versions are included, where they come and whether an email says so, which ones came later, what a renewal costs, and the way to the emails about them. `error`: the message at the top of the page. */
   const updates = ({ site, lang }: Here, o: OrderRow, renewal: Renewal | undefined, q: Quote | undefined, error: string, number?: string): string => {
     if (o.status !== 'paid' || o.refund_at) return '';
     const say = (key: string, vars?: Record<string, string>) => escHtml(t(lang, key, vars)), until = includedUntil(o), over = until < site.iso(), later = over ? versionsAfter(site, o) : [], own = orderPath(site, o);
     return `<h2>${say('shop.updates')}</h2>
-<p>${say(over ? 'shop.updates.over' : 'shop.updates.until', { date: formatDate(until, lang) })}</p>
+<p>${say(over ? 'shop.updates.over' : 'shop.updates.until', { date: formatDate(until, lang) })}</p>${over ? '' : `\n<p>${say(platform.mails.reaches(site, o) ? 'shop.updates.mail' : 'shop.updates.here')}</p>`}
 ${later.length ? `<p>${say('shop.updates.later')}</p><ul>${later.map((v) => `<li>${say('shop.version', { version: v.label })} <small>(${escHtml(formatDate(v.releasedAt!, lang))})</small></li>`).join('')}</ul>\n` : ''}${renewal && q ? `<p>${say('shop.renew.text', { price: priceText(q.before, q.currency, lang), date: formatDate(renewal.until, lang) })}</p>
 ${sumsHtml(lang, q)}<form method="post" action="${escAttr(`${own}/renew`)}">${hiddenInputs(priceFields(q, site, number))}${hasLine(site, q, o.product, true) ? codeLine(lang, q) : ''}${finalLine(lang, site, error)}<button type="submit">${q.due === 0 ? say('shop.renew.free') : say('shop.renew', { price: priceText(q.due, q.currency, lang) })}</button></form>\n` : ''}<p><small><a href="${escAttr(`${own}/emails`)}">${say('shop.notices')}</a></small></p>`;
   };
@@ -293,6 +296,7 @@ ${notesHtml(pick(v.notes, lang, live.settings))}`);
       body: `${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}${o.refund_at ? `<p class="note">${say('shop.refunding')}</p>` : ''}${refunded ? `${o.paypal_order ? `<p>${say('shop.refunded.text')}</p>` : ''}<p>${say('shop.refunded.keeps')}</p>` : `<p>${say(free ? 'shop.free.text' : 'shop.paid.text', { product: name, price: priceText(o.amount, o.currency, lang) })}</p>`}
 <h2>${say('shop.files')}</h2>
 <p>${say(versions.length ? 'shop.files.text' : 'shop.files.none')}</p>
+${downloadsLine(lang, 'shop.links.lost')}
 ${versions.join('\n')}${versions.length ? `\n<p><small>${say('shop.receipt.sha')}</small></p>` : ''}
 ${updates(at, o, renewal, q, error, number)}
 <h2>${say('shop.receipt')}</h2>
@@ -375,7 +379,6 @@ ${receipts.join('\n')}`,
     return new Response(get ? sendFile(platform, site.slug, f, range) : null, { status: range ? 206 : 200, headers: { ...about, 'content-disposition': attachment(f.name), 'content-length': String(end - start + 1), ...(range ? { 'content-range': `bytes ${start}-${end}/${f.size}` } : {}) } });
   });
 
-  const downloadsUrl = (lang: string, sent = false) => `${DOWNLOADS}?${new URLSearchParams({ ...(sent ? { sent: '1' } : {}), lang })}`;
   /** Whom a buyer asks when the page does not help (else) or cannot send anything (off): each has a text for an address, for a number and for a website that names neither. */
   const askSeller = ({ live, lang }: Here, when: 'else' | 'off') => {
     const contact = contactOf(live.settings);
@@ -401,7 +404,7 @@ ${receipts.join('\n')}`,
     if (at instanceof Response) return at;
     const say = (key: string) => escHtml(t(at.lang, key));
     return c.req.query('sent') !== '1' ? linksForm(c, at) : show(c, at, 200, {
-      title: t(at.lang, 'shop.links.sent'), body: `<p>${say('shop.links.sent.text')}</p><p>${say('shop.links.sent.try')}</p>${askSeller(at, 'else')}<p><a class="button" href="${escAttr(downloadsUrl(at.lang))}">${say('shop.links.other')}</a></p>`,
+      title: t(at.lang, 'shop.links.sent'), body: `<p>${say('shop.links.sent.text')}</p><p>${say('shop.links.sent.try')}</p>${askSeller(at, 'else')}<p><a class="button" href="${escAttr(downloadsPath(at.lang))}">${say('shop.links.other')}</a></p>`,
     });
   });
   /**
@@ -416,7 +419,7 @@ ${receipts.join('\n')}`,
     if (!takeRate(site.db, limits(c, site, 'shop-links', SHOP_LIMITS.links, SHOP_LIMITS.allLinks), now)) return linksForm(c, at, 429, t(lang, 'shop.err.rate'));
     const who = hashed(site, address), may = takeRate(site.db, [{ key: `shop-links-hour:${who}`, ...SHOP_LIMITS.linksHour }, { key: `shop-links-day:${who}`, ...SHOP_LIMITS.linksDay }], now);
     platform.ports.runner.defer('shop-links', async () => { if (may) await platform.mails.askLinks(slug, address); });
-    return goTo(c, downloadsUrl(lang, true));
+    return goTo(c, `${DOWNLOADS}?${new URLSearchParams({ sent: '1', lang })}`);
   });
 
   // PayPal, or whoever pretends to be it. Nothing in it is believed: it only names orders to ask PayPal about, and everybody gets the same answer.
