@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can copy any email address from the code, its tests and its documents without reaching a real person: all of them belong to nobody, and a test keeps it so.
+
 ## 1.0.11 — 2027-01-01
 
 - You open **Orders** in the admin and see sales only, in the list, its counts and the export. One line under the search, like “3 unfinished purchases”, leads to those who went to PayPal and did not pay, each with the email address, the amount and when it goes away by itself. There you ask PayPal again, and with the right **Publish** you delete one; when Keelzen cannot delete it, or a discount code or a product that it holds back, you read why in your language: [docs/sell.md](docs/sell.md#in-the-admin).

@@ -1,12 +1,15 @@
 // Examples name nobody real: web and mail addresses are on the names reserved for examples (RFC 2606), phone numbers are
 // 555-0100 to 555-0199, which NANPA keeps for fiction.
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { describe as describeCommand, listCommands } from '../src/commands/index.js';
 import '../src/adapters/node/deploy-cloudflare.js';
 import { TOPICS, connectPrompt } from '../src/mcp/skill.js';
 import { inputJsonSchema, toolList } from '../src/mcp/server.js';
-import { ADMIN, makeEnv, type Env } from './helpers.js';
+import { ADMIN, makeEnv, run, type Env } from './helpers.js';
 
+const root = path.resolve(import.meta.dirname, '..');
 let env: Env | undefined;
 afterEach(() => { env?.close(); env = undefined; });
 
@@ -52,5 +55,16 @@ describe('examples', () => {
     for (const { id } of TOPICS) expect(notReserved((await env.ok('site.guide', { origin: 'https://example.com', topic: id })).skill), id).toEqual([]);
     expect(notReserved(connectPrompt('https://example.com', 'Demo'))).toEqual([]);
     expect(notReserved(toolList({ platform: env.platform, actor: ADMIN }).map((t) => t.description).join('\n'))).toEqual([]);
+  });
+
+  // A copy without git, like an unpacked zip, does not say which files belong to the repository.
+  it.skipIf(!fs.existsSync(path.join(root, '.git')))('every email address in a file of the repository belongs to nobody', async () => {
+    const found = await run('git', ['grep', '-nIoE', '[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*[.][A-Za-z]{2,}'], root);
+    expect(found.status, found.out).toBe(0);
+    const lines = found.stdout.trim().split('\n');
+    expect(lines.length).toBeGreaterThan(100);
+    // The sender when none is set (.local is for no public address), and the sample that the search above has to find.
+    const known = ['noreply@keelzen.local', 'owner@shop.zz'];
+    expect(lines.filter((line) => { const address = line.replace(/^.*?:\d+:/, ''); return !known.includes(address) && !RESERVED.test(address.split('@')[1]!); })).toEqual([]);
   });
 });

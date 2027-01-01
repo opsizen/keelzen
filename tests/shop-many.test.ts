@@ -94,7 +94,7 @@ describe('a form that is sent twice', () => {
   it('with another email address makes a new purchase with it, which takes over the number, the launch place and the code, also while the first one still waits for PayPal', async () => {
     await start({ launch: { price: 2900, places: 1 } });
     await env.ok('discounts.create', { code: 'ONCE', percent: 50 });
-    const sent = await open('ONCE'), wrong = await post(CHECKOUT, { ...sent, email: 'jo@example.con' }), right = await post(CHECKOUT, { ...sent, email: BUYER });
+    const sent = await open('ONCE'), wrong = await post(CHECKOUT, { ...sent, email: 'jo.byer@example.com' }), right = await post(CHECKOUT, { ...sent, email: BUYER });
     expect([wrong.status, right.status, right.to === wrong.to]).toEqual([303, 303, false]);
     expect((await post(CHECKOUT, { ...sent, email: BUYER })).to).toBe(right.to);
     expect(row(ours(theirsOf(wrong.to)))).toMatchObject({ form: null, pay_page: null, held_until: null });
@@ -102,7 +102,7 @@ describe('a form that is sent twice', () => {
     expect(paid.html).toContain('Paid. Thank you!');
     expect((await env.ok('orders.list')).orders).toMatchObject([{ email: BUYER, amount: 1450, launch: true, code: 'ONCE', status: 'paid' }]);
 
-    const next = await open(), both = await Promise.all([post(CHECKOUT, { ...next, email: 'jo@example.con' }), post(CHECKOUT, { ...next, email: BUYER })]);
+    const next = await open(), both = await Promise.all([post(CHECKOUT, { ...next, email: 'jo.byer@example.com' }), post(CHECKOUT, { ...next, email: BUYER })]);
     expect(both.map((r) => r.status)).toEqual([303, 303]);
     expect((await post(CHECKOUT, { ...next, email: BUYER })).to).toBe(both[1]!.to);
     expect(row(ours(theirsOf(both[1]!.to)))).toMatchObject({ email: BUYER, form: next.form });
