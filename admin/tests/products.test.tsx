@@ -371,6 +371,29 @@ describe('the page where buyers get their downloads again', () => {
     expect((await ok('validate')).errors.filter((x: any) => x.code === 'broken_link')).toEqual([]);
   });
 
+  it('is what the footer opens after a publish that also brings a redirect from the easy address, which was saved before the page was chosen', async () => {
+    demo = await shop();
+    const { ok } = demo.env;
+    /** As a visitor; the Request of happy-dom takes no host, as in a browser, so it is set afterwards. */
+    const visit = async (path: string): Promise<Response> => { const req = new Request(`http://demo.test${path}`); req.headers.set('host', 'demo.test'); return (demo!.env as any).app.request(req); };
+    await ok('pages.create', { id: 'contact', slug: 'contact', title: 'Contact' });
+    await ok('redirects.set', { from: '/my-downloads', to: '/contact' });
+
+    await open(demo.env, <Menus />, { route: 'menus/footer' });
+    await press('Add an item');
+    write(screen.getByRole('combobox', { name: 'Link' }), 'my downloads');
+    fireEvent.click(await screen.findByRole('option', { name: new RegExp(NAME) }));
+    await press('Save');
+    await waitFor(async () => expect((await ok('menus.list')).menus).toMatchObject([{ name: 'footer', items: [{ label: NAME }] }]));
+    await ok('publish', {});
+
+    const short = await visit('/my-downloads');
+    expect([short.status, short.headers.get('location')]).toEqual([301, '/contact']);
+    const href = new RegExp(`<a href="([^"]*)">${NAME}</a>`).exec(await (await visit('/')).text())![1]!, page = await visit(href);
+    expect([href, page.status]).toEqual([LONG, 200]);
+    expect(await page.text()).toMatch(/<form[^>]*>[^]*name="email"/);
+  });
+
   it('says that it cannot send anything while email is not set up, with the way there for whoever may do it', async () => {
     env = await start();
     await env.ok('products.set', { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900 });

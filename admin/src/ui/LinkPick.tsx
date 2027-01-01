@@ -26,7 +26,7 @@ export function useTargets(): Target[] | undefined {
       ...pages.flatMap((p): Target[] => (p.path && !p.notFound ? [{ path: p.path, title: p.title, locale: p.locale, group: p.group, kind: 'page' }] : [])),
       ...lists.flatMap((l, i) => (l.entries ?? []).flatMap((e): Target[] => (e.path ? [{ path: e.path, title: e.title, locale: e.locale, group: e.group, kind: 'item', of: withPages[i]!.name }] : []))),
     ];
-    return [...all, ...downloadLinks(site.info, downloads, (path) => all.some((x) => x.path === path)).map((x): Target => ({ ...x, group: 'downloads', kind: 'shop' }))];
+    return [...all, ...downloadLinks(site.info, downloads).map((x): Target => ({ ...x, group: 'downloads', kind: 'shop' }))];
   }, [site.slug, withPages.map((x) => x.id).join(), !!site.info?.products, site.info?.settings.locales.join(), site.info?.settings.defaultLocale]);
   return load.error ? [] : load.data;
 }

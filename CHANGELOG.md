@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You save a redirect, a page or an entry at `/my-downloads`, choose **Get my downloads again** for the footer, a menu, a button or a text, and publish all of it at once: the link opens the page where buyers get their downloads again. Before, a redirect that was not published yet took the link along to its own target. `shop.get` names under `downloads.inDraft` the languages in which something of the draft has the easy address: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+
 ## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).

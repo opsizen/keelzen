@@ -24,7 +24,9 @@ const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 interface Menu { name: string; locale: string; items: MenuItem[] }
 
 /** What shop.get says of the page for the downloads; `taken`: the languages in which something else has its easy address. */
-const again = (...taken: string[]) => ({ refunds: true, downloads: { path: '/_kz/shop/downloads', short: taken.includes('en') ? null : '/my-downloads', taken } });
+const again = (...taken: string[]) => ({ refunds: true, downloads: { path: '/_kz/shop/downloads', short: taken.includes('en') ? null : '/my-downloads', taken, inDraft: taken } });
+/** The same when that is not published yet, like a redirect that was just saved. */
+const soon = (...inDraft: string[]) => ({ refunds: true, downloads: { ...again().downloads, inDraft } });
 /** The screen on a server with these menus; `sent`: what was saved. `shop`: the answer of shop.get; without one it refuses. */
 function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, products = 0, shop = undefined as ReturnType<typeof again> | undefined, pages = PAGES, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
   const sent: any[] = [], asked: string[] = [];
@@ -259,9 +261,13 @@ describe('the page where buyers get their downloads again', () => {
   });
 
   it('has its long address where something of the website stands at the easy one, in each language for itself, also when that is not published yet', async () => {
-    const own = { ...PAGES[0]!, id: 'own', path: '/my-downloads', title: 'Price lists', group: 'own' };
-    for (const [locale, name, href, shop, pages] of [['en', NAME, '/_kz/shop/downloads', again('en'), PAGES], ['de', GERMAN, '/_kz/shop/downloads?lang=de', again('de'), PAGES], ['de', GERMAN, '/de/my-downloads', again('en'), PAGES], ['en', NAME, '/_kz/shop/downloads', again(), [...PAGES, own]]] as const) {
-      const { sent } = open({ locale, locales: ['en', 'de'], products: 1, shop, pages: [...pages] });
+    const LONG = '/_kz/shop/downloads', free = { ...again('de').downloads, inDraft: [] };
+    for (const [locale, name, href, shop] of [
+      ['en', NAME, LONG, again('en')], ['de', GERMAN, `${LONG}?lang=de`, again('de')], ['de', GERMAN, '/de/my-downloads', again('en')],
+      ['en', NAME, LONG, soon('en')], ['de', GERMAN, `${LONG}?lang=de`, soon('de')], ['de', GERMAN, '/de/my-downloads', soon('en')],
+      ['de', GERMAN, `${LONG}?lang=de`, { refunds: true, downloads: free }], // it is there until the next publish
+    ] as const) {
+      const { sent } = open({ locale, locales: ['en', 'de'], products: 1, shop });
       expect(await look('downloads')).toContain(name);
       await choose(name);
       expect([field('Link').at(-1)!.value, screen.queryByText('No page has this address.')]).toEqual([name, null]);
@@ -281,6 +287,12 @@ describe('the page where buyers get their downloads again', () => {
     expect(inLanguage([{ label: NAME, href: '/my-downloads' }], pages, { defaultLocale: 'en' }, 'de')).toEqual([{ label: GERMAN, href: '/de/my-downloads' }]);
   });
 
+  it('and its long address there, when something else has the easy one in that language; what has that of the main language is meant by a link to it', () => {
+    const begun = (en: string, de: string) => inLanguage([{ label: NAME, href: '/my-downloads' }], [{ path: en, title: NAME, locale: 'en', group: 'downloads', kind: 'shop' }, { path: de, title: GERMAN, locale: 'de', group: 'downloads', kind: 'shop' }] as never, { defaultLocale: 'en' }, 'de');
+    expect(begun('/my-downloads', '/_kz/shop/downloads?lang=de')).toEqual([{ label: GERMAN, href: '/_kz/shop/downloads?lang=de' }]);
+    expect(begun('/_kz/shop/downloads', '/de/my-downloads')).toEqual([{ label: NAME, href: '/my-downloads' }]);
+  });
+
   it('is offered for the button at the top and the bar on phones, and among the addresses for a link in a text', async () => {
     const stored = { products: 1, answers: { 'shop.get': again() } };
     stage(<Settings />, { ...stored, route: 'settings', settings: { header: { cta: { label: 'Downloads', href: '/my-downloads' } }, dock: { enabled: true, cta: { label: 'Downloads', href: '/my-downloads' } } } });
@@ -288,8 +300,11 @@ describe('the page where buyers get their downloads again', () => {
     expect(screen.queryByText('No page has this address.')).toBeNull();
     cleanup();
     const Text = () => <LinkInput value="" onChange={() => {}} paths={useSitePaths()} />;
-    stage(<Text />, stored);
-    await waitFor(() => expect([...document.querySelectorAll('datalist option')].map((x) => [x.getAttribute('value'), x.textContent])).toEqual([['/my-downloads', NAME]]));
+    for (const [shop, href] of [[again(), '/my-downloads'], [soon('en'), '/_kz/shop/downloads']] as const) {
+      stage(<Text />, { products: 1, answers: { 'shop.get': shop } });
+      await waitFor(() => expect([...document.querySelectorAll('datalist option')].map((x) => [x.getAttribute('value'), x.textContent])).toEqual([[href, NAME]]));
+      cleanup();
+    }
   });
 });
 

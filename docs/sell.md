@@ -679,6 +679,7 @@ language. Tell it to a buyer on the phone, print it, or put it into a menu.
 
 **What you have there goes first.** When a page, an entry or a redirect of your website stands at `/my-downloads`, visitors get that, and the long address still opens the page. `shop.get` says under `downloads` how it is now: `path` is the long address, and `short`
 the easy one, or `null` when something of yours stands there. Each language counts for itself: `taken` names those in which something of yours has the easy address, like `["de"]` for `/de/my-downloads`.
+`inDraft` names those in which something that you have saved stands there after the next publish, like a redirect that is not published yet. Look at both before you write the easy address into a menu with a command, and use the long one in a language that one of them names.
 
 Buyers find the page without you as well, always by the long address:
 
@@ -686,7 +687,7 @@ Buyers find the page without you as well, always by the long address:
 - on the page of an order, and at the end of the email with the receipt: "If you lose this link, get it again here";
 - on the page "This link does not work".
 
-**In the footer.** In the admin open **Menus**, choose the footer, add an item and choose **Get my downloads again** as its link; typing "download" finds it. It brings its name and the right address in the language of the menu, the long one when something of yours stands at the easy one. Then save and publish. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
+**In the footer.** In the admin open **Menus**, choose the footer, add an item and choose **Get my downloads again** as its link; typing "download" finds it. It brings its name and the right address in the language of the menu, the long one when something of yours stands at the easy one, also when you have saved that and not published it yet. Then save and publish. When you give the easy address to a page or a redirect later, a link to it leads there from then on: choose **Get my downloads again** once more in that item, and it gets the long one. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
 `footer.json`, with your other items:
 
 ```json

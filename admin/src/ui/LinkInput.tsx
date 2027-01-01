@@ -12,7 +12,7 @@ export function useSitePaths(): SitePath[] {
   return useLoad(async () => {
     const [{ pages }, downloads] = await Promise.all([site.call<{ pages: PageSummary[] }>('pages.list'), readDownloads(site)]);
     const all = pages.flatMap((p): SitePath[] => (p.path && !p.notFound ? [{ path: p.path, title: p.title }] : []));
-    return [...all, ...downloadLinks(site.info, downloads, (path) => all.some((x) => x.path === path))];
+    return [...all, ...downloadLinks(site.info, downloads)];
   }, [site.slug, !!site.info?.products]).data ?? [];
 }
 
