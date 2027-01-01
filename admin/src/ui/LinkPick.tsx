@@ -10,8 +10,8 @@ import { typesWithPages, type PageSummary } from '../screens/shared';
 import { Icon, useLoad } from './kit';
 import './LinkPick.css';
 
-/** `shop`: the page where buyers get their downloads again. It is none of the website, so it has neither a draft nor a place in the list of pages. */
-export interface Target { path: string; title: string; locale: string; group: string; kind: 'page' | 'item' | 'shop'; of?: string }
+/** `shop`: the page where buyers get their downloads again. It is none of the website, so it has neither a draft nor a place in the list of pages. `easy`: its other address (downloadLinks). */
+export interface Target { path: string; easy?: string; title: string; locale: string; group: string; kind: 'page' | 'item' | 'shop'; of?: string }
 
 /** Every page of the site, every record that has a page, and the page for the downloads once there is a product, in all languages. */
 export function useTargets(): Target[] | undefined {
@@ -33,8 +33,7 @@ export function useTargets(): Target[] | undefined {
 
 export function targetOf(href: string, all: Target[] | undefined): Target | undefined {
   const path = href.startsWith('/') && readablePath(href);
-  if (path !== DOWNLOADS) return path ? all?.find((x) => x.path === path) : undefined;
-  // The long address is always that page, also where the easy one is offered.
+  if (path !== DOWNLOADS) return path ? all?.find((x) => x.path === path || x.easy === path) : undefined;
   const ours = all?.filter((x) => x.kind === 'shop'), lang = new URLSearchParams(href.split('?')[1]).get('lang');
   return ours?.find((x) => x.locale === lang) ?? ours?.[0];
 }
@@ -72,24 +71,25 @@ export function LinkPick({ value, onChange, targets, locale, label, id, invalid,
   const target = targetOf(value, targets);
   const q = (text ?? '').trim().toLowerCase();
   const options = useMemo(() => {
-    const here = (x: Target) => !locale || x.locale === locale, fits = (x: Target) => !q || `${x.title} ${x.path}`.toLowerCase().includes(q);
+    const here = (x: Target) => !locale || x.locale === locale, fits = (x: Target) => !q || `${x.title} ${x.path} ${x.easy ?? ''}`.toLowerCase().includes(q);
     const shop = (targets ?? []).filter((x) => x.kind === 'shop' && here(x)), rest = (targets ?? []).filter((x) => x.kind !== 'shop'), list = rest.filter(here);
     // The page for the downloads stands last, also below more pages than the list shows.
     const pages = [...(list.length ? list : rest).filter(fits).slice(0, 60), ...shop.filter(fits)].map((x) => ({ href: x.path, icon: KIND[x.kind], show: x.title, sub: x.of ?? x.path, target: x as Target | undefined }));
     const other = q ? asAddress(text!) : undefined;
-    return [...pages, ...(other && !pages.some((p) => p.href === other.href) ? [{ ...other, sub: other.href.startsWith('/') ? '' : t(other.icon === 'call' ? 'link.call' : other.icon === 'mail' ? 'link.mail' : 'link.web'), target: undefined }] : [])];
+    return [...pages, ...(other && !pages.some((p) => p.href === other.href || p.target?.easy === other.href) ? [{ ...other, sub: other.href.startsWith('/') ? '' : t(other.icon === 'call' ? 'link.call' : other.icon === 'mail' ? 'link.mail' : 'link.web'), target: undefined }] : [])];
   }, [targets, locale, q, text, t]);
-  const choose = (o: { href: string; target?: Target }) => { setText(null); setOpen(false); onChange(o.href, o.target); };
+  /** The easy address of the downloads, however it is written, is stored as the long one. */
+  const give = (href: string, to = targets?.find((x) => x.easy?.toLowerCase() === readablePath(href).toLowerCase())) => { setText(null); onChange(to?.path ?? href, to); };
+  const choose = (o: { href: string; target?: Target }) => { setOpen(false); give(o.href, o.target); };
   /** Leaving the field with a text in it: a page of that name, an address, or the text as it is, so that the screen can say that it leads nowhere. */
   const settle = () => {
     setOpen(false);
     if (text === null) return;
     const s = text.trim();
-    const page = options.find((o) => o.target && o.show.toLowerCase() === s.toLowerCase());
-    setText(null);
-    if (page) onChange(page.href, page.target); else onChange(s ? asAddress(s)?.href ?? s : '');
+    give(s && (asAddress(s)?.href ?? s), options.find((o) => o.target && o.show.toLowerCase() === s.toLowerCase())?.target);
   };
-  const show = () => { if (!disabled) { setOpen(true); setOn(Math.max(0, options.findIndex((o) => o.href === value))); } };
+  const chosen = (o: { href: string; target?: Target }) => o.href === value || (!!value && o.target?.easy === value);
+  const show = () => { if (!disabled) { setOpen(true); setOn(Math.max(0, options.findIndex(chosen))); } };
   const keys = (e: React.KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') return settle(); // the screen saves right after this
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
@@ -105,7 +105,7 @@ export function LinkPick({ value, onChange, targets, locale, label, id, invalid,
         onClick={show} onKeyDown={keys} onChange={(e) => { setText(e.target.value); setOn(0); setOpen(true); }} />
       {open && (
         <ul id={own} role="listbox" aria-label={label} className={'drop-menu start link-list' + (above ? ' link-up' : '')}>
-          {options.map((o, i) => <li key={o.href + i} id={`${own}-${i}`} role="option" aria-selected={o.href === value} className={'drop-i' + (i === on ? ' on' : '')} onPointerDown={(e) => e.preventDefault()} onClick={() => choose(o)}><Icon name={o.icon} size={16} /><span className="grow"><b>{o.show}</b>{o.sub && <small>{o.sub}</small>}</span>{o.href === value && <Icon name="check" size={15} />}</li>)}
+          {options.map((o, i) => <li key={o.href + i} id={`${own}-${i}`} role="option" aria-selected={chosen(o)} className={'drop-i' + (i === on ? ' on' : '')} onPointerDown={(e) => e.preventDefault()} onClick={() => choose(o)}><Icon name={o.icon} size={16} /><span className="grow"><b>{o.show}</b>{o.sub && <small>{o.sub}</small>}</span>{chosen(o) && <Icon name="check" size={15} />}</li>)}
           <li role="presentation" className="drop-h">{t(options.length ? 'link.hint' : 'link.none')}</li>
         </ul>
       )}

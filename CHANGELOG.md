@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You choose **Get my downloads again** for the footer, a menu, a button or a text, and the link opens the page where buyers get their downloads again, also when a page or a redirect gets the easy address `/my-downloads` in another tab while the screen is open, or later. The link has the long address now, which nothing of yours can take, and `/my-downloads` stays for telling people. Before, a screen that was open when you saved the redirect could still store the easy address, and the link led to the target of the redirect: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+
 ## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).

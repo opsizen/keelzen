@@ -494,6 +494,9 @@ export async function walkSelling({ browser, step, out, port }) {
         await page.getByRole('tab', { name: /^At the foot/, selected: true }).waitFor();
         await button('Add an item').click();
         await page.getByRole('combobox', { name: 'Link' }).last().fill('download');
+        await page.getByRole('option', { name: item }).waitFor();
+        // Somebody gives the easy address to a page of the website in another tab, and this screen does not hear of it.
+        await api('redirects.set', { from: '/my-downloads', to: '/privacy' });
         await page.getByRole('option', { name: item }).click();
         check(await page.getByRole('textbox', { name: 'Label', exact: true }).last().inputValue() === item, 'the item did not take the name of the page');
         check(await page.getByText('No page has this address.').count() === 0, 'the item is said to lead nowhere');
@@ -512,7 +515,11 @@ export async function walkSelling({ browser, step, out, port }) {
         await fits('downloads-page', visitor);
         await button('Send me the links', visitor).click();
         await visitor.getByText('Look at your emails').waitFor();
+        await visitor.goto(at);
+        check(new URL(visitor.url()).pathname === '/privacy', `the easy address leads to ${visitor.url()}, not to the page that has it`);
         await visitor.context().close();
+        await api('redirects.delete', { from: '/my-downloads' });
+        await api('publish');
         const { orders: [{ id: bought }] } = await api('orders.list', { q: buyer });
         for (let i = 0; i < 100 && (await api('orders.get', { id: bought })).emails.links?.status !== 'sent'; i++) await new Promise((r) => setTimeout(r, 100));
         // Nothing stands out at the side, also where there is much room.

@@ -371,20 +371,26 @@ describe('the page where buyers get their downloads again', () => {
     expect((await ok('validate')).errors.filter((x: any) => x.code === 'broken_link')).toEqual([]);
   });
 
-  it('is what the footer opens after a publish that also brings a redirect from the easy address, which was saved before the page was chosen', async () => {
+  it.each(['before the screen opens', 'while the screen is open, before the page is chosen', 'after the page is chosen, before the menu is saved', 'after the menu is saved'])('is what the footer opens after a publish that also brings a redirect from the easy address, which was saved %s', async (when) => {
     demo = await shop();
     const { ok } = demo.env;
     /** As a visitor; the Request of happy-dom takes no host, as in a browser, so it is set afterwards. */
     const visit = async (path: string): Promise<Response> => { const req = new Request(`http://demo.test${path}`); req.headers.set('host', 'demo.test'); return (demo!.env as any).app.request(req); };
     await ok('pages.create', { id: 'contact', slug: 'contact', title: 'Contact' });
-    await ok('redirects.set', { from: '/my-downloads', to: '/contact' });
+    /** In another tab: this screen does not hear of it. */
+    const redirect = async (now: string) => { if (when.startsWith(now)) await ok('redirects.set', { from: '/my-downloads', to: '/contact' }); };
 
+    await redirect('before the screen');
     await open(demo.env, <Menus />, { route: 'menus/footer' });
     await press('Add an item');
     write(screen.getByRole('combobox', { name: 'Link' }), 'my downloads');
-    fireEvent.click(await screen.findByRole('option', { name: new RegExp(NAME) }));
+    const option = await screen.findByRole('option', { name: new RegExp(NAME) });
+    await redirect('while');
+    fireEvent.click(option);
+    await redirect('after the page');
     await press('Save');
-    await waitFor(async () => expect((await ok('menus.list')).menus).toMatchObject([{ name: 'footer', items: [{ label: NAME }] }]));
+    await waitFor(async () => expect((await ok('menus.list')).menus).toMatchObject([{ name: 'footer', items: [{ label: NAME, href: LONG }] }]));
+    await redirect('after the menu');
     await ok('publish', {});
 
     const short = await visit('/my-downloads');

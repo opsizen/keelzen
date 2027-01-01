@@ -135,7 +135,8 @@ A release before 1.0.8 cannot sell. Your products, orders and the connection to 
 
 The releases 1.0.8 to 1.0.11 do not have the page on which [a buyer gets the links again](sell.md#when-a-buyer-has-lost-the-link). In between
 
-- `/_kz/shop/downloads` answers 404. You send a link with `orders.resend`;
+- `/_kz/shop/downloads` answers 404. You send a link with `orders.resend`. A link to it in a menu, the footer, a button or a text, like one that you chose in the admin, stays on your pages and leads nowhere, and
+  no check names it: take it out and publish before you go back;
 - [the easy address](sell.md#the-easy-address-and-where-buyers-find-it) `/my-downloads` answers 404 too, unless a page or a redirect of yours stands there. A link to it in a menu or the footer stays on your pages and leads
   nowhere, and **it stops every publish** with the error `broken_link`, as one on a page does: these releases do not know the address. Take the link out and publish before you go back. Or lead the address to a page of yours with a redirect, like
   `redirects.set {"from":"/my-downloads","to":"/contact"}`, and delete that after the next upgrade, because it goes first there too;

@@ -68,7 +68,7 @@ If the owner wants none, \`shop_set\` with \`refunds: false\` tells buyers at on
 \`refund.status\` \`under_way\`: PayPal has not confirmed it; wait. \`orders_add\` is for who paid in another way, when the owner has
 the money. \`orders_update\` corrects an address or lengthens updates; \`orders_delete\` takes unfinished purchases; tests with \`number\`.
 
-\`orders_check\` asks PayPal now. \`orders_get\` says whether the emails went out. Who lost the link gets all again by email at \`/_kz/shop/downloads\`, linked at checkout, order and receipt; in a footer use \`/my-downloads\` if \`shop_get\` has \`taken\` and \`inDraft\` empty. \`orders_resend\` sends one, \`newLink: true\` another. \`orders_export\`: a CSV for accounting. No command returns the link. Never pass a buyer's email on.
+\`orders_check\` asks PayPal now. \`orders_get\` says whether the emails went out. Who lost the link gets all again by email at \`/_kz/shop/downloads\`, linked at checkout, order and receipt; use it in a footer too. \`/my-downloads\` is to tell people: redirects there win. \`orders_resend\` sends one, \`newLink: true\` another. \`orders_export\`: a CSV for accounting. No command returns the link. Never pass a buyer's email on.
 
 A static export has the normal price and no button.
 `,

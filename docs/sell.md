@@ -675,11 +675,11 @@ account and no message to you. The page looks like the checkout, in the language
 ### The easy address, and where buyers find it
 
 Nobody has to remember the long address. `/my-downloads` leads to the page too, like `https://www.example.com/my-downloads`, and `/de/my-downloads` opens it in German when that is a further language of your website. The word is the same in every
-language. Tell it to a buyer on the phone, print it, or put it into a menu.
+language. Tell it to a buyer on the phone or print it. For a link use the long address, which nothing of yours can take.
 
 **What you have there goes first.** When a page, an entry or a redirect of your website stands at `/my-downloads`, visitors get that, and the long address still opens the page. `shop.get` says under `downloads` how it is now: `path` is the long address, and `short`
 the easy one, or `null` when something of yours stands there. Each language counts for itself: `taken` names those in which something of yours has the easy address, like `["de"]` for `/de/my-downloads`.
-`inDraft` names those in which something that you have saved stands there after the next publish, like a redirect that is not published yet. Look at both before you write the easy address into a menu with a command, and use the long one in a language that one of them names.
+`inDraft` names those in which something that you have saved stands there after the next publish, like a redirect that is not published yet. A link to the easy address leads to what you have there, so write the long one into a menu, a button or a text, with the language behind it in a further one: `/_kz/shop/downloads?lang=de`.
 
 Buyers find the page without you as well, always by the long address:
 
@@ -687,11 +687,11 @@ Buyers find the page without you as well, always by the long address:
 - on the page of an order, and at the end of the email with the receipt: "If you lose this link, get it again here";
 - on the page "This link does not work".
 
-**In the footer.** In the admin open **Menus**, choose the footer, add an item and choose **Get my downloads again** as its link; typing "download" finds it. It brings its name and the right address in the language of the menu, the long one when something of yours stands at the easy one, also when you have saved that and not published it yet. Then save and publish. When you give the easy address to a page or a redirect later, a link to it leads there from then on: choose **Get my downloads again** once more in that item, and it gets the long one. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
+**In the footer.** In the admin open **Menus**, choose the footer, add an item and choose **Get my downloads again** as its link; typing "download" finds it. It brings its name and the long address in the language of the menu, so the link opens the page also when a page or a redirect of yours gets the easy address, before or after you choose it. Then save and publish. An item that has the easy address itself, because somebody wrote it there, leads to what you put at it: choose **Get my downloads again** once more in that item, and it gets the long one. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
 `footer.json`, with your other items:
 
 ```json
-{"name":"footer","items":[{"label":"About","href":"/about"},{"label":"My downloads","href":"/my-downloads"}]}
+{"name":"footer","items":[{"label":"About","href":"/about"},{"label":"My downloads","href":"/_kz/shop/downloads"}]}
 ```
 
 ```sh
@@ -706,7 +706,7 @@ npm run keelzen "--" cmd menus.set "@footer.json" --site my-site
 npm run keelzen "--" cmd publish --site my-site
 ```
 
-A language without a footer of its own takes this one over, and the link leads to the page in that language, by the long address when a redirect of yours stands at the easy one there: with one at `/de/my-downloads` the German pages link to `/_kz/shop/downloads?lang=de`, and your redirect goes on working. The check before a publish knows the address as soon as there is a product; without one it says that the link leads nowhere. Before you go back to an older release,
+A language without a footer of its own takes this one over, and the link leads to the page in that language: the German pages link to `/_kz/shop/downloads?lang=de`. A link to the easy address becomes `/de/my-downloads` there, or that long one when a redirect of yours stands at it, and your redirect goes on working. The check before a publish knows the easy address as soon as there is a product; without one it says that a link to it leads nowhere. Before you go back to an older release,
 read [what it does with such a link](upgrade.md#what-an-older-release-does-with-new-things).
 
 ### The email, and what the page says

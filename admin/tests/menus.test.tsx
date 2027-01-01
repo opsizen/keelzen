@@ -228,7 +228,7 @@ describe('the page where buyers get their downloads again', () => {
   };
   const choose = async (name: string) => { fireEvent.click(screen.getByRole('option', { name: new RegExp(name) })); await act(async () => {}); };
 
-  it.each([['en', NAME, '/my-downloads'], ['de', GERMAN, '/de/my-downloads']])('is offered in the menu in "%s" once there is a product, by its name in that language and with its easy address', async (locale, name, href) => {
+  it.each([['en', NAME, '/_kz/shop/downloads'], ['de', GERMAN, '/_kz/shop/downloads?lang=de']])('is offered in the menu in "%s" once there is a product, by its name in that language and with its long address', async (locale, name, href) => {
     const { sent } = open({ locale, locales: ['en', 'de'], products: 1, shop: again() });
     expect(await look()).toEqual([name]);
     await choose(name);
@@ -260,11 +260,11 @@ describe('the page where buyers get their downloads again', () => {
     expect(screen.getByRole('option', { name: /Prices/ })).toBeTruthy();
   });
 
-  it('has its long address where something of the website stands at the easy one, in each language for itself, also when that is not published yet', async () => {
-    const LONG = '/_kz/shop/downloads', free = { ...again('de').downloads, inDraft: [] };
+  it('has its long address whatever stands at the easy one, in each language, also when that is not published yet', async () => {
+    const free = { ...again('de').downloads, inDraft: [] };
     for (const [locale, name, href, shop] of [
-      ['en', NAME, LONG, again('en')], ['de', GERMAN, `${LONG}?lang=de`, again('de')], ['de', GERMAN, '/de/my-downloads', again('en')],
-      ['en', NAME, LONG, soon('en')], ['de', GERMAN, `${LONG}?lang=de`, soon('de')], ['de', GERMAN, '/de/my-downloads', soon('en')],
+      ['en', NAME, LONG, again('en')], ['de', GERMAN, `${LONG}?lang=de`, again('de')], ['de', GERMAN, `${LONG}?lang=de`, again('en')],
+      ['en', NAME, LONG, soon('en')], ['de', GERMAN, `${LONG}?lang=de`, soon('de')], ['de', GERMAN, `${LONG}?lang=de`, soon('en')],
       ['de', GERMAN, `${LONG}?lang=de`, { refunds: true, downloads: free }], // it is there until the next publish
     ] as const) {
       const { sent } = open({ locale, locales: ['en', 'de'], products: 1, shop });
@@ -277,30 +277,49 @@ describe('the page where buyers get their downloads again', () => {
     }
   });
 
-  it('is known by its long address too, in the language that it names', () => {
-    const all = [['en', NAME, '/my-downloads'], ['de', GERMAN, '/de/my-downloads']].map(([locale, title, path]): Target => ({ path: path!, title: title!, locale: locale!, group: 'downloads', kind: 'shop' }));
-    expect(['/_kz/shop/downloads', '/_kz/shop/downloads?lang=de', '/_kz/shop/downloads?lang=fr', '/_kz/shop/checkout'].map((x) => targetOf(x, all)?.title)).toEqual([NAME, GERMAN, NAME, undefined]);
+  const LONG = '/_kz/shop/downloads';
+  /** The page as one can link to it in both languages; `free`: those in which nothing of the website has its easy address. */
+  const both = (...free: string[]) => [['en', NAME, LONG, '/my-downloads'], ['de', GERMAN, `${LONG}?lang=de`, '/de/my-downloads']].map(([locale, title, path, easy]): Target => ({ path: path!, ...(free.includes(locale!) ? { easy } : {}), title: title!, locale: locale!, group: 'downloads', kind: 'shop' }));
+
+  it('is known by its long address, in the language that it names, and by the easy one while nothing else has that', () => {
+    const title = (...free: string[]) => [LONG, `${LONG}?lang=de`, `${LONG}?lang=fr`, '/_kz/shop/checkout', '/my-downloads', '/de/my-downloads'].map((x) => targetOf(x, both(...free))?.title);
+    expect([title('en', 'de'), title('en')]).toEqual([[NAME, GERMAN, NAME, undefined, NAME, GERMAN], [NAME, GERMAN, NAME, undefined, NAME, undefined]]);
+  });
+
+  it('gets its long address also where somebody types the easy one or chooses it again in an item that has that', async () => {
+    const menus = [{ name: 'main', locale: 'en', items: [{ label: NAME, href: '/my-downloads' }] }], { sent } = open({ menus, products: 1, shop: again() });
+    await waitFor(() => expect(field('Link')[0]!.value).toBe(NAME));
+    fireEvent.click(field('Link')[0]!);
+    const option = await screen.findByRole('option', { name: new RegExp(NAME) });
+    expect(option.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(option);
+    press('Add an item');
+    fireEvent.change(field('Label').at(-1)!, { target: { value: 'Lost it?' } });
+    fireEvent.change(field('Link').at(-1)!, { target: { value: '/my-downloads' } });
+    expect(screen.getAllByRole('option').length).toBe(1);
+    fireEvent.blur(field('Link').at(-1)!);
+    press('Add an item');
+    fireEvent.change(field('Label').at(-1)!, { target: { value: 'Once more' } });
+    fireEvent.change(field('Link').at(-1)!, { target: { value: '/My-Downloads/' } });
+    fireEvent.keyDown(field('Link').at(-1)!, { key: 'Enter' });
+    press('Save');
+    await waitFor(() => expect(sent[0]?.items).toEqual([{ label: NAME, href: LONG }, { label: 'Lost it?', href: LONG }, { label: 'Once more', href: LONG }]));
   });
 
   it('gets its name in the other language when a menu begins there with that of the main one', () => {
-    const pages = [{ path: '/my-downloads', title: NAME, locale: 'en', group: 'downloads', kind: 'shop' }, { path: '/de/my-downloads', title: GERMAN, locale: 'de', group: 'downloads', kind: 'shop' }] as never;
-    expect(inLanguage([{ label: NAME, href: '/my-downloads' }], pages, { defaultLocale: 'en' }, 'de')).toEqual([{ label: GERMAN, href: '/de/my-downloads' }]);
+    for (const href of [LONG, '/my-downloads']) expect(inLanguage([{ label: NAME, href }], both('en', 'de'), { defaultLocale: 'en' }, 'de'), href).toEqual([{ label: GERMAN, href: `${LONG}?lang=de` }]);
   });
 
-  it('and its long address there, when something else has the easy one in that language; what has that of the main language is meant by a link to it', () => {
-    const begun = (en: string, de: string) => inLanguage([{ label: NAME, href: '/my-downloads' }], [{ path: en, title: NAME, locale: 'en', group: 'downloads', kind: 'shop' }, { path: de, title: GERMAN, locale: 'de', group: 'downloads', kind: 'shop' }] as never, { defaultLocale: 'en' }, 'de');
-    expect(begun('/my-downloads', '/_kz/shop/downloads?lang=de')).toEqual([{ label: GERMAN, href: '/_kz/shop/downloads?lang=de' }]);
-    expect(begun('/_kz/shop/downloads', '/de/my-downloads')).toEqual([{ label: NAME, href: '/my-downloads' }]);
+  it('also when something else has the easy address in that language; what has that of the main language is meant by a link to it', () => {
+    const begun = (...free: string[]) => inLanguage([{ label: NAME, href: '/my-downloads' }], both(...free), { defaultLocale: 'en' }, 'de');
+    expect([begun('en'), begun('de')]).toEqual([[{ label: GERMAN, href: `${LONG}?lang=de` }], [{ label: NAME, href: '/my-downloads' }]]);
   });
 
-  it('a menu that begins with that of the main language, and the button at the top, lead there by the long address where something of the website stands at the easy one', () => {
-    const LONG = '/_kz/shop/downloads', shop = (en: string, de: string) => [{ path: en, title: NAME, locale: 'en', group: 'downloads', kind: 'shop' }, { path: de, title: GERMAN, locale: 'de', group: 'downloads', kind: 'shop' }] as never;
-    const begun = (href: string, pages: never) => inLanguage([{ label: NAME, href }], pages, { defaultLocale: 'en' }, 'de')[0];
-    const taken = shop('/my-downloads', `${LONG}?lang=de`);
-    expect(begun('/my-downloads', taken)).toEqual({ label: GERMAN, href: `${LONG}?lang=de` });
-    expect(topButton({ name: 'Demo', timezone: 'UTC', locales: ['en', 'de'], defaultLocale: 'en', header: { cta: { label: { en: 'Downloads', de: 'Zum Download' }, href: '/my-downloads' } } }, taken, 'de')).toEqual({ label: 'Zum Download', href: `${LONG}?lang=de` });
+  it('a menu that begins with that of the main language, and the button at the top, lead there by the long address, whatever stands at the easy one', () => {
+    const begun = (href: string, pages: Target[]) => inLanguage([{ label: NAME, href }], pages, { defaultLocale: 'en' }, 'de')[0];
+    for (const at of [both('en', 'de'), both('en')]) expect(topButton({ name: 'Demo', timezone: 'UTC', locales: ['en', 'de'], defaultLocale: 'en', header: { cta: { label: { en: 'Downloads', de: 'Zum Download' }, href: '/my-downloads' } } }, at, 'de')).toEqual({ label: 'Zum Download', href: `${LONG}?lang=de` });
     // The easy address is taken in the main language: the menu there has the long one, and the easy one means what the website has at it.
-    const english = shop(LONG, '/de/my-downloads');
+    const english = both('de');
     expect([begun(LONG, english), begun('/my-downloads', english)]).toEqual([{ label: GERMAN, href: `${LONG}?lang=de` }, { label: NAME, href: '/my-downloads' }]);
   });
 
@@ -311,9 +330,9 @@ describe('the page where buyers get their downloads again', () => {
     expect(screen.queryByText('No page has this address.')).toBeNull();
     cleanup();
     const Text = () => <LinkInput value="" onChange={() => {}} paths={useSitePaths()} />;
-    for (const [shop, href] of [[again(), '/my-downloads'], [soon('en'), '/_kz/shop/downloads']] as const) {
+    for (const shop of [again(), soon('en')]) {
       stage(<Text />, { products: 1, answers: { 'shop.get': shop } });
-      await waitFor(() => expect([...document.querySelectorAll('datalist option')].map((x) => [x.getAttribute('value'), x.textContent])).toEqual([[href, NAME]]));
+      await waitFor(() => expect([...document.querySelectorAll('datalist option')].map((x) => [x.getAttribute('value'), x.textContent])).toEqual([[LONG, NAME]]));
       cleanup();
     }
   });

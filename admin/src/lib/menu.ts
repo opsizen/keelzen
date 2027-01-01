@@ -1,6 +1,6 @@
 // A menu as a list of rows, the way somebody moves its items: a row is an item, or a sub-item of the item above it. The site draws two levels;
 // what an assistant wrote deeper stays with its sub-item (`more`).
-import { downloadsPath, menuLinks, UrlTable, type Shared } from '../../../src/core/urls';
+import { menuLinks, UrlTable, type Shared } from '../../../src/core/urls';
 import { otherTexts, pick } from '../../../src/i18n';
 import type { Localized, MenuItem, PageSummary } from '../screens/shared';
 import { easyPath } from './downloads';
@@ -53,17 +53,18 @@ export function step(rows: Row[], id: number, way: Way): Row[] {
 }
 export const removeRow = (rows: Row[], id: number): Row[] => { const i = rows.findIndex((r) => r.id === id); return [...rows.slice(0, i), ...rows.slice(endOf(rows, i))]; };
 
-type Linked = Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'> & { kind?: 'page' | 'item' | 'shop' };
+type Linked = Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'> & { kind?: 'page' | 'item' | 'shop'; easy?: string };
 type Main = Pick<SiteSettings, 'defaultLocale' | 'primaryDomain'>;
 /**
- * The addresses of the site, made of what one can link to (useTargets). The page for the downloads is none of them: the table knows its easy address by itself. Where that page is offered with the
- * long one, something of the website has the easy one (downloadLinks), like a redirect, and the table learns that it is taken, not where it leads.
+ * The addresses of the site, made of what one can link to (useTargets). The page for the downloads is none of them: the table knows its easy address by itself. Where that page comes without one,
+ * something of the website has it (downloadLinks), like a redirect, and the table learns that it is taken, not where it leads. In a further language it counts as taken in any case: what is made with
+ * this table is stored, and only the long address still leads to the page when a redirect gets the easy one later.
  */
 function tableOf(pages: Linked[], { defaultLocale, primaryDomain }: Main): UrlTable {
   const table = new UrlTable(defaultLocale, false, undefined, primaryDomain);
-  for (const { path, title, locale, group, kind } of pages) {
+  for (const { path, title, locale, group, kind, easy } of pages) {
     if (path && kind !== 'shop') table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
-    else if (path && path !== easyPath(locale, defaultLocale)) table.addRedirect({ from: easyPath(locale, defaultLocale), to: '', code: 410, auto: false });
+    else if (path && (!easy || locale !== defaultLocale)) table.addRedirect({ from: easyPath(locale, defaultLocale), to: '', code: 410, auto: false });
   }
   return table;
 }
@@ -76,7 +77,7 @@ function linkIn(table: UrlTable, href: string, locale: string, shared: Shared): 
 export function inLanguage(items: MenuItem[], pages: Linked[], main: Main, locale: string): MenuItem[] {
   const table = tableOf(pages, main), several = table.inSeveral(menuLinks(items));
   const begin = (list: MenuItem[]): MenuItem[] => list.map((it) => {
-    const href = it.href && linkIn(table, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) ?? pages.find((p) => p.kind === 'shop' && [p.path, downloadsPath(p.locale)].includes(href)) : undefined;
+    const href = it.href && linkIn(table, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) ?? pages.find((p) => p.kind === 'shop' && p.path === href) : undefined;
     return { label: to ? to.title.slice(0, 80) : it.label, ...(href ? { href } : {}), ...(it.children ? { children: begin(it.children) } : {}) };
   });
   return begin(items);

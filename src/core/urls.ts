@@ -130,8 +130,8 @@ export function ownPath(typed: string, locale: string, { locales, defaultLocale 
 const MEDIA = '/media/';
 
 /**
- * The page on which a buyer asks for the private links again (http/shop.ts). The long address is there in any case, so whatever Keelzen links itself uses that one. The easy one is for people and for
- * menus, the same word in every language ("/de/my-downloads"). It is none of SERVER_PATHS: what the website has there wins (UrlTable.downloadsIn).
+ * The page on which a buyer asks for the private links again (http/shop.ts). The long address is there in any case, so whatever Keelzen links itself uses that one, and so does a link that
+ * somebody chooses in the admin. The easy one is for people, the same word in every language ("/de/my-downloads"). It is none of SERVER_PATHS: what the website has there wins (UrlTable.downloadsIn).
  */
 export const DOWNLOADS = '/_kz/shop/downloads', MY_DOWNLOADS = '/my-downloads';
 export const downloadsPath = (lang: string): string => `${DOWNLOADS}?${new URLSearchParams({ lang })}`;
