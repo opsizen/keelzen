@@ -3,6 +3,7 @@
 ## Unreleased
 
 - You keep an order that was paid while you were about to delete it as an unfinished purchase, also a test: the admin says that it is an order now and shows it, and its download still opens. With `orders.delete` you send the number of an order of a test too, like `number:=2`; without it only an unfinished purchase is deleted: [docs/sell.md](docs/sell.md#unfinished-purchases).
+- Your buyers read “All sales are final. No refunds.” once, in their language, also while PayPal holds their payment back or has not said yet whether the money was taken, when they bought with refunds switched off. Before, these pages left it out: [docs/sell.md](docs/sell.md#all-sales-are-final).
 
 ## 1.0.11 — 2027-01-01
 

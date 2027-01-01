@@ -215,7 +215,9 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
     // Who wanted to renew does not want to buy the product once more.
     const link = o.renews && !wait ? (home ? `<p><a class="button" href="${escAttr(code ? `${home}?${new URLSearchParams({ code })}` : home)}">${escHtml(t(lang, 'shop.files'))}</a></p>` : '') : again && now?.onSale ? `<p><a class="button" href="${escAttr(checkoutUrl(at, o.product, code))}">${escHtml(t(lang, 'shop.again'))}</a></p>`
       : wait ? `<p><a class="button" href="${escAttr(`/_kz/shop/return?${new URLSearchParams({ order: o.id, ...(proof ? { proof } : {}), lang, ...(at.ticket ? { test: at.ticket } : {}) })}`)}">${escHtml(t(lang, 'shop.check'))}</a></p>` : '';
-    return show(c, at, 200, { title: t(lang, `shop.${words}`), test: isTest(o.mode), body: `${gone ? `<p>${escHtml(noCode(lang, gone))}</p>` : ''}<p>${escHtml(t(lang, `shop.${words}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${link}${o.order_at ? `\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` : ''}` });
+    // What was agreed at the purchase, whatever the switch says now. Where no money was taken nothing was sold, and the checkout says it before the next try.
+    const terms = (again ? [] : receiptTerms(lang, o)).map((x) => `<p>${escHtml(x)}</p>`).join('');
+    return show(c, at, 200, { title: t(lang, `shop.${words}`), test: isTest(o.mode), body: `${gone ? `<p>${escHtml(noCode(lang, gone))}</p>` : ''}<p>${escHtml(t(lang, `shop.${words}.text`, vars))}</p>${key === 'paid' ? `<p>${escHtml(t(lang, 'shop.paid.mail'))}</p>` : ''}${terms}${link}${o.order_at ? `\n<p><small>${escHtml(t(lang, 'shop.number', vars))}</small></p>` : ''}` });
   };
   /** The order of a page that PayPal leads back to, in the language in which it was made; the address has that too, for when the purchase is gone. */
   const ofOrder = (c: Context): { at: Here; id: string } | Response => {

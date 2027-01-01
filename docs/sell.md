@@ -721,6 +721,7 @@ It counts at once for the whole website, without a publish, and no undo takes it
 
 - **Buyers read "All sales are final. No refunds."** in their language, once on each page: above the button of the checkout, and on the page of an order above the button of the renewal. Whoever had the page open when you switched refunds off
   sees it at the top instead, and is asked again. Where nothing can be renewed, it stands below the receipt of an order that was made without refunds; when several receipts on the page have it, below the last of them.
+  When PayPal holds the payment back, or it is not clear yet whether the money was taken, the page that says so has it too, if the purchase was made without refunds. A page that says that no money was taken does not have it: nothing was sold.
 - **Each order keeps what was agreed at the purchase.** An order that is made now, also a renewal or a buyer whom you add by hand, has the sentence in the email with its receipt, and below the receipt on the page when you switch refunds on again. The receipt of an order from before does not get it.
 - **`orders.refund` refuses every real order** with `refunds_off`, whenever it was bought. PayPal is not asked, and the order stays as it is. `refundable` in `orders.get` says whether an order can be refunded now, and the admin has no
   button where it cannot. Orders of a test can still be refunded, so that you can try it.

@@ -275,7 +275,7 @@ export const receiptRows = ({ product, locale: L, order: o }: Pick<Facts, 'produ
 
 /**
  * What was agreed at the purchase and stands under a receipt: that there are no refunds. The email to the buyer always has it, whatever the switch says now. The page of the order says it once, so under
- * a receipt only where it does not stand already (orderPage in http/shop.ts).
+ * a receipt only where it does not stand already (orderPage in http/shop.ts). A page without a receipt, like that of a payment that PayPal holds back, has it below its text (result there).
  */
 export const receiptTerms = (L: string, o: Pick<OrderRow, 'no_refunds'>): string[] => (o.no_refunds ? [t(L, 'shop.final')] : []);
 

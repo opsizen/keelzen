@@ -171,6 +171,47 @@ describe('what buyers read', () => {
     expect([places(await page(home), said), places(await page(old.home), said).all, times(await checkout(lang), said)]).toEqual([last, 0, 0]);
   });
 
+  /** Chooses at PayPal and comes back; the page on which the buyer ends, and its address. */
+  const end = async (theirs: any, how: string) => { const u = new URL(paypal.choose(theirs, how)), path = u.pathname + u.search; return { path, html: await page(path) }; };
+  const begin = async (email = BUYER, lang = 'en') => theirsOf(await post('/_kz/shop/checkout', { ...fieldsOf(await checkout(lang)), email }));
+
+  it.each(NINE)('stands exactly once on the page of a payment that PayPal holds back, when it was so at the purchase (%s)', async (lang) => {
+    await shop({ locales: [...new Set(['en', lang])] });
+    const said = t(lang, 'shop.final'), title = `<h1>${t(lang, 'shop.pending')}</h1>`, seen = (html: string) => [times(html, title), times(html, said)];
+    const before = await end(await begin('before@example.com', lang), 'pending'), old = await buy('old@example.com', lang);
+    await refunds(false);
+    const held = await end(await begin(BUYER, lang), 'pending'), renewal = await end(await toRenew(old.home), 'pending');
+    expect([held, renewal].map((x) => seen(x.html))).toEqual([[1, 1], [1, 1]]);
+    expect(held.html).toContain(`<p>${said}</p><p><a class="button"`);
+    // The switch of now changes nothing for a purchase that was made.
+    expect([seen(before.html), seen(await page(before.path)), seen(await page(held.path))]).toEqual([[1, 0], [1, 0], [1, 1]]);
+    await refunds(true);
+    expect(seen(await page(held.path))).toEqual([1, 1]);
+  });
+
+  it('stands once on every other page to which PayPal leads back, and on none that says that no money was taken', async () => {
+    await shop();
+    await refunds(false);
+    const seen = (html: string, title: string) => [times(html, `<h1>${title}</h1>`), times(html, FINAL)];
+    for (const [how, title] of [['cancel', 'You cancelled the payment'], ['refused', 'The payment did not go through']] as const) expect(seen((await end(await begin(`${how}@example.com`), how)).html, title), how).toEqual([1, 0]);
+    const open = await begin('open@example.com'), { pathname, search } = new URL(open.back);
+    expect(seen(await page(pathname + search), 'Not paid yet')).toEqual([1, 0]);
+
+    // PayPal does not answer when it is asked for the money.
+    const unsure = await begin('unsure@example.com');
+    paypal.tamper = () => { throw new Error('out of order'); };
+    expect(seen((await end(unsure, 'pay')).html, 'We are waiting for PayPal')).toEqual([1, 1]);
+    paypal.tamper = (o: any) => { o.purchase_units[0].amount.value = '1.00'; return o; };
+    expect(seen((await end(await begin('look@example.com'), 'pay')).html, 'We have to look at this payment')).toEqual([1, 1]);
+    paypal.tamper = undefined;
+
+    // Another browser than that of the buyer is not led to the order, and reads only how it stands.
+    const { id } = await buy(), other = `/_kz/shop/return?order=${id}`;
+    expect(seen(await page(other), 'Paid. Thank you!')).toEqual([1, 1]);
+    expect((await refund(id)).data.status).toBe('refunded');
+    expect(seen(await page(other), 'The money was sent back')).toEqual([1, 1]);
+  });
+
   it('stands below the last receipt that has it, also after a refund, and at the button when another message is at the top', async () => {
     await shop();
     await env.ok('discounts.create', { code: 'HALF', percent: 50 });
