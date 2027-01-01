@@ -58,10 +58,17 @@ export const CONNECT = `An admin connects it with ${sayCall('paypal.set', { mode
 /** The signed address with which a seller tries the checkout in sandbox mode. */
 export const TEST_MS = 24 * HOUR;
 
-/** Per visitor address (hashed), per site and per order. `checkout`: orders begun, and apart from them tries with a discount code that does not count; `asks`: how often somebody outside can make the server ask PayPal. */
+/**
+ * Per visitor address (hashed), per site and per order. `checkout`: orders begun, and apart from them tries with a discount code that does not count; `asks`: how often somebody outside can make the server ask PayPal.
+ * `links`, `allLinks`: how often one visitor, and everybody, asks for the links to their downloads again; `linksHour`, `linksDay`: how often they are asked for with one email address (hashed), with orders or without.
+ */
 export const SHOP_LIMITS = {
   checkout: { max: 10, windowMs: 10 * MINUTE },
   checkouts: { max: 300, windowMs: 10 * MINUTE },
+  links: { max: 10, windowMs: 10 * MINUTE },
+  allLinks: { max: 300, windowMs: 10 * MINUTE },
+  linksHour: { max: 3, windowMs: HOUR },
+  linksDay: { max: 5, windowMs: 24 * HOUR },
   asks: { max: 6, windowMs: MINUTE },
   hints: { max: 60, windowMs: MINUTE },
 };
@@ -441,6 +448,15 @@ export class Shop {
   mailObstacle(site: Site): MailObstacle | undefined {
     const message = this.platform.notifier.onlyVerified(site);
     return this.mailNowhere(site) ?? (message ? { why: 'only_verified', message, fix: ANY_FIX } : undefined);
+  }
+  /**
+   * Whether the page at `host` can promise a buyer the links again by email: email reaches every buyer, and there is an address for the links. With the practice PayPal under a name of one's own computer
+   * the emails of a try stand in the log of the server when there is no mail service (ShopMails.settingsFor), and that is enough there.
+   */
+  sendsLinks(site: Site, host: string | undefined): boolean {
+    if (!this.originFor(site, host, 'here')) return false;
+    const wrong = this.mailObstacle(site);
+    return !wrong || ((wrong.why === 'off' || wrong.why === 'log') && this.mode(site) === 'practice' && ownHost(normHost(host ?? '')));
   }
   /** The same while the site takes real money; with the practice PayPal and the sandbox nobody has paid for something. */
   mailMissing(site: Site, mode: Mode | undefined = this.mode(site)): MailObstacle | undefined {

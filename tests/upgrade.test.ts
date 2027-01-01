@@ -109,7 +109,7 @@ describe('npm run deploy:workers -- --upgrade', () => {
       expect(up.status, up.out).toBe(0);
       expect(up.stdout).toContain(`The way back to ${version} stays open`);
       const on: On = { url: s.url, token: s.token, cmd: commands(s.url, s.token), workers: true, kept: {}, selling: selling((paypal) => cloud.restart(name, paypal ? { KEELZEN_PAYPAL_URL: paypal } : {})) };
-      for (const x of NEW) await x.make(on);
+      for (const x of NEW) if (x.only?.(on) ?? true) await x.make(on);
       await on.cmd('publish', { message: 'All that is new' });
       await book(on, 'Ann New');
       // Who has a password needs no key any more, but the older release knows nothing else.

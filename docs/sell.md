@@ -18,10 +18,11 @@ stock.
 9. [What buyers can read about you](#what-buyers-can-read-about-you)
 10. [After twelve months](#after-twelve-months)
 11. [Email](#email)
-12. [Orders](#orders)
-13. [Refunds](#refunds)
-14. [Buyers by hand](#buyers-by-hand)
-15. [When something is wrong](#when-something-is-wrong)
+12. [When a buyer has lost the link](#when-a-buyer-has-lost-the-link)
+13. [Orders](#orders)
+14. [Refunds](#refunds)
+15. [Buyers by hand](#buyers-by-hand)
+16. [When something is wrong](#when-something-is-wrong)
 
 You do all of this [in the admin](#in-the-admin), on a computer or a phone. Your agent does the same with commands (`products_set`, topic `sell` of
 the site guide), and so do you in the shell, as shown below. In Windows PowerShell put the two hyphens in quotes, `npm run keelzen "--" cmd ...`.
@@ -280,6 +281,33 @@ the practice PayPal asks for 9.50 USD, and the receipt names the code. Open the 
 
 Now open the one of `TEAM`. Nothing is to be paid, so the button is **Get the download**: it leads straight to the receipt and the download, and the practice PayPal hears nothing of it. You can also open
 the checkout from the page, type `TEAM` under **Discount code** and select **Apply**: it shows the new price, and only **Get the download** makes the order.
+
+**13. Lose the links, and get them again.** Buy the check list twice, once with the address `twice@example.com` and once with `Twice@example.com`. It is the same address for Keelzen. This finds both orders:
+
+```sh
+npm run keelzen -- cmd orders.list q=twice@example.com --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd orders.list q=twice@example.com --site my-site
+```
+
+Put the `id` of the one with the lower number in place of `ord_...`. Its new versions end now, and then you release the next one and write to everybody who has a right to it:
+
+```sh
+npm run keelzen -- cmd orders.update id=ord_... updatesUntil=2020-01-01 --site my-site
+npm run product:upload -- checklist.pdf --to http://localhost:8080 --product checklist --version 1.3
+npm run keelzen -- cmd products.versions.release product=checklist version=1.3 notify:=true --site my-site
+```
+
+```powershell
+npm run keelzen "--" cmd orders.update id=ord_... updatesUntil=2020-01-01 --site my-site
+npm run product:upload "--" checklist.pdf --to http://localhost:8080 --product checklist --version 1.3
+npm run keelzen "--" cmd products.versions.release product=checklist version=1.3 notify:=true --site my-site
+```
+
+Now be the buyer who has lost all of these emails. Open `http://localhost:8080/_kz/shop/downloads`, enter `twice@example.com` and select **Send me the links**. The page says what it says for every address. One email stands in the terminal
+of the server, with both orders: the newer one with version 1.3, the other one with 1.2, and each with the link to its own page. [More about this page](#when-a-buyer-has-lost-the-link).
 
 The page of the practice PayPal, `http://127.0.0.1:4010`, lists the payments. There you send the money of one back, or a part of it, as you would in your
 PayPal account; `orders.check` reads it. [A refund](#refunds) from Keelzen works with it too, and `orders.delete` takes an order of a test away when you send its number too, like `number:=2`.
@@ -600,8 +628,8 @@ dashboard of Cloudflare. Then open **Forms**, **Change**, and tick **My Cloudfla
 **admin**. Send a test to an address that is not verified there. When Cloudflare refuses such an address later, for example because the plan has ended, the sale closes by itself, and you tick it
 again once that is repaired.
 
-The link leads to the domain of the website. For a try on your own computer it leads there, and when you have started Keelzen on another port since the purchase, it has the port of now. `orders.get` shows under `emails` whether each one went out, and why not. A buyer who lost it, or whose email
-was wrong at the service, gets it again:
+The link leads to the domain of the website. For a try on your own computer it leads there, and when you have started Keelzen on another port since the purchase, it has the port of now. `orders.get` shows under `emails` whether each one went out, and why not. A buyer who lost it [asks for it on a page of your website](#when-a-buyer-has-lost-the-link). You send it again yourself like this, also
+when the service could not deliver it:
 
 ```sh
 npm run keelzen -- cmd orders.resend id=ord_... --site my-site
@@ -623,11 +651,37 @@ At the end of the email a link leads to a page with a button, and one click ther
 
 **How many a day** is up to your mail service, and these emails go out in small groups:
 
-- The free plan of Resend sends 100 emails a day, counted from midnight UTC. Keelzen keeps the last 10 for receipts and links, so about 90 buyers a day hear of a new
+- The free plan of Resend sends 100 emails a day, counted from midnight UTC. Keelzen keeps the last 10 for receipts and for what you send with `orders.resend`, so about 90 buyers a day hear of a new
   version. The others wait for the next day, up to seven days: enough for about 600 buyers.
 - The paid plans of Resend have no limit a day, but [one a month](https://resend.com/docs/knowledge-base/account-quotas-and-limits). Cloudflare sets
   [a limit for each account](https://developers.cloudflare.com/email-service/platform/limits/). When the service says that a day is used up, the emails about versions wait too.
 - What has not gone out after seven days is `failed`. Release the version once more with `"notify":true` to go on with these.
+
+## When a buyer has lost the link
+
+Every website with a product has the page `/_kz/shop/downloads`, like `https://www.example.com/_kz/shop/downloads`. The buyer enters the email address of the purchase and gets one email with the private links to all paid orders of this address. It takes no password, no
+account and no message to you. The page looks like the checkout, in the language of the visitor or in that of `?lang=`. It is there also when nothing is on sale now. The page "This link does not work" leads to it; put a link to it on a page of yours or into your answers.
+
+**The email** names for each order the product, the number, the newest version that this order may download, and until when new versions are included, or when it was refunded. The newest order comes first and gives the language. A renewal is part of the order that it
+renews. Capitals do not matter. What counts is how things are when the email goes out: an address that you have corrected, a link that you have replaced, a refund. It also goes to somebody who wants no emails about new versions. An unfinished purchase is never in it.
+
+**The page says the same to everybody**, whether the address has orders or not: otherwise anybody could find out who buys from you. So when a buyer tells you that nothing came, look at the order: `emails.links` in `orders.get` says how the last email of this kind to its
+address went. When it is `null`, nobody has asked with this address. The address may be another one than the buyer remembers; `orders.list q=...` finds the order, and `orders.resend` sends its link at any time.
+
+**The limits:**
+
+| For | At most |
+|---|---|
+| one visitor | 10 requests in 10 minutes |
+| the whole website | 300 requests in 10 minutes |
+| one email address | 3 requests in an hour, and 5 in 24 hours. The page does not say when they are used up |
+| the emails with links | 50 a day, counted from midnight UTC |
+
+Receipts and `orders.resend` go first and may use the whole day of your mail service. When it says that 10 or fewer are left, or that the day is used up, the emails with links wait for the next day, before those about a new version. After seven days
+they are `failed`. One email at a time waits for an address.
+
+**When no email can reach buyers**, the page has no form and promises nothing. It asks the buyer to write to [the contact that you have published](#what-buyers-can-read-about-you), or to the seller when there is none, with the email address of the purchase. That is so without a mail service, with `log` or `webhook`,
+with Cloudflare until you have said that you have [the Workers Paid plan](#email), and while the website has no domain. Only on your own computer with the practice PayPal the form is there without a mail service, because the emails stand in the terminal of the server.
 
 ## Orders
 
@@ -793,7 +847,8 @@ stays one: add buyers who have really paid after you have started Keelzen withou
   in the sandbox.
 - **"It cannot be put on sale".** The message says what is missing: PayPal, a released version, or email that reaches buyers.
 - **The buyer got no email.** `orders.get` says why under `emails`, for example that the website [is not published yet](#buyers-by-hand). Repair it, then `orders.resend`. The page after the payment had the download too.
-- **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works.
+- **The buyer asked for the links again and got nothing.** `emails.links` in `orders.get` says [how that email went](#when-a-buyer-has-lost-the-link).
+- **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works, and the button on that page leads to where [the buyer gets all links again](#when-a-buyer-has-lost-the-link).
 - **"PayPal did not send the money back"**, or another reason after `orders.refund`: nothing was moved. Do what the message says, or make the refund in your PayPal account.
 - **`orders.refund` answers `refunds_off`**, or a real order has no button **Refund**: refunds are [switched off](#all-sales-are-final). Switch them on first, or send the money back in your PayPal account.
 - **A buyer has paid, and there is no order.** Find the purchase with `orders.list unfinished:=true` and call `orders.check` with its `id`: when PayPal has the payment, it becomes an order. `lastError` says when PayPal could not be asked.

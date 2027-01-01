@@ -133,6 +133,11 @@ A release before 1.0.8 cannot sell. Your products, orders and the connection to 
   older release runs. After the next upgrade Keelzen asks about it. PayPal closes such an order after some hours, or three days at the most, and the buyer then has to buy again. To be
   sure, take your products off sale with `products.set {"id":"…","onSale":false}` and wait until `orders.list {"status":"open"}` is empty.
 
+The releases 1.0.8 to 1.0.11 do not have the page on which [a buyer gets the links again](sell.md#when-a-buyer-has-lost-the-link). In between
+
+- `/_kz/shop/downloads` answers 404. You send a link with `orders.resend`;
+- an email with links that still waits goes out as the usual email of the newest of these orders, with its receipt and its link only, to the address that the order has now.
+
 The releases 1.0.8 to 1.0.10 know no [unfinished purchases](sell.md#unfinished-purchases). They list what nobody has paid among the orders, with a minus number like -3. In between
 
 - a purchase that is begun there gets a number at once, also when nobody pays it. After the next upgrade that number is free again, and the purchase goes away by itself like all others;

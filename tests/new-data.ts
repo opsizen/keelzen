@@ -625,8 +625,8 @@ export const NEW: NewThing[] = [
       const [paid, back] = [await on.cmd('orders.get', { id: on.kept.orders[0] }), await on.cmd('orders.get', { id: on.kept.orders[1] })];
       expect(paid).toMatchObject({ mode: 'manual', status: 'paid', note: 'Bank transfer', updatesUntil: '2099-12-31T23:59:59.999Z', refund: null });
       expect(back).toMatchObject({ status: 'refunded', refund: { status: 'refunded', amount: 2900 } });
-      // Older releases say nothing of discount codes, nor of whether an order can be refunded, nor when one goes away.
-      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, refundable: _r, removedAt: _a, ...order }: any) => order);
+      // Older releases say nothing of discount codes, nor of whether an order can be refunded, nor when one goes away, nor of the email with all links.
+      return [paid, back].map(({ code: _, discount: _d, priceBefore: _p, codeGone: _g, refundable: _r, removedAt: _a, emails: { links: _l, ...emails }, ...order }: any) => ({ ...order, emails }));
     },
   },
   {
@@ -718,5 +718,15 @@ export const NEW: NewThing[] = [
       expect([order.status, order.number < 0]).toEqual(['paid', true]);
       on.kept.unfinished.paid = true;
     },
+  },
+  {
+    // With the email of Cloudflare nobody has said that the account has the paid plan, so the page there has no form.
+    since: '1.0.12', what: 'an email with the links to all orders of an address', only: (on) => !on.workers,
+    make: (on) => on.selling(async () => {
+      expect((await goOn(on, `${on.url}/_kz/shop/downloads`, { method: 'POST', body: new URLSearchParams({ email: 'Final@example.com', lang: 'en' }) })).search).toBe('?sent=1&lang=en');
+      await expect.poll(async () => (await on.cmd('orders.get', { id: on.kept.final.id })).emails.links?.status, { timeout: 20_000 }).toBe('sent');
+    }),
+    read: async (on) => (await on.cmd('orders.get', { id: on.kept.final.id })).emails.links,
+    older: async (on) => { expect((await fetch(`${on.url}/_kz/shop/downloads`)).status).toBe(404); },
   },
 ];

@@ -1,6 +1,6 @@
 // What a buyer sees of the shop, below /_kz/shop/: the checkout, and the pages to which PayPal leads back. Made by the server in the language of the page that they come from and in the
 // look of the website (shop-page.ts), without JavaScript, never cached and never indexed. And the address that PayPal itself calls, and the private page of an order with its receipt and
-// its files, where the buyer renews the updates and stops the emails about them. Whether an order is paid is decided in core/shop.ts, what it opens in core/shop-link.ts, and whether a discount
+// its files, where the buyer renews the updates and stops the emails about them. And the page where somebody who has lost that link asks for it with the email address. Whether an order is paid is decided in core/shop.ts, what it opens in core/shop-link.ts, and whether a discount
 // code counts in core/discounts.ts, and nowhere here.
 import type { Context, Hono } from 'hono';
 import { findCode, hasCodeFor, isFree, quoteOf, type CodeTrouble, type Discount, type Quote } from '../core/discounts.js';
@@ -10,10 +10,11 @@ import type { Platform } from '../core/platform.js';
 import { loadPublished } from '../core/publish.js';
 import { emailStr } from '../core/schema.js';
 import { sha256Hex } from '../core/sha256.js';
-import { SHOP_LIMITS, formNumber, givesRefunds, isTest, madeWith, offerOf, orderOf, paidRenewals, priceText, productOf, type Led, type Offer, type OrderRow, type Renewal, type Wanted } from '../core/shop.js';
+import { SHOP_LIMITS, formNumber, givesRefunds, isTest, madeWith, offerOf, orderOf, paidRenewals, priceText, productOf, products, type Led, type Offer, type OrderRow, type Renewal, type Wanted } from '../core/shop.js';
 import { sendFile } from '../core/shop-files.js';
 import { countDownload, fileFor, includedUntil, isOpen, isReturn, orderOfKey, orderPath, returnProof, versionsAfter, versionsFor } from '../core/shop-link.js';
-import { discountRows, holderOf, productName, receiptRows, receiptTerms, sellerLine } from '../core/shop-mail.js';
+import { discountRows, holderOf, productName, receiptRows, receiptTerms, sellerLine, small } from '../core/shop-mail.js';
+import { contactOf } from '../core/shop-seller.js';
 import type { Site, SiteData } from '../core/site.js';
 import { escAttr, escHtml, randomHex } from '../core/util.js';
 import { t } from '../i18n/access.js';
@@ -26,7 +27,7 @@ import { pageLocale, unpublishedPage } from './platform-page.js';
 import { rangeOf } from './range.js';
 import { legalLinks, shopPage } from './shop-page.js';
 
-const CHECKOUT = '/_kz/shop/checkout';
+const CHECKOUT = '/_kz/shop/checkout', DOWNLOADS = '/_kz/shop/downloads';
 const MAX_FORM = 8 * 1024, MAX_EVENT = 256 * 1024;
 
 /** `payHost`: only the page with the form may lead to PayPal. Logo, icon and fonts come from the host of the page: the address of an order is a private link, and no other host may hear of it. */
@@ -105,9 +106,8 @@ export function mountShop(app: Hono, platform: Platform, h: Helpers): void {
   };
 
   /** The counters of one visitor and of the whole website. */
-  const limits = (c: Context, site: Site, key: string) => [
-    { key: `${key}:${sha256Hex(`${site.slug}|${h.ip(c) ?? 'unknown'}`).slice(0, 24)}`, ...SHOP_LIMITS.checkout }, { key, ...SHOP_LIMITS.checkouts },
-  ];
+  const limits = (c: Context, site: Site, key: string, one = SHOP_LIMITS.checkout, all = SHOP_LIMITS.checkouts) => [{ key: `${key}:${hashed(site, h.ip(c) ?? 'unknown')}`, ...one }, { key, ...all }];
+  const hashed = (site: Site, what: string) => sha256Hex(`${site.slug}|${what}`).slice(0, 24);
   /** Whether this visitor may begin another order now. */
   const mayBuy = (c: Context, site: Site): boolean => takeRate(site.db, limits(c, site, 'shop'), platform.now().getTime());
 
@@ -190,7 +190,7 @@ ${legalLinks(live, lang)}${free ? '' : `<p><small>${say('shop.pay_hint')}</small
   };
   /** The same when this browser is that of its buyer. */
   const homeOf = (site: Site, o: OrderRow, proof: string | undefined): string | undefined => (isReturn(site, o.id, proof) ? pathOf(site, o) : undefined);
-  const noLink = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>` });
+  const noLink = (c: Context, at: Here) => show(c, at, 404, { title: t(at.lang, 'shop.no_link'), body: `<p>${escHtml(t(at.lang, 'shop.no_link.text'))}</p>${products(at.site).length ? `<p><a class="button" href="${escAttr(downloadsUrl(at.lang))}">${escHtml(t(at.lang, 'shop.links'))}</a></p>` : ''}` });
   /** An order with nothing to pay leads straight to its download. */
   const toPage = (c: Context, at: Here, o: OrderRow) => {
     const path = pathOf(platform.site(at.site.slug), o);
@@ -373,6 +373,50 @@ ${receipts.join('\n')}`,
     if (get && !range?.start) countDownload(platform, site.slug, o.id);
     const { start, end } = range ?? { start: 0, end: f.size - 1 };
     return new Response(get ? sendFile(platform, site.slug, f, range) : null, { status: range ? 206 : 200, headers: { ...about, 'content-disposition': attachment(f.name), 'content-length': String(end - start + 1), ...(range ? { 'content-range': `bytes ${start}-${end}/${f.size}` } : {}) } });
+  });
+
+  const downloadsUrl = (lang: string, sent = false) => `${DOWNLOADS}?${new URLSearchParams({ ...(sent ? { sent: '1' } : {}), lang })}`;
+  /** Whom a buyer asks when the page does not help (else) or cannot send anything (off): each has a text for an address, for a number and for a website that names neither. */
+  const askSeller = ({ live, lang }: Here, when: 'else' | 'off') => {
+    const contact = contactOf(live.settings);
+    return `<p>${escHtml(t(lang, `shop.links.${when}.${contact?.kind ?? 'none'}`, { contact: '\u0001' })).replace('\u0001', () => `<a href="${escAttr(contact!.href)}">${escHtml(contact!.text)}</a>`)}</p>`;
+  };
+  /** The page where a buyer asks for the links again; an answer when it has no form: nothing was ever for sale here, or no email can go out, and then it promises none. */
+  const downloads = (c: Context, wish: string | undefined): Here | Response => {
+    const at = here(c, wish, undefined);
+    if (at instanceof Response) return at;
+    if (!products(at.site).length) return closed(c, at);
+    return shop.sendsLinks(at.site, c.req.header('host')) ? at : show(c, at, 200, { title: t(at.lang, 'shop.links'), body: askSeller(at, 'off') });
+  };
+  const linksForm = (c: Context, at: Here, status = 200, error = '') => show(c, at, status, {
+    title: t(at.lang, 'shop.links'),
+    body: `<p>${escHtml(t(at.lang, 'shop.links.intro'))}</p>${error ? `<p class="err" role="alert">${escHtml(error)}</p>` : ''}
+<form method="post" action="${DOWNLOADS}">${hiddenInputs({ lang: at.lang })}
+<label>${escHtml(t(at.lang, 'shop.email'))}<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+<button type="submit">${escHtml(t(at.lang, 'shop.links.send'))}</button>
+</form>`,
+  });
+  app.get(DOWNLOADS, (c) => {
+    const at = downloads(c, c.req.query('lang'));
+    if (at instanceof Response) return at;
+    const say = (key: string) => escHtml(t(at.lang, key));
+    return c.req.query('sent') !== '1' ? linksForm(c, at) : show(c, at, 200, {
+      title: t(at.lang, 'shop.links.sent'), body: `<p>${say('shop.links.sent.text')}</p><p>${say('shop.links.sent.try')}</p>${askSeller(at, 'else')}<p><a class="button" href="${escAttr(downloadsUrl(at.lang))}">${say('shop.links.other')}</a></p>`,
+    });
+  });
+  /**
+   * Nobody may learn here whether an address has orders. So the answer is made from the counters alone and is the same when that of the address is used up, and the orders are looked up after it. The
+   * address stands in no URL, in no log and not on the page again.
+   */
+  app.post(DOWNLOADS, async (c) => {
+    const sent = Object.fromEntries(new URLSearchParams(await h.readBody(c.req.raw, MAX_FORM))), at = downloads(c, sent.lang);
+    if (at instanceof Response) return at;
+    const { site, lang } = at, { slug } = site, address = small((sent.email ?? '').trim()), now = platform.now().getTime();
+    if (!emailStr.safeParse(address).success) return linksForm(c, at, 400, t(lang, 'lead.err.email'));
+    if (!takeRate(site.db, limits(c, site, 'shop-links', SHOP_LIMITS.links, SHOP_LIMITS.allLinks), now)) return linksForm(c, at, 429, t(lang, 'shop.err.rate'));
+    const who = hashed(site, address), may = takeRate(site.db, [{ key: `shop-links-hour:${who}`, ...SHOP_LIMITS.linksHour }, { key: `shop-links-day:${who}`, ...SHOP_LIMITS.linksDay }], now);
+    platform.ports.runner.defer('shop-links', async () => { if (may) await platform.mails.askLinks(slug, address); });
+    return goTo(c, downloadsUrl(lang, true));
   });
 
   // PayPal, or whoever pretends to be it. Nothing in it is believed: it only names orders to ask PayPal about, and everybody gets the same answer.

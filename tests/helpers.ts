@@ -91,8 +91,8 @@ export async function withoutPractice<T>({ platform }: Env, work: () => Promise<
   try { return await work(); } finally { ports.practice = practice; }
 }
 
-/** Takes the additions of schema v13, and v14 with them, out of a database, for tests that open one of an older version. */
-export const UNDO_V13 = 'ALTER TABLE orders DROP COLUMN pay_page; DROP INDEX orders_unfinished; ALTER TABLE orders DROP COLUMN order_at;';
+/** Takes the additions of schema v13, and the later ones with them, out of a database, for tests that open one of an older version. */
+export const UNDO_V13 = 'DROP INDEX orders_email; DROP INDEX shop_mails_links; DROP INDEX shop_mails_links_sent; ALTER TABLE orders DROP COLUMN pay_page; DROP INDEX orders_unfinished; ALTER TABLE orders DROP COLUMN order_at;';
 /** The same for the additions of schema v11, and the later ones with them. */
 const UNDO_V11 = `${UNDO_V13} ALTER TABLE orders DROP COLUMN no_refunds; DROP TABLE discounts; DROP INDEX orders_code; DROP INDEX orders_form; ALTER TABLE orders DROP COLUMN code; ALTER TABLE orders DROP COLUMN discount; ALTER TABLE orders DROP COLUMN code_gone;
   ALTER TABLE orders DROP COLUMN form;`;

@@ -1,9 +1,9 @@
-// The emails about a paid order: to the buyer, with the private link to the download, to the seller, and to the buyer again when there is a new version. A queue like that of the leads (notifier.ts), with the same rules: the rows
+// The emails about a paid order: to the buyer, with the private link to the download, to the seller, and to the buyer again when there is a new version or when they ask for their links. A queue like that of the leads (notifier.ts), with the same rules: the rows
 // come with the transaction that makes the order paid, a message is taken before it is sent, what can heal is tried again with growing pauses, and a restart loses none. Memory only
 // holds which sites have something waiting.
 //
-// A notice about a new version can be for thousands. Mail services take so many a second and a day, and a Worker sends only so much in one run: so each run of the timer sends a small group, receipts and
-// links first, and when the day is used up the notices wait for the next one.
+// A notice about a new version can be for thousands, and everybody can ask for the links of an address (askLinks). Mail services take so many a second and a day, and a Worker sends only so much in one
+// run: so each run of the timer sends a small group, receipts and what the seller sends first, then the links that buyers ask for, then notices. When the day is used up these two wait for the next one.
 import { isFree, type Quote } from './discounts.js';
 import { KzError } from './errors.js';
 import { defaultRecipients } from './form-data.js';
@@ -17,15 +17,15 @@ import type { Languages } from '../i18n/index.js';
 import { formatDate, pick, systemFonts, textLocale } from '../i18n/index.js';
 import { isTest, orderOf, priceText, productOf, type Mode, type OrderRow } from './shop.js';
 import { versionOf, type Version } from './shop-files.js';
-import { includedUntil, isOpen, orderKey, orderPath } from './shop-link.js';
+import { includedUntil, isOpen, orderKey, orderPath, versionsFor } from './shop-link.js';
 import { contactOf, withSiteName, type Contact } from './shop-seller.js';
 import { notesHtml } from '../render/product.js';
 import type { Site } from './site.js';
 import { escAttr, escHtml } from './util.js';
 import type { Settings } from './schema.js';
 
-/** notice: about a new version, to the buyer. */
-export type MailKind = 'buyer' | 'seller' | 'notice';
+/** notice: about a new version, to the buyer. links: the private links of all orders of one address, which somebody has asked for with it (askLinks). */
+export type MailKind = 'buyer' | 'seller' | 'notice' | 'links';
 interface MailRow { id: number; order_id: string; kind: MailKind; created_at: string; due_at: string | null; attempts: number; sent_at: string | null; error: string | null; version: string | null; address: string | null }
 /** Who may hear of a version: a paid order, with its address in small letters. */
 interface Buyer { id: string; address: string; mode: string; status: string; refund_at: string | null; updates_until: string | null; declined_at: string | null }
@@ -40,9 +40,15 @@ const DAY = 24 * 3600_000;
 const GIVE_UP_MS = 7 * DAY;
 /** So many emails in one run of the timer. Resend takes 10 requests a second, and a Worker of the free plan sends 50 in one run, of which the orders that are asked about at PayPal may take 40. */
 const GROUP = 8;
-/** So many of a day are kept for receipts and links, when the service says how many are left. */
+/** So many of a day are kept for receipts and what the seller sends, when the service says how many are left. */
 const KEPT = 10;
-/** Whether the buyer of an order hears of new versions while the site takes payments in `mode`: that of a test only while it is the same test. */
+/** So many emails with the links of an address go out on one day (UTC) for a website: everybody can ask for them, and the free plan of a mail service has 100. */
+const LINKS_A_DAY = 50;
+/** Site meta: until when the service takes no more but receipts (hold). */
+const HELD = 'shop.mail.held';
+/** In small letters as SQL has them, so that lower(email) finds it. */
+export const small = (address: string): string => address.replace(/[A-Z]/g, (c) => c.toLowerCase());
+/** Whether the buyer of an order hears of new versions, and gets its link on request, while the site takes payments in `mode`: that of a test only while it is the same test. */
 const counts = (o: Pick<OrderRow, 'mode'>, mode: Mode | undefined): boolean => !isTest(o.mode) || o.mode === mode;
 const versionKey = (v: Pick<Version, 'product' | 'label'>) => `${v.product}/${v.label}`;
 
@@ -116,10 +122,11 @@ export class ShopMails {
   }
   /** Shortly after midnight UTC, when the services begin to count anew. */
   private tomorrow = (): string => new Date((Math.floor(this.platform.now().getTime() / DAY) + 1) * DAY + 5 * 60_000).toISOString();
-  /** The service takes no more today, or nearly: what is left of the day is for receipts and links. */
+  /** The service takes no more today, or nearly: what is left of the day is for receipts and for what the seller sends. Links that somebody asks for from now on wait as well (linksFrom). */
   private hold(site: Site): void {
     const at = this.tomorrow();
-    site.db.run("UPDATE shop_mails SET due_at=? WHERE kind='notice' AND due_at IS NOT NULL AND due_at<?", at, at);
+    site.setMeta(HELD, at);
+    site.db.run("UPDATE shop_mails SET due_at=? WHERE kind IN ('notice','links') AND due_at IS NOT NULL AND due_at<?", at, at);
   }
   /** Whether a notice that waited is still right: much can have happened since. */
   private stillWanted(site: Site, row: MailRow, o: OrderRow): boolean {
@@ -127,8 +134,53 @@ export class ShopMails {
     return o.status === 'paid' && counts(o, this.platform.shop.mode(site)) && isOpen(o) && v?.status === 'released' && v.releasedAt! <= includedUntil(o) && !o.refund_at && !this.declined(site, o);
   }
 
-  stateOf(site: Site, order: string, kind: MailKind): MailState | null {
-    const r = site.db.get<MailRow>('SELECT * FROM shop_mails WHERE order_id=? AND kind=? ORDER BY id DESC LIMIT 1', order, kind);
+  // ---- the links again ----
+
+  /** The orders of an address that have a download, the newest first. An unfinished purchase is none, and a renewal belongs to the order that it renews, whose address counts. */
+  private ordersOf(site: Site, address: string): OrderRow[] {
+    const mode = this.platform.shop.mode(site);
+    return site.db.all<OrderRow>("SELECT * FROM orders WHERE lower(email)=? AND kind='new' AND order_at IS NOT NULL ORDER BY number DESC", address).filter((o) => isOpen(o) && counts(o, mode));
+  }
+  /** Those of them whose link may go out now: that of a real order only to its buyer (mailNowhere), and only where the website has an address for it. */
+  private sendable(site: Site, orders: OrderRow[]): OrderRow[] {
+    const wrong = this.platform.shop.mailNowhere(site);
+    return orders.filter((o) => (isTest(o.mode) || !wrong) && this.platform.shop.linkOrigin(site, o));
+  }
+  /** When the next email with links may go out: now, or tomorrow when the service takes no more today or LINKS_A_DAY have gone out. */
+  private linksFrom(site: Site, now: string): string {
+    const held = site.meta(HELD) ?? '';
+    if (held > now) return held;
+    const { n } = site.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM shop_mails WHERE kind='links' AND sent_at>=?", now.slice(0, 10))!;
+    return n >= LINKS_A_DAY ? this.tomorrow() : now;
+  }
+  /**
+   * Somebody has asked for the links of all orders of this address. Called after the page has answered (runner.defer): how long it takes says whether there are any. One email at a time waits for an address.
+   * They go out one after the other, like those of the timer, so that the limit of the day holds: whoever sends already goes on with what others have asked for meanwhile.
+   */
+  async askLinks(slug: string, typed: string): Promise<void> {
+    const site = this.platform.site(slug), address = small(typed), now = this.at();
+    site.db.transaction(() => {
+      const [newest] = this.sendable(site, this.ordersOf(site, address));
+      if (!newest || site.db.get("SELECT id FROM shop_mails WHERE kind='links' AND address=? AND due_at IS NOT NULL LIMIT 1", address)) return;
+      site.db.run("INSERT INTO shop_mails(order_id, kind, created_at, due_at, address) VALUES(?,'links',?,?,?)", newest.id, now, this.linksFrom(site, now), address);
+    });
+    this.scan(site);
+    if (this.sending.has(slug)) return;
+    this.sending.add(slug);
+    try {
+      // No more than one run of the timer sends: after midnight many can be due at once, and the timer goes on with the rest.
+      for (let n = 0, until = now; n < GROUP && this.platform.instance.hasSite(slug); n++, until = this.at()) {
+        const row = this.platform.site(slug).db.get<{ id: number }>("SELECT id FROM shop_mails WHERE kind='links' AND due_at<=? ORDER BY due_at, id LIMIT 1", until);
+        if (!row) break;
+        await this.deliver(slug, row.id, until);
+      }
+    } finally { this.sending.delete(slug); }
+  }
+  /** How the last email with the links of this address went. */
+  linksState = (site: Site, address: string): MailState | null => this.stateFrom(site.db.get<MailRow>("SELECT * FROM shop_mails WHERE kind='links' AND address=lower(?) ORDER BY id DESC LIMIT 1", address));
+
+  stateOf = (site: Site, order: string, kind: 'buyer' | 'seller'): MailState | null => this.stateFrom(site.db.get<MailRow>('SELECT * FROM shop_mails WHERE order_id=? AND kind=? ORDER BY id DESC LIMIT 1', order, kind));
+  private stateFrom(r: MailRow | undefined): MailState | null {
     return r ? { status: r.sent_at ? 'sent' : r.due_at ? 'waiting' : 'failed', sentAt: r.sent_at, attempts: r.attempts, nextTryAt: r.sent_at ? null : r.due_at, error: r.error } : null;
   }
 
@@ -145,7 +197,7 @@ export class ShopMails {
     this.sending.add(slug);
     try {
       for (let n = 0; this.platform.instance.hasSite(slug); n++) {
-        const site = this.platform.site(slug), row = n < GROUP ? site.db.get<{ id: number }>("SELECT id FROM shop_mails WHERE due_at<=? ORDER BY kind='notice', due_at, id LIMIT 1", until) : undefined;
+        const site = this.platform.site(slug), row = n < GROUP ? site.db.get<{ id: number }>("SELECT id FROM shop_mails WHERE due_at<=? ORDER BY CASE kind WHEN 'notice' THEN 2 WHEN 'links' THEN 1 ELSE 0 END, due_at, id LIMIT 1", until) : undefined;
         // What is left is due, so the next run goes on with it.
         if (!row) return this.scan(site);
         await this.deliver(slug, row.id, until);
@@ -171,7 +223,9 @@ export class ShopMails {
     // Taken before it is sent, so another process on the same data does not send it too. Without an outcome it is due again after a while.
     const taken = this.platform.site(slug).db.run('UPDATE shop_mails SET due_at=?, attempts=attempts+1 WHERE id=? AND (due_at<=? OR (due_at IS NOT NULL AND attempts=0))', this.at(LOST_AFTER_MS), id, until ?? '').changes;
     if (!taken) return;
-    const site = this.platform.site(slug), row = site.db.get<MailRow>('SELECT * FROM shop_mails WHERE id=?', id)!, o = orderOf(site, row.order_id)!, notice = row.kind === 'notice', over = Date.parse(row.created_at) + GIVE_UP_MS;
+    const site = this.platform.site(slug), row = site.db.get<MailRow>('SELECT * FROM shop_mails WHERE id=?', id)!, o = orderOf(site, row.order_id)!, notice = row.kind === 'notice', links = row.kind === 'links', over = Date.parse(row.created_at) + GIVE_UP_MS;
+    // Chosen now and not when they were asked for: an order can have been refunded, or have got another address or another link since.
+    const orders = links ? this.ordersOf(site, row.address!) : [holderOf(site, o)];
     let secrets: (string | undefined)[] = [];
     const words = (e: unknown) => redact(String((e as Error)?.message ?? e), secrets).slice(0, 500);
     /** Not when it was taken out of the queue meanwhile. */
@@ -180,20 +234,29 @@ export class ShopMails {
       this.platform.log(next ? 'warn' : 'error', 'the email about an order was not sent', { site: slug, order: o.id, to: row.kind, error: error.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '[email]'), ...(next ? { next } : {}) });
       this.scan(this.platform.site(slug));
     };
-    if (notice && !this.stillWanted(site, row, o)) {
+    if (notice ? !this.stillWanted(site, row, o) : !orders.length) {
       site.db.run('DELETE FROM shop_mails WHERE id=?', id);
       return;
     }
-    if (notice && this.platform.now().getTime() > over) return failed('Gave up after seven days, in which the email service did not take all of the emails. Release the version again with notify:true to go on.');
+    if ((notice || links) && this.platform.now().getTime() > over) return failed(`Gave up after seven days, in which the email service did not take all of the emails. ${notice ? 'Release the version again with notify:true to go on.' : 'Send the link of an order with orders.resend.'}`);
+    if (links) {
+      const now = this.at(), from = this.linksFrom(site, now);
+      if (from > now) {
+        // It was not tried, and all others that are due wait for the same reason.
+        site.db.run('UPDATE shop_mails SET attempts=attempts-1 WHERE id=?', id);
+        site.db.run("UPDATE shop_mails SET due_at=? WHERE kind='links' AND due_at IS NOT NULL AND due_at<?", from, from);
+        return this.scan(site);
+      }
+    }
     try {
-      const key = orderKey(site, holderOf(site, o)), { mailer, from, secret, message, refused } = this.compose(site, o, row.kind, row.version);
-      secrets = [secret, key, key.split('.')[2]];
+      const { mailer, from, secret, message, refused } = links ? this.composeLinks(site, row.address!, orders) : this.compose(site, o, row.kind, row.version);
+      secrets = [secret, ...orders.flatMap((x) => { const key = orderKey(site, x); return [key, key.split('.')[2]]; })];
       if (!mailer || !message) return failed(refused!);
       const { missed, left } = await mailer.send({ from, ...message }) ?? {};
       this.platform.site(slug).db.run('UPDATE shop_mails SET sent_at=?, error=?, due_at=NULL WHERE id=?', this.at(), missed ? words(missed) : null, id);
       if (left !== undefined && left <= KEPT) this.hold(this.platform.site(slug));
     } catch (e) {
-      const { retryable, full } = (e instanceof KzError ? e.data ?? {} : {}) as { retryable?: boolean; full?: boolean }, delay = RETRY_BACKOFF_MS[row.attempts - 1] ?? (notice ? DAY : undefined);
+      const { retryable, full } = (e instanceof KzError ? e.data ?? {} : {}) as { retryable?: boolean; full?: boolean }, delay = RETRY_BACKOFF_MS[row.attempts - 1] ?? (notice || links ? DAY : undefined);
       const at = retryable === false ? undefined : full ? this.tomorrow() : delay === undefined ? undefined : this.at(delay), next = at && Date.parse(at) <= over ? at : null;
       if (full) this.hold(this.platform.site(slug));
       failed(retryable !== false && !next ? `Gave up after ${row.attempts} attempts: ${words(e)}` : words(e), next);
@@ -209,7 +272,7 @@ export class ShopMails {
   onlyLogged = (site: Site, o: Pick<OrderRow, 'mode'>): boolean => isTest(o.mode) && this.settingsFor(site, o)?.provider === 'log';
 
   /** The message and the way it goes, or why there is none. */
-  private compose(site: Site, o: OrderRow, kind: MailKind, version: string | null): Partial<ReturnType<Platform['notifier']['mailerFor']>> & { from: string; message?: Omit<MailMessage, 'from'>; refused?: string } {
+  private compose(site: Site, o: OrderRow, kind: MailKind, version: string | null): Composed {
     const { notifier, shop } = this.platform, settings = site.settings(), cfg = this.settingsFor(site, o);
     const way = notifier.mailerFor(site, cfg, kind === 'notice' ? 'email about a new version to the buyer' : `email about an order to the ${kind}`), toBuyer = kind !== 'seller';
     // The private link of a real order is only for its buyer: not for a log or for what stands behind a webhook.
@@ -230,7 +293,23 @@ export class ShopMails {
     const message = v ? noticeMessage({ ...mine, version: v.label, notes: pick(v.notes, L, live as Languages) }) : toBuyer ? buyerMessage(mine) : sellerMessage(facts), replyTo = !toBuyer ? o.email : contact?.kind === 'email' ? contact.text : undefined;
     return { ...way, message: { to, ...(replyTo ? { replyTo } : {}), ...message } };
   }
+
+  /** The same for the one email with the links of all these orders, in the language of the newest. `address`: that with which it was asked for. */
+  private composeLinks(site: Site, address: string, orders: OrderRow[]): Composed {
+    const { notifier, shop } = this.platform, all = this.sendable(site, orders), newest = all[0] ?? orders[0]!, L = newest.locale;
+    const way = notifier.mailerFor(site, this.settingsFor(site, newest), 'email with the links to all orders of a buyer'), live = loadPublished(site)?.settings;
+    if (!all.length) {
+      const wrong = shop.mailNowhere(site);
+      return { from: way.from, refused: wrong ? `${wrong.message} ${wrong.fix}` : 'The website has no address for the links in it: an admin connects its domain with site.domains.add.' };
+    }
+    if (!way.mailer || !live) return { from: way.from, refused: !live ? 'The website is not published yet, so the private links in the email would not open.' : way.reason === 'off' ? 'Email is off. An admin sets it up with notifications.set.' : way.reason };
+    const contact = contactOf(live), replyTo = contact?.kind === 'email' ? contact.text : undefined;
+    const listed = all.map((o) => ({ order: o, product: productName(site, o, L, live as Languages), link: shop.linkOrigin(site, o)! + orderPath(site, o), version: versionsFor(site, o)[0]?.label }));
+    return { ...way, message: { to: [address], ...(replyTo ? { replyTo } : {}), ...linksMessage(L, live.name, contact, listed) } };
+  }
 }
+/** A message and the way it goes, or why there is none. */
+type Composed = Partial<ReturnType<Platform['notifier']['mailerFor']>> & { from: string; message?: Omit<MailMessage, 'from'>; refused?: string };
 
 /** Who sells, as a receipt names them. */
 export const sellerLine = ({ name, business: b, defaultLocale }: Pick<Settings, 'name' | 'business' | 'defaultLocale'>): string => [b?.legalName || name, postalAddress(b?.address, defaultLocale), b?.address?.country].filter(Boolean).join(', ');
@@ -247,16 +326,24 @@ interface Facts { site: string; seller: string; product: string; locale: string;
 interface ToBuyer extends Facts { link: string; contact: Contact | undefined; until: string | null }
 type Message = Pick<MailMessage, 'subject' | 'text'> & { html: string };
 
-/** Paragraphs, one of them a button, and the receipt below. `notes`: of a version, as they were typed. `end`: a small link at the end. */
-function mail(L: string, subject: string, before: string[], button: { href: string; text: string } | undefined, after: string[], rows: [string, string][], last: string[], { notes = '', end }: { notes?: string; end?: { href: string; text: string } } = {}): Message {
+/** A button with what stands on it. */
+interface Link { href: string; text: string }
+/** One of several things in an email, each with a link of its own: its name, the button, and what there is to say about it. */
+interface Item { title: string; button: Link; rows: [string, string][] }
+const linesOf = (L: string, rows: [string, string][]): string => rows.map(([label, value]) => t(L, 'email.line', { label, value })).join('\n');
+const buttonHtml = ({ href, text }: Link): string => `<p style="margin:0 0 14px"><a href="${escAttr(href)}" style="display:inline-block;padding:10px 20px;border-radius:6px;background:#0b1e2d;color:#fff;font-weight:600;text-decoration:none">${escHtml(text)}</a></p>`;
+const tableHtml = (rows: [string, string][]): string => (!rows.length ? '' : `<table style="margin:0 0 14px;border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="padding:4px 16px 4px 0;color:#5d6b77;vertical-align:top">${escHtml(label)}</td><td style="padding:4px 0">${escHtml(value)}</td></tr>`).join('')}</table>`);
+
+/** Paragraphs, one of them a button, and the receipt below. `notes`: of a version, as they were typed. `items`: a list in place of the one button and the one receipt. `end`: a small link at the end. */
+function mail(L: string, subject: string, before: string[], button: Link | undefined, after: string[], rows: [string, string][], last: string[], { notes = '', items = [], end }: { notes?: string; items?: Item[]; end?: Link } = {}): Message {
   const p = (s: string) => `<p style="margin:0 0 14px">${escHtml(s)}</p>`;
   return {
     subject: subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
-    text: [...before, ...(button ? [button.href] : []), ...after, ...(notes.trim() ? [notes.trim()] : []), rows.map(([label, value]) => t(L, 'email.line', { label, value })).join('\n'), ...last, ...(end ? [t(L, 'email.line', { label: end.text, value: end.href })] : [])].join('\n\n'),
+    text: [...before, ...(button ? [button.href] : []), ...after, ...(notes.trim() ? [notes.trim()] : []), ...items.map((x) => [x.title, x.button.href, linesOf(L, x.rows)].join('\n')), ...(rows.length ? [linesOf(L, rows)] : []), ...last, ...(end ? [t(L, 'email.line', { label: end.text, value: end.href })] : [])].join('\n\n'),
     html: `<!doctype html><html lang="${escAttr(textLocale(L))}"><body style="margin:0;padding:24px;background:#f6f3ec;font:16px/1.5 ${systemFonts(L, MAIL_FONTS)};color:#0b1e2d">`
       + `<div style="max-width:560px;margin:0 auto;background:#fff;border-radius:14px;padding:24px">${before.map(p).join('')}`
-      + (button ? `<p style="margin:0 0 14px"><a href="${escAttr(button.href)}" style="display:inline-block;padding:10px 20px;border-radius:6px;background:#0b1e2d;color:#fff;font-weight:600;text-decoration:none">${escHtml(button.text)}</a></p>` : '')
-      + `${after.map(p).join('')}${notesHtml(notes)}<table style="margin:0 0 14px;border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="padding:4px 16px 4px 0;color:#5d6b77;vertical-align:top">${escHtml(label)}</td><td style="padding:4px 0">${escHtml(value)}</td></tr>`).join('')}</table>`
+      + (button ? buttonHtml(button) : '')
+      + `${after.map(p).join('')}${notesHtml(notes)}${items.map((x) => `<h2 style="margin:24px 0 10px;font-size:18px">${escHtml(x.title)}</h2>${buttonHtml(x.button)}${tableHtml(x.rows)}`).join('')}${tableHtml(rows)}`
       + `${last.map(p).join('')}${end ? `<p style="margin:0;font-size:13px"><a href="${escAttr(end.href)}" style="color:#5d6b77">${escHtml(end.text)}</a></p>` : ''}</div></body></html>`,
   };
 }
@@ -290,6 +377,18 @@ function noticeMessage(q: ToBuyer & { version: string; notes: string }): Message
   const { locale: L, order: o, product, version } = q;
   return mail(L, withSiteName(t(L, 'shop.notice.subject', { product, version }), q.site), [...test(L, o), t(L, 'shop.notice.text', { product, version })], { href: q.link, text: t(L, 'shop.mail.open') }, [t(L, 'shop.mail.private')],
     [[t(L, 'shop.receipt.number'), String(o.number)], [t(L, 'shop.receipt.updates'), formatDate(q.until!, L)]], question(q), { notes: q.notes, end: { href: `${q.link}/emails`, text: t(L, 'shop.notices.stop') } });
+}
+/**
+ * All orders of an address, each with its own link right below its name, because the provider "log" writes only the beginning. `version`: the newest that this order may download. No amount and no discount
+ * code: whoever reads the email asked for the links and nothing else.
+ */
+function linksMessage(L: string, site: string, contact: Contact | undefined, orders: { order: OrderRow; product: string; link: string; version: string | undefined }[]): Message {
+  return mail(L, withSiteName(t(L, 'shop.links.subject'), site), [t(L, 'shop.links.text')], undefined, [], [], [t(L, orders.length > 1 ? 'shop.links.private' : 'shop.mail.private'), t(L, 'shop.links.not_you'), ...question({ locale: L, contact })], {
+    items: orders.map(({ order: o, product, link, version }) => ({
+      title: [product, ...test(L, o)].join(' · '), button: { href: link, text: t(L, 'shop.mail.open') },
+      rows: [[t(L, 'shop.receipt.number'), String(o.number)], [t(L, 'shop.links.version'), version ?? t(L, 'shop.links.nothing')], o.refunded_at ? [t(L, 'shop.receipt.refunded'), formatDate(o.refunded_at, L)] : [t(L, 'shop.receipt.updates'), formatDate(includedUntil(o), L)]],
+    })),
+  });
 }
 /** Without the private link, which is only for the buyer. */
 function sellerMessage(q: Facts): Message {

@@ -16,7 +16,7 @@
   add the key to `en.json` first, then to every other language.
 - Nothing of one website lives in the source ([docs/upgrade.md](docs/upgrade.md)): what a site needs becomes data, a setting or an option of the deploy.
 - The database goes forward only: append a step to the lists at the end of `src/core/db-schema.ts`, never edit a released one. Older releases must go on
-  working with it, or the step says `breaks` and `CHANGELOG.md` names the release. `tests/upgrade-releases.test.ts` takes the data of every tagged release up and back.
+  working with it, or the step says `breaks` and `CHANGELOG.md` names the release. `tests/upgrade-releases.test.ts` (Workers) and `tests/upgrade-releases-node.test.ts` (Node) take the data of every tagged release up and back.
 - Add or update tests in `tests/` and run `npm test` and `npm run typecheck` before opening a pull request.
 
 ## Add a language

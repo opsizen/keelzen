@@ -44,9 +44,20 @@ async function send(url: string, code?: string) {
   return r;
 }
 
+const RESEND = { provider: 'resend', from: 'Shop <shop@example.com>', to: ['owner@example.com'], secret: 're_0123456789abcdef' };
+/** The practice PayPal is asked over the same way as the email service. */
+const elsewhere = async (req: Request) => fetch(req.url, { method: req.method, headers: Object.fromEntries(req.headers), body: req.method === 'GET' ? undefined : await req.text() });
+/** Somebody who has lost the links asks for them; the answer, and where it leads. */
+const askLinks = async ({ url }: Sim, email: string) => { const r = await fetch(`${url}/_kz/shop/downloads`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email, lang: 'en' }) }); return [r.status, r.headers.get('location')]; };
+
 describe('selling on Workers', () => {
-  it('goes from the page to the paid order, once, and the page then has the normal price without a publish', async () => {
-    const { paypal, s, ok } = await shop();
+  it('goes from the page to the paid order, once, and the page then has the normal price without a publish, and sends the links again to who asks for them', async () => {
+    const got: any[] = [], { paypal, s, ok } = await shop({ outbound: async (req) => {
+      if (!req.url.includes('api.resend.com')) return elsewhere(req);
+      got.push(await req.json());
+      return Response.json({ id: '1' });
+    } });
+    await ok(s, 'notifications.set', RESEND);
     expect(await (await fetch(s.url)).text()).toContain('places left: 1');
     const theirs = await toPayPal(s, paypal), home = paypal.choose(theirs, 'pay');
     expect(new URL(home).origin).toBe(s.url);
@@ -58,6 +69,13 @@ describe('selling on Workers', () => {
     expect(paypal.calls.filter((c: string) => c.endsWith('/capture'))).toHaveLength(1);
     const now = await (await fetch(s.url)).text();
     expect([now.includes('$49'), now.includes('$29')]).toEqual([true, false]);
+    const links = () => got.filter((m) => m.subject.startsWith('Your downloads'));
+    for (const email of ['nobody@example.com', 'Jo.Buyer@example.com']) expect(await askLinks(s, email)).toEqual([303, '/_kz/shop/downloads?sent=1&lang=en']);
+    await until('the links are sent', () => links().length > 0);
+    await until('it is stored', async () => (await ok(s, 'orders.get', { id })).emails.links?.status === 'sent');
+    expect(links().map((m) => m.to)).toEqual([['jo.buyer@example.com']]);
+    expect(links()[0].text).toContain('Newest version for this order: 1.0.0');
+    expect(await (await fetch(/http:\/\/\S+\/_kz\/shop\/o\/\S+/.exec(links()[0].text)![0])).text()).toContain('/1.0.0/guide.txt"');
   });
 
   it('sells once with a discount code at the lower price, and once with 100 percent without PayPal', async () => {
@@ -134,22 +152,24 @@ describe('selling on Workers', () => {
     const got: any[] = [];
     let up = false;
     const { paypal, s, start, stop, ok } = await shop({ outbound: async (req) => {
-      // The practice PayPal is asked over the same way.
-      if (!req.url.includes('api.resend.com')) return fetch(req.url, { method: req.method, headers: Object.fromEntries(req.headers), body: req.method === 'GET' ? undefined : await req.text() });
+      if (!req.url.includes('api.resend.com')) return elsewhere(req);
       got.push(await req.json());
       return up ? Response.json({ id: '1' }) : new Response('busy', { status: 503 });
     } });
-    await ok(s, 'notifications.set', { provider: 'resend', from: 'Shop <shop@example.com>', to: ['owner@example.com'], secret: 're_0123456789abcdef' });
+    await ok(s, 'notifications.set', RESEND);
     const theirs = await toPayPal(s, paypal), id = theirs.purchase_units[0].custom_id;
     await (await fetch(paypal.choose(theirs, 'pay'))).text();
     await until('both were tried', async () => { const { emails: { buyer, seller } } = await ok(s, 'orders.get', { id }); return buyer?.error && seller?.error; });
     expect((await ok(s, 'orders.get', { id })).emails.buyer).toMatchObject({ status: 'waiting', attempts: 1 });
+    await askLinks(s, 'jo.buyer@example.com');
+    await until('the links were tried', async () => (await ok(s, 'orders.get', { id })).emails.links?.error);
     await fetch(`${s.url}/__test/retry-in?ms=6000`, { method: 'POST' });
     await stop();
     [up, got.length] = [true, 0];
     const again = await start();
-    await until('the alarm has sent them', () => got.length >= 2);
-    await until('it is stored', async () => (await ok(again, 'orders.get', { id })).emails.buyer.status === 'sent');
-    expect(got.map((m) => m.to[0]).sort()).toEqual(['jo.buyer@example.com', 'owner@example.com']);
+    await until('the alarm has sent them', () => got.length >= 3);
+    await until('it is stored', async () => (await ok(again, 'orders.get', { id })).emails.links.status === 'sent');
+    expect((await ok(again, 'orders.get', { id })).emails.buyer.status).toBe('sent');
+    expect(got.map((m) => m.to[0]).sort()).toEqual(['jo.buyer@example.com', 'jo.buyer@example.com', 'owner@example.com']);
   });
 });

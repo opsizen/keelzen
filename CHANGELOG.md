@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Your buyers get lost downloads back by themselves: on `/_kz/shop/downloads` they enter the email address of the purchase and get one email with the private links to all their paid orders, in their language and without a password, an account or a message to you. The page says the same for every address, so nobody learns who buys from you, and `orders.get` shows under `emails.links` how that email went: [docs/sell.md](docs/sell.md#when-a-buyer-has-lost-the-link).
+
 ## 1.0.11 — 2027-01-01
 
 - You open **Orders** in the admin and see sales only, in the list, its counts and the export. One line under the search, like “3 unfinished purchases”, leads to those who went to PayPal and did not pay, each with the email address, the amount and when it goes away by itself. There you ask PayPal again, and with the right **Publish** you delete one; when Keelzen cannot delete it, or a discount code or a product that it holds back, you read why in your language: [docs/sell.md](docs/sell.md#in-the-admin).
