@@ -1,15 +1,12 @@
 # Changelog
 
-## Unreleased
-
-- You save a redirect, a page or an entry at `/my-downloads`, choose **Get my downloads again** for the footer, a menu, a button or a text, and publish all of it at once: the link opens the page where buyers get their downloads again. Before, a redirect that was not published yet took the link along to its own target. `shop.get` names under `downloads.inDraft` the languages in which something of the draft has the easy address: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
-- Your buyers get the page for lost downloads in the language of the page that they are on, also where a further language takes over your footer, a menu or a button and you have a redirect at its easy address, like `/de/my-downloads`. Your redirect goes on working, and the link uses the long address. Before, a German buyer got the form in English: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
-
 ## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).
 - Your buyers find the page with their downloads without asking you: the checkout, the page of an order and the email with the receipt each have a link to it, and you put the easy address `/my-downloads` into your menu, the footer or an answer, `/de/my-downloads` in another language. A page, an entry or a redirect of yours at that address stays and goes first. The page of an order also says that new versions appear there and, when it is so, that an email comes: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
 - Your buyers get lost downloads back by themselves: on `/_kz/shop/downloads` they enter the email address of the purchase and get one email with the private links to all their paid orders, in their language and without a password, an account or a message to you. The page says the same for every address, so nobody learns who buys from you, and `orders.get` shows under `emails.links` how that email went: [docs/sell.md](docs/sell.md#when-a-buyer-has-lost-the-link).
+- You save a redirect, a page or an entry at `/my-downloads`, choose **Get my downloads again** for the footer, a menu, a button or a text, and publish all of it at once: the link opens the page where buyers get their downloads again. Before, a redirect that was not published yet took the link along to its own target. `shop.get` names under `downloads.inDraft` the languages in which something of the draft has the easy address: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+- Your buyers get the page for lost downloads in the language of the page that they are on, also where a further language takes over your footer, a menu or a button and you have a redirect at its easy address, like `/de/my-downloads`. Your redirect goes on working, and the link uses the long address. Before, a German buyer got the form in English: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
 
 ## 1.0.11 — 2027-01-01
 
