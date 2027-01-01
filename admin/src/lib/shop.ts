@@ -76,8 +76,9 @@ export const stateKey = (x: Pick<Order, 'status' | 'codeGone'>): string => (x.st
 export const meansKey = (x: Pick<Order, 'status' | 'codeGone' | 'amount'>): string => (x.status === 'launch_over' && x.codeGone ? 'order.goneMeans.' + x.codeGone : x.status === 'paid' && !x.amount ? 'order.means.free' : 'order.means.' + x.status);
 /** Whether the seller added it: PayPal knows nothing of it, also when it is a try with the practice PayPal. One that a discount code made free is none, though PayPal does not know it either. */
 export const byHand = (x: Order): boolean => x.mode === 'manual' || (x.mode === 'practice' && !!x.paidAt && !x.paypal.capture && !isFree(x));
-/** `refundable`: whether the server takes a refund of it now. `onlyLogged`: a test without an email service, so the email with the private link is in the log of the server. */
-export interface OrderMore extends Order { refundable: boolean; notices: boolean; renewals: { id: string; number: number; status: Status; paidAt: string | null }[]; emails: { buyer: Mail | null; seller: Mail | null; onlyLogged: boolean } }
+/** `refundable`: whether the server takes a refund of it now. `onlyLogged`: a test without an email service, so the email with the private link is in the log of the server.
+ * `links`: the last email that this buyer asked for on the page for the downloads, with the links to all orders. */
+export interface OrderMore extends Order { refundable: boolean; notices: boolean; renewals: { id: string; number: number; status: Status; paidAt: string | null }[]; emails: { buyer: Mail | null; seller: Mail | null; links: Mail | null; onlyLogged: boolean } }
 
 const forms = new Map<string, Intl.NumberFormat>();
 /** An amount with its currency, as the language writes it: "$49.00", "49,00 €". */

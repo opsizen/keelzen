@@ -37,7 +37,7 @@ From then on the menu has **Orders** and **Products**.
 1. **Connect PayPal** with the client ID and the secret of [your PayPal app](#connect-paypal-and-try-its-sandbox), in test mode first. The secret is never shown
    again. **Test the connection** asks PayPal whether it still works, and in test mode the address for your own test stands there. Only an admin sees this part.
 2. **Release a version with a file.** Choose the file and write what is new while it goes up. When the connection breaks, it goes on where it was; after you have
-   closed the window, choose the same file again within 24 hours. The question before a release says [how many buyers get an email](#a-new-version), and you can write to nobody.
+   closed the window, choose the same file again within 24 hours. The question before a release says [how many buyers get an email](#a-new-version), and you can write to nobody. Then a sentence reminds you that buyers [read on the page of their order](#a-new-version) that an email comes.
 3. **Set up email**, so that buyers get their link. It is done when email reaches every buyer: through Cloudflare that takes [the Workers Paid plan and a tick](#email).
 4. **Put it on sale.**
 5. **Put the button on a page.** Price and button come as a new section into the draft, or you copy the line into a section of yours. This is the only part that waits for a publish.
@@ -49,8 +49,12 @@ The card **Discount codes** stands below the versions: there you [make a code, p
 
 The card **What buyers can read** shows the contact and the pages with privacy and terms that [buyers find now](#what-buyers-can-read-about-you), and leads to where you set them.
 
+The card **Get my downloads again** is about [the page for buyers who have lost their link](#when-a-buyer-has-lost-the-link): it has the full address to copy, opens the page, and leads to **Menus**. It says when the page cannot send anything because email is not set up, and when
+something of yours stands at `/my-downloads`, so that the address is the long one. To link to the page you need no address: wherever you choose a link, in **Menus**, for the button at the top, for the bar on phones and in a text, **Get my downloads again** stands among your pages, in the
+language of the menu. Type "download" to find it.
+
 **Orders** finds an order by email or number and shows each state; **Look at it** has those that need you, and the home screen names them too. An open order shows the payment, the end of the
-updates, the emails and the downloads, and with a discount code the price before, the discount and, [with the right **Publish**](#who-reads-a-code), the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
+updates, the emails, also when the buyer last got the links [at their own request](#when-a-buyer-has-lost-the-link) and why not if that failed, and the downloads, and with a discount code the price before, the discount and, [with the right **Publish**](#who-reads-a-code), the code. There you send the link again or make a new one, correct the address, change the end of the updates, write a note, ask PayPal again and
 [refund](#refunds). Whether you give refunds at all is a switch under **Settings**, **Sell a download**: [it counts at once](#all-sales-are-final). **Add a buyer** is for somebody [who paid in another way](#buyers-by-hand), and **Export** gives the list as a table for your accounting.
 
 The list, its counts and the export have only orders. When somebody went to PayPal and did not pay, a line under the search says so, like **3 unfinished purchases**, also while you have no order yet; without any there is no line. Select it, and you see
@@ -674,7 +678,7 @@ Nobody has to remember the long address. `/my-downloads` leads to the page too, 
 language. Tell it to a buyer on the phone, print it, or put it into a menu.
 
 **What you have there goes first.** When a page, an entry or a redirect of your website stands at `/my-downloads`, visitors get that, and the long address still opens the page. `shop.get` says under `downloads` how it is now: `path` is the long address, and `short`
-the easy one, or `null` when something of yours stands there.
+the easy one, or `null` when something of yours stands there. Each language counts for itself: `taken` names those in which something of yours has the easy address, like `["de"]` for `/de/my-downloads`.
 
 Buyers find the page without you as well, always by the long address:
 
@@ -682,7 +686,7 @@ Buyers find the page without you as well, always by the long address:
 - on the page of an order, and at the end of the email with the receipt: "If you lose this link, get it again here";
 - on the page "This link does not work".
 
-**In the footer.** In the admin open **Menus**, choose the footer, add an item and write `/my-downloads` as its link. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
+**In the footer.** In the admin open **Menus**, choose the footer, add an item and choose **Get my downloads again** as its link; typing "download" finds it. It brings its name and the right address in the language of the menu, the long one when something of yours stands at the easy one. Then save and publish. With a command you send the whole menu, because it takes the place of the one before. `menus.list` shows what is there now. Write this into
 `footer.json`, with your other items:
 
 ```json
@@ -709,8 +713,8 @@ read [what it does with such a link](upgrade.md#what-an-older-release-does-with-
 **The email** names for each order the product, the number, the newest version that this order may download, and until when new versions are included, or when it was refunded. The newest order comes first and gives the language. A renewal is part of the order that it
 renews. Capitals do not matter. What counts is how things are when the email goes out: an address that you have corrected, a link that you have replaced, a refund. It also goes to somebody who wants no emails about new versions. An unfinished purchase is never in it.
 
-**The page says the same to everybody**, whether the address has orders or not: otherwise anybody could find out who buys from you. So when a buyer tells you that nothing came, look at the order: `emails.links` in `orders.get` says how the last email of this kind to its
-address went. When it is `null`, nobody has asked with this address. The address may be another one than the buyer remembers; `orders.list q=...` finds the order, and `orders.resend` sends its link at any time.
+**The page says the same to everybody**, whether the address has orders or not: otherwise anybody could find out who buys from you. So when a buyer tells you that nothing came, look at the order: **Links that the buyer asked for** in **Orders**, or `emails.links` in `orders.get`, says how the last email of this kind to its
+address went. When the line is missing, or `emails.links` is `null`, nobody has asked with this address. The address may be another one than the buyer remembers; `orders.list q=...` finds the order, and `orders.resend` sends its link at any time.
 
 **The limits:**
 
@@ -891,7 +895,7 @@ stays one: add buyers who have really paid after you have started Keelzen withou
   in the sandbox.
 - **"It cannot be put on sale".** The message says what is missing: PayPal, a released version, or email that reaches buyers.
 - **The buyer got no email.** `orders.get` says why under `emails`, for example that the website [is not published yet](#buyers-by-hand). Repair it, then `orders.resend`. The page after the payment had the download too.
-- **The buyer asked for the links again and got nothing.** `emails.links` in `orders.get` says [how that email went](#when-a-buyer-has-lost-the-link).
+- **The buyer asked for the links again and got nothing.** The order in **Orders**, or `emails.links` in `orders.get`, says [how that email went](#when-a-buyer-has-lost-the-link).
 - **The buyer reads "This link does not work".** It was cut off in the email, or you have sent a new one since. `orders.resend` sends the one that works, and the button on that page leads to where [the buyer gets all links again](#when-a-buyer-has-lost-the-link).
 - **"PayPal did not send the money back"**, or another reason after `orders.refund`: nothing was moved. Do what the message says, or make the refund in your PayPal account.
 - **`orders.refund` answers `refunds_off`**, or a real order has no button **Refund**: refunds are [switched off](#all-sales-are-final). Switch them on first, or send the money back in your PayPal account.

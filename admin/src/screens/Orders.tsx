@@ -138,7 +138,7 @@ function One({ id, named, apart, at, nameOf, again, onGone }: Opened) {
   const list = <a className="back" href={at()}><Icon name="back" size={17} />{t(apart ? 'order.unpaid.title' : 'nav.orders')}</a>;
   if (load.data === null && named) return <article className="box stack order">{list}<Empty title={t('order.gone.title')} action={<a className="btn" href={at()}>{t(apart ? 'order.unpaid.title' : 'nav.orders')}</a>}>{t('order.gone.text')}</Empty></article>;
   if (!load.data) return <Loading />;
-  const x = load.data, begun = x.number === null, total = moneyIn(lang, x.amount, x.currency), { buyer, seller } = x.emails;
+  const x = load.data, begun = x.number === null, total = moneyIn(lang, x.amount, x.currency), { buyer, seller, links } = x.emails;
   /** Paid, and the money has not gone back: the buyer has a download. After a refund they keep what was released before. */
   const free = isFree(x), has = !!x.paidAt && ['paid', 'refunded'].includes(x.status), paid = x.status === 'paid', first = x.kind === 'new';
   const work = async (name: string, fn: () => Promise<OrderMore>, said: (now: OrderMore) => void) => {
@@ -209,7 +209,8 @@ function One({ id, named, apart, at, nameOf, again, onGone }: Opened) {
         {has && <><dt>{t('order.until')}</dt><dd>{x.refund?.status === 'refunded' ? t('order.untilOver') : fmt.dateOnly(x.updatesUntil)}</dd>
           <dt>{t('order.downloads')}</dt><dd>{x.downloads.count ? t('order.downloaded', { n: x.downloads.count, when: fmt.relative(x.downloads.last) }) : t('order.notYet')}</dd>
           <dt>{t('order.mailBuyer')}</dt><dd>{say(buyer)}{buyer?.status === 'sent' && x.emails.onlyLogged && <span className="hint block">{t('order.inLog')}</span>}{buyer?.error &&buyer.status !== 'sent' && <Support text={buyer.error} />}</dd>
-          <dt>{t('order.mailSeller')}</dt><dd>{say(seller)}{seller?.error && seller.status !== 'sent' && <Support text={seller.error} />}</dd></>}
+          <dt>{t('order.mailSeller')}</dt><dd>{say(seller)}{seller?.error && seller.status !== 'sent' && <Support text={seller.error} />}</dd>
+          {links && <><dt>{t('order.mailLinks')}</dt><dd>{say(links)}{links.error && links.status !== 'sent' && <Support text={links.error} />}</dd></>}</>}
         {has && !x.notices && <><dt>{t('order.news')}</dt><dd>{t('order.newsOff')}</dd></>}
         <dt>{t('common.language')}</dt><dd>{upper(langName(x.locale, lang), lang)}</dd>
         {x.renews && <><dt>{t('order.kind')}</dt><dd><a href={siteHref(site.slug, 'orders', x.renews)}>{t('order.renews')}</a></dd></>}

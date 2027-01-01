@@ -91,12 +91,12 @@ describe('the easy address', () => {
     await shop(['en']);
     const mail = await service(), home = await buy('jo@example.com'), sent = await arrived(mail, 'jo@example.com');
     const short = async () => (await env.ok('shop.get')).downloads;
-    expect(await short()).toEqual({ path: PAGE, short: EASY });
+    expect(await short()).toEqual({ path: PAGE, short: EASY, taken: [] });
     /** The way of a buyer stays, whatever stands at the easy address. */
     const still = async (what: string) => {
       const links = [/href="([^"]*shop\/downloads[^"]*)"/.exec(await html(checkout())), /href="([^"]*shop\/downloads[^"]*)"/.exec(await html(home)), /(https?:\/\/\S*shop\/downloads\S*)/.exec(sent.text)].map((m) => new URL(m![1]!, 'http://demo.test'));
       for (const u of links) expect(await html(u.pathname + u.search), what).toContain(t('en', 'shop.links.send'));
-      expect(await short(), what).toEqual({ path: PAGE, short: null });
+      expect(await short(), what).toEqual({ path: PAGE, short: null, taken: ['en'] });
     };
     await env.ok('pages.create', { id: 'own', slug: 'my-downloads', title: 'Price lists' });
     await env.ok('sections.create', { id: 'own-text', page: 'own', html: hero('own-text', 'All price lists') });
@@ -123,6 +123,16 @@ describe('the easy address', () => {
     await env.ok('redirects.delete', { from: EASY });
     await env.ok('publish', {});
     expect([await answer(EASY), (await short()).short]).toEqual([LEADS('en'), EASY]);
+  });
+
+  it('is taken in each language for itself, which shop.get says', async () => {
+    await shop();
+    const now = async () => (await env.ok('shop.get')).downloads;
+    expect(await now()).toEqual({ path: PAGE, short: EASY, taken: [] });
+    await env.ok('pages.create', { id: 'contact', slug: 'contact', title: 'Contact' });
+    await env.ok('redirects.set', { from: `/de${EASY}`, to: '/contact' });
+    await env.ok('publish', {});
+    expect([await now(), await answer(EASY), (await answer(`/de${EASY}`)).slice(0, 2)]).toEqual([{ path: PAGE, short: EASY, taken: ['de'] }, LEADS('en'), [301, '/contact']]);
   });
 });
 

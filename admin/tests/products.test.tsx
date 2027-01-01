@@ -7,9 +7,11 @@ import { navGroups } from '../src/lib/nav';
 import { useRoute } from '../src/lib/router';
 import { amountIn, moneyIn } from '../src/lib/shop';
 import { Home, useDays } from '../src/screens/Home';
+import Menus from '../src/screens/Menus';
 import Palette from '../src/screens/Palette';
 import Products from '../src/screens/Products';
 import Settings from '../src/screens/Settings';
+import { ReleaseDialog } from '../src/screens/Versions';
 import { useSite } from '../src/lib/session';
 import { ApiError } from '../src/lib/api';
 import { open, person, start, type Env } from './server';
@@ -96,6 +98,7 @@ describe('the way to a sale', () => {
     await gone();
     await begin('Release a version with a file');
     await within(await dialog()).findByText('There is nobody yet who would get an email about it.');
+    expect((await dialog()).textContent).not.toContain('This time none does.');
     await press('Release');
     await gone();
     await begin('Put it on sale');
@@ -212,7 +215,10 @@ describe('versions', () => {
     await ask('1.1');
     let box = within(await dialog());
     await box.findByText('Yes, 2 buyers get an email');
-    fireEvent.click(box.getByLabelText(/No, write to nobody/));
+    // A hint while nobody is written to, which stops nothing.
+    const hint = () => !!box.queryByText('Buyers read on the page of their order that an email comes with a new version. This time none does.'), seen = [hint()];
+    for (const choice of [/No, write to nobody/, /Yes, 2 buyers/, /No, write to nobody/]) { fireEvent.click(box.getByLabelText(choice)); seen.push(hint()); }
+    expect(seen).toEqual([false, true, false, true]);
     await press('Release');
     await gone();
     await ask('1.2');
@@ -227,6 +233,19 @@ describe('versions', () => {
     fireEvent.click(within(await dialog()).getByRole('button', { name: 'Withdraw' }));
     await screen.findByText('Version withdrawn');
     expect((await demo.env.ok('products.versions.list', { product: 'guide' })).versions.find((v: any) => v.version === '1.2').status).toBe('withdrawn');
+  });
+});
+
+describe('the question before a release', () => {
+  it('speaks of no promise while email does not reach buyers, because their page makes none then', async () => {
+    const v = { version: '1.1', status: 'draft', releasedAt: null, notes: '', files: [], uploads: [], emails: { next: 2, sent: 0, waiting: 0, failed: 0 } } as never, said: boolean[] = [];
+    for (const noEmail of [null, 'off']) {
+      stage(<ReleaseDialog product={{ id: 'guide', noEmail } as never} version={v} onClose={() => {}} />, { answers: { 'products.versions.list': { versions: [v] } } });
+      fireEvent.click(await screen.findByLabelText(/No, write to nobody/));
+      said.push(!!screen.queryByText(/This time none does/));
+      cleanup();
+    }
+    expect(said).toEqual([true, false]);
   });
 });
 
@@ -303,6 +322,66 @@ describe('what buyers can read', () => {
     expect((await rows()).all).toEqual(say('Chosen, but not published yet', 'Chosen, but not published yet', 'not chosen yet'));
     await ok('publish', {});
     expect((await rows()).all).toEqual(say('hello@example.com', 'Privacy', 'not chosen yet'));
+  });
+});
+
+describe('the page where buyers get their downloads again', () => {
+  const NAME = 'Get my downloads again', LONG = '/_kz/shop/downloads';
+  /** What the card shows: the address, what it copies, where the link opens, and its text. */
+  const shown = async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text); } } });
+    const box = await card(NAME), copy = await within(box).findByRole('button', { name: 'Copy the address' }), link = (name: string) => within(box).getByRole('link', { name }).getAttribute('href');
+    await act(async () => { fireEvent.click(copy); });
+    return { address: box.querySelector('code')!.textContent, copied, opens: link('Open the page'), menus: link('Put it into a menu or the footer'), text: box.textContent!, box };
+  };
+
+  it('has a card with its full address to copy, a link that opens it and the way to the footer', async () => {
+    demo = await shop();
+    await open(demo.env, <Screen />, { route: 'products/guide' });
+    const url = 'https://demo.test/my-downloads', now = await shown();
+    expect(now).toMatchObject({ address: url, copied: [url], opens: url, menus: '#/s/demo/menus/footer' });
+    expect(now.text).toContain('get the links of all their paid orders by email');
+    expect(now.text).not.toMatch(/long address|not set up/);
+    cleanup();
+    await demo.env.ok('site.domains.add', { domain: 'www.example.com' });
+    await demo.env.ok('site.update', { patch: { primaryDomain: 'www.example.com' } });
+    await open(demo.env, <Screen />, { route: 'products/guide' });
+    expect((await shown()).address).toBe('https://www.example.com/my-downloads');
+  });
+
+  it('says why its address is the long one when a page of the website has the easy one, and the menu stores the long one too', async () => {
+    demo = await shop();
+    const { ok } = demo.env;
+    await ok('pages.create', { id: 'own', slug: 'my-downloads', title: 'Price lists' });
+    await ok('publish', {});
+    await open(demo.env, <Screen />, { route: 'products/guide' });
+    const url = `https://demo.test${LONG}`, now = await shown();
+    expect(now).toMatchObject({ address: url, copied: [url], opens: url });
+    expect(now.text).toContain('A page or a redirect of your website is at /my-downloads, so this is the long address.');
+    cleanup();
+
+    await open(demo.env, <Menus />, { route: 'menus/footer' });
+    await press('Add an item');
+    const link = () => screen.getByRole('combobox', { name: 'Link' });
+    write(link(), 'my downloads');
+    fireEvent.click(await screen.findByRole('option', { name: new RegExp(NAME) }));
+    await press('Save');
+    await waitFor(async () => expect((await ok('menus.list')).menus).toMatchObject([{ name: 'footer', items: [{ label: NAME, href: LONG }] }]));
+    expect((await ok('validate')).errors.filter((x: any) => x.code === 'broken_link')).toEqual([]);
+  });
+
+  it('says that it cannot send anything while email is not set up, with the way there for whoever may do it', async () => {
+    env = await start();
+    await env.ok('products.set', { id: 'guide', name: 'Repair guide', currency: 'USD', price: 4900 });
+    await open(env, <Screen />, { route: 'products/guide' });
+    const { box, text } = await shown();
+    expect(text).toContain('Email is not set up, so this page cannot send the links.');
+    expect(within(box).getByRole('link', { name: 'Set up email' }).getAttribute('href')).toBe('#/s/demo/forms');
+    cleanup();
+    await open(env, <Screen />, { me: person('Pia', ['publish']), route: 'products/guide' });
+    const theirs = await shown();
+    expect([within(theirs.box).queryByRole('link', { name: 'Set up email' }), theirs.text.includes('Needs the right “Admin”.')]).toEqual([null, true]);
   });
 });
 

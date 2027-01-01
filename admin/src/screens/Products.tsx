@@ -3,10 +3,12 @@
 import { useId, useMemo, useState } from 'react';
 import { addressFor, escHtml } from '../../../src/core/util';
 import { liveUrl, shownPath } from '../lib/address';
+import { downloadsAt, easyPath, type Downloads } from '../lib/downloads';
 import { useTyped, useUnsaved } from '../lib/editing';
 import { useSiteFmt } from '../lib/fmt';
 import { langName } from '../lib/langs';
 import { useLive } from '../lib/live';
+import { shownMenus } from '../lib/menu';
 import { Said } from '../lib/refused';
 import { go, goSaved, siteHref } from '../lib/router';
 import { useSession, useSite } from '../lib/session';
@@ -149,6 +151,7 @@ function One({ id, mode }: { id: string; mode: Mode | null }) {
         </Card>
         <OnPage product={p} ask={() => setAsked({ of: 'page' })} />
         <ForBuyers info={p.buyerInfo} />
+        <GetAgain noEmail={p.noEmail} />
         {paypal && <PayPalCard paypal={paypal} nameOf={(x) => (x === id ? loc(p.name, site.locale) : x)} onChange={() => setAsked({ of: 'paypal' })} reload={load.reload} />}
         {s.can('products.delete') && <div><button type="button" className="link" onClick={() => void del()}><Icon name="trash" size={15} />{t('shop.delete')}</button></div>}
       </div>
@@ -282,6 +285,29 @@ function ForBuyers({ info }: { info: BuyerInfo }) {
         <p className="hint">{t('shop.buyers.hint')}</p>
         <dl className="shop-buyers">{rows.map((x) => <div key={x.name}><dt>{x.name}</dt><dd className={x.now ? 'wrap-any' : 'sub'}>{x.now ?? t(x.set ? 'shop.buyers.waits' : 'shop.buyers.none')}</dd><dd><a className="link" href={x.to} aria-label={t('common.pair', { label: x.name, value: x.where })}>{x.where}</a></dd></div>)}</dl>
       </div>
+    </Card>
+  );
+}
+
+/** The page on which buyers get their links again: its address to pass on, the way into a menu, and what keeps it from sending anything. */
+function GetAgain({ noEmail }: Pick<ProductMore, 'noEmail'>) {
+  const t = useT();
+  const site = useSite();
+  const { defaultLocale: main, ...settings } = site.info!.settings;
+  const load = useKept(() => site.call<{ downloads: Downloads }>('shop.get').then((r) => r.downloads), [site.slug]), taken = load.data?.taken;
+  const url = taken && new URL(downloadsAt(site.locale, main, taken), liveUrl(site.info)).href;
+  return (
+    <Card title={t('shop.lost')}>
+      {load.error ? <ErrorBox error={load.error} onRetry={load.reload} /> : !url ? <Loading /> : (
+        <div className="stack shop-lost">
+          <p className="hint">{t('shop.lost.text')}</p>
+          {noEmail && <div className="note warn"><Icon name="warn" /><div className="grow"><p>{t(noEmail === 'only_verified' ? 'shop.step.email.verified' : 'shop.lost.noEmail')}</p><Allowed cmd="notifications.set"><a className="link" href={siteHref(site.slug, 'forms')}>{t('shop.step.email')}</a></Allowed></div></div>}
+          <code className="wrap-any">{url}</code>
+          {taken.includes(site.locale) && <p className="hint">{t('shop.lost.taken', { path: shownPath(site.info, easyPath(site.locale, main)) })}</p>}
+          <div className="row wrap"><CopyBtn text={url} label={t('shop.lost.copy')} /><a className="btn sm" href={url} target="_blank" rel="noopener"><Icon name="ext" size={15} />{t('shop.lost.open')}</a></div>
+          <a className="link" href={siteHref(site.slug, 'menus', shownMenus(settings).foot)}>{t('shop.lost.menus')}</a>
+        </div>
+      )}
     </Card>
   );
 }

@@ -1,7 +1,8 @@
-// Where something leads, chosen and not typed: the pages of the site by their names. Whoever types gets the pages that match, and what the text can
+// Where something leads, chosen and not typed: the pages of the site by their names, and with a product the page where buyers get their downloads again. Whoever types gets the pages that match, and what the text can
 // be besides: a web address, a phone number, an email address.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { localePrefix, MY_DOWNLOADS, readablePath } from '../../../src/core/urls';
+import { DOWNLOADS, readablePath } from '../../../src/core/urls';
+import { downloadLinks, easyPath, readDownloads } from '../lib/downloads';
 import { cleanHref } from '../lib/sectionText';
 import { useSite, type SiteInfo } from '../lib/session';
 import { useT } from '../i18n';
@@ -9,28 +10,36 @@ import { typesWithPages, type PageSummary } from '../screens/shared';
 import { Icon, useLoad } from './kit';
 import './LinkPick.css';
 
-export interface Target { path: string; title: string; locale: string; group: string; kind: 'page' | 'item'; of?: string }
+/** `shop`: the page where buyers get their downloads again. It is none of the website, so it has neither a draft nor a place in the list of pages. */
+export interface Target { path: string; title: string; locale: string; group: string; kind: 'page' | 'item' | 'shop'; of?: string }
 
-/** Every page of the site and every record that has a page, in all languages. */
+/** Every page of the site, every record that has a page, and the page for the downloads once there is a product, in all languages. */
 export function useTargets(): Target[] | undefined {
   const site = useSite();
   const withPages = typesWithPages(site.types);
   const load = useLoad(async () => {
-    const [{ pages = [] }, ...lists] = await Promise.all([
-      site.call<{ pages?: PageSummary[] }>('pages.list'),
+    const [{ pages = [] }, downloads, ...lists] = await Promise.all([
+      site.call<{ pages?: PageSummary[] }>('pages.list'), readDownloads(site),
       ...withPages.map((x) => site.call<{ entries?: { title: string; path: string | null; locale: string; group: string }[] }>('entries.list', { type: x.id, limit: 1000 }).catch(() => ({ entries: [] }))),
     ]);
-    return [
+    const all = [
       ...pages.flatMap((p): Target[] => (p.path && !p.notFound ? [{ path: p.path, title: p.title, locale: p.locale, group: p.group, kind: 'page' }] : [])),
       ...lists.flatMap((l, i) => (l.entries ?? []).flatMap((e): Target[] => (e.path ? [{ path: e.path, title: e.title, locale: e.locale, group: e.group, kind: 'item', of: withPages[i]!.name }] : []))),
     ];
-  }, [site.slug, withPages.map((x) => x.id).join()]);
+    return [...all, ...downloadLinks(site.info, downloads, (path) => all.some((x) => x.path === path)).map((x): Target => ({ ...x, group: 'downloads', kind: 'shop' }))];
+  }, [site.slug, withPages.map((x) => x.id).join(), !!site.info?.products, site.info?.settings.locales.join(), site.info?.settings.defaultLocale]);
   return load.error ? [] : load.data;
 }
 
-export const targetOf = (href: string, all: Target[] | undefined) => { const path = href.startsWith('/') && readablePath(href); return path ? all?.find((x) => x.path === path) : undefined; };
+export function targetOf(href: string, all: Target[] | undefined): Target | undefined {
+  const path = href.startsWith('/') && readablePath(href);
+  if (path !== DOWNLOADS) return path ? all?.find((x) => x.path === path) : undefined;
+  // The long address is always that page, also where the easy one is offered.
+  const ours = all?.filter((x) => x.kind === 'shop'), lang = new URLSearchParams(href.split('?')[1]).get('lang');
+  return ours?.find((x) => x.locale === lang) ?? ours?.[0];
+}
 /** The easy address at which buyers get their downloads again, in a language of the website. It is there as soon as there is a product. */
-const isDownloads = (href: string, info: SiteInfo | undefined) => !!info?.products && info.settings.locales.some((L) => readablePath(href).toLowerCase() === (localePrefix(L, info.settings.defaultLocale) + MY_DOWNLOADS).toLowerCase());
+const isDownloads = (href: string, info: SiteInfo | undefined) => !!info?.products && info.settings.locales.some((L) => readablePath(href).toLowerCase() === easyPath(L, info.settings.defaultLocale).toLowerCase());
 /** An address of this site without a page behind it. A file and a place on the same page are none. `info`: of the website, for a link that visitors follow. */
 export const leadsNowhere = (href: string, all: Target[] | undefined, info?: SiteInfo) => !!all?.length && href.startsWith('/') && !/^\/(media|_kz)\//.test(href) && !targetOf(href, all) && !isDownloads(href, info);
 export const goodHref = (href: string) => /^(https?:\/\/|tel:|mailto:|\/(?!\/)|#)[^\s"<>]*$/.test(href);
@@ -43,6 +52,7 @@ export function asAddress(text: string): { href: string; icon: string; show: str
   if (!goodHref(href) || (href.startsWith('/') && !/^[/#]/.test(s))) return undefined;
   return { href, icon: iconOf(href), show: shown(href) };
 }
+const KIND = { page: 'page', item: 'tag', shop: 'down' } as const;
 const iconOf = (href: string) => (href.startsWith('tel:') ? 'call' : href.startsWith('mailto:') ? 'mail' : /^https?:/.test(href) ? 'ext' : 'page');
 const shown = (href: string) => href.replace(/^(tel:|mailto:|https?:\/\/)/, '').replace(/^([^/]+)\/$/, '$1');
 
@@ -62,8 +72,10 @@ export function LinkPick({ value, onChange, targets, locale, label, id, invalid,
   const target = targetOf(value, targets);
   const q = (text ?? '').trim().toLowerCase();
   const options = useMemo(() => {
-    const list = (targets ?? []).filter((x) => !locale || x.locale === locale);
-    const pages = (list.length ? list : targets ?? []).filter((x) => !q || `${x.title} ${x.path}`.toLowerCase().includes(q)).slice(0, 60).map((x) => ({ href: x.path, icon: x.kind === 'page' ? 'page' : 'tag', show: x.title, sub: x.of ?? x.path, target: x as Target | undefined }));
+    const here = (x: Target) => !locale || x.locale === locale, fits = (x: Target) => !q || `${x.title} ${x.path}`.toLowerCase().includes(q);
+    const shop = (targets ?? []).filter((x) => x.kind === 'shop' && here(x)), rest = (targets ?? []).filter((x) => x.kind !== 'shop'), list = rest.filter(here);
+    // The page for the downloads stands last, also below more pages than the list shows.
+    const pages = [...(list.length ? list : rest).filter(fits).slice(0, 60), ...shop.filter(fits)].map((x) => ({ href: x.path, icon: KIND[x.kind], show: x.title, sub: x.of ?? x.path, target: x as Target | undefined }));
     const other = q ? asAddress(text!) : undefined;
     return [...pages, ...(other && !pages.some((p) => p.href === other.href) ? [{ ...other, sub: other.href.startsWith('/') ? '' : t(other.icon === 'call' ? 'link.call' : other.icon === 'mail' ? 'link.mail' : 'link.web'), target: undefined }] : [])];
   }, [targets, locale, q, text, t]);
@@ -87,7 +99,7 @@ export function LinkPick({ value, onChange, targets, locale, label, id, invalid,
   };
   return (
     <span ref={box} className={'link-pick' + (open ? ' open' : '')} onBlur={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) settle(); }}>
-      <Icon name={!value ? 'link' : target ? (target.kind === 'page' ? 'page' : 'tag') : iconOf(value)} size={16} />
+      <Icon name={!value ? 'link' : target ? KIND[target.kind] : iconOf(value)} size={16} />
       <input id={id} className={className} role="combobox" aria-label={label} aria-expanded={open} aria-controls={own} aria-autocomplete="list" aria-activedescendant={open && options[on] ? `${own}-${on}` : undefined} aria-invalid={invalid || undefined} aria-describedby={describedBy}
         autoComplete="off" spellCheck={false} disabled={disabled} autoFocus={autoOpen} placeholder={placeholder ?? t('link.choose')} value={text ?? (target ? target.title : shown(value))} title={value || undefined}
         onClick={show} onKeyDown={keys} onChange={(e) => { setText(e.target.value); setOn(0); setOpen(true); }} />

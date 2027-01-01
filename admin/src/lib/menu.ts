@@ -52,12 +52,12 @@ export function step(rows: Row[], id: number, way: Way): Row[] {
 }
 export const removeRow = (rows: Row[], id: number): Row[] => { const i = rows.findIndex((r) => r.id === id); return [...rows.slice(0, i), ...rows.slice(endOf(rows, i))]; };
 
-type Linked = Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'> & { kind?: 'page' | 'item' };
+type Linked = Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'> & { kind?: 'page' | 'item' | 'shop' };
 type Main = Pick<SiteSettings, 'defaultLocale' | 'primaryDomain'>;
-/** The addresses of the site, made of what one can link to (useTargets). */
+/** The addresses of the site, made of what one can link to (useTargets). The page for the downloads is none of them: the table knows its easy address by itself. */
 function tableOf(pages: Linked[], { defaultLocale, primaryDomain }: Main): UrlTable {
   const table = new UrlTable(defaultLocale, false, undefined, primaryDomain);
-  for (const { path, title, locale, group, kind } of pages) if (path) table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
+  for (const { path, title, locale, group, kind } of pages) if (path && kind !== 'shop') table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
   return table;
 }
 /** Where a link that all languages share leads on a page in `locale`, by the rule of the site (UrlTable.hrefIn), as the admin writes addresses. */
@@ -69,7 +69,7 @@ function linkIn(table: UrlTable, href: string, locale: string, shared: Shared): 
 export function inLanguage(items: MenuItem[], pages: Linked[], main: Main, locale: string): MenuItem[] {
   const table = tableOf(pages, main), several = table.inSeveral(menuLinks(items));
   const begin = (list: MenuItem[]): MenuItem[] => list.map((it) => {
-    const href = it.href && linkIn(table, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) : undefined;
+    const href = it.href && linkIn(table, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) ?? pages.find((p) => p.kind === 'shop' && p.path === href) : undefined;
     return { label: to ? to.title.slice(0, 80) : it.label, ...(href ? { href } : {}), ...(it.children ? { children: begin(it.children) } : {}) };
   });
   return begin(items);

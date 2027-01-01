@@ -6,8 +6,11 @@ import { inLanguage, itemsOf, place, rowsOf, step, topButton, type Way } from '.
 import { makeSession, SessionCtx, SiteCtx, type SiteState } from '../src/lib/session';
 import Menus from '../src/screens/Menus';
 import type { Localized, MenuItem } from '../src/screens/shared';
+import Settings from '../src/screens/Settings';
 import { Shell } from '../src/shell/Shell';
 import { ConfirmProvider, ToastProvider } from '../src/ui/kit';
+import { LinkInput, useSitePaths } from '../src/ui/LinkInput';
+import { targetOf, type Target } from '../src/ui/LinkPick';
 import { batch, stage } from './stage';
 
 afterEach(cleanup);
@@ -20,15 +23,18 @@ const PAGES = [
 const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
 interface Menu { name: string; locale: string; items: MenuItem[] }
 
-/** The screen on a server with these menus; `sent`: what was saved. */
-function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, products = 0, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
-  const sent: any[] = [];
+/** What shop.get says of the page for the downloads; `taken`: the languages in which something else has its easy address. */
+const again = (...taken: string[]) => ({ refunds: true, downloads: { path: '/_kz/shop/downloads', short: taken.includes('en') ? null : '/my-downloads', taken } });
+/** The screen on a server with these menus; `sent`: what was saved. `shop`: the answer of shop.get; without one it refuses. */
+function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, products = 0, shop = undefined as ReturnType<typeof again> | undefined, pages = PAGES, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
+  const sent: any[] = [], asked: string[] = [];
   const server = { menus: plain(menus) as Menu[] };
   let gone: Menu[] = [];
   const revisions = [{ id: 1, entity: 'menu', entityId: 'main:en', actor: 'Claude (tok_1)', at: '2026-12-01T10:00:00Z' }];
   const call = async (name: string, input?: any): Promise<any> => {
     if (name === 'menus.list') return plain({ menus: server.menus });
-    if (name === 'pages.list') return { pages: PAGES };
+    if (name === 'pages.list') return { pages };
+    if (name === 'shop.get') { asked.push(name); if (!shop) throw new ApiError({ code: 'forbidden', message: 'no' }); return plain(shop); }
     if (name === 'revisions.list') return { revisions: plain(revisions) };
     if (name === 'batch') return batch(call, input);
     if (name === 'preview.render') return { html: '<!doctype html><html lang="en"><head></head><body></body></html>' };
@@ -40,7 +46,7 @@ function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[]
   const site = { slug: 'demo', locale, setLocale: () => {}, reload: () => {}, call, info: { slug: 'demo', settings: { name: 'Demo', locales, defaultLocale: 'en', ...settings }, domains: [], published: 1, products } } as unknown as SiteState;
   const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, can.map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Menus /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
-  return { sent, server };
+  return { sent, server, asked };
 }
 const field = (name: string) => screen.getAllByLabelText(name, { selector: 'input' }) as HTMLInputElement[];
 const rows = () => field('Label').map((x) => (x.closest('li')!.className.includes('child') ? '- ' : '') + x.value);
@@ -206,6 +212,84 @@ describe('the screen', () => {
     open({ can: [] });
     expect((await screen.findAllByLabelText('Label', { selector: 'input' }) as HTMLInputElement[]).every((x) => x.readOnly)).toBe(true);
     expect([screen.queryByRole('button', { name: /^Move|^Add|^More for/ }), field('Link').every((x) => x.disabled)]).toEqual([null, true]);
+  });
+});
+
+describe('the page where buyers get their downloads again', () => {
+  const NAME = 'Get my downloads again', GERMAN = 'Meine Downloads noch einmal erhalten';
+  /** Adds an item and types into its link; the names that are offered. */
+  const look = async (typed = 'download') => {
+    await screen.findByRole('button', { name: 'Add an item' });
+    await act(async () => press('Add an item'));
+    await act(async () => { fireEvent.change(field('Link').at(-1)!, { target: { value: typed } }); });
+    return screen.queryAllByRole('option').map((x) => x.querySelector('b')!.textContent);
+  };
+  const choose = async (name: string) => { fireEvent.click(screen.getByRole('option', { name: new RegExp(name) })); await act(async () => {}); };
+
+  it.each([['en', NAME, '/my-downloads'], ['de', GERMAN, '/de/my-downloads']])('is offered in the menu in "%s" once there is a product, by its name in that language and with its easy address', async (locale, name, href) => {
+    const { sent } = open({ locale, locales: ['en', 'de'], products: 1, shop: again() });
+    expect(await look()).toEqual([name]);
+    await choose(name);
+    expect([field('Label').at(-1)!.value, field('Link').at(-1)!.value, field('Link').at(-1)!.title, screen.queryByText('No page has this address.')]).toEqual([name, name, href, null]);
+    press('Save');
+    await waitFor(() => expect(sent[0]?.items.at(-1)).toEqual({ label: name, href }));
+  });
+
+  it('is offered beside the pages, which a language without pages of its own still has', async () => {
+    open({ locale: 'de', locales: ['en', 'de'], products: 1, shop: again() });
+    expect(await look('')).toEqual([...PAGES.map((x) => x.title), GERMAN]);
+  });
+
+  it('stands below more pages than the list shows', async () => {
+    open({ products: 1, shop: again(), pages: Array.from({ length: 70 }, (_, i) => ({ ...PAGES[0]!, id: `p${i}`, path: `/p${i}`, title: `Page ${i}`, group: `p${i}` })) });
+    const all = await look('');
+    expect([all.length, all.at(-1)]).toEqual([61, NAME]);
+  });
+
+  it('is not offered without a product, and the server is not asked', async () => {
+    const { asked } = open({ shop: again() });
+    expect([await look(), asked]).toEqual([[], []]);
+  });
+
+  it('is missing without an error for whoever may not read products, and the pages are there', async () => {
+    const { asked } = open({ products: 1 });
+    expect([await look(), asked, screen.queryByRole('alert')]).toEqual([[], ['shop.get'], null]);
+    await act(async () => { fireEvent.change(field('Link').at(-1)!, { target: { value: 'pric' } }); });
+    expect(screen.getByRole('option', { name: /Prices/ })).toBeTruthy();
+  });
+
+  it('has its long address where something of the website stands at the easy one, in each language for itself, also when that is not published yet', async () => {
+    const own = { ...PAGES[0]!, id: 'own', path: '/my-downloads', title: 'Price lists', group: 'own' };
+    for (const [locale, name, href, shop, pages] of [['en', NAME, '/_kz/shop/downloads', again('en'), PAGES], ['de', GERMAN, '/_kz/shop/downloads?lang=de', again('de'), PAGES], ['de', GERMAN, '/de/my-downloads', again('en'), PAGES], ['en', NAME, '/_kz/shop/downloads', again(), [...PAGES, own]]] as const) {
+      const { sent } = open({ locale, locales: ['en', 'de'], products: 1, shop, pages: [...pages] });
+      expect(await look('downloads')).toContain(name);
+      await choose(name);
+      expect([field('Link').at(-1)!.value, screen.queryByText('No page has this address.')]).toEqual([name, null]);
+      press('Save');
+      await waitFor(() => expect(sent[0]?.items.at(-1)).toEqual({ label: name, href }));
+      cleanup();
+    }
+  });
+
+  it('is known by its long address too, in the language that it names', () => {
+    const all = [['en', NAME, '/my-downloads'], ['de', GERMAN, '/de/my-downloads']].map(([locale, title, path]): Target => ({ path: path!, title: title!, locale: locale!, group: 'downloads', kind: 'shop' }));
+    expect(['/_kz/shop/downloads', '/_kz/shop/downloads?lang=de', '/_kz/shop/downloads?lang=fr', '/_kz/shop/checkout'].map((x) => targetOf(x, all)?.title)).toEqual([NAME, GERMAN, NAME, undefined]);
+  });
+
+  it('gets its name in the other language when a menu begins there with that of the main one', () => {
+    const pages = [{ path: '/my-downloads', title: NAME, locale: 'en', group: 'downloads', kind: 'shop' }, { path: '/de/my-downloads', title: GERMAN, locale: 'de', group: 'downloads', kind: 'shop' }] as never;
+    expect(inLanguage([{ label: NAME, href: '/my-downloads' }], pages, { defaultLocale: 'en' }, 'de')).toEqual([{ label: GERMAN, href: '/de/my-downloads' }]);
+  });
+
+  it('is offered for the button at the top and the bar on phones, and among the addresses for a link in a text', async () => {
+    const stored = { products: 1, answers: { 'shop.get': again() } };
+    stage(<Settings />, { ...stored, route: 'settings', settings: { header: { cta: { label: 'Downloads', href: '/my-downloads' } }, dock: { enabled: true, cta: { label: 'Downloads', href: '/my-downloads' } } } });
+    await waitFor(() => expect(field('Link').map((x) => x.value)).toEqual([NAME, NAME]));
+    expect(screen.queryByText('No page has this address.')).toBeNull();
+    cleanup();
+    const Text = () => <LinkInput value="" onChange={() => {}} paths={useSitePaths()} />;
+    stage(<Text />, stored);
+    await waitFor(() => expect([...document.querySelectorAll('datalist option')].map((x) => [x.getAttribute('value'), x.textContent])).toEqual([['/my-downloads', NAME]]));
   });
 });
 

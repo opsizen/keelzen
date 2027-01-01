@@ -83,6 +83,24 @@ describe('an order', () => {
     await screen.findByText('PayPal has answered: Paid');
   });
 
+  it('says when the buyer last got the links at their own request, and why not when that failed', async () => {
+    const id = await demo.buy(), row = async () => { const dt = within(await one()).queryByText('Links that the buyer asked for'); return dt && (dt.nextElementSibling as HTMLElement); };
+    await see(id);
+    expect(await row()).toBeNull(); // nobody has asked
+    cleanup();
+    await (demo.env.platform as any).mails.askLinks('demo', BUYER.toUpperCase());
+    const { links } = (await demo.env.ok('orders.get', { id })).emails;
+    expect(links.status).toBe('sent');
+    await see(id);
+    const { timezone } = demo.env.platform.site('demo').settings();
+    expect((await row())!.textContent).toBe(`Sent ${makeFmt('en', { timeZone: timezone }).date(links.sentAt)}`);
+    cleanup();
+    demo.env.platform.site('demo').db.run("UPDATE shop_mails SET sent_at=NULL, due_at=NULL, error='The mailbox is full.' WHERE kind='links'");
+    await see(id);
+    const now = (await row())!;
+    expect([now.textContent!.startsWith('Did not go out'), now.querySelector('details p')!.textContent]).toEqual([true, 'The mailbox is full.']);
+  });
+
   it('gets another email, another link, another end of the updates and a note', async () => {
     const { id } = await add('wrong@example.com'), { sent } = await see(id), key = async () => demo.env.platform.site('demo').db.get('SELECT * FROM orders WHERE id=?', id);
     await one();

@@ -150,6 +150,8 @@ export function ReleaseDialog({ product: p, version: v, onClose }: { product: Pr
           <legend>{t('shop.release.who')}</legend>
           <label className="choice"><input type="radio" name="write" checked={write} onChange={() => setWrite(true)} /><span><b>{t('shop.release.yes', { n })}</b><span className="hint">{t('shop.release.yesHint')}</span></span></label>
           <label className="choice"><input type="radio" name="write" checked={!write} onChange={() => setWrite(false)} /><span><b>{t('shop.release.no')}</b><span className="hint">{t('shop.release.noHint')}</span></span></label>
+          {/* While email does not reach buyers, the page of an order promises none. */}
+          {!write && !p.noEmail && <p className="note" role="status"><Icon name="info" /><span>{t('shop.release.promised')}</span></p>}
         </fieldset>
       )}
     </FormModal>

@@ -1,6 +1,6 @@
 // The walk of selling, on a website of its own that has never sold anything, with the practice PayPal (scripts/paypal-practice.mjs). Once on a phone (390 px) and once at a wide screen, the
 // seller creates a product, uploads its file while the connection breaks, releases it, sets a launch price with places, puts it on sale and on a page; three visitors go to PayPal and do not pay, one buys and downloads it; and the
-// seller finds the order, looks at the three unfinished purchases behind their line and deletes one, while another is paid late; sends the link of the order again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, switches refunds off and on again, and refunds.
+// seller finds the order, looks at the three unfinished purchases behind their line and deletes one, while another is paid late; sends the link of the order again, adds a buyer by hand, gives discount codes for a part of the price and for all of it, sees who used them, switches one off, puts the page where buyers get their downloads again into the footer, from where a visitor opens it, switches refunds off and on again, and refunds.
 // No command line, and no screen that has to be moved sideways, also in German, Norwegian and Japanese. The website is dark and has a wide logo,
 // and the checkout and the page of the order look like it. Both name whom to ask, and lead to the pages with privacy and terms.
 // It is a part of admin/scripts/e2e.mjs. Alone: node admin/scripts/e2e-shop.mjs [outDir]   (needs a built admin, like that one)
@@ -479,6 +479,56 @@ export async function walkSelling({ browser, step, out, port }) {
           await fits(`order-free-${lang}`);
         }
         await speak('en');
+      });
+
+      await step(`${at} the page where buyers get their downloads again goes into the footer by choosing it, a visitor opens it there, and the order says when the links went out`, async () => {
+        const own = card('Get my downloads again'), at = `${base}/my-downloads`, title = 'Get your downloads again', item = 'Get my downloads again';
+        await page.goto(`${base}/admin/#/s/demo/products/${id}`);
+        await own.getByText(at, { exact: true }).waitFor();
+        check(await copy('Copy the address', own) === at, 'the address of the page was not copied');
+        await fits('downloads-card');
+        const [opened] = await Promise.all([page.context().waitForEvent('page'), own.getByRole('link', { name: 'Open the page' }).click()]);
+        await opened.getByRole('heading', { name: title }).waitFor();
+        await opened.close();
+        await own.getByRole('link', { name: 'Put it into a menu or the footer' }).click();
+        await page.getByRole('tab', { name: /^At the foot/, selected: true }).waitFor();
+        await button('Add an item').click();
+        await page.getByRole('combobox', { name: 'Link' }).last().fill('download');
+        await page.getByRole('option', { name: item }).click();
+        check(await page.getByRole('textbox', { name: 'Label', exact: true }).last().inputValue() === item, 'the item did not take the name of the page');
+        check(await page.getByText('No page has this address.').count() === 0, 'the item is said to lead nowhere');
+        await fits('downloads-menu');
+        await button('Save').click();
+        await page.locator('.saver').waitFor({ state: 'detached' });
+        await page.locator('.state-n:visible').first().click(); // in the bar, on a phone at the bottom
+        const live = page.locator('dialog.panel[open]').getByRole('button', { name: /^Publish \d+ changes?$/ });
+        await live.click();
+        await live.waitFor({ state: 'detached' });
+        const visitor = await open(width, height);
+        await visitor.goto(base);
+        await visitor.locator('footer').getByRole('link', { name: item }).click();
+        await visitor.getByRole('heading', { name: title }).waitFor();
+        await visitor.getByLabel('Your email address').fill(buyer);
+        await fits('downloads-page', visitor);
+        await button('Send me the links', visitor).click();
+        await visitor.getByText('Look at your emails').waitFor();
+        await visitor.context().close();
+        const { orders: [{ id: bought }] } = await api('orders.list', { q: buyer });
+        for (let i = 0; i < 100 && (await api('orders.get', { id: bought })).emails.links?.status !== 'sent'; i++) await new Promise((r) => setTimeout(r, 100));
+        // Nothing stands out at the side, also where there is much room.
+        for (const wide of phone ? [width] : [width, 1920]) {
+          await page.setViewportSize({ width: wide, height });
+          for (const [shot, to, there] of [['order', `orders/${bought}`, page.locator('article.order dt', { hasText: 'Links that the buyer asked for' })], ['products', `products/${id}`, own.getByText(at, { exact: true })], ['menus', 'menus/footer', page.locator('[data-row]').first()]]) {
+            await page.goto(`${base}/admin/#/s/demo/${to}`);
+            await page.reload();
+            await there.waitFor();
+            await fits(`downloads-${shot}-at-${wide}`);
+          }
+        }
+        await page.setViewportSize({ width, height });
+        // The next width begins without a footer of its own too.
+        await api('menus.delete', { name: 'footer' });
+        await api('publish');
       });
 
       await step(`${at} refunds are switched off in the settings, a visitor reads it at the checkout at once, and an order of a test can still be refunded`, async () => {

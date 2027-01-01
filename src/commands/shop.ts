@@ -21,7 +21,7 @@ import { isOpen } from '../core/shop-link.js';
 import { contactOf, legalPage, type Legal } from '../core/shop-seller.js';
 import { holderOf } from '../core/shop-mail.js';
 import { productPages } from '../core/used-on.js';
-import { DOWNLOADS, MY_DOWNLOADS, buildUrlTable } from '../core/urls.js';
+import { DOWNLOADS, MY_DOWNLOADS, buildUrlTable, localePrefix } from '../core/urls.js';
 import { urlTableOf } from '../render/page.js';
 
 // ---------- products ----------
@@ -145,13 +145,14 @@ define({
 
 function shopView({ site }: RunCtx) {
   // What visitors get counts; before the first publish what they would get.
-  const live = loadPublished(site), table = live ? urlTableOf(live) : buildUrlTable(site.loadDraft({ brief: true })), { defaultLocale } = live?.settings ?? site.settings();
-  return { refunds: givesRefunds(site), downloads: { path: DOWNLOADS, short: table.downloadsIn(MY_DOWNLOADS, [defaultLocale]) ? MY_DOWNLOADS : null } };
+  const live = loadPublished(site), table = live ? urlTableOf(live) : buildUrlTable(site.loadDraft({ brief: true })), { defaultLocale, locales } = live?.settings ?? site.settings();
+  const taken = locales.filter((L) => !table.downloadsIn(localePrefix(L, defaultLocale) + MY_DOWNLOADS, [L]));
+  return { refunds: givesRefunds(site), downloads: { path: DOWNLOADS, short: taken.includes(defaultLocale) ? null : MY_DOWNLOADS, taken } };
 }
 
 define({
   name: 'shop.get', title: 'Read whether refunds are on, and where buyers get their downloads again', scope: 'read',
-  description: 'downloads: where a buyer who has lost the private link gets those of all paid orders by email, once there is a product. path: the address that is always there, which the checkout, the page of an order and the email with the receipt link to. short: the easy one for a menu, the footer or an answer to a buyer, "/my-downloads", in another language of the website "/de/my-downloads"; null when a page, an entry or a redirect of the website stands there, which goes first. refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt of what they have bought since, also while PayPal holds the payment back, and orders.refund refuses a real order.',
+  description: 'downloads: where a buyer who has lost the private link gets those of all paid orders by email, once there is a product. path: the address that is always there, which the checkout, the page of an order and the email with the receipt link to. short: the easy one for a menu, the footer or an answer to a buyer, "/my-downloads", in another language of the website "/de/my-downloads"; null when a page, an entry or a redirect of the website stands there, which goes first. taken: the languages in which that is so, like ["de"] for "/de/my-downloads". refunds: whether the seller gives refunds; true as long as nobody has switched them off with shop.set. false: buyers read "All sales are final. No refunds." in their language once on each page, at the button that pays or renews or else under the receipt of what they have bought since, also while PayPal holds the payment back, and orders.refund refuses a real order.',
   input: o({}),
   run: (ctx) => shopView(ctx),
 });
