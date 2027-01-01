@@ -280,13 +280,21 @@ export class UrlTable {
   }
   /** As href, for such a link. */
   hrefIn(to: string, locale: string, shared?: Shared): string {
-    const end = this.targetIn(to, locale, shared), at = end ? { ...end, path: end.route.path } : this.downloadsFrom(to, locale);
-    return at ? at.start + writtenPath(at.path, this.slash) + at.rest : this.href(to);
+    const end = this.targetIn(to, locale, shared);
+    return end ? end.start + writtenPath(end.route.path, this.slash) + end.rest : this.downloadsFrom(to, locale) ?? this.href(to);
   }
-  /** As targetIn, for a link to the easy address of the downloads in the main language: no page stands there that could have a translation. */
-  downloadsFrom(to: string, locale: string): { start: string; path: string; rest: string } | undefined {
-    const at = locale === this.defaultLocale ? undefined : this.inside(to), path = localePrefix(locale, this.defaultLocale) + MY_DOWNLOADS;
-    return at && this.downloadsIn(at.path, [this.defaultLocale]) && this.downloadsIn(path, [locale]) ? { ...at, path } : undefined;
+  /**
+   * As hrefIn, for a link to the page with the downloads, which has no translation that targetIn could find; undefined for any other link. The easy address of the main language becomes that of
+   * `locale`, or the long one with the language where the website has something of its own there. The long address gets the language too, unless the link names one itself.
+   */
+  downloadsFrom(to: string, locale: string): string | undefined {
+    const at = locale === this.defaultLocale ? undefined : this.inside(to);
+    if (!at || this.has(at.path, false)) return undefined;
+    // A redirect of the website can lead to that page too.
+    const end = this.inside(this.redirectOf(at.path + at.rest)?.to ?? to), easy = localePrefix(locale, this.defaultLocale) + MY_DOWNLOADS;
+    if (!end) return undefined;
+    if (!this.downloadsIn(end.path, [this.defaultLocale])) return end.path === DOWNLOADS && !new URLSearchParams(end.rest.split('#')[0]).has('lang') ? at.start + downloadsPath(locale) : undefined;
+    return at.start + (this.downloadsIn(easy, [locale]) ? writtenPath(easy, this.slash) + (at.rest || end.rest) : downloadsPath(locale));
   }
   /** The language in whose easy address (MY_DOWNLOADS) the path is, while the website has nothing of its own there: no page, no redirect, and nothing that the address could mean (near). */
   downloadsIn(asked: string, locales: readonly string[]): string | undefined {

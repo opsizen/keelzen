@@ -1,8 +1,9 @@
 // A menu as a list of rows, the way somebody moves its items: a row is an item, or a sub-item of the item above it. The site draws two levels;
 // what an assistant wrote deeper stays with its sub-item (`more`).
-import { DOWNLOADS, menuLinks, UrlTable, type Shared } from '../../../src/core/urls';
+import { downloadsPath, menuLinks, UrlTable, type Shared } from '../../../src/core/urls';
 import { otherTexts, pick } from '../../../src/i18n';
 import type { Localized, MenuItem, PageSummary } from '../screens/shared';
+import { easyPath } from './downloads';
 import type { SiteSettings } from './session';
 
 export interface Row { id: number; label: string; href: string; depth: 0 | 1; more?: MenuItem[] }
@@ -54,27 +55,28 @@ export const removeRow = (rows: Row[], id: number): Row[] => { const i = rows.fi
 
 type Linked = Pick<PageSummary, 'path' | 'title' | 'locale' | 'group'> & { kind?: 'page' | 'item' | 'shop' };
 type Main = Pick<SiteSettings, 'defaultLocale' | 'primaryDomain'>;
-/** The addresses of the site, made of what one can link to (useTargets). The page for the downloads is none of them: the table knows its easy address by itself. */
+/**
+ * The addresses of the site, made of what one can link to (useTargets). The page for the downloads is none of them: the table knows its easy address by itself. Where that page is offered with the
+ * long one, something of the website has the easy one (downloadLinks), like a redirect, and the table learns that it is taken, not where it leads.
+ */
 function tableOf(pages: Linked[], { defaultLocale, primaryDomain }: Main): UrlTable {
   const table = new UrlTable(defaultLocale, false, undefined, primaryDomain);
-  for (const { path, title, locale, group, kind } of pages) if (path && kind !== 'shop') table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
+  for (const { path, title, locale, group, kind } of pages) {
+    if (path && kind !== 'shop') table.add({ kind: kind === 'item' ? 'entry' : 'page', is: kind ?? 'page', id: path, path, title, locale, group, names: [] });
+    else if (path && path !== easyPath(locale, defaultLocale)) table.addRedirect({ from: easyPath(locale, defaultLocale), to: '', code: 410, auto: false });
+  }
   return table;
 }
-/**
- * Where a link that all languages share leads on a page in `locale`, by the rule of the site (UrlTable.hrefIn), as the admin writes addresses. This table has no redirects, so the page for the
- * downloads among `pages` tells where something else has its easy address: in the main language that is meant then, and in the other one the link gets the long address.
- */
-function linkIn(table: UrlTable, pages: Linked[], href: string, locale: string, shared: Shared): string {
-  const to = table.targetIn(href, locale, shared), at = to ? { ...to, path: to.route.path } : table.downloadsFrom(href, locale);
-  if (!at) return href;
-  const [main, own] = [table.defaultLocale, locale].map((L) => pages.find((p) => !to && p.kind === 'shop' && p.locale === L)?.path);
-  return main?.startsWith(DOWNLOADS) ? href : own?.startsWith(DOWNLOADS) ? own : at.start + at.path + at.rest;
+/** Where a link that all languages share leads on a page in `locale`, by the rule of the site (UrlTable.hrefIn), as the admin writes addresses. */
+function linkIn(table: UrlTable, href: string, locale: string, shared: Shared): string {
+  const to = table.targetIn(href, locale, shared);
+  return to ? to.start + to.route.path + to.rest : table.downloadsFrom(href, locale) ?? href;
 }
 /** The menu of another language as a beginning, with the links that the site shows there: one that leads to a translation gets the title of that page. */
 export function inLanguage(items: MenuItem[], pages: Linked[], main: Main, locale: string): MenuItem[] {
   const table = tableOf(pages, main), several = table.inSeveral(menuLinks(items));
   const begin = (list: MenuItem[]): MenuItem[] => list.map((it) => {
-    const href = it.href && linkIn(table, pages, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) ?? pages.find((p) => p.kind === 'shop' && p.path === href) : undefined;
+    const href = it.href && linkIn(table, it.href, locale, { several }), to = href && href !== it.href ? table.byPath.get(href) ?? pages.find((p) => p.kind === 'shop' && [p.path, downloadsPath(p.locale)].includes(href)) : undefined;
     return { label: to ? to.title.slice(0, 80) : it.label, ...(href ? { href } : {}), ...(it.children ? { children: begin(it.children) } : {}) };
   });
   return begin(items);
@@ -82,7 +84,7 @@ export function inLanguage(items: MenuItem[], pages: Linked[], main: Main, local
 /** The button that the site has at its top, as pages in `locale` show it. */
 export function topButton(settings: SiteSettings, pages: Linked[], locale: string): { label: string; href: string } | undefined {
   const cta = (settings.header as { cta?: { label?: Localized; href?: string } } | undefined)?.cta, label = pick(cta?.label, locale, settings);
-  return label && cta?.href ? { label, href: linkIn(tableOf(pages, settings), pages, cta.href, locale, { texts: otherTexts(cta.label, label, settings) }) } : undefined;
+  return label && cta?.href ? { label, href: linkIn(tableOf(pages, settings), cta.href, locale, { texts: otherTexts(cta.label, label, settings) }) } : undefined;
 }
 
 /** The menus that the site shows at the top and at the foot of every page. */

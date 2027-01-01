@@ -706,7 +706,7 @@ npm run keelzen "--" cmd menus.set "@footer.json" --site my-site
 npm run keelzen "--" cmd publish --site my-site
 ```
 
-A language without a footer of its own takes this one over, and the link leads to the page in that language. The check before a publish knows the address as soon as there is a product; without one it says that the link leads nowhere. Before you go back to an older release,
+A language without a footer of its own takes this one over, and the link leads to the page in that language, by the long address when a redirect of yours stands at the easy one there: with one at `/de/my-downloads` the German pages link to `/_kz/shop/downloads?lang=de`, and your redirect goes on working. The check before a publish knows the address as soon as there is a product; without one it says that the link leads nowhere. Before you go back to an older release,
 read [what it does with such a link](upgrade.md#what-an-older-release-does-with-new-things).
 
 ### The email, and what the page says

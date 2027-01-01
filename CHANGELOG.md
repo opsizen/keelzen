@@ -3,6 +3,7 @@
 ## Unreleased
 
 - You save a redirect, a page or an entry at `/my-downloads`, choose **Get my downloads again** for the footer, a menu, a button or a text, and publish all of it at once: the link opens the page where buyers get their downloads again. Before, a redirect that was not published yet took the link along to its own target. `shop.get` names under `downloads.inDraft` the languages in which something of the draft has the easy address: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+- Your buyers get the page for lost downloads in the language of the page that they are on, also where a further language takes over your footer, a menu or a button and you have a redirect at its easy address, like `/de/my-downloads`. Your redirect goes on working, and the link uses the long address. Before, a German buyer got the form in English: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
 
 ## 1.0.12 — 2027-01-01
 

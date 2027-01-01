@@ -293,6 +293,17 @@ describe('the page where buyers get their downloads again', () => {
     expect(begun('/_kz/shop/downloads', '/de/my-downloads')).toEqual([{ label: NAME, href: '/my-downloads' }]);
   });
 
+  it('a menu that begins with that of the main language, and the button at the top, lead there by the long address where something of the website stands at the easy one', () => {
+    const LONG = '/_kz/shop/downloads', shop = (en: string, de: string) => [{ path: en, title: NAME, locale: 'en', group: 'downloads', kind: 'shop' }, { path: de, title: GERMAN, locale: 'de', group: 'downloads', kind: 'shop' }] as never;
+    const begun = (href: string, pages: never) => inLanguage([{ label: NAME, href }], pages, { defaultLocale: 'en' }, 'de')[0];
+    const taken = shop('/my-downloads', `${LONG}?lang=de`);
+    expect(begun('/my-downloads', taken)).toEqual({ label: GERMAN, href: `${LONG}?lang=de` });
+    expect(topButton({ name: 'Demo', timezone: 'UTC', locales: ['en', 'de'], defaultLocale: 'en', header: { cta: { label: { en: 'Downloads', de: 'Zum Download' }, href: '/my-downloads' } } }, taken, 'de')).toEqual({ label: 'Zum Download', href: `${LONG}?lang=de` });
+    // The easy address is taken in the main language: the menu there has the long one, and the easy one means what the website has at it.
+    const english = shop(LONG, '/de/my-downloads');
+    expect([begun(LONG, english), begun('/my-downloads', english)]).toEqual([{ label: GERMAN, href: `${LONG}?lang=de` }, { label: NAME, href: '/my-downloads' }]);
+  });
+
   it('is offered for the button at the top and the bar on phones, and among the addresses for a link in a text', async () => {
     const stored = { products: 1, answers: { 'shop.get': again() } };
     stage(<Settings />, { ...stored, route: 'settings', settings: { header: { cta: { label: 'Downloads', href: '/my-downloads' } }, dock: { enabled: true, cta: { label: 'Downloads', href: '/my-downloads' } } } });

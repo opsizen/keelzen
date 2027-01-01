@@ -214,6 +214,79 @@ describe('a link to the easy address', () => {
     expect(new Set(await links('/de/'))).toEqual(new Set([`${EASY}/`]));
   });
 
+  describe('that another language takes over where the website has something at the easy address of that language', () => {
+    const GERMAN = `${PAGE}?lang=de`, TEXT = 'My downloads|Downloads|Zum Download|Lost it\\?';
+    const links = async (at: string) => [...(await html(at)).matchAll(new RegExp(`<a[^>]* href="([^"]*)"[^>]*>(?:${TEXT})<`, 'g'))].map((m) => m[1]!);
+    /** Puts the link into the menu, the footer, the button at the top, that of the bar on phones and a component. */
+    async function everywhere(href: string) {
+      for (const name of ['main', 'footer']) await env.ok('menus.set', { name, items: [{ label: 'Help', children: [{ label: 'My downloads', href }] }, { label: 'My downloads', href }] });
+      const cta = { label: { en: 'Downloads', de: 'Zum Download' }, href };
+      await env.ok('site.update', { patch: { header: { cta }, dock: { enabled: true, cta } } });
+      await env.ok('components.set', { name: 'lost', html: `<p><a href="${href}">Lost it?</a></p>` });
+    }
+    /** The same, with a redirect at the easy address in German. */
+    async function redirected() {
+      await shop();
+      await service();
+      await everywhere(EASY);
+      for (const page of ['home', 'home-de']) await env.ok('sections.create', { id: `lost-${page}`, page, html: '<section class="kz-section"><div class="kz-container"><h2>Bought before?</h2><kz-component name="lost"></kz-component></div></section>' });
+      await env.ok('pages.create', { id: 'contact', slug: 'contact', title: 'Contact' });
+      await env.ok('redirects.set', { from: `/de${EASY}`, to: '/contact' });
+      await env.ok('publish', {});
+    }
+    /** What all of these links are on a page. */
+    const all = async (at: string) => { const found = await links(at); expect(found.length, at).toBeGreaterThanOrEqual(7); return [...new Set(found)]; };
+
+    it('opens the form in that language, and the redirect there goes on', async () => {
+      await redirected();
+      expect([await all('/'), await all('/de')]).toEqual([[EASY], [GERMAN]]);
+      const form = await html(GERMAN);
+      expect([form.includes('<html lang="de"'), form.includes(t('de', 'shop.links.send'))]).toEqual([true, true]);
+      expect([(await answer(`/de${EASY}`)).slice(0, 2), await answer(EASY)]).toEqual([[301, '/contact'], LEADS('en')]);
+      // The address of the server has no slash at its end, also where those of the website have one.
+      await env.ok('site.update', { patch: { trailingSlash: true } });
+      await env.ok('publish', {});
+      expect(await all('/de/')).toEqual([GERMAN]);
+      await env.ok('site.update', { patch: { trailingSlash: false } });
+      await env.ok('redirects.delete', { from: `/de${EASY}` });
+      // A page there has the name of the easy address in every language, so the links of the website have the long one.
+      await env.ok('pages.create', { id: 'own', slug: 'my-downloads', title: 'Preislisten', locale: 'de' });
+      await everywhere(PAGE);
+      await env.ok('publish', {});
+      expect([(await env.ok('shop.get')).downloads.short, await all('/de'), (await env.get(`/de${EASY}`)).status]).toEqual([null, [GERMAN], 200]);
+    });
+
+    it.skipIf(!chrome)('opens the form in that language in a browser, when somebody follows the link in the footer', async () => {
+      await redirected();
+      const server = await listen(env), browser = await launch();
+      try {
+        await inPage(browser, { viewport: { width: 1280, height: 800 }, locale: 'en-US' }, async (page) => {
+          await page.goto(`${server.url}/de`);
+          await page.click('footer a:text-is("My downloads") >> nth=-1');
+          await page.waitForURL('**/shop/downloads**');
+          expect([await page.evaluate(() => document.documentElement.lang), await page.textContent('button[type=submit]')]).toEqual(['de', t('de', 'shop.links.send')]);
+          await page.goto(`${server.url}/de${EASY}`);
+          expect(new URL(page.url()).pathname).toBe('/contact');
+        });
+      } finally { await browser.close(); await server.stop(); }
+    }, 120_000);
+
+    it('opens it in that language also by the long address and by a redirect to the page, and a link that names a language keeps it', async () => {
+      await shop();
+      await env.ok('pages.create', { id: 'contact', slug: 'contact', title: 'Contact' });
+      await env.ok('redirects.set', { from: '/files', to: EASY });
+      for (const [href, free, taken] of [[PAGE, GERMAN, GERMAN], ['/files', `/de${EASY}`, GERMAN], [`${PAGE}?lang=en`, `${PAGE}?lang=en`, `${PAGE}?lang=en`]] as const) {
+        await env.ok('menus.set', { name: 'footer', items: [{ label: 'My downloads', href }] });
+        await env.ok('publish', {});
+        expect([await links('/'), await links('/de')], href).toEqual([[href], [free]]);
+        await env.ok('redirects.set', { from: `/de${EASY}`, to: '/contact' });
+        await env.ok('publish', {});
+        expect([await links('/'), await links('/de')], href).toEqual([[href], [taken]]);
+        await env.ok('redirects.delete', { from: `/de${EASY}` });
+      }
+    });
+  });
+
   it('is named by the export of a static copy, which has no server that could answer', async () => {
     await shop();
     const about = async () => (await exportSite(env.platform, 'demo', async () => undefined, { origin: 'https://www.example.com' })).shop;
