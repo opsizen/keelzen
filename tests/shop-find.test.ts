@@ -278,13 +278,75 @@ describe('a link to the easy address', () => {
       for (const [href, free, taken] of [[PAGE, GERMAN, GERMAN], ['/files', `/de${EASY}`, GERMAN], [`${PAGE}?lang=en`, `${PAGE}?lang=en`, `${PAGE}?lang=en`]] as const) {
         await env.ok('menus.set', { name: 'footer', items: [{ label: 'My downloads', href }] });
         await env.ok('publish', {});
-        expect([await links('/'), await links('/de')], href).toEqual([[href], [free]]);
+        const main = href === PAGE ? `${PAGE}?lang=en` : href;
+        expect([await links('/'), await links('/de')], href).toEqual([[main], [free]]);
         await env.ok('redirects.set', { from: `/de${EASY}`, to: '/contact' });
         await env.ok('publish', {});
-        expect([await links('/'), await links('/de')], href).toEqual([[href], [taken]]);
+        expect([await links('/'), await links('/de')], href).toEqual([[main], [taken]]);
         await env.ok('redirects.delete', { from: `/de${EASY}` });
       }
     });
+  });
+
+  describe('by the long address without a language, which the admin stores, with a browser in another language than the page', () => {
+    const ENGLISH = { 'accept-language': 'en' };
+    const links = async (at: string) => [...(await html(at)).matchAll(/<a[^>]* href="([^"]*)"[^>]*>(?:Downloads|Zum Download|Lost it\?)</g)].map((m) => m[1]!);
+    const formAt = async (at: string) => { const page = await (await env.get(at, 'demo.test', ENGLISH)).text(); return [/<html lang="(\w+)"/.exec(page)![1], page.includes(t('de', 'shop.links.send'))]; };
+    /** A German website with English as a further language. The link stands in the menu, the footer, the buttons, the line at the top, a section and a component. */
+    async function german(href: string) {
+      await shop(['de', 'en']);
+      await service();
+      for (const name of ['main', 'footer']) await env.ok('menus.set', { name, items: [{ label: 'Hilfe', children: [{ label: 'Downloads', href }] }, { label: 'Downloads', href }] });
+      const text = { de: 'Zum Download', en: 'Downloads' }, cta = { label: text, href };
+      await env.ok('site.update', { patch: { header: { cta }, dock: { enabled: true, cta }, announcement: { text, href } } });
+      await env.ok('components.set', { name: 'lost', html: `<p><a href="${href}">Lost it?</a></p>` });
+      for (const page of ['home', 'home-en']) await env.ok('sections.create', { id: `lost-${page}`, page, html: `<section class="kz-section"><div class="kz-container"><h2>Downloads</h2><p><a href="${href}">Lost it?</a></p><kz-component name="lost"></kz-component></div></section>` });
+      await env.ok('publish', {});
+    }
+
+    it('opens the form in the main language from every link of its pages, and in the further one from those that take the links over', async () => {
+      await german(PAGE);
+      for (const [at, lang] of [['/', 'de'], ['/en', 'en']] as const) {
+        const found = await links(at);
+        expect(found.length, at).toBeGreaterThanOrEqual(10);
+        expect(new Set(found), at).toEqual(new Set([`${PAGE}?lang=${lang}`]));
+      }
+      expect(await formAt(`${PAGE}?lang=de`)).toEqual(['de', true]);
+      // Whoever types the address, without a page that it stands on, still gets the language of the browser.
+      expect(await formAt(PAGE)).toEqual(['en', false]);
+    });
+
+    it('does so by a redirect to the page, keeps what else the link has, and a link that names a language itself keeps that', async () => {
+      await german(PAGE);
+      await env.ok('redirects.set', { from: '/files', to: PAGE });
+      const all = ['/files', `${PAGE}?from=footer#form`, `${PAGE}?lang=en`, EASY];
+      await env.ok('menus.set', { name: 'footer', items: all.map((href) => ({ label: 'Lost it?', href })) });
+      await env.ok('publish', {});
+      const footer = /<footer[^]*<\/footer>/.exec(await html('/'))![0];
+      expect([...footer.matchAll(/href="([^"]*)"[^>]*>Lost it\?</g)].map((m) => m[1]!.replace('&amp;', '&'))).toEqual([`${PAGE}?lang=de`, `${PAGE}?from=footer&lang=de#form`, `${PAGE}?lang=en`, EASY]);
+      expect(await answer(EASY)).toEqual(LEADS('de'));
+    });
+
+    it('opens it in the language of a menu that a further language has itself, and in the one that the link says it is in', async () => {
+      await shop();
+      await env.ok('menus.set', { name: 'footer', locale: 'de', items: [{ label: 'Downloads', href: PAGE }] });
+      await env.ok('sections.create', { id: 'lost', page: 'home', html: `<section class="kz-section"><div class="kz-container"><h2>Bought before?</h2><a href="${PAGE}" hreflang="de">Lost it?</a></div></section>` });
+      await env.ok('publish', {});
+      expect([await links('/de'), await links('/')]).toEqual([[`${PAGE}?lang=de`], [`${PAGE}?lang=de`]]);
+    });
+
+    it.skipIf(!chrome)('opens the German form in an English browser, when somebody follows the link in the footer', async () => {
+      await german(PAGE);
+      const server = await listen(env), browser = await launch();
+      try {
+        await inPage(browser, { viewport: { width: 1280, height: 800 }, locale: 'en-US' }, async (page) => {
+          await page.goto(server.url);
+          await page.click('footer a:text-is("Downloads") >> nth=-1');
+          await page.waitForURL('**/shop/downloads**');
+          expect([await page.evaluate(() => document.documentElement.lang), await page.textContent('button[type=submit]')]).toEqual(['de', t('de', 'shop.links.send')]);
+        });
+      } finally { await browser.close(); await server.stop(); }
+    }, 120_000);
   });
 
   it('is named by the export of a static copy, which has no server that could answer', async () => {

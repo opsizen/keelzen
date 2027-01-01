@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Your buyers get the page for lost downloads in the language of the page that they come from, also in the main language of your website: the footer, a menu, a button or a text of a German shop opens the German form, whatever language the browser has. Links that you have chosen already do so without a change. Before, a buyer with an English browser got the form in English there: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+
 ## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).

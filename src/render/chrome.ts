@@ -12,7 +12,7 @@ import { headerSearchHtml } from './search.js';
 
 /** A menu item as a link; in the header it is marked when it leads to the page that is shown. A heading is an <a> without href, with the attributes `heading`. */
 function itemLink(ctx: RenderCtx, it: MenuItem, mark = false, heading = ''): string {
-  const href = it.href && ctx.table.href(it.href);
+  const href = it.href && ctx.table.hrefOn(it.href, ctx.locale);
   return `<a${href ? ` href="${escAttr(href)}"${mark && ctx.route && href === ctx.table.href(ctx.route.path) ? ' aria-current="page"' : ''}` : heading}>${escHtml(it.label)}</a>`;
 }
 

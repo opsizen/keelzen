@@ -396,8 +396,27 @@ describe('the page where buyers get their downloads again', () => {
     const short = await visit('/my-downloads');
     expect([short.status, short.headers.get('location')]).toEqual([301, '/contact']);
     const href = new RegExp(`<a href="([^"]*)">${NAME}</a>`).exec(await (await visit('/')).text())![1]!, page = await visit(href);
-    expect([href, page.status]).toEqual([LONG, 200]);
+    expect([href, page.status]).toEqual([`${LONG}?lang=en`, 200]);
     expect(await page.text()).toMatch(/<form[^>]*>[^]*name="email"/);
+  });
+
+  it('opens in German from the footer of a website whose main language is German, whatever the browser speaks, and in English from the English pages', async () => {
+    demo = await shop({ locales: ['de', 'en'] });
+    const { ok } = demo.env;
+    const visit = async (path: string): Promise<string> => { const req = new Request(`http://demo.test${path}`); for (const [k, v] of [['host', 'demo.test'], ['accept-language', 'en']]) req.headers.set(k!, v!); return (await (demo!.env as any).app.request(req)).text(); };
+    await open(demo.env, <Menus />, { route: 'menus/footer' });
+    await press('Add an item');
+    write(screen.getByRole('combobox', { name: 'Link' }), 'downloads');
+    const option = await waitFor(() => screen.getAllByRole('option').find((x) => x.textContent!.includes(LONG))!), name = option.querySelector('b')!.textContent!;
+    expect(name).not.toBe(NAME);
+    fireEvent.click(option);
+    await press('Save');
+    await waitFor(async () => expect((await ok('menus.list')).menus).toMatchObject([{ name: 'footer', locale: 'de', items: [{ label: name, href: LONG }] }]));
+    await ok('publish', {});
+    for (const [at, lang] of [['/', 'de'], ['/en', 'en']] as const) {
+      const footer = /<footer[^]*<\/footer>/.exec(await visit(at))![0], href = /href="([^"]*shop\/downloads[^"]*)"/.exec(footer)![1]!;
+      expect([href, /<html lang="(\w+)"/.exec(await visit(href))![1]], at).toEqual([`${LONG}?lang=${lang}`, lang]);
+    }
   });
 
   it('says that it cannot send anything while email is not set up, with the way there for whoever may do it', async () => {

@@ -135,6 +135,9 @@ const MEDIA = '/media/';
  */
 export const DOWNLOADS = '/_kz/shop/downloads', MY_DOWNLOADS = '/my-downloads';
 export const downloadsPath = (lang: string): string => `${DOWNLOADS}?${new URLSearchParams({ lang })}`;
+/** The long address with the language `lang`, for a link that has it and names none; undefined for any other. Without a language the page opens in that of the browser. */
+const downloadsWith = ({ path, rest }: { path: string; rest: string }, lang: string): string | undefined =>
+  (path === DOWNLOADS && !new URLSearchParams(rest.split('#')[0]).has('lang') ? withQuery(DOWNLOADS + rest, new URLSearchParams({ lang }).toString()) : undefined);
 
 /** What tells of a link that the pages of all languages share whether it is there for a language (UrlTable.targetIn). */
 export interface Shared {
@@ -281,7 +284,15 @@ export class UrlTable {
   /** As href, for such a link. */
   hrefIn(to: string, locale: string, shared?: Shared): string {
     const end = this.targetIn(to, locale, shared);
-    return end ? end.start + writtenPath(end.route.path, this.slash) + end.rest : this.downloadsFrom(to, locale) ?? this.href(to);
+    return end ? end.start + writtenPath(end.route.path, this.slash) + end.rest : this.downloadsFrom(to, locale) ?? this.hrefOn(to, locale);
+  }
+  /**
+   * As href, for a link that stands on a page in `locale`, also in the main language: one to the page with the downloads that names no language, be it by a redirect, opens it in that of the page.
+   * It is stored without one, because the pages of other languages take it over (downloadsFrom).
+   */
+  hrefOn(to: string, locale: string): string {
+    const at = this.inside(to), end = at && !this.has(at.path, false) && this.ruleOf(at.path) ? this.inside(this.redirectOf(at.path + at.rest)?.to ?? '') : at, said = end && downloadsWith(end, locale);
+    return said ? at!.start + said : this.href(to);
   }
   /**
    * As hrefIn, for a link to the page with the downloads, which has no translation that targetIn could find; undefined for any other link. The easy address of the main language becomes that of
@@ -293,7 +304,7 @@ export class UrlTable {
     // A redirect of the website can lead to that page too.
     const end = this.inside(this.redirectOf(at.path + at.rest)?.to ?? to), easy = localePrefix(locale, this.defaultLocale) + MY_DOWNLOADS;
     if (!end) return undefined;
-    if (!this.downloadsIn(end.path, [this.defaultLocale])) return end.path === DOWNLOADS && !new URLSearchParams(end.rest.split('#')[0]).has('lang') ? at.start + downloadsPath(locale) : undefined;
+    if (!this.downloadsIn(end.path, [this.defaultLocale])) { const said = downloadsWith(end, locale); return said && at.start + said; }
     return at.start + (this.downloadsIn(easy, [locale]) ? writtenPath(easy, this.slash) + (at.rest || end.rest) : downloadsPath(locale));
   }
   /** The language in whose easy address (MY_DOWNLOADS) the path is, while the website has nothing of its own there: no page, no redirect, and nothing that the address could mean (near). */

@@ -729,7 +729,7 @@ function linkHtml(ctx: RenderCtx, el: Node, html: string, depth: number): string
   let href = e ? ctx.table.hrefOf('entry', e.id) : undefined;
   if (e && field) {
     const v = e.fields[field];
-    href = typeof v === 'string' && /^(https?:\/\/|\/(?!\/)|tel:|mailto:)/.test(v) ? ctx.table.href(v) : undefined;
+    href = typeof v === 'string' && /^(https?:\/\/|\/(?!\/)|tel:|mailto:)/.test(v) ? ctx.table.hrefOn(v, ctx.locale) : undefined;
   }
   const cls = getAttr(el, 'class');
   const outer = ctx.inLink;
@@ -833,8 +833,8 @@ const linksIn = (n: Node): string[] => childEls(n.tagName === 'template' ? n.con
 function linkedAttrs(ctx: RenderCtx, el: Node, attrs: Attr[]): Attr[] | undefined {
   const name = LINK_ATTR[el.tagName], link = attrs.find((a) => a.name === name);
   if (!link) return undefined;
-  const own = !ctx.shared || getAttr(el, 'hreflang') || getAttr(el, 'lang') || getAttr(el, name!)?.startsWith('{');
-  const href = own ? ctx.table.href(link.value) : ctx.table.hrefIn(link.value, ctx.locale, ctx.shared);
+  const says = getAttr(el, 'hreflang') || getAttr(el, 'lang'), own = !ctx.shared || says || getAttr(el, name!)?.startsWith('{');
+  const href = own ? ctx.table.hrefOn(link.value, says || ctx.locale) : ctx.table.hrefIn(link.value, ctx.locale, ctx.shared);
   return href === link.value ? undefined : attrs.map((a) => (a === link ? { ...a, value: href } : a));
 }
 
