@@ -46,7 +46,7 @@ import { t } from '../i18n/access.js';
 import { langTag, languageName, textLocale, uiLocale } from '../i18n/index.js';
 import { LANGUAGES, isLanguage, languageFor } from '../i18n/offered.js';
 import type { Site } from '../core/site.js';
-import { downloadsPath, serverUse, withQuery } from '../core/urls.js';
+import { downloadsPath, ledTo, serverUse } from '../core/urls.js';
 
 export interface AppOptions {
   /** Client IP for rate limits (the adapter knows the socket and trusted proxies). */
@@ -450,7 +450,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     if (c.res.status !== 404 || !slug || !isMediaAddress(c.req.path) || (c.req.query('site') ?? slug) !== slug) return;
     const live = loadPublished(platform.site(slug));
     const table = live && urlTableOf(live), hop = table?.redirectOf(c.req.path);
-    if (hop) c.res = hop.to === undefined || table!.backAt(c.req.path, hop.to) ? sitePage(c, slug, live!) : c.redirect(withQuery(hop.to, queryOf(c, (x) => !/^(?:v|site|ticket)=/.test(x))), hop.code as any);
+    if (hop) c.res = hop.to === undefined || table!.backAt(c.req.path, hop.to) ? sitePage(c, slug, live!) : c.redirect(ledTo(hop.to, queryOf(c, (x) => !/^(?:v|site|ticket)=/.test(x))), hop.code as any);
   });
   app.get('/media/_v/:sha/:file', async (c) => {
     const m = /^(\d{2,4})\.(avif|webp)$/.exec(c.req.param('file'));
@@ -554,7 +554,9 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     const downloads = main ? undefined : urlTableOf(live).downloadsIn(asked, live.settings.locales);
     if (downloads && products(platform.site(slug)).length) {
       c.header('cache-control', 'no-store');
-      return c.redirect(downloadsPath(downloads), 302);
+      // A language that the link names itself goes first, as at the long address.
+      const wish = c.req.query('lang');
+      return c.redirect(downloadsPath(wish && live.settings.locales.includes(wish) ? wish : downloads), 302);
     }
     // The page names its origin (canonical link, og:url, JSON-LD), and without a domain that is what the client sent as Host.
     const origin = domainOrigin(slug, c, live.settings);
@@ -580,7 +582,7 @@ export function createApp(platform: Platform, opts: AppOptions = {}) {
     }
     if (main && out.type !== 'redirect') out = { status: 301, body: '', type: 'redirect', headers: { location: url.pathname } };
     if (out.type === 'redirect') {
-      const to = withQuery(out.headers!.location!, queryOf(c, (x) => urlTableOf(live).shortIn(`${c.req.path}?${x}`) !== asked));
+      const to = urlTableOf(live).ledFrom(c.req.path, url.search.slice(1), out.headers!.location!);
       // Asked again each time, like the pages: a browser that kept it would go in a circle after the owner has changed the setting or the redirect.
       c.header('cache-control', 'public, max-age=0, must-revalidate');
       return c.redirect(to.startsWith('/') ? main + to : to, out.status as any);

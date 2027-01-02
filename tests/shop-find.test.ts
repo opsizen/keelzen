@@ -292,9 +292,10 @@ describe('a link to the easy address', () => {
     const ENGLISH = { 'accept-language': 'en' };
     const links = async (at: string) => [...(await html(at)).matchAll(/<a[^>]* href="([^"]*)"[^>]*>(?:Downloads|Zum Download|Lost it\?)</g)].map((m) => m[1]!);
     const formAt = async (at: string) => { const page = await (await env.get(at, 'demo.test', ENGLISH)).text(); return [/<html lang="(\w+)"/.exec(page)![1], page.includes(t('de', 'shop.links.send'))]; };
-    /** A German website with English as a further language. The link stands in the menu, the footer, the buttons, the line at the top, a section and a component. */
-    async function german(href: string) {
+    /** A German website with English as a further language. The link stands in the menu, the footer, the buttons, the line at the top, a section and a component. `from`: an address that leads to the page. */
+    async function german(href: string, from?: string) {
       await shop(['de', 'en']);
+      if (from) await env.ok('redirects.set', { from, to: PAGE });
       await service();
       for (const name of ['main', 'footer']) await env.ok('menus.set', { name, items: [{ label: 'Hilfe', children: [{ label: 'Downloads', href }] }, { label: 'Downloads', href }] });
       const text = { de: 'Zum Download', en: 'Downloads' }, cta = { label: text, href };
@@ -325,6 +326,90 @@ describe('a link to the easy address', () => {
       const footer = /<footer[^]*<\/footer>/.exec(await html('/'))![0];
       expect([...footer.matchAll(/href="([^"]*)"[^>]*>Lost it\?</g)].map((m) => m[1]!.replace('&amp;', '&'))).toEqual([`${PAGE}?lang=de`, `${PAGE}?from=footer&lang=de#form`, `${PAGE}?lang=en`, EASY]);
       expect(await answer(EASY)).toEqual(LEADS('de'));
+    });
+
+    describe('with a language that the link names itself, by a redirect to the page', () => {
+      /** Where the links of the footer lead on a page, each with the language of the form that an English or a German browser gets there in the end. */
+      async function forms(at: string, hrefs: string[], browser = 'en') {
+        await env.ok('menus.set', { name: 'footer', items: hrefs.map((href) => ({ label: 'Lost it?', href })) });
+        await env.ok('publish', {});
+        const footer = /<footer[^]*<\/footer>/.exec(await html(at))![0], out: string[] = [];
+        for (const [, href] of footer.matchAll(/href="([^"]*)"[^>]*>Lost it\?</g)) {
+          let to = href!.replaceAll('&amp;', '&'), page = await env.get(to, 'demo.test', { 'accept-language': browser });
+          for (let n = 0; page.status >= 300 && page.status < 400 && n < 5; n++) { to = page.headers.get('location')!; page = await env.get(to, 'demo.test', { 'accept-language': browser }); }
+          expect([page.status, new URL(to, 'http://demo.test').pathname], href).toEqual([200, PAGE]);
+          out.push(/<html lang="(\w+)"/.exec(await page.text())![1]!);
+        }
+        return out;
+      }
+      const redirect = (from: string, to: string) => env.ok('redirects.set', { from, to });
+
+      it('opens the English form from the German footer, and the German one from the same link without a language', async () => {
+        await german(PAGE);
+        await redirect('/recover', PAGE);
+        // The browser speaks the other language each time, so the form has its language from the link.
+        expect(await forms('/', ['/recover?lang=en'], 'de')).toEqual(['en']);
+        expect(await forms('/', ['/recover'], 'en')).toEqual(['de']);
+        expect(await forms('/en', ['/recover?lang=de', '/recover'], 'de')).toEqual(['de', 'en']);
+        await env.ok('menus.set', { name: 'footer', items: ['/recover?lang=en', '/recover?from=footer&lang=en#form', '/recover?from=footer#form'].map((href) => ({ label: 'Lost it?', href })) });
+        await env.ok('publish', {});
+        const footer = /<footer[^]*<\/footer>/.exec(await html('/'))![0];
+        expect([...footer.matchAll(/href="([^"]*)"[^>]*>Lost it\?</g)].map((m) => m[1]!.replaceAll('&amp;', '&'))).toEqual([`${PAGE}?lang=en`, `${PAGE}?from=footer&lang=en#form`, `${PAGE}?from=footer&lang=de#form`]);
+      });
+
+      it('does so from every place of a page that can have a link, in both languages', async () => {
+        await german('/recover?lang=en', '/recover');
+        for (const at of ['/', '/en']) {
+          const found = await links(at);
+          expect(found.length, at).toBeGreaterThanOrEqual(10);
+          expect(new Set(found), at).toEqual(new Set([`${PAGE}?lang=en`]));
+        }
+      });
+
+      it('does so by the easy address, by several redirects, by a short address and by a redirect that names another language', async () => {
+        await german(PAGE);
+        await redirect('/easy', EASY);
+        await redirect('/recover', PAGE);
+        await redirect('/english', '/recover?lang=en');
+        await redirect('/twice', '/easy');
+        await redirect('/deutsch', `${PAGE}?lang=de`);
+        await redirect('/einfach', `${EASY}?lang=de`);
+        await redirect('/?p=7', PAGE);
+        const named = [`${EASY}?lang=en`, '/easy?lang=en', '/english', '/twice?lang=en', '/deutsch?lang=en', '/einfach?lang=en', '/?p=7&lang=en'];
+        expect(await forms('/', named, 'de')).toEqual(named.map(() => 'en'));
+        expect(await forms('/en', named, 'de')).toEqual(named.map(() => 'en'));
+        const plain = [EASY, '/easy', '/twice', '/?p=7'];
+        expect(await forms('/', plain, 'en')).toEqual(plain.map(() => 'de'));
+        expect(await forms('/en', plain, 'de')).toEqual(plain.map(() => 'en'));
+        expect(await forms('/en', ['/deutsch', '/einfach', '/english?lang=de'], 'en')).toEqual(['de', 'de', 'de']);
+      });
+
+      it.skipIf(!chrome)('opens both forms in a browser, when somebody follows the two links in the German footer', async () => {
+        await german(PAGE);
+        await redirect('/recover', PAGE);
+        await env.ok('menus.set', { name: 'footer', items: [{ label: 'English', href: '/recover?lang=en' }, { label: 'Deutsch', href: '/recover' }] });
+        await env.ok('publish', {});
+        const server = await listen(env), browser = await launch();
+        try {
+          // Each form is in the other language than the browser.
+          for (const [label, lang, locale] of [['English', 'en', 'de-DE'], ['Deutsch', 'de', 'en-US']] as const) await inPage(browser, { viewport: { width: 1280, height: 800 }, locale }, async (page) => {
+            await page.goto(server.url);
+            await page.click(`footer a:text-is("${label}") >> nth=-1`);
+            await page.waitForURL('**/shop/downloads**');
+            expect([await page.evaluate(() => document.documentElement.lang), await page.textContent('button[type=submit]')], label).toEqual([lang, t(lang, 'shop.links.send')]);
+          });
+        } finally { await browser.close(); await server.stop(); }
+      }, 120_000);
+
+      it('leads a visitor who types or follows such an address from elsewhere to the form in that language', async () => {
+        await german(PAGE);
+        await redirect('/recover', PAGE);
+        await redirect('/deutsch', `${PAGE}?lang=de&from=card`);
+        await env.ok('publish', {});
+        const to = async (at: string) => (await answer(at))[1];
+        expect([await to('/recover?lang=en'), await to('/deutsch?lang=en'), await to('/deutsch')]).toEqual([`${PAGE}?lang=en`, `${PAGE}?from=card&lang=en`, `${PAGE}?lang=de&from=card`]);
+        expect([await to(`${EASY}?lang=en`), await to(`/en${EASY}?lang=de`), await to(`${EASY}?lang=fr`)]).toEqual([`${PAGE}?lang=en`, `${PAGE}?lang=de`, `${PAGE}?lang=de`]);
+      });
     });
 
     it('opens it in the language of a menu that a further language has itself, and in the one that the link says it is in', async () => {

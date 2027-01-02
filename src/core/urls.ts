@@ -135,9 +135,19 @@ const MEDIA = '/media/';
  */
 export const DOWNLOADS = '/_kz/shop/downloads', MY_DOWNLOADS = '/my-downloads';
 export const downloadsPath = (lang: string): string => `${DOWNLOADS}?${new URLSearchParams({ lang })}`;
-/** The long address with the language `lang`, for a link that has it and names none; undefined for any other. Without a language the page opens in that of the browser. */
+/** The part of a query that names a language, like "lang=en"; '' without one. `rest`: what stands behind the path of an address, or the query alone. */
+const languageIn = (rest: string): string => rest.split('#')[0]!.replace(/^\?/, '').split('&').find((x) => x.startsWith('lang=')) ?? '';
+/** The long address for a link that leads to it, with the language `lang` when the link names none; undefined for any other. Without a language the page opens in that of the browser. */
 const downloadsWith = ({ path, rest }: { path: string; rest: string }, lang: string): string | undefined =>
-  (path === DOWNLOADS && !new URLSearchParams(rest.split('#')[0]).has('lang') ? withQuery(DOWNLOADS + rest, new URLSearchParams({ lang }).toString()) : undefined);
+  (path === DOWNLOADS ? withQuery(DOWNLOADS + rest, languageIn(rest) ? '' : new URLSearchParams({ lang }).toString()) : undefined);
+/** One of the two addresses of that page, with a query. */
+const DOWNLOADS_ASKED = new RegExp(`^([^?#]*(?:${DOWNLOADS}|${MY_DOWNLOADS})/?)\\?([^#]*)`, 'i');
+/**
+ * The target of a redirect for somebody who comes with a query: that goes along, behind the one of the target. On the way to the page with the downloads a language that it names takes the place of
+ * that of the target, because whoever wrote the link chose it for its readers.
+ */
+export const ledTo = (to: string, query: string): string =>
+  withQuery(languageIn(query) ? to.replace(DOWNLOADS_ASKED, (_, path: string, own: string) => { const left = own.split('&').filter((x) => !x.startsWith('lang=')).join('&'); return left ? `${path}?${left}` : path; }) : to, query);
 
 /** What tells of a link that the pages of all languages share whether it is there for a language (UrlTable.targetIn). */
 export interface Shared {
@@ -287,25 +297,37 @@ export class UrlTable {
     return end ? end.start + writtenPath(end.route.path, this.slash) + end.rest : this.downloadsFrom(to, locale) ?? this.hrefOn(to, locale);
   }
   /**
-   * As href, for a link that stands on a page in `locale`, also in the main language: one to the page with the downloads that names no language, be it by a redirect, opens it in that of the page.
-   * It is stored without one, because the pages of other languages take it over (downloadsFrom).
+   * As href, for a link that stands on a page in `locale`, also in the main language: one to the page with the downloads, be it by a redirect, opens it in the language that the link or the redirect
+   * names, else in that of the page. It is stored without one, because the pages of other languages take it over (downloadsFrom).
    */
   hrefOn(to: string, locale: string): string {
-    const at = this.inside(to), end = at && !this.has(at.path, false) && this.ruleOf(at.path) ? this.inside(this.redirectOf(at.path + at.rest)?.to ?? '') : at, said = end && downloadsWith(end, locale);
+    const at = this.inside(to), end = at && (this.ruleOf(at.path) || this.shortIn(at.path + at.rest)) ? this.endOf(at) : at, said = end && downloadsWith(end, locale);
     return said ? at!.start + said : this.href(to);
+  }
+  /** Where a link of this site leads, by a redirect too, with everything that it brings along there: just what the server makes of a request for it (ledFrom). */
+  private endOf(at: { start: string; path: string; rest: string }): { start: string; path: string; rest: string } | undefined {
+    const asked = at.path + at.rest, to = this.has(at.path, false) && !this.shortIn(asked) ? undefined : this.redirectOf(asked)?.to;
+    if (to === undefined) return at;
+    const [, query = '', anchor = ''] = /^(?:\?([^#]*))?(#.*)?$/s.exec(at.rest) ?? [], led = this.ledFrom(at.path, query, to);
+    return this.inside(led.includes('#') ? led : led + anchor);
+  }
+  /** As ledTo, for a request with this path and query, of which a short address (shortIn) stays behind: it has told which redirect is meant. */
+  ledFrom(path: string, query: string, to: string): string {
+    const short = this.shortIn(`${path}?${query}`);
+    return ledTo(to, short ? query.split('&').filter((x) => this.shortIn(`${path}?${x}`) !== short).join('&') : query);
   }
   /**
    * As hrefIn, for a link to the page with the downloads, which has no translation that targetIn could find; undefined for any other link. The easy address of the main language becomes that of
-   * `locale`, or the long one with the language where the website has something of its own there. The long address gets the language too, unless the link names one itself.
+   * `locale`, or the long one with the language where the website has something of its own there. The long address gets the language too. A link that names one itself keeps it.
    */
   downloadsFrom(to: string, locale: string): string | undefined {
     const at = locale === this.defaultLocale ? undefined : this.inside(to);
-    if (!at || this.has(at.path, false)) return undefined;
     // A redirect of the website can lead to that page too.
-    const end = this.inside(this.redirectOf(at.path + at.rest)?.to ?? to), easy = localePrefix(locale, this.defaultLocale) + MY_DOWNLOADS;
-    if (!end) return undefined;
-    if (!this.downloadsIn(end.path, [this.defaultLocale])) { const said = downloadsWith(end, locale); return said && at.start + said; }
-    return at.start + (this.downloadsIn(easy, [locale]) ? writtenPath(easy, this.slash) + (at.rest || end.rest) : downloadsPath(locale));
+    const end = at && this.endOf(at), easy = localePrefix(locale, this.defaultLocale) + MY_DOWNLOADS, isEasy = !!end && !!this.downloadsIn(end.path, [this.defaultLocale]);
+    if (!end || (isEasy && languageIn(end.rest))) return undefined;
+    if (isEasy && this.downloadsIn(easy, [locale])) return at!.start + writtenPath(easy, this.slash) + end.rest;
+    const said = downloadsWith(isEasy ? { path: DOWNLOADS, rest: end.rest } : end, locale);
+    return said && at!.start + said;
   }
   /** The language in whose easy address (MY_DOWNLOADS) the path is, while the website has nothing of its own there: no page, no redirect, and nothing that the address could mean (near). */
   downloadsIn(asked: string, locales: readonly string[]): string | undefined {
@@ -472,7 +494,7 @@ export class UrlTable {
    */
   follow(first: Redirect | undefined, path: string, end = ''): Hop | null | undefined {
     const met: Redirect[] = [];
-    let to: string | undefined, start = '', rest = '', off = '', named: Hop['named'], anchor = ''; // a browser takes the anchor along to an address that has none itself
+    let to: string | undefined, start = '', rest = '', off = '', named: Hop['named'], said = '', anchor = ''; // a browser takes the anchor along to an address that has none itself
     // One temporary step makes the whole way temporary: a browser keeps the others for good.
     const hop = (at: string): Hop => ({ rule: met[0], ...(named ? { named } : {}), code: met.find((r) => r.code === 302 || r.code === 307)?.code ?? met[0]?.code ?? 301, to: percentCoded(at.includes('#') ? at : at + anchor) });
     for (let rule = first; ; rule = this.ruleOf(path)) {
@@ -489,9 +511,12 @@ export class UrlTable {
         if (rule.code === 410) return { rule: met[0], ...(named ? { named } : {}), code: 410 };
         const carried = rule.from.endsWith('/*') && rule.to.endsWith('/*'), asked = path;
         to = carried ? rule.to.slice(0, -2) + path.slice(startOf(rule.from).length - 2) + end || '/' : rule.to;
+        // The language that a redirect before this one has named for the page with the downloads.
+        if (said && DOWNLOADS_ASKED.test(withQuery(to, said))) to = ledTo(to, said);
         const short = this.shortIn(to), at = short ? { start: '', path: short, rest: '' } : this.inside(to);
         if (!at) return hop(to); // to another website
         ({ start, path, rest } = at);
+        said ||= languageIn(rest);
         anchor = /#.*/s.exec(to)?.[0] ?? anchor;
         if (`${path}/`.startsWith(MEDIA)) {
           const name = path.slice(MEDIA.length), file = (carried ? pictureNames(name) : [name]).find((x) => this.media.has(x));

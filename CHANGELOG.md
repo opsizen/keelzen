@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You link to the page for lost downloads in a language that you choose, like `/recover?lang=en` in a German footer, and your buyers get the form in that language, also when the address is a redirect of yours, when one redirect leads to another, or when it is the easy address `/my-downloads?lang=en`. Without `?lang=` the form still opens in the language of the page. Before, such a link opened the German form: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+
 ## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).

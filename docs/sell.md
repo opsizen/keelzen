@@ -706,7 +706,9 @@ npm run keelzen "--" cmd menus.set "@footer.json" --site my-site
 npm run keelzen "--" cmd publish --site my-site
 ```
 
-The address is stored without a language, and your pages add theirs when they show the link, in a menu, a button or a text: on a website whose main language is German the footer links to `/_kz/shop/downloads?lang=de`, so buyers get the German form there, also with a browser in English. A link that names a language itself keeps it.
+The address is stored without a language, and your pages add theirs when they show the link, in a menu, a button or a text: on a website whose main language is German the footer links to `/_kz/shop/downloads?lang=de`, so buyers get the German form there, also with a browser in English.
+
+**A link in a language that you choose.** Write `?lang=` behind the address, and the form opens in that language, whatever the page is in: `/_kz/shop/downloads?lang=en` in a German footer leads English buyers to the English form. It works behind `/my-downloads` too, and behind an address of yours that you redirect to the page: with a redirect from `/recover` to `/_kz/shop/downloads`, `/recover?lang=en` opens the English form and `/recover` the one in the language of the page. When the redirect and the link each name a language, that of the link counts.
 
 A language without a footer of its own takes this one over, and the link leads to the page in that language: German as a further language links to `/_kz/shop/downloads?lang=de` too. A link to the easy address becomes `/de/my-downloads` there, or that long one when a redirect of yours stands at it, and your redirect goes on working. The check before a publish knows the easy address as soon as there is a product; without one it says that a link to it leads nowhere. Before you go back to an older release,
 read [what it does with such a link](upgrade.md#what-an-older-release-does-with-new-things).
