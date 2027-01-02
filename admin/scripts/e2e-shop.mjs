@@ -519,6 +519,25 @@ export async function walkSelling({ browser, step, out, port }) {
         check(new URL(visitor.url()).pathname === '/privacy', `the easy address leads to ${visitor.url()}, not to the page that has it`);
         await visitor.context().close();
         await api('redirects.delete', { from: '/my-downloads' });
+        // Typed with a language, the easy address leads to the form in that one, whatever the page and the browser are in.
+        await api('site.update', { patch: { locales: ['en', 'de'] } });
+        await page.goto(`${base}/admin/#/s/demo/menus/footer`);
+        await page.reload();
+        await page.locator('[data-row]').first().waitFor();
+        await button('Add an item').click();
+        await page.getByRole('combobox', { name: 'Link' }).last().fill('/my-downloads?lang=de');
+        await page.getByRole('option', { name: '/my-downloads?lang=de' }).click();
+        await page.getByRole('textbox', { name: 'Label', exact: true }).last().fill('Auf Deutsch');
+        await button('Save').click();
+        await page.locator('.saver').waitFor({ state: 'detached' });
+        await api('publish');
+        const reader = await open(width, height);
+        await reader.goto(base);
+        await reader.locator('footer').getByRole('link', { name: 'Auf Deutsch' }).click();
+        await reader.waitForURL('**/shop/downloads**');
+        check(await reader.evaluate(() => document.documentElement.lang) === 'de', `the link with a language opens ${reader.url()} in another one`);
+        await reader.context().close();
+        await api('site.update', { patch: { locales: ['en'] } });
         await api('publish');
         const { orders: [{ id: bought }] } = await api('orders.list', { q: buyer });
         for (let i = 0; i < 100 && (await api('orders.get', { id: bought })).emails.links?.status !== 'sent'; i++) await new Promise((r) => setTimeout(r, 100));

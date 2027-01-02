@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You type the easy address with a language, like `/my-downloads?lang=en`, as a link in **Menus**, for a button or in a section, and the admin keeps the language: from a German footer your buyers get the English form, whatever language the browser has. Before, the admin stored the link without `?lang=en`, and the footer opened the German form. A link that you typed that way before has to be typed once more: [docs/sell.md](docs/sell.md#the-easy-address-and-where-buyers-find-it).
+
 ## 1.0.12 — 2027-01-01
 
 - You put the page where buyers get their downloads again into a menu or the footer by choosing **Get my downloads again**, like a page of yours, also for the button at the top, the bar on phones and a link in a text. **Products** has its address to copy and says when it cannot send anything, **Orders** shows when a buyer last got the links that way, and when you release a version and write to nobody, one sentence reminds you that buyers expect an email: [docs/sell.md](docs/sell.md#in-the-admin).

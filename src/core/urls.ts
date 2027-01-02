@@ -149,6 +149,15 @@ const DOWNLOADS_ASKED = new RegExp(`^([^?#]*(?:${DOWNLOADS}|${MY_DOWNLOADS})/?)\
 export const ledTo = (to: string, query: string): string =>
   withQuery(languageIn(query) ? to.replace(DOWNLOADS_ASKED, (_, path: string, own: string) => { const left = own.split('&').filter((x) => !x.startsWith('lang=')).join('&'); return left ? `${path}?${left}` : path; }) : to, query);
 
+/**
+ * What is stored for a link that somebody wrote with the easy address: `path`, the long one of that language, with everything that stands behind the easy one. A language that the link names takes the
+ * place of that of `path`. One that the website does not have (`locales`) counts for nothing, as at the easy address itself.
+ */
+export function longDownloads(path: string, written: string, locales: readonly string[]): string {
+  const [, query = '', anchor = ''] = /^[^?#]*(?:\?([^#]*))?(#.*)?$/s.exec(written) ?? [];
+  return ledTo(path, query.split('&').filter((x) => !x.startsWith('lang=') || locales.includes(x.slice('lang='.length))).join('&')) + anchor;
+}
+
 /** What tells of a link that the pages of all languages share whether it is there for a language (UrlTable.targetIn). */
 export interface Shared {
   /** The pages to which the same menu or component links in several languages (UrlTable.inSeveral). */

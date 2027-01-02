@@ -2,6 +2,7 @@
 // checkout, on the page of an order and in the receipt. And where that page says that new versions come. Against the practice PayPal (scripts/paypal-practice.mjs), with a set clock.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportSite } from '../src/export/static.js';
+import { longDownloads } from '../src/core/urls.js';
 import { t } from '../src/i18n/access.js';
 import { chrome, inPage, launch, listen } from './browser.js';
 import { hero, makeEnv, released, withoutPractice, type Env } from './helpers.js';
@@ -382,6 +383,20 @@ describe('a link to the easy address', () => {
         expect(await forms('/', plain, 'en')).toEqual(plain.map(() => 'de'));
         expect(await forms('/en', plain, 'de')).toEqual(plain.map(() => 'en'));
         expect(await forms('/en', ['/deutsch', '/einfach', '/english?lang=de'], 'en')).toEqual(['de', 'de', 'de']);
+      });
+
+      it('opens the English form from the German footer by what the admin stores for the easy address that somebody types with a language', async () => {
+        await german(PAGE);
+        /** As the admin gives it to menus.set (LinkPick): `path` is the long address of the language whose easy one is typed. */
+        const stored = (typed: string, path = PAGE) => longDownloads(path, typed, ['de', 'en']);
+        const typed = [stored(`${EASY}?lang=en`), stored(`${EASY}?from=footer&lang=en#form`), stored(`/en${EASY}`, `${PAGE}?lang=en`), stored(`/en${EASY}?lang=de`, `${PAGE}?lang=en`), stored(EASY)];
+        expect(typed).toEqual([`${PAGE}?lang=en`, `${PAGE}?from=footer&lang=en#form`, `${PAGE}?lang=en`, `${PAGE}?lang=de`, PAGE]);
+        expect(await forms('/', typed, 'de')).toEqual(['en', 'en', 'en', 'de', 'de']);
+        // One that the website does not have counts for nothing, so the form has the language of the page and not that of the browser.
+        expect(await forms('/', [stored(`${EASY}?lang=fr`)], 'en')).toEqual(['de']);
+        // A redirect that gets the easy address later takes nothing away.
+        await redirect(EASY, '/');
+        expect(await forms('/', typed.slice(0, 1), 'de')).toEqual(['en']);
       });
 
       it.skipIf(!chrome)('opens both forms in a browser, when somebody follows the two links in the German footer', async () => {

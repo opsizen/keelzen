@@ -28,7 +28,7 @@ const again = (...taken: string[]) => ({ refunds: true, downloads: { path: '/_kz
 /** The same when that is not published yet, like a redirect that was just saved. */
 const soon = (...inDraft: string[]) => ({ refunds: true, downloads: { ...again().downloads, inDraft } });
 /** The screen on a server with these menus; `sent`: what was saved. `shop`: the answer of shop.get; without one it refuses. */
-function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], settings = {}, products = 0, shop = undefined as ReturnType<typeof again> | undefined, pages = PAGES, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
+function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[], locale = 'en', locales = ['en', 'vi'], defaultLocale = 'en', settings = {}, products = 0, shop = undefined as ReturnType<typeof again> | undefined, pages = PAGES, can = ['menus.set', 'menus.delete', 'revisions.revert'] } = {}) {
   const sent: any[] = [], asked: string[] = [];
   const server = { menus: plain(menus) as Menu[] };
   let gone: Menu[] = [];
@@ -45,7 +45,7 @@ function open({ menus = [{ name: 'main', locale: 'en', items: ITEMS }] as Menu[]
     if (name === 'menus.delete') { gone = server.menus; revisions.unshift({ ...revisions[0]!, id: 2, entityId: `${input.name}:${input.locale}` }); server.menus = server.menus.filter((m) => m.name !== input.name || m.locale !== input.locale); return {}; }
     return {};
   };
-  const site = { slug: 'demo', locale, setLocale: () => {}, reload: () => {}, call, info: { slug: 'demo', settings: { name: 'Demo', locales, defaultLocale: 'en', ...settings }, domains: [], published: 1, products } } as unknown as SiteState;
+  const site = { slug: 'demo', locale, setLocale: () => {}, reload: () => {}, call, info: { slug: 'demo', settings: { name: 'Demo', locales, defaultLocale, ...settings }, domains: [], published: 1, products } } as unknown as SiteState;
   const session = makeSession({ id: 't', name: 'n', scopes: ['content'], site: 'demo' }, can.map((name) => ({ name, title: '', scope: 'content' as const, write: true })), () => {});
   render(<ToastProvider><ConfirmProvider><SessionCtx.Provider value={session}><SiteCtx.Provider value={site}><Menus /></SiteCtx.Provider></SessionCtx.Provider></ConfirmProvider></ToastProvider>);
   return { sent, server, asked };
@@ -304,6 +304,51 @@ describe('the page where buyers get their downloads again', () => {
     fireEvent.keyDown(field('Link').at(-1)!, { key: 'Enter' });
     press('Save');
     await waitFor(() => expect(sent[0]?.items).toEqual([{ label: NAME, href: LONG }, { label: 'Lost it?', href: LONG }, { label: 'Once more', href: LONG }]));
+  });
+
+  describe('by the easy address with a language behind it', () => {
+    /** Types each address into a new item of the German menu of a German website with English, and saves; the names that the items took, and what is stored. */
+    const typed = async (addresses: string[], leave: (x: HTMLElement) => unknown, shop = again()) => {
+      const { sent } = open({ menus: [], locale: 'de', locales: ['de', 'en'], defaultLocale: 'de', products: 1, shop });
+      for (const address of addresses) {
+        await look(address);
+        await act(async () => { leave(field('Link').at(-1)!); });
+        if (!field('Label').at(-1)!.value) fireEvent.change(field('Label').at(-1)!, { target: { value: 'Downloads' } });
+      }
+      press('Save');
+      await waitFor(() => expect(sent).toHaveLength(1));
+      cleanup();
+      return (sent[0].items as MenuItem[]).map((x) => [x.label, x.href]);
+    };
+    const blur = (x: HTMLElement) => fireEvent.blur(x);
+
+    it.each<[string, (x: HTMLElement) => unknown]>([
+      ['leaving the field', blur], ['Enter', (x) => fireEvent.keyDown(x, { key: 'Enter' })], ['a click on it in the list', () => fireEvent.click(screen.getAllByRole('option').at(-1)!)],
+    ])('keeps the language after %s, and takes the name of the page in it', async (_, leave) => {
+      expect(await typed(['/my-downloads?lang=en', '/my-downloads?lang=de', '/my-downloads', '/en/my-downloads'], leave)).toEqual([[NAME, `${LONG}?lang=en`], [GERMAN, `${LONG}?lang=de`], [GERMAN, LONG], [NAME, `${LONG}?lang=en`]]);
+    });
+
+    it('keeps what else stands there, takes the language of the link before that of the address, and leaves out one that the website does not have', async () => {
+      const all = ['/My-Downloads/?lang=en', '/my-downloads?from=footer&lang=en#form', '/en/my-downloads?lang=de', '/en/my-downloads?from=footer', '/my-downloads?lang=fr', '/en/my-downloads?lang=fr', `${LONG}?lang=en`];
+      expect((await typed(all, blur)).map(([, href]) => href)).toEqual([`${LONG}?lang=en`, `${LONG}?from=footer&lang=en#form`, `${LONG}?lang=de`, `${LONG}?lang=en&from=footer`, LONG, `${LONG}?lang=en`, `${LONG}?lang=en`]);
+    });
+
+    it('stays as it is typed where the website has something of its own at the easy address', async () => {
+      expect((await typed(['/my-downloads?lang=en'], blur, again('de')))[0]![1]).toBe('/my-downloads?lang=en');
+    });
+
+    it('is known in the language that the link names, also where somebody else wrote it', () => {
+      expect(['/my-downloads?lang=de', '/de/my-downloads?lang=en', '/de/my-downloads?lang=fr', `${LONG}?lang=de#form`].map((x) => targetOf(x, both('en', 'de'))?.title)).toEqual([GERMAN, NAME, GERMAN, GERMAN]);
+    });
+
+    it('keeps it for the button at the top too', async () => {
+      const { sent } = stage(<Settings />, { products: 1, answers: { 'shop.get': again(), 'site.update': {} }, route: 'settings', settings: { locales: ['de', 'en'], defaultLocale: 'de', header: { cta: { label: 'Downloads', href: '/_kz/shop/downloads' } } } });
+      await waitFor(() => expect(field('Link')[0]!.value).toBe(GERMAN)); // the addresses are read
+      fireEvent.change(field('Link')[0]!, { target: { value: '/my-downloads?lang=en' } });
+      await act(async () => { blur(field('Link')[0]!); });
+      press('Save');
+      await waitFor(() => expect(sent('site.update')[0]?.patch.header.cta.href).toBe(`${LONG}?lang=en`));
+    });
   });
 
   it('gets its name in the other language when a menu begins there with that of the main one', () => {

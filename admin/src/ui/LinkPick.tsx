@@ -1,7 +1,7 @@
 // Where something leads, chosen and not typed: the pages of the site by their names, and with a product the page where buyers get their downloads again. Whoever types gets the pages that match, and what the text can
 // be besides: a web address, a phone number, an email address.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DOWNLOADS, readablePath } from '../../../src/core/urls';
+import { DOWNLOADS, longDownloads, readablePath } from '../../../src/core/urls';
 import { downloadLinks, easyPath, readDownloads } from '../lib/downloads';
 import { cleanHref } from '../lib/sectionText';
 import { useSite, type SiteInfo } from '../lib/session';
@@ -32,10 +32,11 @@ export function useTargets(): Target[] | undefined {
 }
 
 export function targetOf(href: string, all: Target[] | undefined): Target | undefined {
-  const path = href.startsWith('/') && readablePath(href);
-  if (path !== DOWNLOADS) return path ? all?.find((x) => x.path === path || x.easy === path) : undefined;
-  const ours = all?.filter((x) => x.kind === 'shop'), lang = new URLSearchParams(href.split('?')[1]).get('lang');
-  return ours?.find((x) => x.locale === lang) ?? ours?.[0];
+  const path = href.startsWith('/') && readablePath(href), found = path && path !== DOWNLOADS ? all?.find((x) => x.path === path || x.easy === path) : undefined;
+  if (path !== DOWNLOADS && found?.kind !== 'shop') return found;
+  // By both addresses a language that the link names goes first.
+  const ours = all?.filter((x) => x.kind === 'shop'), lang = new URLSearchParams(href.split('#')[0]!.split('?')[1]).get('lang');
+  return ours?.find((x) => x.locale === lang) ?? found ?? ours?.[0];
 }
 /** The easy address at which buyers get their downloads again, in a language of the website. It is there as soon as there is a product. */
 const isDownloads = (href: string, info: SiteInfo | undefined) => !!info?.products && info.settings.locales.some((L) => readablePath(href).toLowerCase() === easyPath(L, info.settings.defaultLocale).toLowerCase());
@@ -78,8 +79,14 @@ export function LinkPick({ value, onChange, targets, locale, label, id, invalid,
     const other = q ? asAddress(text!) : undefined;
     return [...pages, ...(other && !pages.some((p) => p.href === other.href || p.target?.easy === other.href) ? [{ ...other, sub: other.href.startsWith('/') ? '' : t(other.icon === 'call' ? 'link.call' : other.icon === 'mail' ? 'link.mail' : 'link.web'), target: undefined }] : [])];
   }, [targets, locale, q, text, t]);
-  /** The easy address of the downloads, however it is written, is stored as the long one. */
-  const give = (href: string, to = targets?.find((x) => x.easy?.toLowerCase() === readablePath(href).toLowerCase())) => { setText(null); onChange(to?.path ?? href, to); };
+  /** The easy address of the downloads, however it is written, is stored as the long one, with the language and whatever else somebody wrote behind it. */
+  const give = (href: string, to?: Target) => {
+    setText(null);
+    const easy = to ? undefined : targets?.find((x) => x.easy?.toLowerCase() === readablePath(href).toLowerCase());
+    if (!easy) return onChange(to?.path ?? href, to);
+    const long = longDownloads(easy.path, href, targets!.flatMap((x) => (x.kind === 'shop' ? [x.locale] : [])));
+    onChange(long, targetOf(long, targets));
+  };
   const choose = (o: { href: string; target?: Target }) => { setOpen(false); give(o.href, o.target); };
   /** Leaving the field with a text in it: a page of that name, an address, or the text as it is, so that the screen can say that it leads nowhere. */
   const settle = () => {
